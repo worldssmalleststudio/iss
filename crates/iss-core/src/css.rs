@@ -1,10 +1,12 @@
 //! Exact Tailwind CSS v4 inline CSS emitter for 1:1 HTML parity fixtures.
 
 use crate::style::{
-    AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
-    Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssLength, IssOffset,
-    IssStyle, JustifyContent, LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior,
-    Position, ShadowPreset, TextAlign, Visibility, ZIndex, DEFAULT_BORDER_COLOR,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Clear, Columns, Display, FlexDirection, FlexWrap, Float, FontFamily, FontWeight,
+    GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Isolation, IssLength,
+    IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LineHeight, ObjectFit,
+    ObjectPosition, Overflow, OverscrollBehavior, Position, ShadowPreset, TextAlign, Visibility,
+    ZIndex, DEFAULT_BORDER_COLOR,
 };
 
 fn fmt_num(v: f32) -> String {
@@ -33,6 +35,60 @@ fn fmt_length(len: IssLength) -> String {
                 format!("{pct:.6}%")
             }
         }
+        IssLength::Percent(p) => format!("{}%", fmt_num(p)),
+    }
+}
+
+fn fmt_grid_track_bound(b: GridTrackBound) -> String {
+    match b {
+        GridTrackBound::Auto => String::from("auto"),
+        GridTrackBound::MinContent => String::from("min-content"),
+        GridTrackBound::MaxContent => String::from("max-content"),
+        GridTrackBound::Px(px) => fmt_px(px),
+        GridTrackBound::Percent(p) => format!("{}%", fmt_num(p)),
+        GridTrackBound::Fr(f) => format!("{}fr", fmt_num(f)),
+    }
+}
+
+fn fmt_grid_track(t: GridTrack) -> String {
+    match t {
+        GridTrack::Auto => String::from("auto"),
+        GridTrack::MinContent => String::from("min-content"),
+        GridTrack::MaxContent => String::from("max-content"),
+        GridTrack::Px(px) => fmt_px(px),
+        GridTrack::Percent(p) => format!("{}%", fmt_num(p)),
+        GridTrack::Fr(f) => format!("{}fr", fmt_num(f)),
+        GridTrack::MinMax(min_b, max_b) => {
+            format!(
+                "minmax({}, {})",
+                fmt_grid_track_bound(min_b),
+                fmt_grid_track_bound(max_b)
+            )
+        }
+    }
+}
+
+fn fmt_grid_template(tpl: GridTemplate) -> String {
+    match tpl {
+        GridTemplate::None => String::from("none"),
+        GridTemplate::Subgrid => String::from("subgrid"),
+        GridTemplate::RepeatEqual(n) => format!("repeat({n}, minmax(0, 1fr))"),
+        GridTemplate::Tracks { .. } => {
+            let count = tpl.track_count();
+            (0..count)
+                .filter_map(|i| tpl.track_at(i))
+                .map(fmt_grid_track)
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+    }
+}
+
+fn fmt_grid_line(line: GridLine) -> String {
+    match line {
+        GridLine::Auto => String::from("auto"),
+        GridLine::Line(n) => format!("{n}"),
+        GridLine::Span(n) => format!("span {n}"),
     }
 }
 
@@ -201,49 +257,167 @@ impl IssStyle {
                 Display::None => String::from("display: none"),
             });
             if disp != Display::None {
-                if let Some(cols) = self.grid_cols {
-                    decls.push(format!(
-                        "grid-template-columns: repeat({cols}, minmax(0, 1fr))"
-                    ));
+                if let Some(cols) = self.grid_template_columns {
+                    decls.push(format!("grid-template-columns: {}", fmt_grid_template(cols)));
+                }
+                if let Some(rows) = self.grid_template_rows {
+                    decls.push(format!("grid-template-rows: {}", fmt_grid_template(rows)));
                 }
             }
-        } else if self.display_grid || self.grid_cols.is_some() {
+        } else if self.display_grid
+            || self.grid_template_columns.is_some()
+            || self.grid_template_rows.is_some()
+        {
             decls.push(String::from("display: grid"));
-            if let Some(cols) = self.grid_cols {
-                decls.push(format!(
-                    "grid-template-columns: repeat({cols}, minmax(0, 1fr))"
-                ));
+            if let Some(cols) = self.grid_template_columns {
+                decls.push(format!("grid-template-columns: {}", fmt_grid_template(cols)));
             }
-        } else if self.display_flex || self.flex_direction.is_some() {
+            if let Some(rows) = self.grid_template_rows {
+                decls.push(format!("grid-template-rows: {}", fmt_grid_template(rows)));
+            }
+        } else if self.display_flex || self.flex_direction.is_some() || self.flex_wrap.is_some() {
             decls.push(String::from("display: flex"));
         }
 
         if let Some(dir) = self.flex_direction {
             decls.push(match dir {
                 FlexDirection::Row => String::from("flex-direction: row"),
+                FlexDirection::RowReverse => String::from("flex-direction: row-reverse"),
                 FlexDirection::Col => String::from("flex-direction: column"),
+                FlexDirection::ColReverse => String::from("flex-direction: column-reverse"),
+            });
+        }
+        if let Some(wrap) = self.flex_wrap {
+            decls.push(match wrap {
+                FlexWrap::Nowrap => String::from("flex-wrap: nowrap"),
+                FlexWrap::Wrap => String::from("flex-wrap: wrap"),
+                FlexWrap::WrapReverse => String::from("flex-wrap: wrap-reverse"),
+            });
+        }
+        if let Some(grow) = self.flex_grow {
+            decls.push(format!("flex-grow: {}", fmt_num(grow)));
+        }
+        if let Some(shrink) = self.flex_shrink {
+            decls.push(format!("flex-shrink: {}", fmt_num(shrink)));
+        }
+        if let Some(basis) = self.flex_basis {
+            decls.push(format!("flex-basis: {}", fmt_length(basis)));
+        }
+        if let Some(order) = self.order {
+            decls.push(format!("order: {order}"));
+        }
+
+        // Grid item placement & auto-flow/auto-tracks
+        match (self.grid_col_start, self.grid_col_end) {
+            (Some(s), Some(e)) => {
+                if s == GridLine::Auto && e == GridLine::Auto {
+                    decls.push(String::from("grid-column: auto"));
+                } else {
+                    decls.push(format!(
+                        "grid-column: {} / {}",
+                        fmt_grid_line(s),
+                        fmt_grid_line(e)
+                    ));
+                }
+            }
+            (Some(s), None) => decls.push(format!("grid-column-start: {}", fmt_grid_line(s))),
+            (None, Some(e)) => decls.push(format!("grid-column-end: {}", fmt_grid_line(e))),
+            (None, None) => {}
+        }
+        match (self.grid_row_start, self.grid_row_end) {
+            (Some(s), Some(e)) => {
+                if s == GridLine::Auto && e == GridLine::Auto {
+                    decls.push(String::from("grid-row: auto"));
+                } else {
+                    decls.push(format!(
+                        "grid-row: {} / {}",
+                        fmt_grid_line(s),
+                        fmt_grid_line(e)
+                    ));
+                }
+            }
+            (Some(s), None) => decls.push(format!("grid-row-start: {}", fmt_grid_line(s))),
+            (None, Some(e)) => decls.push(format!("grid-row-end: {}", fmt_grid_line(e))),
+            (None, None) => {}
+        }
+        if let Some(flow) = self.grid_auto_flow {
+            decls.push(match flow {
+                GridAutoFlow::Row => String::from("grid-auto-flow: row"),
+                GridAutoFlow::Col => String::from("grid-auto-flow: column"),
+                GridAutoFlow::Dense => String::from("grid-auto-flow: dense"),
+                GridAutoFlow::RowDense => String::from("grid-auto-flow: row dense"),
+                GridAutoFlow::ColDense => String::from("grid-auto-flow: column dense"),
+            });
+        }
+        if let Some(ac) = self.grid_auto_columns {
+            decls.push(format!("grid-auto-columns: {}", fmt_grid_track(ac)));
+        }
+        if let Some(ar) = self.grid_auto_rows {
+            decls.push(format!("grid-auto-rows: {}", fmt_grid_track(ar)));
+        }
+
+        // 2D Alignment
+        if let Some(justify) = self.justify_content {
+            decls.push(match justify {
+                JustifyContent::Normal => String::from("justify-content: normal"),
+                JustifyContent::Start => String::from("justify-content: flex-start"),
+                JustifyContent::End => String::from("justify-content: flex-end"),
+                JustifyContent::Center => String::from("justify-content: center"),
+                JustifyContent::Between => String::from("justify-content: space-between"),
+                JustifyContent::Around => String::from("justify-content: space-around"),
+                JustifyContent::Evenly => String::from("justify-content: space-evenly"),
+                JustifyContent::Stretch => String::from("justify-content: stretch"),
+            });
+        }
+        if let Some(ji) = self.justify_items {
+            decls.push(match ji {
+                JustifyItems::Start => String::from("justify-items: start"),
+                JustifyItems::End => String::from("justify-items: end"),
+                JustifyItems::Center => String::from("justify-items: center"),
+                JustifyItems::Stretch => String::from("justify-items: stretch"),
+                JustifyItems::Normal => String::from("justify-items: normal"),
+            });
+        }
+        if let Some(js) = self.justify_self {
+            decls.push(match js {
+                JustifySelf::Auto => String::from("justify-self: auto"),
+                JustifySelf::Start => String::from("justify-self: start"),
+                JustifySelf::End => String::from("justify-self: end"),
+                JustifySelf::Center => String::from("justify-self: center"),
+                JustifySelf::Stretch => String::from("justify-self: stretch"),
+            });
+        }
+        if let Some(ac) = self.align_content {
+            decls.push(match ac {
+                AlignContent::Normal => String::from("align-content: normal"),
+                AlignContent::Center => String::from("align-content: center"),
+                AlignContent::Start => String::from("align-content: flex-start"),
+                AlignContent::End => String::from("align-content: flex-end"),
+                AlignContent::Between => String::from("align-content: space-between"),
+                AlignContent::Around => String::from("align-content: space-around"),
+                AlignContent::Evenly => String::from("align-content: space-evenly"),
+                AlignContent::Stretch => String::from("align-content: stretch"),
+                AlignContent::Baseline => String::from("align-content: baseline"),
             });
         }
         if let Some(align) = self.align_items {
             decls.push(match align {
                 AlignItems::Start => String::from("align-items: flex-start"),
-                AlignItems::Center => String::from("align-items: center"),
                 AlignItems::End => String::from("align-items: flex-end"),
+                AlignItems::Center => String::from("align-items: center"),
+                AlignItems::Baseline => String::from("align-items: baseline"),
+                AlignItems::Stretch => String::from("align-items: stretch"),
             });
         }
-        if let Some(justify) = self.justify_content {
-            decls.push(match justify {
-                JustifyContent::Start => String::from("justify-content: flex-start"),
-                JustifyContent::Center => String::from("justify-content: center"),
-                JustifyContent::End => String::from("justify-content: flex-end"),
-                JustifyContent::Between => String::from("justify-content: space-between"),
+        if let Some(aself) = self.align_self {
+            decls.push(match aself {
+                AlignSelf::Auto => String::from("align-self: auto"),
+                AlignSelf::Start => String::from("align-self: flex-start"),
+                AlignSelf::End => String::from("align-self: flex-end"),
+                AlignSelf::Center => String::from("align-self: center"),
+                AlignSelf::Stretch => String::from("align-self: stretch"),
+                AlignSelf::Baseline => String::from("align-self: baseline"),
             });
-        }
-        if self.flex_grow {
-            decls.push(String::from("flex: 1 1 0%"));
-        }
-        if self.flex_shrink_zero {
-            decls.push(String::from("flex-shrink: 0"));
         }
 
         // Spacing: Padding

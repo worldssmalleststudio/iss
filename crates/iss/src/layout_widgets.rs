@@ -82,6 +82,9 @@ impl<'a, Message, Theme, Renderer> IssAspectRatio<'a, Message, Theme, Renderer> 
             IssLength::Fraction(n, d) if parent_max.is_finite() && d > 0 => {
                 Some(parent_max * (f32::from(n) / f32::from(d)) + extra)
             }
+            IssLength::Percent(p) if parent_max.is_finite() => {
+                Some(parent_max * (p / 100.0) + extra)
+            }
             _ => None,
         }
     }

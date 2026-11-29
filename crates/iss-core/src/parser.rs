@@ -8,10 +8,12 @@ use std::fmt;
 
 use crate::color::{parse_color_token, IssColor};
 use crate::style::{
-    AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
-    Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssLength, IssOffset,
-    IssStyle, JustifyContent, LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior,
-    Position, ShadowPreset, StateStyle, StylePatch, TextAlign, Visibility, ZIndex,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Clear, Columns, Display, FlexDirection, FlexWrap, Float, FontFamily, FontWeight,
+    GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Isolation, IssLength,
+    IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LineHeight, ObjectFit,
+    ObjectPosition, Overflow, OverscrollBehavior, Position, ShadowPreset, StateStyle, StylePatch,
+    TextAlign, Visibility, ZIndex, MAX_GRID_TRACKS,
 };
 
 /// Error returned when parsing a Tailwind utility class list fails.
@@ -81,11 +83,25 @@ trait StyleTarget {
     fn set_object_fit(&mut self, f: ObjectFit);
     fn set_object_position(&mut self, p: ObjectPosition);
     fn set_flex_direction(&mut self, dir: FlexDirection);
-    fn set_grid_cols(&mut self, cols: u8);
-    fn set_align_items(&mut self, a: AlignItems);
+    fn set_flex_wrap(&mut self, wrap: FlexWrap);
+    fn set_flex_basis(&mut self, basis: IssLength);
+    fn set_flex_grow(&mut self, grow: f32);
+    fn set_flex_shrink(&mut self, shrink: f32);
+    fn set_flex_shorthand(&mut self, grow: f32, shrink: f32, basis: IssLength);
+    fn set_order(&mut self, order: i32);
+    fn set_grid_template_columns(&mut self, tpl: GridTemplate);
+    fn set_grid_template_rows(&mut self, tpl: GridTemplate);
+    fn set_grid_col(&mut self, start: Option<GridLine>, end: Option<GridLine>);
+    fn set_grid_row(&mut self, start: Option<GridLine>, end: Option<GridLine>);
+    fn set_grid_auto_flow(&mut self, flow: GridAutoFlow);
+    fn set_grid_auto_columns(&mut self, track: GridTrack);
+    fn set_grid_auto_rows(&mut self, track: GridTrack);
     fn set_justify_content(&mut self, j: JustifyContent);
-    fn set_flex_grow(&mut self);
-    fn set_flex_shrink_zero(&mut self);
+    fn set_justify_items(&mut self, ji: JustifyItems);
+    fn set_justify_self(&mut self, js: JustifySelf);
+    fn set_align_content(&mut self, ac: AlignContent);
+    fn set_align_items(&mut self, a: AlignItems);
+    fn set_align_self(&mut self, aself: AlignSelf);
     fn set_overflow(&mut self, x: Option<Overflow>, y: Option<Overflow>);
     fn set_overscroll(&mut self, x: Option<OverscrollBehavior>, y: Option<OverscrollBehavior>);
     fn set_position(&mut self, p: Position);
@@ -170,14 +186,78 @@ impl StyleTarget for IssStyle {
         self.display_flex = true;
         self.flex_direction = Some(dir);
     }
-    fn set_grid_cols(&mut self, cols: u8) {
-        self.display_grid = true;
-        self.grid_cols = Some(cols);
+    fn set_flex_wrap(&mut self, wrap: FlexWrap) {
+        self.display_flex = true;
+        self.flex_wrap = Some(wrap);
     }
-    fn set_align_items(&mut self, a: AlignItems) { self.align_items = Some(a); }
-    fn set_justify_content(&mut self, j: JustifyContent) { self.justify_content = Some(j); }
-    fn set_flex_grow(&mut self) { self.flex_grow = true; }
-    fn set_flex_shrink_zero(&mut self) { self.flex_shrink_zero = true; }
+    fn set_flex_basis(&mut self, basis: IssLength) {
+        self.flex_basis = Some(basis);
+    }
+    fn set_flex_grow(&mut self, grow: f32) {
+        self.flex_grow = Some(grow);
+    }
+    fn set_flex_shrink(&mut self, shrink: f32) {
+        self.flex_shrink = Some(shrink);
+    }
+    fn set_flex_shorthand(&mut self, grow: f32, shrink: f32, basis: IssLength) {
+        self.flex_grow = Some(grow);
+        self.flex_shrink = Some(shrink);
+        self.flex_basis = Some(basis);
+    }
+    fn set_order(&mut self, order: i32) {
+        self.order = Some(order);
+    }
+    fn set_grid_template_columns(&mut self, tpl: GridTemplate) {
+        self.display_grid = true;
+        self.grid_template_columns = Some(tpl);
+    }
+    fn set_grid_template_rows(&mut self, tpl: GridTemplate) {
+        self.display_grid = true;
+        self.grid_template_rows = Some(tpl);
+    }
+    fn set_grid_col(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
+        if let Some(s) = start {
+            self.grid_col_start = Some(s);
+        }
+        if let Some(e) = end {
+            self.grid_col_end = Some(e);
+        }
+    }
+    fn set_grid_row(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
+        if let Some(s) = start {
+            self.grid_row_start = Some(s);
+        }
+        if let Some(e) = end {
+            self.grid_row_end = Some(e);
+        }
+    }
+    fn set_grid_auto_flow(&mut self, flow: GridAutoFlow) {
+        self.grid_auto_flow = Some(flow);
+    }
+    fn set_grid_auto_columns(&mut self, track: GridTrack) {
+        self.grid_auto_columns = Some(track);
+    }
+    fn set_grid_auto_rows(&mut self, track: GridTrack) {
+        self.grid_auto_rows = Some(track);
+    }
+    fn set_justify_content(&mut self, j: JustifyContent) {
+        self.justify_content = Some(j);
+    }
+    fn set_justify_items(&mut self, ji: JustifyItems) {
+        self.justify_items = Some(ji);
+    }
+    fn set_justify_self(&mut self, js: JustifySelf) {
+        self.justify_self = Some(js);
+    }
+    fn set_align_content(&mut self, ac: AlignContent) {
+        self.align_content = Some(ac);
+    }
+    fn set_align_items(&mut self, a: AlignItems) {
+        self.align_items = Some(a);
+    }
+    fn set_align_self(&mut self, aself: AlignSelf) {
+        self.align_self = Some(aself);
+    }
     fn set_overflow(&mut self, x: Option<Overflow>, y: Option<Overflow>) {
         if let Some(v) = x { self.overflow_x = Some(v); }
         if let Some(v) = y { self.overflow_y = Some(v); }
@@ -294,14 +374,78 @@ impl StyleTarget for StylePatch {
         self.display_flex = Some(true);
         self.flex_direction = Some(dir);
     }
-    fn set_grid_cols(&mut self, cols: u8) {
-        self.display_grid = Some(true);
-        self.grid_cols = Some(cols);
+    fn set_flex_wrap(&mut self, wrap: FlexWrap) {
+        self.display_flex = Some(true);
+        self.flex_wrap = Some(wrap);
     }
-    fn set_align_items(&mut self, a: AlignItems) { self.align_items = Some(a); }
-    fn set_justify_content(&mut self, j: JustifyContent) { self.justify_content = Some(j); }
-    fn set_flex_grow(&mut self) { self.flex_grow = Some(true); }
-    fn set_flex_shrink_zero(&mut self) { self.flex_shrink_zero = Some(true); }
+    fn set_flex_basis(&mut self, basis: IssLength) {
+        self.flex_basis = Some(basis);
+    }
+    fn set_flex_grow(&mut self, grow: f32) {
+        self.flex_grow = Some(grow);
+    }
+    fn set_flex_shrink(&mut self, shrink: f32) {
+        self.flex_shrink = Some(shrink);
+    }
+    fn set_flex_shorthand(&mut self, grow: f32, shrink: f32, basis: IssLength) {
+        self.flex_grow = Some(grow);
+        self.flex_shrink = Some(shrink);
+        self.flex_basis = Some(basis);
+    }
+    fn set_order(&mut self, order: i32) {
+        self.order = Some(order);
+    }
+    fn set_grid_template_columns(&mut self, tpl: GridTemplate) {
+        self.display_grid = Some(true);
+        self.grid_template_columns = Some(tpl);
+    }
+    fn set_grid_template_rows(&mut self, tpl: GridTemplate) {
+        self.display_grid = Some(true);
+        self.grid_template_rows = Some(tpl);
+    }
+    fn set_grid_col(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
+        if let Some(s) = start {
+            self.grid_col_start = Some(s);
+        }
+        if let Some(e) = end {
+            self.grid_col_end = Some(e);
+        }
+    }
+    fn set_grid_row(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
+        if let Some(s) = start {
+            self.grid_row_start = Some(s);
+        }
+        if let Some(e) = end {
+            self.grid_row_end = Some(e);
+        }
+    }
+    fn set_grid_auto_flow(&mut self, flow: GridAutoFlow) {
+        self.grid_auto_flow = Some(flow);
+    }
+    fn set_grid_auto_columns(&mut self, track: GridTrack) {
+        self.grid_auto_columns = Some(track);
+    }
+    fn set_grid_auto_rows(&mut self, track: GridTrack) {
+        self.grid_auto_rows = Some(track);
+    }
+    fn set_justify_content(&mut self, j: JustifyContent) {
+        self.justify_content = Some(j);
+    }
+    fn set_justify_items(&mut self, ji: JustifyItems) {
+        self.justify_items = Some(ji);
+    }
+    fn set_justify_self(&mut self, js: JustifySelf) {
+        self.justify_self = Some(js);
+    }
+    fn set_align_content(&mut self, ac: AlignContent) {
+        self.align_content = Some(ac);
+    }
+    fn set_align_items(&mut self, a: AlignItems) {
+        self.align_items = Some(a);
+    }
+    fn set_align_self(&mut self, aself: AlignSelf) {
+        self.align_self = Some(aself);
+    }
     fn set_overflow(&mut self, x: Option<Overflow>, y: Option<Overflow>) {
         if let Some(v) = x { self.overflow_x = Some(v); }
         if let Some(v) = y { self.overflow_y = Some(v); }
@@ -727,8 +871,154 @@ fn apply_base_token<T: StyleTarget>(
             style.set_flex_direction(FlexDirection::Row);
             return Ok(());
         }
+        "flex-row-reverse" => {
+            style.set_flex_direction(FlexDirection::RowReverse);
+            return Ok(());
+        }
         "flex-col" => {
             style.set_flex_direction(FlexDirection::Col);
+            return Ok(());
+        }
+        "flex-col-reverse" => {
+            style.set_flex_direction(FlexDirection::ColReverse);
+            return Ok(());
+        }
+        "flex-nowrap" => {
+            style.set_flex_wrap(FlexWrap::Nowrap);
+            return Ok(());
+        }
+        "flex-wrap" => {
+            style.set_flex_wrap(FlexWrap::Wrap);
+            return Ok(());
+        }
+        "flex-wrap-reverse" => {
+            style.set_flex_wrap(FlexWrap::WrapReverse);
+            return Ok(());
+        }
+        "flex-1" => {
+            style.set_flex_shorthand(1.0, 1.0, IssLength::Percent(0.0));
+            return Ok(());
+        }
+        "flex-auto" => {
+            style.set_flex_shorthand(1.0, 1.0, IssLength::Auto);
+            return Ok(());
+        }
+        "flex-initial" => {
+            style.set_flex_shorthand(0.0, 1.0, IssLength::Auto);
+            return Ok(());
+        }
+        "flex-none" => {
+            style.set_flex_shorthand(0.0, 0.0, IssLength::Auto);
+            return Ok(());
+        }
+        "grow" => {
+            style.set_flex_grow(1.0);
+            return Ok(());
+        }
+        "shrink" => {
+            style.set_flex_shrink(1.0);
+            return Ok(());
+        }
+        "order-first" => {
+            style.set_order(-9999);
+            return Ok(());
+        }
+        "order-last" => {
+            style.set_order(9999);
+            return Ok(());
+        }
+        "order-none" => {
+            style.set_order(0);
+            return Ok(());
+        }
+        "col-auto" => {
+            style.set_grid_col(Some(GridLine::Auto), Some(GridLine::Auto));
+            return Ok(());
+        }
+        "col-span-full" => {
+            style.set_grid_col(Some(GridLine::Line(1)), Some(GridLine::Line(-1)));
+            return Ok(());
+        }
+        "col-start-auto" => {
+            style.set_grid_col(Some(GridLine::Auto), None);
+            return Ok(());
+        }
+        "col-end-auto" => {
+            style.set_grid_col(None, Some(GridLine::Auto));
+            return Ok(());
+        }
+        "row-auto" => {
+            style.set_grid_row(Some(GridLine::Auto), Some(GridLine::Auto));
+            return Ok(());
+        }
+        "row-span-full" => {
+            style.set_grid_row(Some(GridLine::Line(1)), Some(GridLine::Line(-1)));
+            return Ok(());
+        }
+        "row-start-auto" => {
+            style.set_grid_row(Some(GridLine::Auto), None);
+            return Ok(());
+        }
+        "row-end-auto" => {
+            style.set_grid_row(None, Some(GridLine::Auto));
+            return Ok(());
+        }
+        "grid-flow-row" => {
+            style.set_grid_auto_flow(GridAutoFlow::Row);
+            return Ok(());
+        }
+        "grid-flow-col" => {
+            style.set_grid_auto_flow(GridAutoFlow::Col);
+            return Ok(());
+        }
+        "grid-flow-dense" => {
+            style.set_grid_auto_flow(GridAutoFlow::Dense);
+            return Ok(());
+        }
+        "grid-flow-row-dense" => {
+            style.set_grid_auto_flow(GridAutoFlow::RowDense);
+            return Ok(());
+        }
+        "grid-flow-col-dense" => {
+            style.set_grid_auto_flow(GridAutoFlow::ColDense);
+            return Ok(());
+        }
+        "auto-cols-auto" => {
+            style.set_grid_auto_columns(GridTrack::Auto);
+            return Ok(());
+        }
+        "auto-cols-min" => {
+            style.set_grid_auto_columns(GridTrack::MinContent);
+            return Ok(());
+        }
+        "auto-cols-max" => {
+            style.set_grid_auto_columns(GridTrack::MaxContent);
+            return Ok(());
+        }
+        "auto-cols-fr" => {
+            style.set_grid_auto_columns(GridTrack::MinMax(
+                GridTrackBound::Px(0.0),
+                GridTrackBound::Fr(1.0),
+            ));
+            return Ok(());
+        }
+        "auto-rows-auto" => {
+            style.set_grid_auto_rows(GridTrack::Auto);
+            return Ok(());
+        }
+        "auto-rows-min" => {
+            style.set_grid_auto_rows(GridTrack::MinContent);
+            return Ok(());
+        }
+        "auto-rows-max" => {
+            style.set_grid_auto_rows(GridTrack::MaxContent);
+            return Ok(());
+        }
+        "auto-rows-fr" => {
+            style.set_grid_auto_rows(GridTrack::MinMax(
+                GridTrackBound::Px(0.0),
+                GridTrackBound::Fr(1.0),
+            ));
             return Ok(());
         }
         "grid" => {
@@ -871,36 +1161,242 @@ fn apply_base_token<T: StyleTarget>(
             style.set_align_items(AlignItems::Start);
             return Ok(());
         }
+        "items-end" => {
+            style.set_align_items(AlignItems::End);
+            return Ok(());
+        }
         "items-center" => {
             style.set_align_items(AlignItems::Center);
             return Ok(());
         }
-        "items-end" => {
-            style.set_align_items(AlignItems::End);
+        "items-baseline" => {
+            style.set_align_items(AlignItems::Baseline);
+            return Ok(());
+        }
+        "items-stretch" => {
+            style.set_align_items(AlignItems::Stretch);
+            return Ok(());
+        }
+        "self-auto" => {
+            style.set_align_self(AlignSelf::Auto);
+            return Ok(());
+        }
+        "self-start" => {
+            style.set_align_self(AlignSelf::Start);
+            return Ok(());
+        }
+        "self-end" => {
+            style.set_align_self(AlignSelf::End);
+            return Ok(());
+        }
+        "self-center" => {
+            style.set_align_self(AlignSelf::Center);
+            return Ok(());
+        }
+        "self-stretch" => {
+            style.set_align_self(AlignSelf::Stretch);
+            return Ok(());
+        }
+        "self-baseline" => {
+            style.set_align_self(AlignSelf::Baseline);
+            return Ok(());
+        }
+        "content-normal" => {
+            style.set_align_content(AlignContent::Normal);
+            return Ok(());
+        }
+        "content-center" => {
+            style.set_align_content(AlignContent::Center);
+            return Ok(());
+        }
+        "content-start" => {
+            style.set_align_content(AlignContent::Start);
+            return Ok(());
+        }
+        "content-end" => {
+            style.set_align_content(AlignContent::End);
+            return Ok(());
+        }
+        "content-between" => {
+            style.set_align_content(AlignContent::Between);
+            return Ok(());
+        }
+        "content-around" => {
+            style.set_align_content(AlignContent::Around);
+            return Ok(());
+        }
+        "content-evenly" => {
+            style.set_align_content(AlignContent::Evenly);
+            return Ok(());
+        }
+        "content-stretch" => {
+            style.set_align_content(AlignContent::Stretch);
+            return Ok(());
+        }
+        "content-baseline" => {
+            style.set_align_content(AlignContent::Baseline);
+            return Ok(());
+        }
+        "justify-normal" => {
+            style.set_justify_content(JustifyContent::Normal);
             return Ok(());
         }
         "justify-start" => {
             style.set_justify_content(JustifyContent::Start);
             return Ok(());
         }
-        "justify-center" => {
-            style.set_justify_content(JustifyContent::Center);
-            return Ok(());
-        }
         "justify-end" => {
             style.set_justify_content(JustifyContent::End);
+            return Ok(());
+        }
+        "justify-center" => {
+            style.set_justify_content(JustifyContent::Center);
             return Ok(());
         }
         "justify-between" => {
             style.set_justify_content(JustifyContent::Between);
             return Ok(());
         }
-        "grow" | "flex-1" => {
-            style.set_flex_grow();
+        "justify-around" => {
+            style.set_justify_content(JustifyContent::Around);
             return Ok(());
         }
-        "shrink-0" => {
-            style.set_flex_shrink_zero();
+        "justify-evenly" => {
+            style.set_justify_content(JustifyContent::Evenly);
+            return Ok(());
+        }
+        "justify-stretch" => {
+            style.set_justify_content(JustifyContent::Stretch);
+            return Ok(());
+        }
+        "justify-items-start" => {
+            style.set_justify_items(JustifyItems::Start);
+            return Ok(());
+        }
+        "justify-items-end" => {
+            style.set_justify_items(JustifyItems::End);
+            return Ok(());
+        }
+        "justify-items-center" => {
+            style.set_justify_items(JustifyItems::Center);
+            return Ok(());
+        }
+        "justify-items-stretch" => {
+            style.set_justify_items(JustifyItems::Stretch);
+            return Ok(());
+        }
+        "justify-items-normal" => {
+            style.set_justify_items(JustifyItems::Normal);
+            return Ok(());
+        }
+        "justify-self-auto" => {
+            style.set_justify_self(JustifySelf::Auto);
+            return Ok(());
+        }
+        "justify-self-start" => {
+            style.set_justify_self(JustifySelf::Start);
+            return Ok(());
+        }
+        "justify-self-end" => {
+            style.set_justify_self(JustifySelf::End);
+            return Ok(());
+        }
+        "justify-self-center" => {
+            style.set_justify_self(JustifySelf::Center);
+            return Ok(());
+        }
+        "justify-self-stretch" => {
+            style.set_justify_self(JustifySelf::Stretch);
+            return Ok(());
+        }
+        "place-content-center" => {
+            style.set_align_content(AlignContent::Center);
+            style.set_justify_content(JustifyContent::Center);
+            return Ok(());
+        }
+        "place-content-start" => {
+            style.set_align_content(AlignContent::Start);
+            style.set_justify_content(JustifyContent::Start);
+            return Ok(());
+        }
+        "place-content-end" => {
+            style.set_align_content(AlignContent::End);
+            style.set_justify_content(JustifyContent::End);
+            return Ok(());
+        }
+        "place-content-between" => {
+            style.set_align_content(AlignContent::Between);
+            style.set_justify_content(JustifyContent::Between);
+            return Ok(());
+        }
+        "place-content-around" => {
+            style.set_align_content(AlignContent::Around);
+            style.set_justify_content(JustifyContent::Around);
+            return Ok(());
+        }
+        "place-content-evenly" => {
+            style.set_align_content(AlignContent::Evenly);
+            style.set_justify_content(JustifyContent::Evenly);
+            return Ok(());
+        }
+        "place-content-baseline" => {
+            style.set_align_content(AlignContent::Baseline);
+            style.set_justify_content(JustifyContent::Start);
+            return Ok(());
+        }
+        "place-content-stretch" => {
+            style.set_align_content(AlignContent::Stretch);
+            style.set_justify_content(JustifyContent::Stretch);
+            return Ok(());
+        }
+        "place-items-start" => {
+            style.set_align_items(AlignItems::Start);
+            style.set_justify_items(JustifyItems::Start);
+            return Ok(());
+        }
+        "place-items-end" => {
+            style.set_align_items(AlignItems::End);
+            style.set_justify_items(JustifyItems::End);
+            return Ok(());
+        }
+        "place-items-center" => {
+            style.set_align_items(AlignItems::Center);
+            style.set_justify_items(JustifyItems::Center);
+            return Ok(());
+        }
+        "place-items-baseline" => {
+            style.set_align_items(AlignItems::Baseline);
+            style.set_justify_items(JustifyItems::Start);
+            return Ok(());
+        }
+        "place-items-stretch" => {
+            style.set_align_items(AlignItems::Stretch);
+            style.set_justify_items(JustifyItems::Stretch);
+            return Ok(());
+        }
+        "place-self-auto" => {
+            style.set_align_self(AlignSelf::Auto);
+            style.set_justify_self(JustifySelf::Auto);
+            return Ok(());
+        }
+        "place-self-start" => {
+            style.set_align_self(AlignSelf::Start);
+            style.set_justify_self(JustifySelf::Start);
+            return Ok(());
+        }
+        "place-self-end" => {
+            style.set_align_self(AlignSelf::End);
+            style.set_justify_self(JustifySelf::End);
+            return Ok(());
+        }
+        "place-self-center" => {
+            style.set_align_self(AlignSelf::Center);
+            style.set_justify_self(JustifySelf::Center);
+            return Ok(());
+        }
+        "place-self-stretch" => {
+            style.set_align_self(AlignSelf::Stretch);
+            style.set_justify_self(JustifySelf::Stretch);
             return Ok(());
         }
         "mx-auto" => {
@@ -1224,22 +1720,129 @@ fn apply_base_token<T: StyleTarget>(
         return Err(ParseError::unknown(raw_token));
     }
 
-    // Grid columns: grid-cols-1..6
-    if let Some(rest) = token.strip_prefix("grid-cols-") {
-        let cols: u8 = rest.parse().map_err(|_| ParseError::unknown(raw_token))?;
-        if (1..=6).contains(&cols) {
-            style.set_grid_cols(cols);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
+    // Flex basis: basis-0..96, basis-px, basis-auto, basis-full, basis-<n>/<d>, basis-3xs..7xl, basis-[<len>]
+    if let Some(rest) = token.strip_prefix("basis-") {
+        let len = parse_flex_basis(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_flex_basis(len);
+        return Ok(());
     }
 
-    // Positioning offsets & z-index: inset-*, inset-x-*, inset-y-*, top-*, right-*, bottom-*, left-*, z-*
-    // Supports optional leading `-` for negative offsets (`-top-1`, `-right-1.5`, `-inset-2`).
+    // Flex shorthand: flex-<n>, flex-<n>/<d>, flex-[<value>]
+    if let Some(rest) = token.strip_prefix("flex-") {
+        let (g, s, b) = parse_flex_shorthand(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_flex_shorthand(g, s, b);
+        return Ok(());
+    }
+
+    // Flex grow: grow-0, grow-<n>, grow-[<n>]
+    if let Some(rest) = token.strip_prefix("grow-") {
+        let g = parse_nonneg_number_or_arbitrary(rest)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_flex_grow(g);
+        return Ok(());
+    }
+
+    // Flex shrink: shrink-0, shrink-<n>, shrink-[<n>]
+    if let Some(rest) = token.strip_prefix("shrink-") {
+        let s = parse_nonneg_number_or_arbitrary(rest)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_flex_shrink(s);
+        return Ok(());
+    }
+
+    // Grid template columns & rows: grid-cols-1..12, grid-cols-none, grid-cols-subgrid, grid-cols-[<tracks>]
+    if let Some(rest) = token.strip_prefix("grid-cols-") {
+        let tpl = parse_grid_template(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_template_columns(tpl);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("grid-rows-") {
+        let tpl = parse_grid_template(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_template_rows(tpl);
+        return Ok(());
+    }
+
+    // Grid auto columns & auto rows arbitrary tracks: auto-cols-[<track>], auto-rows-[<track>]
+    if let Some(rest) = token.strip_prefix("auto-cols-") {
+        let inner = rest
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        let track = parse_grid_track(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_auto_columns(track);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("auto-rows-") {
+        let inner = rest
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        let track = parse_grid_track(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_auto_rows(track);
+        return Ok(());
+    }
+
+    // Grid column & row spans and arbitrary placement: col-span-*, row-span-*, col-[...], row-[...]
+    if let Some(rest) = token.strip_prefix("col-span-") {
+        let n = parse_positive_u16_or_arbitrary(rest)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_col(Some(GridLine::Span(n)), Some(GridLine::Span(n)));
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("row-span-") {
+        let n = parse_positive_u16_or_arbitrary(rest)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_row(Some(GridLine::Span(n)), Some(GridLine::Span(n)));
+        return Ok(());
+    }
+    if let Some(inner) = token.strip_prefix("col-[").and_then(|s| s.strip_suffix(']')) {
+        let (s, e) =
+            parse_grid_line_pair(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_col(s, e);
+        return Ok(());
+    }
+    if let Some(inner) = token.strip_prefix("row-[").and_then(|s| s.strip_suffix(']')) {
+        let (s, e) =
+            parse_grid_line_pair(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_row(s, e);
+        return Ok(());
+    }
+
+    // Signed order, grid line start/end, positioning offsets & z-index
+    // Supports optional leading `-` (`-order-1`, `-col-start-1`, `-top-1`, `-z-10`).
     let (neg_offset, pos_tok) = match token.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, token),
     };
+    if let Some(rest) = pos_tok.strip_prefix("order-") {
+        let ord = parse_order(rest, neg_offset).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_order(ord);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("col-start-") {
+        let line = parse_signed_grid_line(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_col(Some(line), None);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("col-end-") {
+        let line = parse_signed_grid_line(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_col(None, Some(line));
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("row-start-") {
+        let line = parse_signed_grid_line(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_row(Some(line), None);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("row-end-") {
+        let line = parse_signed_grid_line(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_grid_row(None, Some(line));
+        return Ok(());
+    }
     if let Some(rest) = pos_tok.strip_prefix("inset-x-") {
         let v = parse_signed_offset(rest, neg_offset).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_pos(None, Some(v), None, Some(v));
@@ -1947,6 +2550,367 @@ fn parse_columns(token: &str) -> Option<Columns> {
     let n: u16 = token.parse().ok()?;
     if n >= 1 {
         Some(Columns::Count(n))
+    } else {
+        None
+    }
+}
+
+fn parse_nonneg_number_or_arbitrary(token: &str) -> Option<f32> {
+    let inner = token
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(token);
+    let v: f32 = inner.parse().ok()?;
+    if v.is_finite() && v >= 0.0 {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+fn parse_positive_u16_or_arbitrary(token: &str) -> Option<u16> {
+    let inner = token
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(token);
+    let n: u16 = inner.parse().ok()?;
+    if n >= 1 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn parse_order(token: &str, negated: bool) -> Option<i32> {
+    let inner = token
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(token);
+    let v: i32 = inner.parse().ok()?;
+    Some(if negated { -v } else { v })
+}
+
+fn parse_signed_grid_line(token: &str, negated: bool) -> Option<GridLine> {
+    if !negated && token == "auto" {
+        return Some(GridLine::Auto);
+    }
+    let inner = token
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(token);
+    let v: i16 = inner.parse().ok()?;
+    if v == 0 {
+        return None;
+    }
+    Some(GridLine::Line(if negated { -v } else { v }))
+}
+
+fn parse_grid_line_atom(atom: &str) -> Option<GridLine> {
+    let trimmed = atom.trim();
+    if trimmed == "auto" {
+        return Some(GridLine::Auto);
+    }
+    if let Some(rest) = trimmed.strip_prefix("span") {
+        let rest = rest.trim();
+        let n: u16 = rest.parse().ok()?;
+        if n >= 1 {
+            return Some(GridLine::Span(n));
+        }
+        return None;
+    }
+    let n: i16 = trimmed.parse().ok()?;
+    if n != 0 {
+        Some(GridLine::Line(n))
+    } else {
+        None
+    }
+}
+
+fn parse_grid_line_pair(inner: &str) -> Option<(Option<GridLine>, Option<GridLine>)> {
+    let normalized = inner.replace('_', " ");
+    let trimmed = normalized.trim();
+    if trimmed == "auto" {
+        return Some((Some(GridLine::Auto), Some(GridLine::Auto)));
+    }
+    if let Some((lhs, rhs)) = trimmed.split_once('/') {
+        let s = parse_grid_line_atom(lhs)?;
+        let e = parse_grid_line_atom(rhs)?;
+        return Some((Some(s), Some(e)));
+    }
+    let single = parse_grid_line_atom(trimmed)?;
+    match single {
+        GridLine::Span(n) => Some((Some(GridLine::Span(n)), Some(GridLine::Span(n)))),
+        other => Some((Some(other), None)),
+    }
+}
+
+fn parse_flex_basis_arbitrary(inner: &str) -> Option<IssLength> {
+    let s = inner.trim();
+    if s == "auto" {
+        return Some(IssLength::Auto);
+    }
+    if s == "0" {
+        return Some(IssLength::Px(0.0));
+    }
+    if let Some(px_str) = s.strip_suffix("px") {
+        let v: f32 = px_str.parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(IssLength::Px(v));
+    }
+    if let Some(rem_str) = s.strip_suffix("rem") {
+        let v: f32 = rem_str.parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(IssLength::Px(v * 16.0));
+    }
+    if let Some(pct_str) = s.strip_suffix('%') {
+        let v: f32 = pct_str.parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(IssLength::Percent(v));
+    }
+    None
+}
+
+/// Parses Tailwind CSS v4 `basis-*` values (`0..96`, `px`, `auto`, `full`, `<n>/<d>`, `3xs..7xl`, `[<len>]`).
+fn parse_flex_basis(token: &str) -> Option<IssLength> {
+    match token {
+        "auto" => return Some(IssLength::Auto),
+        "full" => return Some(IssLength::Full),
+        "px" => return Some(IssLength::Px(1.0)),
+        "3xs" => return Some(IssLength::Px(256.0)),
+        "2xs" => return Some(IssLength::Px(288.0)),
+        "xs" => return Some(IssLength::Px(320.0)),
+        "sm" => return Some(IssLength::Px(384.0)),
+        "md" => return Some(IssLength::Px(448.0)),
+        "lg" => return Some(IssLength::Px(512.0)),
+        "xl" => return Some(IssLength::Px(576.0)),
+        "2xl" => return Some(IssLength::Px(672.0)),
+        "3xl" => return Some(IssLength::Px(768.0)),
+        "4xl" => return Some(IssLength::Px(896.0)),
+        "5xl" => return Some(IssLength::Px(1024.0)),
+        "6xl" => return Some(IssLength::Px(1152.0)),
+        "7xl" => return Some(IssLength::Px(1280.0)),
+        _ => {}
+    }
+
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return parse_flex_basis_arbitrary(inner);
+    }
+
+    if let Some((n_str, d_str)) = token.split_once('/') {
+        let n: u16 = n_str.parse().ok()?;
+        let d: u16 = d_str.parse().ok()?;
+        if n > 0 && d > 0 {
+            return Some(IssLength::Fraction(n, d));
+        }
+        return None;
+    }
+
+    parse_spacing_value(token).map(IssLength::Px)
+}
+
+/// Parses Tailwind CSS v4 `flex-<n>`, `flex-<n>/<d>`, and `flex-[<value>]`.
+fn parse_flex_shorthand(token: &str) -> Option<(f32, f32, IssLength)> {
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let normalized = inner.replace('_', " ");
+        let parts: Vec<&str> = normalized.split_whitespace().collect();
+        return match parts.as_slice() {
+            [one] => {
+                if *one == "none" {
+                    Some((0.0, 0.0, IssLength::Auto))
+                } else if *one == "auto" {
+                    Some((1.0, 1.0, IssLength::Auto))
+                } else if *one == "initial" {
+                    Some((0.0, 1.0, IssLength::Auto))
+                } else if let Ok(n) = one.parse::<f32>() {
+                    (n.is_finite() && n >= 0.0).then_some((n, 1.0, IssLength::Percent(0.0)))
+                } else {
+                    let b = parse_flex_basis_arbitrary(one)?;
+                    Some((1.0, 1.0, b))
+                }
+            }
+            [a, b] => {
+                let g: f32 = a.parse().ok()?;
+                if !g.is_finite() || g < 0.0 {
+                    return None;
+                }
+                if let Ok(s) = b.parse::<f32>() {
+                    if s.is_finite() && s >= 0.0 {
+                        return Some((g, s, IssLength::Percent(0.0)));
+                    }
+                    return None;
+                }
+                let basis = parse_flex_basis_arbitrary(b)?;
+                Some((g, 1.0, basis))
+            }
+            [a, b, c] => {
+                let g: f32 = a.parse().ok()?;
+                let s: f32 = b.parse().ok()?;
+                if !g.is_finite() || g < 0.0 || !s.is_finite() || s < 0.0 {
+                    return None;
+                }
+                let basis = parse_flex_basis_arbitrary(c)?;
+                Some((g, s, basis))
+            }
+            _ => None,
+        };
+    }
+
+    if let Some((n_str, d_str)) = token.split_once('/') {
+        let n: u16 = n_str.parse().ok()?;
+        let d: u16 = d_str.parse().ok()?;
+        if n > 0 && d > 0 {
+            return Some((1.0, 1.0, IssLength::Fraction(n, d)));
+        }
+        return None;
+    }
+
+    let n: f32 = token.parse().ok()?;
+    if n.is_finite() && n >= 0.0 {
+        Some((n, 1.0, IssLength::Percent(0.0)))
+    } else {
+        None
+    }
+}
+
+fn parse_grid_track_bound(token: &str) -> Option<GridTrackBound> {
+    let s = token.trim();
+    match s {
+        "auto" => return Some(GridTrackBound::Auto),
+        "min-content" => return Some(GridTrackBound::MinContent),
+        "max-content" => return Some(GridTrackBound::MaxContent),
+        "0" => return Some(GridTrackBound::Px(0.0)),
+        _ => {}
+    }
+    if let Some(px_str) = s.strip_suffix("px") {
+        let v: f32 = px_str.parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(GridTrackBound::Px(v));
+    }
+    if let Some(rem_str) = s.strip_suffix("rem") {
+        let v: f32 = rem_str.parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(GridTrackBound::Px(v * 16.0));
+    }
+    if let Some(pct_str) = s.strip_suffix('%') {
+        let v: f32 = pct_str.parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(GridTrackBound::Percent(v));
+    }
+    if let Some(fr_str) = s.strip_suffix("fr") {
+        let v: f32 = fr_str.parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(GridTrackBound::Fr(v));
+    }
+    None
+}
+
+fn parse_grid_track(token: &str) -> Option<GridTrack> {
+    let s = token.trim();
+    if let Some(inner) = s.strip_prefix("minmax(").and_then(|r| r.strip_suffix(')')) {
+        let (a, b) = inner.split_once(',')?;
+        let min_b = parse_grid_track_bound(a)?;
+        let max_b = parse_grid_track_bound(b)?;
+        return Some(GridTrack::MinMax(min_b, max_b));
+    }
+    match parse_grid_track_bound(s)? {
+        GridTrackBound::Auto => Some(GridTrack::Auto),
+        GridTrackBound::MinContent => Some(GridTrack::MinContent),
+        GridTrackBound::MaxContent => Some(GridTrack::MaxContent),
+        GridTrackBound::Px(v) => Some(GridTrack::Px(v)),
+        GridTrackBound::Percent(p) => Some(GridTrack::Percent(p)),
+        GridTrackBound::Fr(f) => Some(GridTrack::Fr(f)),
+    }
+}
+
+/// Splits an arbitrary grid track list on top-level `_` or whitespace while keeping `(...)` intact.
+fn split_top_level_tracks(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth: usize = 0;
+    let mut start: Option<usize> = None;
+
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '(' => {
+                if start.is_none() {
+                    start = Some(idx);
+                }
+                depth += 1;
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+            }
+            '_' | ' ' | '\t' if depth == 0 => {
+                if let Some(st) = start.take() {
+                    let piece = s[st..idx].trim();
+                    if !piece.is_empty() {
+                        parts.push(piece);
+                    }
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(idx);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        let piece = s[st..].trim();
+        if !piece.is_empty() {
+            parts.push(piece);
+        }
+    }
+    parts
+}
+
+fn parse_grid_template(token: &str) -> Option<GridTemplate> {
+    match token {
+        "none" => return Some(GridTemplate::None),
+        "subgrid" => return Some(GridTemplate::Subgrid),
+        _ => {}
+    }
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let mut out = [GridTrack::Auto; MAX_GRID_TRACKS];
+        let mut len: usize = 0;
+        for part in split_top_level_tracks(inner) {
+            if let Some(rep_inner) = part
+                .strip_prefix("repeat(")
+                .and_then(|r| r.strip_suffix(')'))
+            {
+                let (count_str, track_str) = rep_inner.split_once(',')?;
+                let count: usize = count_str.trim().parse().ok()?;
+                if count == 0 {
+                    return None;
+                }
+                let cleaned = track_str.replace('_', " ");
+                let sub_parts = split_top_level_tracks(&cleaned);
+                if sub_parts.is_empty() {
+                    return None;
+                }
+                let mut parsed_sub = Vec::with_capacity(sub_parts.len());
+                for sp in sub_parts {
+                    parsed_sub.push(parse_grid_track(sp)?);
+                }
+                for _ in 0..count {
+                    for &tr in &parsed_sub {
+                        if len >= MAX_GRID_TRACKS {
+                            return None;
+                        }
+                        out[len] = tr;
+                        len += 1;
+                    }
+                }
+            } else {
+                if len >= MAX_GRID_TRACKS {
+                    return None;
+                }
+                let cleaned = part.replace('_', " ");
+                out[len] = parse_grid_track(&cleaned)?;
+                len += 1;
+            }
+        }
+        if len == 0 {
+            return None;
+        }
+        return Some(GridTemplate::from_tracks(&out[..len]));
+    }
+
+    let n: u8 = token.parse().ok()?;
+    if (1..=12).contains(&n) {
+        Some(GridTemplate::RepeatEqual(n))
     } else {
         None
     }

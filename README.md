@@ -1,6 +1,10 @@
+<p align="center">
+  <img src="assets/logo/iss-offset-planes.svg" width="96" height="96" alt="ISS Logo" />
+</p>
+
 # ISS: Iced Style Sheet
 
-One unified **`IssStyle` IR** for **Iced 0.13** with two zero-duplication, tree-shakeable entrypoints:
+An independent, open-source Layer-0 Tailwind CSS v4 styling engine for **Iced 0.13**, built on one unified **`IssStyle` IR** with two zero-duplication, tree-shakeable entrypoints:
 
 1. **Tailwind surface** (AI + Tailwind devs): `widget.tw(tw!("p-4 bg-zinc-900 rounded-xl hover:bg-zinc-800"))` and dynamic `widget.tw("...")`.
 2. **Typed Rust surface** (Rust purists wanting full `rust-analyzer` autocomplete and zero strings): `IssStyle::new().p(4).bg(palette::ZINC_900).rounded_xl().hover(|s| s.bg(palette::ZINC_800))`, passable straight into `.tw(style)` via `IntoIss` and available through clean separate preludes (`iss::typed::*` / `iss::short::*`) so unused surfaces tree-shake to 0 bytes with `lto = "thin"`.
@@ -11,10 +15,10 @@ One unified **`IssStyle` IR** for **Iced 0.13** with two zero-duplication, tree-
 
 | Crate | Purpose |
 | :--- | :--- |
-| `crates/iss-core` | Zero-dependency unified `IssStyle` IR, Tailwind CSS v4 utility parser (per-corner radii, per-side borders, `sm:`/`md:`/`lg:`/`xl:` breakpoints, `dark:` mode, `IssTheme` tokens, `relative`/`absolute` offsets, `z-*`), typed Rust fluent builders (`IssStyle::new()...`), full 22x11 official `palette::*` constants, and exact inline CSS emitter (`IssStyle::to_inline_css()`). |
+| `crates/iss-core` | Zero-dependency unified `IssStyle` IR, Tailwind CSS v4 utility parser (19/19 Layout + 24/24 Flexbox & Grid, per-corner radii, per-side borders, `sm:`/`md:`/`lg:`/`xl:` breakpoints, `dark:` mode, `IssTheme` tokens, `relative`/`absolute` offsets, `z-*`), typed Rust fluent builders (`IssStyle::new()...`), full 22x11 official `palette::*` constants, and exact inline CSS emitter (`IssStyle::to_inline_css()`). |
 | `crates/iss-macros` | Zero-dependency compile-time `tw!("...")` proc-macro expanding directly into `const`-constructible `IssStyle` values or crisp `compile_error!` diagnostics. |
-| `crates/iss` | Iced 0.13 (`wgpu` + `tiny-skia`) integration exporting `tw!`, `IssStyle`, `IssTheme`, `IssViewport`, `IssRoundedClip`, `palette`, `IntoIss`, `TwExt::tw`, `tw_responsive`, `tw_themed`, `tw_resolve`, widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`), and optional preludes `iss::typed::*` / `iss::short::*`. |
-| `crates/iss-parity` | Automated 1:1 HTML (headless Chromium) vs Iced (`iced_tiny_skia`) offscreen pixel parity harness covering Tailwind CSS v4 Docs Pages 1-15 plus bit-identical typed-vs-`tw!()` verification. |
+| `crates/iss` | Iced 0.13 (`wgpu` + `tiny-skia`) integration exporting `tw!`, `IssStyle`, `IssTheme`, `IssViewport`, `IssFlex`, `IssGrid`, `IssRoundedClip`, `palette`, `IntoIss`, `TwExt::tw`, `tw_responsive`, `tw_themed`, `tw_resolve`, widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `flow_tw`, `image_tw`, `text_tw`, `button_tw`, `input_tw`), and optional preludes `iss::typed::*` / `iss::short::*`. |
+| `crates/iss-parity` | Automated 1:1 HTML (headless Chromium) vs Iced (`iced_tiny_skia`) offscreen pixel parity harness covering Tailwind CSS v4 Docs Pages 1-27 (19/19 Layout + 24/24 Flexbox & Grid) plus bit-identical typed-vs-`tw!()` verification. |
 
 ## Quick Examples
 
@@ -27,7 +31,7 @@ let vp = IssViewport::with_theme(800.0, true);
 let card = col_tw(
     [row_tw(
         [
-            text_tw("WSS Vault", vp.tw(tw!("text-base font-bold text-zinc-900 dark:text-white"))).into(),
+            text_tw("ISS Vault", vp.tw(tw!("text-base font-bold text-zinc-900 dark:text-white"))).into(),
             button_tw(
                 text_tw("Unlock", tw!("text-sm font-bold text-[#141416]")),
                 tw!("px-4 py-2 bg-[#F5E027] hover:bg-yellow-300 rounded-lg"),
@@ -64,8 +68,8 @@ let view = iced::widget::text("Zero strings, full autocomplete").tw(card_style.r
 
 ## 1:1 HTML-vs-Iced Parity
 
-See [PARITY.md](PARITY.md) for the full 15-page pixel comparison report (**99.05%** overall mean parity across all 16 fixture runs covering Pages 1-15, including true rounded `overflow-hidden` corner clipping, per-corner radii, per-side borders, responsive breakpoints at `360px` and `720px`, `dark:` mode, and `relative`/`absolute` stack overlays, plus **100.00%** bit-for-bit identity between the typed Rust builder surface and `tw!()`).
+See [PARITY.md](PARITY.md) for the full 27-page pixel comparison report (**99.01%** overall mean parity across all 28 fixture runs covering Pages 1-27, including 19/19 Layout pages, 24/24 Flexbox & Grid pages with true multi-line `IssFlex` and 2D occupancy-matrix `IssGrid`, true rounded `overflow-hidden` corner clipping, per-corner radii, per-side borders, responsive breakpoints at `360px` and `720px`, `dark:` mode, and `relative`/`absolute` stack overlays, plus **100.00%** bit-for-bit identity between the typed Rust builder surface and `tw!()`).
 
 ## License
 
-MIT. Copyright (c) 2026 World's Smallest Studio.
+MIT. Copyright (c) 2026 Jagrit Gumber.

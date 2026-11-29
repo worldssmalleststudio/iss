@@ -15,8 +15,9 @@ mod tests {
         page_13_responsive_wide, page_14_dark_mode, page_15_overlays, page_16_aspect_ratio,
         page_17_columns, page_18_column_breaks, page_19_box_decoration,
         page_20_box_display_visibility, page_21_float_clear_isolation,
-        page_22_object_fit_position, page_23_overflow_position_z, test_pattern_handle,
-        ParityFixture,
+        page_22_object_fit_position, page_23_overflow_position_z, page_24_flex_wrap_order_basis,
+        page_25_flex_grow_shrink_align, page_26_grid_spans_rows_flow, page_27_place_alignment,
+        test_pattern_handle, ParityFixture,
     };
     use crate::harness::{
         format_parity_markdown, run_fixture, run_fixture_with_image, stack_images_vertical,
@@ -240,13 +241,416 @@ mod tests {
         assert_fixture_parity(page_23_overflow_position_z());
     }
 
+    #[test]
+    fn parity_page_24_flex_wrap_order_basis() {
+        assert_fixture_parity(page_24_flex_wrap_order_basis());
+    }
+
+    #[test]
+    fn parity_page_25_flex_grow_shrink_align() {
+        assert_fixture_parity(page_25_flex_grow_shrink_align());
+    }
+
+    #[test]
+    fn parity_page_26_grid_spans_rows_flow() {
+        assert_fixture_parity(page_26_grid_spans_rows_flow());
+    }
+
+    #[test]
+    fn parity_page_27_place_alignment() {
+        assert_fixture_parity(page_27_place_alignment());
+    }
+
+    #[test]
+    fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_on_milestone6_pages_24_to_27() {
+        assert_typed_matches_tw_page_24();
+        assert_typed_matches_tw_page_25();
+        assert_typed_matches_tw_page_26();
+        assert_typed_matches_tw_page_27();
+    }
+
     #[inline(never)]
-    fn assert_typed_matches_tw_page_20() {
+    fn m6_chip(label: &'static str, text_color: iss::IssColor, box_style: iss::IssStyle) -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        box_tw(
+            text_tw(label, style().text_xs().font_bold().text_color(text_color)),
+            box_style,
+        )
+    }
+
+    #[inline(never)]
+    fn m6_chip_semi(label: &'static str, text_color: iss::IssColor, box_style: iss::IssStyle) -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        box_tw(
+            text_tw(label, style().text_xs().font_semibold().text_color(text_color)),
+            box_style,
+        )
+    }
+
+    #[inline(never)]
+    fn m6_empty(box_style: iss::IssStyle) -> crate::fixtures::ParityElement {
+        use iced::widget::Space;
+        use iss::typed::*;
+        box_tw(Space::new(0, 0), box_style)
+    }
+
+    #[inline(never)]
+    fn build_typed_page_24_top_left() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        let items = [
+            m6_chip_semi("1/4", palette::WHITE, style().basis_quarter().h(7).bg(palette::SKY_500).rounded_md().items_center().justify_center()),
+            m6_chip_semi("20", palette::WHITE, style().basis(20).h(7).bg(palette::EMERALD_500).rounded_md().items_center().justify_center()),
+            m6_chip_semi("64", palette::WHITE, style().basis_px(64).h(7).bg(palette::VIOLET_500).rounded_md().items_center().justify_center()),
+            m6_chip_semi("1/3", IssColor::hex(0x141416), style().basis_third().h(7).bg(IssColor::hex(0xF5E027)).rounded_md().items_center().justify_center()),
+            m6_chip_semi("24", palette::WHITE, style().basis(24).h(7).bg(palette::ROSE_500).rounded_md().items_center().justify_center()),
+        ];
+        col_tw(
+            [
+                text_tw("wrap + basis", style().text_xs().font_medium().text_color(palette::ZINC_400)).into(),
+                row_tw(items, style().w_full().flex_wrap().gap(1.5)),
+            ],
+            style().flex_1().p(2.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_24_top_right() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        let items = [
+            m6_chip_semi("1", palette::WHITE, style().basis(20).h(7).bg(palette::SKY_500).rounded_md().items_center().justify_center()),
+            m6_chip_semi("2", palette::WHITE, style().basis(20).h(7).bg(palette::EMERALD_500).rounded_md().items_center().justify_center()),
+            m6_chip_semi("3", IssColor::hex(0x141416), style().basis(20).h(7).bg(IssColor::hex(0xF5E027)).rounded_md().items_center().justify_center()),
+            m6_chip_semi("4", palette::WHITE, style().basis(20).h(7).bg(palette::ROSE_500).rounded_md().items_center().justify_center()),
+        ];
+        col_tw(
+            [
+                text_tw("wrap-reverse", style().text_xs().font_medium().text_color(palette::ZINC_400)).into(),
+                row_tw(items, style().w_full().flex_wrap_reverse().gap(1.5)),
+            ],
+            style().flex_1().p(2.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_24_bot_left() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        let row_a = row_tw(
+            [
+                m6_chip_semi("A", palette::WHITE, style().w(12).h(8).bg(palette::SKY_500).rounded_md().items_center().justify_center()),
+                m6_chip_semi("B", palette::WHITE, style().w(12).h(8).bg(palette::EMERALD_500).rounded_md().items_center().justify_center().order_last()),
+                m6_chip_semi("C", IssColor::hex(0x141416), style().w(12).h(8).bg(IssColor::hex(0xF5E027)).rounded_md().items_center().justify_center().order_first()),
+                m6_chip_semi("D", palette::WHITE, style().w(12).h(8).bg(palette::ROSE_500).rounded_md().items_center().justify_center().order(-1)),
+            ],
+            style().w_full().flex_row_reverse().gap(1.5),
+        );
+        let row_b = row_tw(
+            [
+                m6_chip_semi("3", palette::WHITE, style().w(12).h(8).bg(palette::INDIGO_500).rounded_md().items_center().justify_center().order(3)),
+                m6_chip_semi("-1", palette::WHITE, style().w(12).h(8).bg(palette::VIOLET_500).rounded_md().items_center().justify_center().order(-1)),
+                m6_chip_semi("1st", IssColor::hex(0x141416), style().w(12).h(8).bg(palette::AMBER_400).rounded_md().items_center().justify_center().order_first()),
+                m6_chip_semi("end", palette::WHITE, style().w(12).h(8).bg(palette::TEAL_500).rounded_md().items_center().justify_center().order_last()),
+            ],
+            style().w_full().gap(1.5),
+        );
+        col_tw(
+            [
+                text_tw("row-reverse + order", style().text_xs().font_medium().text_color(palette::ZINC_400)).into(),
+                row_a,
+                row_b,
+            ],
+            style().flex_1().h_full().p(2.5).gap(2).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_24_bot_right() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        let items = [
+            m6_chip_semi("1", palette::WHITE, style().w_full().h(7).bg(palette::SKY_500).rounded_md().items_center().justify_center()),
+            m6_chip_semi("2", palette::WHITE, style().w_full().h(7).bg(palette::EMERALD_500).rounded_md().items_center().justify_center()),
+            m6_chip_semi("3", IssColor::hex(0x141416), style().w_full().h(7).bg(IssColor::hex(0xF5E027)).rounded_md().items_center().justify_center()),
+        ];
+        col_tw(
+            [
+                text_tw("col-reverse", style().text_xs().font_medium().text_color(palette::ZINC_400)).into(),
+                col_tw(items, style().w_full().flex_1().flex_col_reverse().gap(1.5)),
+            ],
+            style().w(36).h_full().p(2.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_24() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        col_tw(
+            [
+                row_tw([build_typed_page_24_top_left(), build_typed_page_24_top_right()], style().w_full().gap(2.5).items_stretch()),
+                row_tw([build_typed_page_24_bot_left(), build_typed_page_24_bot_right()], style().w_full().flex_1().gap(2.5).items_stretch()),
+            ],
+            style().w_full().h_full().p(3).gap(2.5).bg(palette::ZINC_950),
+        )
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_24() {
+        let tw_24 = crate::harness::render_iced(&page_24_flex_wrap_order_basis());
+        let typed_elem = build_typed_page_24();
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_24.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_24_flex_wrap_order_basis"
+        );
+    }
+
+    #[inline(never)]
+    fn build_typed_page_25_r1() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        row_tw(
+            [
+                m6_chip_semi("none", palette::ZINC_200, style().flex_none().px(3).h(6).bg(palette::ZINC_700).rounded_md().items_center().justify_center()),
+                m6_chip_semi("initial", palette::WHITE, style().flex_initial().px(3).h(6).bg(palette::SKY_500).rounded_md().items_center().justify_center()),
+                m6_chip_semi("flex-auto", IssColor::hex(0x141416), style().flex_auto().px(3).h(6).bg(IssColor::hex(0xF5E027)).rounded_md().items_center().justify_center()),
+            ],
+            style().w_full().p(1.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_25_r2() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        row_tw(
+            [
+                m6_chip_semi("g-0", palette::ZINC_200, style().w(16).grow_0().h(6).bg(palette::ZINC_700).rounded_md().items_center().justify_center()),
+                m6_chip_semi("grow", palette::WHITE, style().w(16).grow().h(6).bg(palette::EMERALD_500).rounded_md().items_center().justify_center()),
+                m6_chip_semi("grow-2", palette::WHITE, style().w(16).grow_n(2).h(6).bg(palette::VIOLET_500).rounded_md().items_center().justify_center()),
+            ],
+            style().w_full().p(1.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_25_r3() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        row_tw(
+            [
+                m6_chip_semi("shrink-0", palette::WHITE, style().w_px(150).shrink_0().h(6).bg(palette::ROSE_500).rounded_md().items_center().justify_center()),
+                m6_chip_semi("shrink", palette::WHITE, style().w_px(200).shrink().h(6).bg(palette::SKY_500).rounded_md().items_center().justify_center()),
+                m6_chip_semi("shrink-2", IssColor::hex(0x141416), style().w_px(200).shrink_n(2).h(6).bg(palette::AMBER_400).rounded_md().items_center().justify_center()),
+            ],
+            style().w_full().p(1.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_25_r4_left() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        let a = row_tw(
+            [
+                m6_empty(style().w(12).h(6).bg(palette::SKY_500).rounded_md()),
+                m6_empty(style().w(12).h(6).bg(palette::EMERALD_500).rounded_md()),
+                m6_empty(style().w(12).h(6).bg(IssColor::hex(0xF5E027)).rounded_md()),
+            ],
+            style().w_full().p(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl().justify_around(),
+        );
+        let b = row_tw(
+            [
+                m6_empty(style().w(12).h(6).bg(palette::INDIGO_500).rounded_md()),
+                m6_empty(style().w(12).h(6).bg(palette::VIOLET_500).rounded_md()),
+                m6_empty(style().w(12).h(6).bg(palette::ROSE_500).rounded_md()),
+            ],
+            style().w_full().p(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl().justify_evenly(),
+        );
+        let c = row_tw(
+            [
+                m6_empty(style().flex_1().h(6).bg(palette::SKY_500).rounded_md().self_start()),
+                m6_empty(style().flex_1().h(6).bg(palette::EMERALD_500).rounded_md().self_center()),
+                m6_empty(style().flex_1().h(6).bg(IssColor::hex(0xF5E027)).rounded_md().self_end()),
+                m6_empty(style().flex_1().bg(palette::VIOLET_500).rounded_md().self_stretch()),
+            ],
+            style().w_full().flex_1().p(2).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl().items_start(),
+        );
+        col_tw([a, b, c], style().flex_1().h_full().gap(2))
+    }
+
+    #[inline(never)]
+    fn build_typed_page_25_r4_right() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        row_tw(
+            [
+                m6_empty(style().w(12).h(7).bg(palette::SKY_500).rounded_md()),
+                m6_empty(style().w(12).h(7).bg(palette::EMERALD_500).rounded_md()),
+                m6_empty(style().w(12).h(7).bg(IssColor::hex(0xF5E027)).rounded_md()),
+                m6_empty(style().w(12).h(7).bg(palette::VIOLET_500).rounded_md()),
+                m6_empty(style().w(12).h(7).bg(palette::ROSE_500).rounded_md()),
+                m6_empty(style().w(12).h(7).bg(palette::AMBER_400).rounded_md()),
+            ],
+            style().w(44).h_full().p(2).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl().flex_wrap().gap_x(1.5).content_between(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_25() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        col_tw(
+            [
+                build_typed_page_25_r1(),
+                build_typed_page_25_r2(),
+                build_typed_page_25_r3(),
+                row_tw([build_typed_page_25_r4_left(), build_typed_page_25_r4_right()], style().w_full().flex_1().gap(2).items_stretch()),
+            ],
+            style().w_full().h_full().p(3).gap(2).bg(palette::ZINC_950),
+        )
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_25() {
+        let tw_25 = crate::harness::render_iced(&page_25_flex_grow_shrink_align());
+        let typed_elem = build_typed_page_25();
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_25.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_25_flex_grow_shrink_align"
+        );
+    }
+
+    #[inline(never)]
+    fn build_typed_page_26_top() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        grid_tw(
+            [
+                m6_chip_semi("full", IssColor::hex(0x141416), style().col_span_full().bg(IssColor::hex(0xF5E027)).rounded_lg().items_center().justify_center()),
+                m6_chip_semi("r2", palette::WHITE, style().row_span(2).bg(palette::SKY_500).rounded_lg().items_center().justify_center()),
+                m6_chip_semi("2..4", palette::WHITE, style().col_start(2).col_end(4).bg(palette::EMERALD_500).rounded_lg().items_center().justify_center()),
+                m6_chip_semi("4", palette::WHITE, style().bg(palette::VIOLET_500).rounded_lg().items_center().justify_center()),
+                m6_chip_semi("c2", palette::WHITE, style().col_span(2).bg(palette::ROSE_500).rounded_lg().items_center().justify_center()),
+                m6_chip_semi("6", palette::WHITE, style().bg(palette::INDIGO_500).rounded_lg().items_center().justify_center()),
+            ],
+            style().w_full().h_px(146).grid_cols(4).grid_rows(3).gap(2).p(2.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_2xl().items_stretch(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_26_bot() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        grid_tw(
+            [
+                m6_chip_semi("1", palette::WHITE, style().col_span(2).bg(palette::SKY_500).rounded_lg().items_center().justify_center()),
+                m6_chip_semi("2", palette::WHITE, style().col_span(3).bg(palette::EMERALD_500).rounded_lg().items_center().justify_center()),
+                m6_chip_semi("3", IssColor::hex(0x141416), style().bg(IssColor::hex(0xF5E027)).rounded_lg().items_center().justify_center()),
+                m6_chip_semi("4", palette::WHITE, style().bg(palette::VIOLET_500).rounded_lg().items_center().justify_center()),
+                m6_chip_semi("5", palette::WHITE, style().bg(palette::ROSE_500).rounded_lg().items_center().justify_center()),
+            ],
+            style().w_full().grid_cols(4).grid_flow_dense().auto_rows_px(48).gap(2).p(2.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_2xl().items_stretch(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_26() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        col_tw(
+            [build_typed_page_26_top(), build_typed_page_26_bot()],
+            style().w_full().h_full().p(3).gap(2.5).bg(palette::ZINC_950),
+        )
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_26() {
+        let tw_26 = crate::harness::render_iced(&page_26_grid_spans_rows_flow());
+        let typed_elem = build_typed_page_26();
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_26.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_26_grid_spans_rows_flow"
+        );
+    }
+
+    #[inline(never)]
+    fn build_typed_page_27_q1() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        grid_tw(
+            [
+                m6_chip("center", palette::WHITE, style().w(16).h(8).bg(palette::SKY_500).rounded_md().items_center().justify_center()),
+                m6_chip("j-start", palette::WHITE, style().w(16).h(8).bg(palette::EMERALD_500).rounded_md().items_center().justify_center().justify_self_start()),
+                m6_chip("j-end", palette::WHITE, style().w(16).h(8).bg(palette::VIOLET_500).rounded_md().items_center().justify_center().justify_self_end()),
+                m6_chip("j-stretch", IssColor::hex(0x141416), style().h(8).bg(IssColor::hex(0xF5E027)).rounded_md().items_center().justify_center().justify_self_stretch()),
+            ],
+            style().w_full().h_full().grid_cols(2).grid_rows(2).gap(2).p(2.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl().justify_items_center().items_center(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_27_q2() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        grid_tw(
+            [
+                m6_chip("p-end", palette::WHITE, style().w(14).h(8).bg(palette::SKY_500).rounded_md().items_center().justify_center()),
+                m6_chip("s-start", palette::WHITE, style().w(14).h(8).bg(palette::EMERALD_500).rounded_md().items_center().justify_center().place_self_start()),
+                m6_chip("s-ctr", palette::WHITE, style().w(14).h(8).bg(palette::ROSE_500).rounded_md().items_center().justify_center().place_self_center()),
+                m6_chip("s-str", palette::WHITE, style().bg(palette::VIOLET_500).rounded_md().items_center().justify_center().place_self_stretch()),
+            ],
+            style().w_full().h_full().grid_cols(2).grid_rows(2).gap(2).p(2.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl().place_items_end(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_27_q3() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        grid_tw(
+            [
+                m6_empty(style().bg(palette::SKY_500).rounded_md()),
+                m6_empty(style().bg(palette::EMERALD_500).rounded_md()),
+                m6_empty(style().bg(IssColor::hex(0xF5E027)).rounded_md()),
+                m6_empty(style().bg(palette::VIOLET_500).rounded_md()),
+            ],
+            style().w_full().h_full().grid_cols_tracks(&[GridTrack::Px(64.0), GridTrack::Px(64.0)]).grid_rows_tracks(&[GridTrack::Px(36.0), GridTrack::Px(36.0)]).gap(2).p(2.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl().place_content_center().items_stretch(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_27_q4() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        grid_tw(
+            [
+                m6_empty(style().bg(palette::INDIGO_500).rounded_md()),
+                m6_empty(style().bg(palette::ROSE_500).rounded_md()),
+                m6_empty(style().bg(palette::AMBER_400).rounded_md()),
+                m6_empty(style().bg(palette::TEAL_500).rounded_md()),
+            ],
+            style().w_full().h_full().grid_cols_tracks(&[GridTrack::Px(64.0), GridTrack::Px(64.0)]).grid_rows_tracks(&[GridTrack::Px(36.0), GridTrack::Px(36.0)]).p(2.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl().place_content_between().items_stretch(),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_27() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+        grid_tw(
+            [
+                build_typed_page_27_q1(),
+                build_typed_page_27_q2(),
+                build_typed_page_27_q3(),
+                build_typed_page_27_q4(),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        )
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_27() {
+        let tw_27 = crate::harness::render_iced(&page_27_place_alignment());
+        let typed_elem = build_typed_page_27();
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_27.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_27_place_alignment"
+        );
+    }
+
+    #[inline(never)]
+    fn build_typed_page_20() -> crate::fixtures::ParityElement {
         use iced::widget::Space;
         use iss::typed::*;
 
-        let tw_20 = crate::harness::render_iced(&page_20_box_display_visibility());
-        let typed_20: crate::fixtures::ParityElement = col_tw(
+        col_tw(
             [
                 row_tw(
                     [
@@ -455,7 +859,13 @@ mod tests {
                 ),
             ],
             style().w_full().h_full().p(3.5).gap(3).bg(palette::ZINC_950),
-        );
+        )
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_20() {
+        let tw_20 = crate::harness::render_iced(&page_20_box_display_visibility());
+        let typed_20 = build_typed_page_20();
         assert_eq!(
             tw_20.data,
             crate::harness::render_iced_element(typed_20).data,
@@ -464,11 +874,10 @@ mod tests {
     }
 
     #[inline(never)]
-    fn assert_typed_matches_tw_page_21() {
+    fn build_typed_page_21() -> crate::fixtures::ParityElement {
         use iss::typed::*;
 
-        let tw_21 = crate::harness::render_iced(&page_21_float_clear_isolation());
-        let typed_21: crate::fixtures::ParityElement = col_tw(
+        col_tw(
             [
                 flow_tw(
                     [
@@ -713,7 +1122,13 @@ mod tests {
                 ),
             ],
             style().w_full().h_full().p(3).gap(3).bg(palette::ZINC_950),
-        );
+        )
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_21() {
+        let tw_21 = crate::harness::render_iced(&page_21_float_clear_isolation());
+        let typed_21 = build_typed_page_21();
         assert_eq!(
             tw_21.data,
             crate::harness::render_iced_element(typed_21).data,
@@ -722,13 +1137,12 @@ mod tests {
     }
 
     #[inline(never)]
-    fn assert_typed_matches_tw_page_22() {
+    fn build_typed_page_22() -> crate::fixtures::ParityElement {
         use iced::widget::Space;
         use iss::typed::*;
 
-        let tw_22 = crate::harness::render_iced(&page_22_object_fit_position());
         let handle = test_pattern_handle();
-        let typed_22: crate::fixtures::ParityElement = col_tw(
+        col_tw(
             [
                 row_tw(
                     [
@@ -842,7 +1256,13 @@ mod tests {
                 ),
             ],
             style().w_full().h_full().p(3).gap(3).bg(palette::ZINC_950),
-        );
+        )
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_22() {
+        let tw_22 = crate::harness::render_iced(&page_22_object_fit_position());
+        let typed_22 = build_typed_page_22();
         assert_eq!(
             tw_22.data,
             crate::harness::render_iced_element(typed_22).data,
@@ -851,12 +1271,11 @@ mod tests {
     }
 
     #[inline(never)]
-    fn assert_typed_matches_tw_page_23() {
+    fn build_typed_page_23() -> crate::fixtures::ParityElement {
         use iced::widget::Space;
         use iss::typed::*;
 
-        let tw_23 = crate::harness::render_iced(&page_23_overflow_position_z());
-        let typed_23: crate::fixtures::ParityElement = col_tw(
+        col_tw(
             [
                 row_tw(
                     [
@@ -1016,7 +1435,13 @@ mod tests {
                 ),
             ],
             style().w_full().h_full().p(3).gap(3).bg(palette::ZINC_950),
-        );
+        )
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_23() {
+        let tw_23 = crate::harness::render_iced(&page_23_overflow_position_z());
+        let typed_23 = build_typed_page_23();
         assert_eq!(
             tw_23.data,
             crate::harness::render_iced_element(typed_23).data,
@@ -1034,6 +1459,14 @@ mod tests {
 
     #[test]
     fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_on_milestone4_pages() {
+        assert_typed_matches_tw_page_16();
+        assert_typed_matches_tw_page_17();
+        assert_typed_matches_tw_page_18();
+        assert_typed_matches_tw_page_19();
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_16() {
         use iced::widget::Space;
         use iss::typed::*;
 
@@ -1162,6 +1595,12 @@ mod tests {
             crate::harness::render_iced_element(typed_16).data,
             "Typed Rust builder surface must be 100% bit-identical to tw!() on page_16_aspect_ratio"
         );
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_17() {
+        use iced::widget::Space;
+        use iss::typed::*;
 
         // Page 17: columns
         let tw_17 = crate::harness::render_iced(&page_17_columns());
@@ -1319,6 +1758,12 @@ mod tests {
             crate::harness::render_iced_element(typed_17).data,
             "Typed Rust builder surface must be 100% bit-identical to tw!() on page_17_columns"
         );
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_18() {
+        use iced::widget::Space;
+        use iss::typed::*;
 
         // Page 18: column breaks
         let tw_18 = crate::harness::render_iced(&page_18_column_breaks());
@@ -1489,6 +1934,11 @@ mod tests {
             crate::harness::render_iced_element(typed_18).data,
             "Typed Rust builder surface must be 100% bit-identical to tw!() on page_18_column_breaks"
         );
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_19() {
+        use iss::typed::*;
 
         // Page 19: box-decoration-break
         let tw_19 = crate::harness::render_iced(&page_19_box_decoration());
@@ -1839,7 +2289,7 @@ mod tests {
                                     col_tw(
                                         [
                                             text_tw(
-                                                "WSS Vault",
+                                                "ISS Vault",
                                                 style()
                                                     .text_base()
                                                     .font_bold()
@@ -2006,366 +2456,400 @@ mod tests {
         );
     }
 
-    #[test]
-    fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_on_page_11_app_shell() {
+    #[inline(never)]
+    fn build_typed_page_11_sidebar() -> crate::fixtures::ParityElement {
         use iced::widget::Space;
         use iss::typed::*;
 
-        let fixture = page_11_app_shell();
-        let tw_img = crate::harness::render_iced(&fixture);
+        col_tw(
+            [
+                row_tw(
+                    [
+                        box_tw(
+                            Space::new(0, 0),
+                            style().size(6).bg(IssColor::hex(0xF5E027)).rounded_md(),
+                        ),
+                        text_tw(
+                            "Vault",
+                            style().text_sm().font_bold().text_color(palette::WHITE),
+                        )
+                        .into(),
+                    ],
+                    style().w_full().items_center().gap(2).pb(1),
+                ),
+                box_tw(
+                    text_tw(
+                        "All Items",
+                        style().text_xs().font_semibold().text_color(palette::WHITE),
+                    ),
+                    style()
+                        .w_full()
+                        .px(2)
+                        .py(1.5)
+                        .bg(palette::ZINC_800)
+                        .rounded_lg(),
+                ),
+                box_tw(
+                    text_tw(
+                        "Favorites",
+                        style()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(palette::ZINC_400),
+                    ),
+                    style().w_full().px(2).py(1.5).rounded_lg(),
+                ),
+                box_tw(
+                    text_tw(
+                        "2FA Codes",
+                        style()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(palette::ZINC_400),
+                    ),
+                    style().w_full().px(2).py(1.5).rounded_lg(),
+                ),
+                box_tw(
+                    text_tw(
+                        "Notes",
+                        style()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(palette::ZINC_400),
+                    ),
+                    style().w_full().px(2).py(1.5).rounded_lg(),
+                ),
+            ],
+            style()
+                .w(24)
+                .h_full()
+                .p(2.5)
+                .gap(2)
+                .bg(IssColor::hex(0x101014))
+                .border()
+                .border_color(IssColor::hex(0x1F1F24))
+                .rounded_2xl(),
+        )
+    }
 
-        let typed_tree: crate::fixtures::ParityElement = row_tw(
+    #[inline(never)]
+    fn build_typed_page_11_list() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+
+        col_tw(
             [
                 col_tw(
                     [
-                        row_tw(
-                            [
-                                box_tw(
-                                    Space::new(0, 0),
-                                    style().size(6).bg(IssColor::hex(0xF5E027)).rounded_md(),
-                                ),
-                                text_tw(
-                                    "Vault",
-                                    style().text_sm().font_bold().text_color(palette::WHITE),
-                                )
-                                .into(),
-                            ],
-                            style().w_full().items_center().gap(2).pb(1),
-                        ),
-                        box_tw(
-                            text_tw(
-                                "All Items",
-                                style().text_xs().font_semibold().text_color(palette::WHITE),
-                            ),
-                            style()
-                                .w_full()
-                                .px(2)
-                                .py(1.5)
-                                .bg(palette::ZINC_800)
-                                .rounded_lg(),
-                        ),
-                        box_tw(
-                            text_tw(
-                                "Favorites",
-                                style()
-                                    .text_xs()
-                                    .font_medium()
-                                    .text_color(palette::ZINC_400),
-                            ),
-                            style().w_full().px(2).py(1.5).rounded_lg(),
-                        ),
-                        box_tw(
-                            text_tw(
-                                "2FA Codes",
-                                style()
-                                    .text_xs()
-                                    .font_medium()
-                                    .text_color(palette::ZINC_400),
-                            ),
-                            style().w_full().px(2).py(1.5).rounded_lg(),
-                        ),
-                        box_tw(
-                            text_tw(
-                                "Notes",
-                                style()
-                                    .text_xs()
-                                    .font_medium()
-                                    .text_color(palette::ZINC_400),
-                            ),
-                            style().w_full().px(2).py(1.5).rounded_lg(),
-                        ),
+                        text_tw(
+                            "GitHub",
+                            style().text_xs().font_semibold().text_color(palette::WHITE),
+                        )
+                        .into(),
+                        text_tw(
+                            "dev@wss.io",
+                            style().text_xs().text_color(palette::ZINC_400),
+                        )
+                        .into(),
                     ],
                     style()
-                        .w(24)
-                        .h_full()
+                        .w_full()
                         .p(2.5)
-                        .gap(2)
-                        .bg(IssColor::hex(0x101014))
-                        .border()
-                        .border_color(IssColor::hex(0x1F1F24))
-                        .rounded_2xl(),
+                        .gap(0.5)
+                        .bg(palette::ZINC_800.alpha(80)),
                 ),
                 col_tw(
                     [
-                        col_tw(
-                            [
-                                text_tw(
-                                    "GitHub",
-                                    style().text_xs().font_semibold().text_color(palette::WHITE),
-                                )
-                                .into(),
-                                text_tw(
-                                    "dev@wss.io",
-                                    style().text_xs().text_color(palette::ZINC_400),
-                                )
-                                .into(),
-                            ],
+                        text_tw(
+                            "Linear",
                             style()
-                                .w_full()
-                                .p(2.5)
-                                .gap(0.5)
-                                .bg(palette::ZINC_800.alpha(80)),
-                        ),
-                        col_tw(
-                            [
-                                text_tw(
-                                    "Linear",
-                                    style()
-                                        .text_xs()
-                                        .font_medium()
-                                        .text_color(palette::ZINC_200),
-                                )
-                                .into(),
-                                text_tw(
-                                    "ops@wss.io",
-                                    style().text_xs().text_color(palette::ZINC_500),
-                                )
-                                .into(),
-                            ],
-                            style().w_full().p(2.5).gap(0.5),
-                        ),
-                        col_tw(
-                            [
-                                text_tw(
-                                    "Cloudflare",
-                                    style()
-                                        .text_xs()
-                                        .font_medium()
-                                        .text_color(palette::ZINC_200),
-                                )
-                                .into(),
-                                text_tw(
-                                    "dns@wss.io",
-                                    style().text_xs().text_color(palette::ZINC_500),
-                                )
-                                .into(),
-                            ],
-                            style().w_full().p(2.5).gap(0.5),
-                        ),
+                                .text_xs()
+                                .font_medium()
+                                .text_color(palette::ZINC_200),
+                        )
+                        .into(),
+                        text_tw(
+                            "ops@wss.io",
+                            style().text_xs().text_color(palette::ZINC_500),
+                        )
+                        .into(),
                     ],
-                    style()
-                        .w(28)
-                        .h_full()
-                        .bg(IssColor::hex(0x141416))
-                        .border()
-                        .border_color(IssColor::hex(0x232329))
-                        .rounded_2xl()
-                        .overflow_hidden()
-                        .divide_y()
-                        .divide_color(palette::ZINC_800),
+                    style().w_full().p(2.5).gap(0.5),
                 ),
                 col_tw(
                     [
-                        row_tw(
-                            [
-                                col_tw(
-                                    [
-                                        text_tw(
-                                            "GitHub",
-                                            style()
-                                                .text_base()
-                                                .font_bold()
-                                                .text_color(palette::WHITE),
-                                        )
-                                        .into(),
-                                        text_tw(
-                                            "github.com",
-                                            style().text_xs().text_color(palette::ZINC_400),
-                                        )
-                                        .into(),
-                                    ],
-                                    style().gap(0.5),
-                                ),
-                                row_tw(
-                                    [
-                                        button_tw(
-                                            text_tw(
-                                                "Edit",
-                                                style()
-                                                    .text_xs()
-                                                    .font_medium()
-                                                    .whitespace_nowrap()
-                                                    .text_color(palette::ZINC_200),
-                                            ),
-                                            style()
-                                                .px(2.5)
-                                                .py(1)
-                                                .bg(palette::ZINC_800)
-                                                .hover(|h| h.bg(palette::ZINC_700))
-                                                .rounded_full(),
-                                        )
-                                        .on_press(())
-                                        .into(),
-                                        button_tw(
-                                            text_tw(
-                                                "Copy",
-                                                style()
-                                                    .text_xs()
-                                                    .font_bold()
-                                                    .whitespace_nowrap()
-                                                    .text_color(IssColor::hex(0x141416)),
-                                            ),
-                                            style()
-                                                .px(2.5)
-                                                .py(1)
-                                                .bg(IssColor::hex(0xF5E027))
-                                                .hover(|h| h.bg(palette::YELLOW_300))
-                                                .rounded_full(),
-                                        )
-                                        .on_press(())
-                                        .into(),
-                                    ],
-                                    style().gap(1.5).items_center(),
-                                ),
-                            ],
-                            style().w_full().items_center().justify_between().gap(2),
-                        ),
-                        grid_tw(
-                            [
-                                col_tw(
-                                    [
-                                        text_tw(
-                                            "Strength",
-                                            style().text_xs().text_color(palette::ZINC_400),
-                                        )
-                                        .into(),
-                                        text_tw(
-                                            "Strong",
-                                            style()
-                                                .text_sm()
-                                                .font_bold()
-                                                .text_color(palette::EMERALD_400),
-                                        )
-                                        .into(),
-                                    ],
-                                    style()
-                                        .w_full()
-                                        .p(2)
-                                        .bg(palette::ZINC_900)
-                                        .border()
-                                        .border_color(palette::ZINC_800)
-                                        .rounded_xl(),
-                                ),
-                                col_tw(
-                                    [
-                                        text_tw(
-                                            "TOTP",
-                                            style().text_xs().text_color(palette::ZINC_400),
-                                        )
-                                        .into(),
-                                        text_tw(
-                                            "482 910",
-                                            style()
-                                                .text_sm()
-                                                .font_mono()
-                                                .font_bold()
-                                                .text_color(IssColor::hex(0xF5E027)),
-                                        )
-                                        .into(),
-                                    ],
-                                    style()
-                                        .w_full()
-                                        .p(2)
-                                        .bg(palette::ZINC_900)
-                                        .border()
-                                        .border_color(palette::ZINC_800)
-                                        .rounded_xl(),
-                                ),
-                            ],
-                            style().w_full().grid_cols(2).gap(2),
-                        ),
-                        col_tw(
-                            [
-                                row_tw(
-                                    [
-                                        text_tw(
-                                            "User",
-                                            style().text_xs().text_color(palette::ZINC_400),
-                                        )
-                                        .into(),
-                                        text_tw(
-                                            "dev@wss.io",
-                                            style()
-                                                .text_xs()
-                                                .font_medium()
-                                                .text_color(palette::ZINC_200),
-                                        )
-                                        .into(),
-                                    ],
-                                    style()
-                                        .w_full()
-                                        .px(2.5)
-                                        .py(2)
-                                        .justify_between()
-                                        .items_center(),
-                                ),
-                                row_tw(
-                                    [
-                                        text_tw(
-                                            "Sync",
-                                            style().text_xs().text_color(palette::ZINC_400),
-                                        )
-                                        .into(),
-                                        text_tw(
-                                            "Encrypted",
-                                            style()
-                                                .text_xs()
-                                                .font_semibold()
-                                                .text_color(palette::EMERALD_400),
-                                        )
-                                        .into(),
-                                    ],
-                                    style()
-                                        .w_full()
-                                        .px(2.5)
-                                        .py(2)
-                                        .justify_between()
-                                        .items_center(),
-                                ),
-                                row_tw(
-                                    [
-                                        text_tw(
-                                            "Key",
-                                            style().text_xs().text_color(palette::ZINC_400),
-                                        )
-                                        .into(),
-                                        text_tw(
-                                            "Ed25519",
-                                            style()
-                                                .text_xs()
-                                                .font_mono()
-                                                .text_color(palette::ZINC_200),
-                                        )
-                                        .into(),
-                                    ],
-                                    style()
-                                        .w_full()
-                                        .px(2.5)
-                                        .py(2)
-                                        .justify_between()
-                                        .items_center(),
-                                ),
-                            ],
+                        text_tw(
+                            "Cloudflare",
                             style()
-                                .w_full()
-                                .bg(palette::ZINC_900)
-                                .border()
-                                .border_color(palette::ZINC_800)
-                                .rounded_xl()
-                                .divide_y()
-                                .divide_color(palette::ZINC_800),
-                        ),
+                                .text_xs()
+                                .font_medium()
+                                .text_color(palette::ZINC_200),
+                        )
+                        .into(),
+                        text_tw(
+                            "dns@wss.io",
+                            style().text_xs().text_color(palette::ZINC_500),
+                        )
+                        .into(),
+                    ],
+                    style().w_full().p(2.5).gap(0.5),
+                ),
+            ],
+            style()
+                .w(28)
+                .h_full()
+                .bg(IssColor::hex(0x141416))
+                .border()
+                .border_color(IssColor::hex(0x232329))
+                .rounded_2xl()
+                .overflow_hidden()
+                .divide_y()
+                .divide_color(palette::ZINC_800),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_11_detail_header() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+
+        row_tw(
+            [
+                col_tw(
+                    [
+                        text_tw(
+                            "GitHub",
+                            style()
+                                .text_base()
+                                .font_bold()
+                                .text_color(palette::WHITE),
+                        )
+                        .into(),
+                        text_tw(
+                            "github.com",
+                            style().text_xs().text_color(palette::ZINC_400),
+                        )
+                        .into(),
+                    ],
+                    style().gap(0.5),
+                ),
+                row_tw(
+                    [
+                        button_tw(
+                            text_tw(
+                                "Edit",
+                                style()
+                                    .text_xs()
+                                    .font_medium()
+                                    .whitespace_nowrap()
+                                    .text_color(palette::ZINC_200),
+                            ),
+                            style()
+                                .px(2.5)
+                                .py(1)
+                                .bg(palette::ZINC_800)
+                                .hover(|h| h.bg(palette::ZINC_700))
+                                .rounded_full(),
+                        )
+                        .on_press(())
+                        .into(),
+                        button_tw(
+                            text_tw(
+                                "Copy",
+                                style()
+                                    .text_xs()
+                                    .font_bold()
+                                    .whitespace_nowrap()
+                                    .text_color(IssColor::hex(0x141416)),
+                            ),
+                            style()
+                                .px(2.5)
+                                .py(1)
+                                .bg(IssColor::hex(0xF5E027))
+                                .hover(|h| h.bg(palette::YELLOW_300))
+                                .rounded_full(),
+                        )
+                        .on_press(())
+                        .into(),
+                    ],
+                    style().gap(1.5).items_center(),
+                ),
+            ],
+            style().w_full().items_center().justify_between().gap(2),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_11_detail_grid() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+
+        grid_tw(
+            [
+                col_tw(
+                    [
+                        text_tw(
+                            "Strength",
+                            style().text_xs().text_color(palette::ZINC_400),
+                        )
+                        .into(),
+                        text_tw(
+                            "Strong",
+                            style()
+                                .text_sm()
+                                .font_bold()
+                                .text_color(palette::EMERALD_400),
+                        )
+                        .into(),
                     ],
                     style()
-                        .flex_1()
-                        .h_full()
-                        .p(3)
-                        .gap(2.5)
-                        .bg(IssColor::hex(0x141416))
+                        .w_full()
+                        .p(2)
+                        .bg(palette::ZINC_900)
                         .border()
-                        .border_color(IssColor::hex(0x232329))
-                        .rounded_2xl(),
+                        .border_color(palette::ZINC_800)
+                        .rounded_xl(),
                 ),
+                col_tw(
+                    [
+                        text_tw(
+                            "TOTP",
+                            style().text_xs().text_color(palette::ZINC_400),
+                        )
+                        .into(),
+                        text_tw(
+                            "482 910",
+                            style()
+                                .text_sm()
+                                .font_mono()
+                                .font_bold()
+                                .text_color(IssColor::hex(0xF5E027)),
+                        )
+                        .into(),
+                    ],
+                    style()
+                        .w_full()
+                        .p(2)
+                        .bg(palette::ZINC_900)
+                        .border()
+                        .border_color(palette::ZINC_800)
+                        .rounded_xl(),
+                ),
+            ],
+            style().w_full().grid_cols(2).gap(2),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_11_detail_rows() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+
+        col_tw(
+            [
+                row_tw(
+                    [
+                        text_tw(
+                            "User",
+                            style().text_xs().text_color(palette::ZINC_400),
+                        )
+                        .into(),
+                        text_tw(
+                            "dev@wss.io",
+                            style()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(palette::ZINC_200),
+                        )
+                        .into(),
+                    ],
+                    style()
+                        .w_full()
+                        .px(2.5)
+                        .py(2)
+                        .justify_between()
+                        .items_center(),
+                ),
+                row_tw(
+                    [
+                        text_tw(
+                            "Sync",
+                            style().text_xs().text_color(palette::ZINC_400),
+                        )
+                        .into(),
+                        text_tw(
+                            "Encrypted",
+                            style()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(palette::EMERALD_400),
+                        )
+                        .into(),
+                    ],
+                    style()
+                        .w_full()
+                        .px(2.5)
+                        .py(2)
+                        .justify_between()
+                        .items_center(),
+                ),
+                row_tw(
+                    [
+                        text_tw(
+                            "Key",
+                            style().text_xs().text_color(palette::ZINC_400),
+                        )
+                        .into(),
+                        text_tw(
+                            "Ed25519",
+                            style()
+                                .text_xs()
+                                .font_mono()
+                                .text_color(palette::ZINC_200),
+                        )
+                        .into(),
+                    ],
+                    style()
+                        .w_full()
+                        .px(2.5)
+                        .py(2)
+                        .justify_between()
+                        .items_center(),
+                ),
+            ],
+            style()
+                .w_full()
+                .bg(palette::ZINC_900)
+                .border()
+                .border_color(palette::ZINC_800)
+                .rounded_xl()
+                .divide_y()
+                .divide_color(palette::ZINC_800),
+        )
+    }
+
+    #[inline(never)]
+    fn build_typed_page_11_app_shell() -> crate::fixtures::ParityElement {
+        use iss::typed::*;
+
+        let detail = col_tw(
+            [
+                build_typed_page_11_detail_header(),
+                build_typed_page_11_detail_grid(),
+                build_typed_page_11_detail_rows(),
+            ],
+            style()
+                .flex_1()
+                .h_full()
+                .p(3)
+                .gap(2.5)
+                .bg(IssColor::hex(0x141416))
+                .border()
+                .border_color(IssColor::hex(0x232329))
+                .rounded_2xl(),
+        );
+
+        row_tw(
+            [
+                build_typed_page_11_sidebar(),
+                build_typed_page_11_list(),
+                detail,
             ],
             style()
                 .w_full()
@@ -2373,8 +2857,14 @@ mod tests {
                 .p(3)
                 .gap(2.5)
                 .bg(IssColor::hex(0x09090B)),
-        );
+        )
+    }
 
+    #[test]
+    fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_on_page_11_app_shell() {
+        let fixture = page_11_app_shell();
+        let tw_img = crate::harness::render_iced(&fixture);
+        let typed_tree = build_typed_page_11_app_shell();
         let typed_img = crate::harness::render_iced_element(typed_tree);
         assert_eq!(
             tw_img.data, typed_img.data,

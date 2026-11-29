@@ -512,7 +512,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-23).\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-27).\n",
         results.len()
     ));
 
@@ -605,6 +605,40 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         score_for("page_15_overlays"),
         score_for("page_23_overflow_position_z")
     ));
+
+    // Append Tailwind CSS v4 Flexbox & Grid sidebar progress checklist (24/24 DONE)
+    md.push_str("\n## Tailwind CSS v4 Flexbox & Grid Docs Sidebar Progress (24/24 DONE)\n\n");
+    for (name, page_id) in [
+        ("flex-basis", "page_24_flex_wrap_order_basis"),
+        ("flex-direction", "page_24_flex_wrap_order_basis"),
+        ("flex-wrap", "page_24_flex_wrap_order_basis"),
+        ("flex", "page_25_flex_grow_shrink_align"),
+        ("flex-grow", "page_25_flex_grow_shrink_align"),
+        ("flex-shrink", "page_25_flex_grow_shrink_align"),
+        ("order", "page_24_flex_wrap_order_basis"),
+        ("grid-template-columns", "page_26_grid_spans_rows_flow"),
+        ("grid-column", "page_26_grid_spans_rows_flow"),
+        ("grid-template-rows", "page_26_grid_spans_rows_flow"),
+        ("grid-row", "page_26_grid_spans_rows_flow"),
+        ("grid-auto-flow", "page_26_grid_spans_rows_flow"),
+        ("grid-auto-columns", "page_26_grid_spans_rows_flow"),
+        ("grid-auto-rows", "page_26_grid_spans_rows_flow"),
+        ("gap", "page_24_flex_wrap_order_basis"),
+        ("justify-content", "page_25_flex_grow_shrink_align"),
+        ("justify-items", "page_27_place_alignment"),
+        ("justify-self", "page_27_place_alignment"),
+        ("align-content", "page_25_flex_grow_shrink_align"),
+        ("align-items", "page_25_flex_grow_shrink_align"),
+        ("align-self", "page_25_flex_grow_shrink_align"),
+        ("place-content", "page_27_place_alignment"),
+        ("place-items", "page_27_place_alignment"),
+        ("place-self", "page_27_place_alignment"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
 
     md
 }

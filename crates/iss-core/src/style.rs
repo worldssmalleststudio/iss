@@ -3,41 +3,325 @@
 use crate::color::IssColor;
 use crate::palette;
 
-/// Sizing value for width/height utilities.
+/// Sizing value for width/height/flex-basis utilities.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IssLength {
     /// Fixed pixel size (`w-32` -> `128.0`, `w-[180px]` -> `180.0`).
     Px(f32),
-    /// `w-full` / `h-full` (`100%`).
+    /// `w-full` / `h-full` / `basis-full` (`100%`).
     Full,
-    /// `w-auto` / `h-auto` (shrink-to-content).
+    /// `w-auto` / `h-auto` / `basis-auto` (shrink-to-content / auto).
     Auto,
-    /// Fractional size (`w-1/2`, `w-1/3`, `w-2/3`, `w-1/4`, `w-3/4`).
+    /// Fractional size (`w-1/2`, `basis-1/3`, `basis-2/3`, `basis-3/4`).
     Fraction(u16, u16),
+    /// Percentage size (`basis-[40%]` -> `40.0`, `flex-1` basis -> `0.0`).
+    Percent(f32),
 }
 
-/// Flex direction.
+/// Flex direction (`flex-row`, `flex-row-reverse`, `flex-col`, `flex-col-reverse`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlexDirection {
     Row,
+    RowReverse,
     Col,
+    ColReverse,
+}
+
+/// Flex line wrapping (`flex-nowrap`, `flex-wrap`, `flex-wrap-reverse`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlexWrap {
+    Nowrap,
+    Wrap,
+    WrapReverse,
 }
 
 /// Cross-axis alignment (`items-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlignItems {
     Start,
-    Center,
     End,
+    Center,
+    Baseline,
+    Stretch,
 }
 
-/// Main-axis justification (`justify-*`).
+/// Per-item cross-axis alignment (`self-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JustifyContent {
+pub enum AlignSelf {
+    Auto,
     Start,
+    End,
     Center,
+    Stretch,
+    Baseline,
+}
+
+/// Multi-line / 2D cross-axis track distribution (`content-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlignContent {
+    Normal,
+    Center,
+    Start,
     End,
     Between,
+    Around,
+    Evenly,
+    Stretch,
+    Baseline,
+}
+
+/// Main-axis / inline track justification (`justify-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JustifyContent {
+    Normal,
+    Start,
+    End,
+    Center,
+    Between,
+    Around,
+    Evenly,
+    Stretch,
+}
+
+/// Inline-axis item alignment inside grid cells (`justify-items-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JustifyItems {
+    Start,
+    End,
+    Center,
+    Stretch,
+    Normal,
+}
+
+/// Per-item inline-axis alignment inside a grid cell (`justify-self-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JustifySelf {
+    Auto,
+    Start,
+    End,
+    Center,
+    Stretch,
+}
+
+/// Maximum number of explicit custom tracks stored inline in a `Copy` [`GridTemplate`].
+/// Note: `grid-cols-1..12` and `grid-rows-1..12` use [`GridTemplate::RepeatEqual`] and support all 12.
+pub const MAX_GRID_TRACKS: usize = 6;
+
+/// Bound used inside CSS `minmax(min, max)` grid track definitions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GridTrackBound {
+    Auto,
+    MinContent,
+    MaxContent,
+    Px(f32),
+    Percent(f32),
+    Fr(f32),
+}
+
+/// Single CSS Grid track sizing definition (`auto`, `min-content`, `max-content`, `<px>`, `<%>`, `<fr>`, `minmax(a, b)`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GridTrack {
+    Auto,
+    MinContent,
+    MaxContent,
+    Px(f32),
+    Percent(f32),
+    Fr(f32),
+    MinMax(GridTrackBound, GridTrackBound),
+}
+
+/// Compact 12-byte representation of a [`GridTrack`] stored inside [`GridTemplate`].
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CompactGridTrack {
+    tag_a: u8,
+    tag_b: u8,
+    val_a: f32,
+    val_b: f32,
+}
+
+impl CompactGridTrack {
+    const AUTO: Self = Self {
+        tag_a: 0,
+        tag_b: 0,
+        val_a: 0.0,
+        val_b: 0.0,
+    };
+
+    const fn encode_bound(b: GridTrackBound) -> (u8, f32) {
+        match b {
+            GridTrackBound::Auto => (0, 0.0),
+            GridTrackBound::MinContent => (1, 0.0),
+            GridTrackBound::MaxContent => (2, 0.0),
+            GridTrackBound::Px(v) => (3, v),
+            GridTrackBound::Percent(p) => (4, p),
+            GridTrackBound::Fr(f) => (5, f),
+        }
+    }
+
+    const fn decode_bound(tag: u8, val: f32) -> GridTrackBound {
+        match tag {
+            1 => GridTrackBound::MinContent,
+            2 => GridTrackBound::MaxContent,
+            3 => GridTrackBound::Px(val),
+            4 => GridTrackBound::Percent(val),
+            5 => GridTrackBound::Fr(val),
+            _ => GridTrackBound::Auto,
+        }
+    }
+
+    const fn from_track(t: GridTrack) -> Self {
+        match t {
+            GridTrack::Auto => Self::AUTO,
+            GridTrack::MinContent => Self {
+                tag_a: 1,
+                tag_b: 0,
+                val_a: 0.0,
+                val_b: 0.0,
+            },
+            GridTrack::MaxContent => Self {
+                tag_a: 2,
+                tag_b: 0,
+                val_a: 0.0,
+                val_b: 0.0,
+            },
+            GridTrack::Px(v) => Self {
+                tag_a: 3,
+                tag_b: 0,
+                val_a: v,
+                val_b: 0.0,
+            },
+            GridTrack::Percent(p) => Self {
+                tag_a: 4,
+                tag_b: 0,
+                val_a: p,
+                val_b: 0.0,
+            },
+            GridTrack::Fr(f) => Self {
+                tag_a: 5,
+                tag_b: 0,
+                val_a: f,
+                val_b: 0.0,
+            },
+            GridTrack::MinMax(a, b) => {
+                let (ta, va) = Self::encode_bound(a);
+                let (tb, vb) = Self::encode_bound(b);
+                Self {
+                    tag_a: 6 + ta,
+                    tag_b: tb,
+                    val_a: va,
+                    val_b: vb,
+                }
+            }
+        }
+    }
+
+    const fn to_track(self) -> GridTrack {
+        match self.tag_a {
+            0 => GridTrack::Auto,
+            1 => GridTrack::MinContent,
+            2 => GridTrack::MaxContent,
+            3 => GridTrack::Px(self.val_a),
+            4 => GridTrack::Percent(self.val_a),
+            5 => GridTrack::Fr(self.val_a),
+            t => GridTrack::MinMax(
+                Self::decode_bound(t - 6, self.val_a),
+                Self::decode_bound(self.tag_b, self.val_b),
+            ),
+        }
+    }
+}
+
+/// CSS `grid-template-columns` / `grid-template-rows` value (`Copy` & `const`-constructible).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GridTemplate {
+    /// `grid-cols-none` / `grid-rows-none`.
+    None,
+    /// `grid-cols-subgrid` / `grid-rows-subgrid`.
+    Subgrid,
+    /// `grid-cols-1..12` / `grid-rows-1..12` (`repeat(N, minmax(0, 1fr))`).
+    RepeatEqual(u8),
+    /// Explicit track list from `grid-cols-[...]` / `grid-rows-[...]` (up to [`MAX_GRID_TRACKS`] tracks).
+    Tracks {
+        tracks: [CompactGridTrack; MAX_GRID_TRACKS],
+        len: u8,
+    },
+}
+
+impl GridTemplate {
+    /// Constructs a `GridTemplate::Tracks` from a slice of up to [`MAX_GRID_TRACKS`] tracks.
+    pub const fn from_tracks(slice: &[GridTrack]) -> Self {
+        let mut tracks = [CompactGridTrack::AUTO; MAX_GRID_TRACKS];
+        let len = if slice.len() > MAX_GRID_TRACKS {
+            MAX_GRID_TRACKS
+        } else {
+            slice.len()
+        };
+        let mut i = 0;
+        while i < len {
+            tracks[i] = CompactGridTrack::from_track(slice[i]);
+            i += 1;
+        }
+        Self::Tracks {
+            tracks,
+            len: len as u8,
+        }
+    }
+
+    /// Returns the number of explicit tracks defined by this template.
+    #[inline]
+    pub const fn track_count(self) -> usize {
+        match self {
+            Self::None | Self::Subgrid => 0,
+            Self::RepeatEqual(n) => n as usize,
+            Self::Tracks { len, .. } => len as usize,
+        }
+    }
+
+    /// Returns the track definition at 0-based index `idx`, if within the explicit template.
+    #[inline]
+    pub const fn track_at(self, idx: usize) -> Option<GridTrack> {
+        match self {
+            Self::None | Self::Subgrid => None,
+            Self::RepeatEqual(n) => {
+                if idx < n as usize {
+                    Some(GridTrack::MinMax(
+                        GridTrackBound::Px(0.0),
+                        GridTrackBound::Fr(1.0),
+                    ))
+                } else {
+                    None
+                }
+            }
+            Self::Tracks { tracks, len } => {
+                if idx < len as usize {
+                    Some(tracks[idx].to_track())
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// Grid line placement value for `grid-column-start/end` and `grid-row-start/end`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridLine {
+    Auto,
+    /// 1-based grid line (positive from start, negative from end like `-1`).
+    Line(i16),
+    /// `span N` (positive track span).
+    Span(u16),
+}
+
+/// CSS `grid-auto-flow` placement algorithm mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridAutoFlow {
+    Row,
+    Col,
+    Dense,
+    RowDense,
+    ColDense,
 }
 
 /// Font weight (`font-*`).
@@ -558,12 +842,27 @@ pub struct StylePatch {
     // Flexbox, Grid & Alignment
     pub display_flex: Option<bool>,
     pub flex_direction: Option<FlexDirection>,
+    pub flex_wrap: Option<FlexWrap>,
+    pub flex_basis: Option<IssLength>,
+    pub flex_grow: Option<f32>,
+    pub flex_shrink: Option<f32>,
+    pub order: Option<i32>,
     pub display_grid: Option<bool>,
-    pub grid_cols: Option<u8>,
-    pub align_items: Option<AlignItems>,
+    pub grid_template_columns: Option<GridTemplate>,
+    pub grid_template_rows: Option<GridTemplate>,
+    pub grid_col_start: Option<GridLine>,
+    pub grid_col_end: Option<GridLine>,
+    pub grid_row_start: Option<GridLine>,
+    pub grid_row_end: Option<GridLine>,
+    pub grid_auto_flow: Option<GridAutoFlow>,
+    pub grid_auto_columns: Option<GridTrack>,
+    pub grid_auto_rows: Option<GridTrack>,
     pub justify_content: Option<JustifyContent>,
-    pub flex_grow: Option<bool>,
-    pub flex_shrink_zero: Option<bool>,
+    pub justify_items: Option<JustifyItems>,
+    pub justify_self: Option<JustifySelf>,
+    pub align_content: Option<AlignContent>,
+    pub align_items: Option<AlignItems>,
+    pub align_self: Option<AlignSelf>,
 
     // Overflow, Clipping & Overscroll
     pub overflow_x: Option<Overflow>,
@@ -647,12 +946,27 @@ impl StylePatch {
         object_position: None,
         display_flex: None,
         flex_direction: None,
-        display_grid: None,
-        grid_cols: None,
-        align_items: None,
-        justify_content: None,
+        flex_wrap: None,
+        flex_basis: None,
         flex_grow: None,
-        flex_shrink_zero: None,
+        flex_shrink: None,
+        order: None,
+        display_grid: None,
+        grid_template_columns: None,
+        grid_template_rows: None,
+        grid_col_start: None,
+        grid_col_end: None,
+        grid_row_start: None,
+        grid_row_end: None,
+        grid_auto_flow: None,
+        grid_auto_columns: None,
+        grid_auto_rows: None,
+        justify_content: None,
+        justify_items: None,
+        justify_self: None,
+        align_content: None,
+        align_items: None,
+        align_self: None,
         overflow_x: None,
         overflow_y: None,
         overscroll_x: None,
@@ -722,12 +1036,27 @@ impl StylePatch {
             && self.object_position.is_none()
             && self.display_flex.is_none()
             && self.flex_direction.is_none()
-            && self.display_grid.is_none()
-            && self.grid_cols.is_none()
-            && self.align_items.is_none()
-            && self.justify_content.is_none()
+            && self.flex_wrap.is_none()
+            && self.flex_basis.is_none()
             && self.flex_grow.is_none()
-            && self.flex_shrink_zero.is_none()
+            && self.flex_shrink.is_none()
+            && self.order.is_none()
+            && self.display_grid.is_none()
+            && self.grid_template_columns.is_none()
+            && self.grid_template_rows.is_none()
+            && self.grid_col_start.is_none()
+            && self.grid_col_end.is_none()
+            && self.grid_row_start.is_none()
+            && self.grid_row_end.is_none()
+            && self.grid_auto_flow.is_none()
+            && self.grid_auto_columns.is_none()
+            && self.grid_auto_rows.is_none()
+            && self.justify_content.is_none()
+            && self.justify_items.is_none()
+            && self.justify_self.is_none()
+            && self.align_content.is_none()
+            && self.align_items.is_none()
+            && self.align_self.is_none()
             && self.overflow_x.is_none()
             && self.overflow_y.is_none()
             && self.overscroll_x.is_none()
@@ -823,12 +1152,27 @@ pub struct IssStyle {
     // Flexbox, Grid & Alignment
     pub display_flex: bool,
     pub flex_direction: Option<FlexDirection>,
+    pub flex_wrap: Option<FlexWrap>,
+    pub flex_basis: Option<IssLength>,
+    pub flex_grow: Option<f32>,
+    pub flex_shrink: Option<f32>,
+    pub order: Option<i32>,
     pub display_grid: bool,
-    pub grid_cols: Option<u8>,
-    pub align_items: Option<AlignItems>,
+    pub grid_template_columns: Option<GridTemplate>,
+    pub grid_template_rows: Option<GridTemplate>,
+    pub grid_col_start: Option<GridLine>,
+    pub grid_col_end: Option<GridLine>,
+    pub grid_row_start: Option<GridLine>,
+    pub grid_row_end: Option<GridLine>,
+    pub grid_auto_flow: Option<GridAutoFlow>,
+    pub grid_auto_columns: Option<GridTrack>,
+    pub grid_auto_rows: Option<GridTrack>,
     pub justify_content: Option<JustifyContent>,
-    pub flex_grow: bool,
-    pub flex_shrink_zero: bool,
+    pub justify_items: Option<JustifyItems>,
+    pub justify_self: Option<JustifySelf>,
+    pub align_content: Option<AlignContent>,
+    pub align_items: Option<AlignItems>,
+    pub align_self: Option<AlignSelf>,
 
     // Overflow, Clipping & Overscroll
     pub overflow_x: Option<Overflow>,
@@ -931,12 +1275,27 @@ impl IssStyle {
         object_position: None,
         display_flex: false,
         flex_direction: None,
+        flex_wrap: None,
+        flex_basis: None,
+        flex_grow: None,
+        flex_shrink: None,
+        order: None,
         display_grid: false,
-        grid_cols: None,
-        align_items: None,
+        grid_template_columns: None,
+        grid_template_rows: None,
+        grid_col_start: None,
+        grid_col_end: None,
+        grid_row_start: None,
+        grid_row_end: None,
+        grid_auto_flow: None,
+        grid_auto_columns: None,
+        grid_auto_rows: None,
         justify_content: None,
-        flex_grow: false,
-        flex_shrink_zero: false,
+        justify_items: None,
+        justify_self: None,
+        align_content: None,
+        align_items: None,
+        align_self: None,
         overflow_x: None,
         overflow_y: None,
         overscroll_x: None,
@@ -1091,6 +1450,27 @@ impl IssStyle {
         matches!(self.display, Some(Display::None))
     }
 
+    /// Returns whether this element requests positive `flex-grow` (`> 0.0`).
+    #[inline]
+    pub fn is_flex_grow(&self) -> bool {
+        self.flex_grow.is_some_and(|g| g > 0.0)
+    }
+
+    /// Returns whether this style carries any flex-item or grid-item placement/alignment metadata.
+    #[inline]
+    pub const fn has_flex_grid_item_meta(&self) -> bool {
+        self.flex_basis.is_some()
+            || self.flex_grow.is_some()
+            || self.flex_shrink.is_some()
+            || self.order.is_some()
+            || self.grid_col_start.is_some()
+            || self.grid_col_end.is_some()
+            || self.grid_row_start.is_some()
+            || self.grid_row_end.is_some()
+            || self.align_self.is_some()
+            || self.justify_self.is_some()
+    }
+
     /// Returns whether this style carries any responsive or dark-mode variant overrides.
     pub const fn has_variants(&self) -> bool {
         self.sm.is_some()
@@ -1213,23 +1593,68 @@ impl IssStyle {
         if let Some(v) = patch.flex_direction {
             self.flex_direction = Some(v);
         }
+        if let Some(v) = patch.flex_wrap {
+            self.flex_wrap = Some(v);
+        }
+        if let Some(v) = patch.flex_basis {
+            self.flex_basis = Some(v);
+        }
+        if let Some(v) = patch.flex_grow {
+            self.flex_grow = Some(v);
+        }
+        if let Some(v) = patch.flex_shrink {
+            self.flex_shrink = Some(v);
+        }
+        if let Some(v) = patch.order {
+            self.order = Some(v);
+        }
         if let Some(v) = patch.display_grid {
             self.display_grid = v;
         }
-        if let Some(v) = patch.grid_cols {
-            self.grid_cols = Some(v);
+        if let Some(v) = patch.grid_template_columns {
+            self.grid_template_columns = Some(v);
         }
-        if let Some(v) = patch.align_items {
-            self.align_items = Some(v);
+        if let Some(v) = patch.grid_template_rows {
+            self.grid_template_rows = Some(v);
+        }
+        if let Some(v) = patch.grid_col_start {
+            self.grid_col_start = Some(v);
+        }
+        if let Some(v) = patch.grid_col_end {
+            self.grid_col_end = Some(v);
+        }
+        if let Some(v) = patch.grid_row_start {
+            self.grid_row_start = Some(v);
+        }
+        if let Some(v) = patch.grid_row_end {
+            self.grid_row_end = Some(v);
+        }
+        if let Some(v) = patch.grid_auto_flow {
+            self.grid_auto_flow = Some(v);
+        }
+        if let Some(v) = patch.grid_auto_columns {
+            self.grid_auto_columns = Some(v);
+        }
+        if let Some(v) = patch.grid_auto_rows {
+            self.grid_auto_rows = Some(v);
         }
         if let Some(v) = patch.justify_content {
             self.justify_content = Some(v);
         }
-        if let Some(v) = patch.flex_grow {
-            self.flex_grow = v;
+        if let Some(v) = patch.justify_items {
+            self.justify_items = Some(v);
         }
-        if let Some(v) = patch.flex_shrink_zero {
-            self.flex_shrink_zero = v;
+        if let Some(v) = patch.justify_self {
+            self.justify_self = Some(v);
+        }
+        if let Some(v) = patch.align_content {
+            self.align_content = Some(v);
+        }
+        if let Some(v) = patch.align_items {
+            self.align_items = Some(v);
+        }
+        if let Some(v) = patch.align_self {
+            self.align_self = Some(v);
         }
 
         if let Some(v) = patch.overflow_x {

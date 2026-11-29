@@ -7,10 +7,12 @@
 use crate::color::IssColor;
 use crate::parser::{apply_glass_preset, apply_glass_preset_patch};
 use crate::style::{
-    AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
-    Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssLength, IssOffset,
-    IssStyle, JustifyContent, LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior,
-    Position, ShadowPreset, StateStyle, StylePatch, TextAlign, Visibility, ZIndex,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Clear, Columns, Display, FlexDirection, FlexWrap, Float, FontFamily, FontWeight,
+    GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Isolation, IssLength,
+    IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LineHeight, ObjectFit,
+    ObjectPosition, Overflow, OverscrollBehavior, Position, ShadowPreset, StateStyle, StylePatch,
+    TextAlign, Visibility, ZIndex,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -1442,7 +1444,7 @@ macro_rules! impl_common_style_builders {
                 self.object_bottom_right()
             }
 
-            // --- Flexbox & Alignment ---
+            // --- Flexbox, Ordering & Alignment ---
 
             #[inline]
             pub const fn flex(mut self) -> Self {
@@ -1460,6 +1462,13 @@ macro_rules! impl_common_style_builders {
             }
 
             #[inline]
+            pub const fn flex_row_reverse(mut self) -> Self {
+                self.display_flex = $bt;
+                self.flex_direction = Some(FlexDirection::RowReverse);
+                self
+            }
+
+            #[inline]
             pub const fn flex_col(mut self) -> Self {
                 self.display_flex = $bt;
                 self.flex_direction = Some(FlexDirection::Col);
@@ -1467,66 +1476,285 @@ macro_rules! impl_common_style_builders {
             }
 
             #[inline]
-            pub const fn items_start(mut self) -> Self {
-                self.align_items = Some(AlignItems::Start);
+            pub const fn flex_col_reverse(mut self) -> Self {
+                self.display_flex = $bt;
+                self.flex_direction = Some(FlexDirection::ColReverse);
                 self
             }
 
             #[inline]
-            pub const fn items_center(mut self) -> Self {
-                self.align_items = Some(AlignItems::Center);
+            pub const fn flex_nowrap(mut self) -> Self {
+                self.display_flex = $bt;
+                self.flex_wrap = Some(FlexWrap::Nowrap);
                 self
             }
 
             #[inline]
-            pub const fn items_end(mut self) -> Self {
-                self.align_items = Some(AlignItems::End);
+            pub const fn flex_wrap(mut self) -> Self {
+                self.display_flex = $bt;
+                self.flex_wrap = Some(FlexWrap::Wrap);
                 self
             }
 
             #[inline]
-            pub const fn justify_start(mut self) -> Self {
-                self.justify_content = Some(JustifyContent::Start);
+            pub const fn flex_wrap_reverse(mut self) -> Self {
+                self.display_flex = $bt;
+                self.flex_wrap = Some(FlexWrap::WrapReverse);
+                self
+            }
+
+            // --- Flex Basis ---
+
+            #[inline]
+            pub fn basis(mut self, units: impl TwUnit) -> Self {
+                self.flex_basis = Some(IssLength::Px(units.to_px()));
                 self
             }
 
             #[inline]
-            pub const fn justify_center(mut self) -> Self {
-                self.justify_content = Some(JustifyContent::Center);
+            pub fn basis_px(mut self, px: impl Px) -> Self {
+                self.flex_basis = Some(IssLength::Px(px.to_px_raw()));
                 self
             }
 
             #[inline]
-            pub const fn justify_end(mut self) -> Self {
-                self.justify_content = Some(JustifyContent::End);
+            pub const fn basis_auto(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Auto);
                 self
             }
 
             #[inline]
-            pub const fn justify_between(mut self) -> Self {
-                self.justify_content = Some(JustifyContent::Between);
+            pub const fn basis_full(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Full);
+                self
+            }
+
+            #[inline]
+            pub const fn basis_frac(mut self, num: u16, den: u16) -> Self {
+                self.flex_basis = Some(IssLength::Fraction(num, den));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_half(self) -> Self {
+                self.basis_frac(1, 2)
+            }
+
+            #[inline]
+            pub const fn basis_third(self) -> Self {
+                self.basis_frac(1, 3)
+            }
+
+            #[inline]
+            pub const fn basis_two_thirds(self) -> Self {
+                self.basis_frac(2, 3)
+            }
+
+            #[inline]
+            pub const fn basis_quarter(self) -> Self {
+                self.basis_frac(1, 4)
+            }
+
+            #[inline]
+            pub const fn basis_three_quarters(self) -> Self {
+                self.basis_frac(3, 4)
+            }
+
+            #[inline]
+            pub fn basis_percent(mut self, pct: impl Px) -> Self {
+                self.flex_basis = Some(IssLength::Percent(pct.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_3xs(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(256.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_2xs(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(288.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_xs(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(320.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_sm(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(384.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_md(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(448.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_lg(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(512.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_xl(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(576.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_2xl(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(672.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_3xl(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(768.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_4xl(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(896.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_5xl(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(1024.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_6xl(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(1152.0));
+                self
+            }
+
+            #[inline]
+            pub const fn basis_7xl(mut self) -> Self {
+                self.flex_basis = Some(IssLength::Px(1280.0));
+                self
+            }
+
+            // --- Flex Shorthand, Grow, Shrink & Order ---
+
+            #[inline]
+            pub const fn flex_1(mut self) -> Self {
+                self.flex_grow = Some(1.0);
+                self.flex_shrink = Some(1.0);
+                self.flex_basis = Some(IssLength::Percent(0.0));
+                self
+            }
+
+            #[inline]
+            pub const fn flex_auto(mut self) -> Self {
+                self.flex_grow = Some(1.0);
+                self.flex_shrink = Some(1.0);
+                self.flex_basis = Some(IssLength::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn flex_initial(mut self) -> Self {
+                self.flex_grow = Some(0.0);
+                self.flex_shrink = Some(1.0);
+                self.flex_basis = Some(IssLength::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn flex_none(mut self) -> Self {
+                self.flex_grow = Some(0.0);
+                self.flex_shrink = Some(0.0);
+                self.flex_basis = Some(IssLength::Auto);
+                self
+            }
+
+            #[inline]
+            pub fn flex_num(mut self, n: impl Px) -> Self {
+                self.flex_grow = Some(n.to_px_raw());
+                self.flex_shrink = Some(1.0);
+                self.flex_basis = Some(IssLength::Percent(0.0));
+                self
+            }
+
+            #[inline]
+            pub fn flex_shorthand(mut self, grow: impl Px, shrink: impl Px, basis: IssLength) -> Self {
+                self.flex_grow = Some(grow.to_px_raw());
+                self.flex_shrink = Some(shrink.to_px_raw());
+                self.flex_basis = Some(basis);
                 self
             }
 
             #[inline]
             pub const fn grow(mut self) -> Self {
-                self.flex_grow = $bt;
+                self.flex_grow = Some(1.0);
                 self
             }
 
             #[inline]
-            pub const fn flex_1(mut self) -> Self {
-                self.flex_grow = $bt;
+            pub const fn grow_0(mut self) -> Self {
+                self.flex_grow = Some(0.0);
+                self
+            }
+
+            #[inline]
+            pub fn grow_n(mut self, n: impl Px) -> Self {
+                self.flex_grow = Some(n.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub const fn shrink(mut self) -> Self {
+                self.flex_shrink = Some(1.0);
                 self
             }
 
             #[inline]
             pub const fn shrink_0(mut self) -> Self {
-                self.flex_shrink_zero = $bt;
+                self.flex_shrink = Some(0.0);
                 self
             }
 
-            // --- Grid ---
+            #[inline]
+            pub fn shrink_n(mut self, n: impl Px) -> Self {
+                self.flex_shrink = Some(n.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub const fn order(mut self, n: i32) -> Self {
+                self.order = Some(n);
+                self
+            }
+
+            #[inline]
+            pub const fn order_first(mut self) -> Self {
+                self.order = Some(-9999);
+                self
+            }
+
+            #[inline]
+            pub const fn order_last(mut self) -> Self {
+                self.order = Some(9999);
+                self
+            }
+
+            #[inline]
+            pub const fn order_none(mut self) -> Self {
+                self.order = Some(0);
+                self
+            }
+
+            // --- Grid 2D Placement & Auto-Flow ---
 
             #[inline]
             pub const fn grid(mut self) -> Self {
@@ -1539,7 +1767,640 @@ macro_rules! impl_common_style_builders {
             #[inline]
             pub const fn grid_cols(mut self, cols: u8) -> Self {
                 self.display_grid = $bt;
-                self.grid_cols = Some(cols);
+                self.grid_template_columns = Some(GridTemplate::RepeatEqual(cols));
+                self
+            }
+
+            #[inline]
+            pub const fn grid_cols_none(mut self) -> Self {
+                self.display_grid = $bt;
+                self.grid_template_columns = Some(GridTemplate::None);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_cols_subgrid(mut self) -> Self {
+                self.display_grid = $bt;
+                self.grid_template_columns = Some(GridTemplate::Subgrid);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_cols_tracks(mut self, tracks: &[GridTrack]) -> Self {
+                self.display_grid = $bt;
+                self.grid_template_columns = Some(GridTemplate::from_tracks(tracks));
+                self
+            }
+
+            #[inline]
+            pub const fn grid_cols_template(mut self, tpl: GridTemplate) -> Self {
+                self.display_grid = $bt;
+                self.grid_template_columns = Some(tpl);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_rows(mut self, rows: u8) -> Self {
+                self.display_grid = $bt;
+                self.grid_template_rows = Some(GridTemplate::RepeatEqual(rows));
+                self
+            }
+
+            #[inline]
+            pub const fn grid_rows_none(mut self) -> Self {
+                self.display_grid = $bt;
+                self.grid_template_rows = Some(GridTemplate::None);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_rows_subgrid(mut self) -> Self {
+                self.display_grid = $bt;
+                self.grid_template_rows = Some(GridTemplate::Subgrid);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_rows_tracks(mut self, tracks: &[GridTrack]) -> Self {
+                self.display_grid = $bt;
+                self.grid_template_rows = Some(GridTemplate::from_tracks(tracks));
+                self
+            }
+
+            #[inline]
+            pub const fn grid_rows_template(mut self, tpl: GridTemplate) -> Self {
+                self.display_grid = $bt;
+                self.grid_template_rows = Some(tpl);
+                self
+            }
+
+            #[inline]
+            pub const fn col_auto(mut self) -> Self {
+                self.grid_col_start = Some(GridLine::Auto);
+                self.grid_col_end = Some(GridLine::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn col_span(mut self, n: u16) -> Self {
+                let s = if n == 0 { 1 } else { n };
+                self.grid_col_start = Some(GridLine::Span(s));
+                self.grid_col_end = Some(GridLine::Span(s));
+                self
+            }
+
+            #[inline]
+            pub const fn col_span_full(mut self) -> Self {
+                self.grid_col_start = Some(GridLine::Line(1));
+                self.grid_col_end = Some(GridLine::Line(-1));
+                self
+            }
+
+            #[inline]
+            pub const fn col_start(mut self, line: i16) -> Self {
+                self.grid_col_start = Some(GridLine::Line(line));
+                self
+            }
+
+            #[inline]
+            pub const fn col_start_auto(mut self) -> Self {
+                self.grid_col_start = Some(GridLine::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn col_end(mut self, line: i16) -> Self {
+                self.grid_col_end = Some(GridLine::Line(line));
+                self
+            }
+
+            #[inline]
+            pub const fn col_end_auto(mut self) -> Self {
+                self.grid_col_end = Some(GridLine::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn col_lines(mut self, start: GridLine, end: GridLine) -> Self {
+                self.grid_col_start = Some(start);
+                self.grid_col_end = Some(end);
+                self
+            }
+
+            #[inline]
+            pub const fn row_auto(mut self) -> Self {
+                self.grid_row_start = Some(GridLine::Auto);
+                self.grid_row_end = Some(GridLine::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn row_span(mut self, n: u16) -> Self {
+                let s = if n == 0 { 1 } else { n };
+                self.grid_row_start = Some(GridLine::Span(s));
+                self.grid_row_end = Some(GridLine::Span(s));
+                self
+            }
+
+            #[inline]
+            pub const fn row_span_full(mut self) -> Self {
+                self.grid_row_start = Some(GridLine::Line(1));
+                self.grid_row_end = Some(GridLine::Line(-1));
+                self
+            }
+
+            #[inline]
+            pub const fn row_start(mut self, line: i16) -> Self {
+                self.grid_row_start = Some(GridLine::Line(line));
+                self
+            }
+
+            #[inline]
+            pub const fn row_start_auto(mut self) -> Self {
+                self.grid_row_start = Some(GridLine::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn row_end(mut self, line: i16) -> Self {
+                self.grid_row_end = Some(GridLine::Line(line));
+                self
+            }
+
+            #[inline]
+            pub const fn row_end_auto(mut self) -> Self {
+                self.grid_row_end = Some(GridLine::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn row_lines(mut self, start: GridLine, end: GridLine) -> Self {
+                self.grid_row_start = Some(start);
+                self.grid_row_end = Some(end);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_flow_row(mut self) -> Self {
+                self.grid_auto_flow = Some(GridAutoFlow::Row);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_flow_col(mut self) -> Self {
+                self.grid_auto_flow = Some(GridAutoFlow::Col);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_flow_dense(mut self) -> Self {
+                self.grid_auto_flow = Some(GridAutoFlow::Dense);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_flow_row_dense(mut self) -> Self {
+                self.grid_auto_flow = Some(GridAutoFlow::RowDense);
+                self
+            }
+
+            #[inline]
+            pub const fn grid_flow_col_dense(mut self) -> Self {
+                self.grid_auto_flow = Some(GridAutoFlow::ColDense);
+                self
+            }
+
+            #[inline]
+            pub const fn auto_cols_auto(mut self) -> Self {
+                self.grid_auto_columns = Some(GridTrack::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn auto_cols_min(mut self) -> Self {
+                self.grid_auto_columns = Some(GridTrack::MinContent);
+                self
+            }
+
+            #[inline]
+            pub const fn auto_cols_max(mut self) -> Self {
+                self.grid_auto_columns = Some(GridTrack::MaxContent);
+                self
+            }
+
+            #[inline]
+            pub const fn auto_cols_fr(mut self) -> Self {
+                self.grid_auto_columns = Some(GridTrack::MinMax(
+                    GridTrackBound::Px(0.0),
+                    GridTrackBound::Fr(1.0),
+                ));
+                self
+            }
+
+            #[inline]
+            pub const fn auto_cols(mut self, track: GridTrack) -> Self {
+                self.grid_auto_columns = Some(track);
+                self
+            }
+
+            #[inline]
+            pub fn auto_cols_px(mut self, px: impl Px) -> Self {
+                self.grid_auto_columns = Some(GridTrack::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn auto_rows_auto(mut self) -> Self {
+                self.grid_auto_rows = Some(GridTrack::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn auto_rows_min(mut self) -> Self {
+                self.grid_auto_rows = Some(GridTrack::MinContent);
+                self
+            }
+
+            #[inline]
+            pub const fn auto_rows_max(mut self) -> Self {
+                self.grid_auto_rows = Some(GridTrack::MaxContent);
+                self
+            }
+
+            #[inline]
+            pub const fn auto_rows_fr(mut self) -> Self {
+                self.grid_auto_rows = Some(GridTrack::MinMax(
+                    GridTrackBound::Px(0.0),
+                    GridTrackBound::Fr(1.0),
+                ));
+                self
+            }
+
+            #[inline]
+            pub const fn auto_rows(mut self, track: GridTrack) -> Self {
+                self.grid_auto_rows = Some(track);
+                self
+            }
+
+            #[inline]
+            pub fn auto_rows_px(mut self, px: impl Px) -> Self {
+                self.grid_auto_rows = Some(GridTrack::Px(px.to_px_raw()));
+                self
+            }
+
+            // --- 2D Alignment (justify-*, content-*, items-*, self-*, place-*) ---
+
+            #[inline]
+            pub const fn justify_normal(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Normal);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_start(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_end(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::End);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_center(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_between(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Between);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_around(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Around);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_evenly(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Evenly);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_stretch(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Stretch);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_items_start(mut self) -> Self {
+                self.justify_items = Some(JustifyItems::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_items_end(mut self) -> Self {
+                self.justify_items = Some(JustifyItems::End);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_items_center(mut self) -> Self {
+                self.justify_items = Some(JustifyItems::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_items_stretch(mut self) -> Self {
+                self.justify_items = Some(JustifyItems::Stretch);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_items_normal(mut self) -> Self {
+                self.justify_items = Some(JustifyItems::Normal);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_self_auto(mut self) -> Self {
+                self.justify_self = Some(JustifySelf::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_self_start(mut self) -> Self {
+                self.justify_self = Some(JustifySelf::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_self_end(mut self) -> Self {
+                self.justify_self = Some(JustifySelf::End);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_self_center(mut self) -> Self {
+                self.justify_self = Some(JustifySelf::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_self_stretch(mut self) -> Self {
+                self.justify_self = Some(JustifySelf::Stretch);
+                self
+            }
+
+            #[inline]
+            pub const fn content_normal(mut self) -> Self {
+                self.align_content = Some(AlignContent::Normal);
+                self
+            }
+
+            #[inline]
+            pub const fn content_center(mut self) -> Self {
+                self.align_content = Some(AlignContent::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn content_start(mut self) -> Self {
+                self.align_content = Some(AlignContent::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn content_end(mut self) -> Self {
+                self.align_content = Some(AlignContent::End);
+                self
+            }
+
+            #[inline]
+            pub const fn content_between(mut self) -> Self {
+                self.align_content = Some(AlignContent::Between);
+                self
+            }
+
+            #[inline]
+            pub const fn content_around(mut self) -> Self {
+                self.align_content = Some(AlignContent::Around);
+                self
+            }
+
+            #[inline]
+            pub const fn content_evenly(mut self) -> Self {
+                self.align_content = Some(AlignContent::Evenly);
+                self
+            }
+
+            #[inline]
+            pub const fn content_stretch(mut self) -> Self {
+                self.align_content = Some(AlignContent::Stretch);
+                self
+            }
+
+            #[inline]
+            pub const fn content_baseline(mut self) -> Self {
+                self.align_content = Some(AlignContent::Baseline);
+                self
+            }
+
+            #[inline]
+            pub const fn items_start(mut self) -> Self {
+                self.align_items = Some(AlignItems::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn items_end(mut self) -> Self {
+                self.align_items = Some(AlignItems::End);
+                self
+            }
+
+            #[inline]
+            pub const fn items_center(mut self) -> Self {
+                self.align_items = Some(AlignItems::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn items_baseline(mut self) -> Self {
+                self.align_items = Some(AlignItems::Baseline);
+                self
+            }
+
+            #[inline]
+            pub const fn items_stretch(mut self) -> Self {
+                self.align_items = Some(AlignItems::Stretch);
+                self
+            }
+
+            #[inline]
+            pub const fn self_auto(mut self) -> Self {
+                self.align_self = Some(AlignSelf::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn self_start(mut self) -> Self {
+                self.align_self = Some(AlignSelf::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn self_end(mut self) -> Self {
+                self.align_self = Some(AlignSelf::End);
+                self
+            }
+
+            #[inline]
+            pub const fn self_center(mut self) -> Self {
+                self.align_self = Some(AlignSelf::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn self_stretch(mut self) -> Self {
+                self.align_self = Some(AlignSelf::Stretch);
+                self
+            }
+
+            #[inline]
+            pub const fn self_baseline(mut self) -> Self {
+                self.align_self = Some(AlignSelf::Baseline);
+                self
+            }
+
+            #[inline]
+            pub const fn place_content_center(mut self) -> Self {
+                self.align_content = Some(AlignContent::Center);
+                self.justify_content = Some(JustifyContent::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn place_content_start(mut self) -> Self {
+                self.align_content = Some(AlignContent::Start);
+                self.justify_content = Some(JustifyContent::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn place_content_end(mut self) -> Self {
+                self.align_content = Some(AlignContent::End);
+                self.justify_content = Some(JustifyContent::End);
+                self
+            }
+
+            #[inline]
+            pub const fn place_content_between(mut self) -> Self {
+                self.align_content = Some(AlignContent::Between);
+                self.justify_content = Some(JustifyContent::Between);
+                self
+            }
+
+            #[inline]
+            pub const fn place_content_around(mut self) -> Self {
+                self.align_content = Some(AlignContent::Around);
+                self.justify_content = Some(JustifyContent::Around);
+                self
+            }
+
+            #[inline]
+            pub const fn place_content_evenly(mut self) -> Self {
+                self.align_content = Some(AlignContent::Evenly);
+                self.justify_content = Some(JustifyContent::Evenly);
+                self
+            }
+
+            #[inline]
+            pub const fn place_content_baseline(mut self) -> Self {
+                self.align_content = Some(AlignContent::Baseline);
+                self.justify_content = Some(JustifyContent::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn place_content_stretch(mut self) -> Self {
+                self.align_content = Some(AlignContent::Stretch);
+                self.justify_content = Some(JustifyContent::Stretch);
+                self
+            }
+
+            #[inline]
+            pub const fn place_items_start(mut self) -> Self {
+                self.align_items = Some(AlignItems::Start);
+                self.justify_items = Some(JustifyItems::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn place_items_end(mut self) -> Self {
+                self.align_items = Some(AlignItems::End);
+                self.justify_items = Some(JustifyItems::End);
+                self
+            }
+
+            #[inline]
+            pub const fn place_items_center(mut self) -> Self {
+                self.align_items = Some(AlignItems::Center);
+                self.justify_items = Some(JustifyItems::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn place_items_baseline(mut self) -> Self {
+                self.align_items = Some(AlignItems::Baseline);
+                self.justify_items = Some(JustifyItems::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn place_items_stretch(mut self) -> Self {
+                self.align_items = Some(AlignItems::Stretch);
+                self.justify_items = Some(JustifyItems::Stretch);
+                self
+            }
+
+            #[inline]
+            pub const fn place_self_auto(mut self) -> Self {
+                self.align_self = Some(AlignSelf::Auto);
+                self.justify_self = Some(JustifySelf::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn place_self_start(mut self) -> Self {
+                self.align_self = Some(AlignSelf::Start);
+                self.justify_self = Some(JustifySelf::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn place_self_end(mut self) -> Self {
+                self.align_self = Some(AlignSelf::End);
+                self.justify_self = Some(JustifySelf::End);
+                self
+            }
+
+            #[inline]
+            pub const fn place_self_center(mut self) -> Self {
+                self.align_self = Some(AlignSelf::Center);
+                self.justify_self = Some(JustifySelf::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn place_self_stretch(mut self) -> Self {
+                self.align_self = Some(AlignSelf::Stretch);
+                self.justify_self = Some(JustifySelf::Stretch);
                 self
             }
 

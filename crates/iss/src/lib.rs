@@ -33,6 +33,7 @@
 extern crate self as iss;
 
 mod decorators;
+mod flex_grid;
 mod layout_m5;
 mod layout_widgets;
 mod sized;
@@ -47,17 +48,19 @@ use iced::widget::{
 use iced::{Background, Color, Element, Length, Padding, Pixels, Shadow, Size, Vector};
 
 pub use crate::decorators::IssRoundedClip;
+pub use crate::flex_grid::{IssFlex, IssGrid};
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
 #[doc(hidden)]
 pub use iss_core as __private_core;
 pub use iss_core::{
-    palette, parse_classes, AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
-    BreakInside, Breakpoint, Clear, Columns, Display, FlexDirection, Float, FontFamily, FontWeight,
-    Isolation, IssColor, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, LineHeight,
-    ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, ParseError, Position, Px,
-    ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TextAlign, TwUnit, Visibility, ZIndex,
-    DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
+    palette, parse_classes, AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak,
+    BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, Columns, Display, FlexDirection,
+    FlexWrap, Float, FontFamily, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, Isolation, IssColor, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent,
+    JustifyItems, JustifySelf, LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior,
+    ParseError, Position, Px, ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TextAlign,
+    TwUnit, Visibility, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -68,12 +71,14 @@ pub mod typed {
     pub use crate::{
         box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
         input_tw, palette, row_tw, stack_tw, text_tw, tw_resolve, tw_responsive, tw_themed,
-        AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear,
-        Columns, Display, Float, FontFamily, IntoIss, Isolation, IssAspectRatio, IssBoxDecoration,
-        IssColor, IssColumns, IssFloatFlow, IssHidden, IssImage, IssLength, IssOffset,
-        IssRoundedClip, IssScrollable, IssStyle, IssTheme, IssViewport, IssVisibility, LineHeight,
-        ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, Position, Px, ResolvedStyle,
-        ShadowPreset, StateStyle, StylePatch, TwExt, TwUnit, Visibility, ZIndex,
+        AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
+        BreakInside, Breakpoint, Clear, Columns, Display, FlexDirection, FlexWrap, Float,
+        FontFamily, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, IntoIss,
+        Isolation, IssAspectRatio, IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow,
+        IssGrid, IssHidden, IssImage, IssLength, IssOffset, IssRoundedClip, IssScrollable,
+        IssStyle, IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf,
+        LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, Position, Px,
+        ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TwExt, TwUnit, Visibility, ZIndex,
     };
 
     /// Starts a new typed [`IssStyle`] builder (`IssStyle::new()`).
@@ -89,11 +94,14 @@ pub mod short {
     pub use crate::{
         box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
         input_tw, palette, row_tw, stack_tw, text_tw, tw, tw_resolve, tw_responsive, tw_themed,
-        AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
-        Display, Float, IntoIss, Isolation, IssAspectRatio, IssBoxDecoration, IssColor, IssColumns,
-        IssFloatFlow, IssHidden, IssImage, IssOffset, IssScrollable, IssStyle, IssTheme,
-        IssViewport, IssVisibility, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior,
-        Position, Px, ResolvedStyle, StateStyle, StylePatch, TwExt, TwUnit, Visibility, ZIndex,
+        AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
+        BreakInside, Clear, Columns, Display, FlexDirection, FlexWrap, Float, GridAutoFlow,
+        GridLine, GridTemplate, GridTrack, GridTrackBound, IntoIss, Isolation, IssAspectRatio,
+        IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow, IssGrid, IssHidden,
+        IssImage, IssLength, IssOffset, IssScrollable, IssStyle, IssTheme, IssViewport,
+        IssVisibility, JustifyContent, JustifyItems, JustifySelf, ObjectFit, ObjectPosition,
+        Overflow, OverscrollBehavior, Position, Px, ResolvedStyle, StateStyle, StylePatch, TwExt,
+        TwUnit, Visibility, ZIndex,
     };
 
     /// Shorthand for `IssStyle::new()`.
@@ -113,6 +121,7 @@ use crate::decorators::{
     corners_to_radius, IssAlignSnap, IssClip, IssIsolate, IssPositioned, IssRing, IssStack,
     IssSurface,
 };
+use crate::flex_grid::{FlexGridItemMeta, IssFlexGridMeta};
 use crate::layout_m5::{is_hidden_element, IssFloatMeta};
 use crate::layout_widgets::IssBreakMeta;
 use crate::sized::IssSized;
@@ -367,9 +376,13 @@ fn is_out_of_flow_position(pos: Option<Position>) -> bool {
 
 fn resolve_box_lengths(style: &IssStyle) -> (Length, Length, bool) {
     let extra = content_box_extra(style);
-    let needs_sized_wrapper = matches!(style.width, Some(IssLength::Fraction(_, _)))
-        || matches!(style.height, Some(IssLength::Fraction(_, _)))
-        || style.min_width.is_some()
+    let needs_sized_wrapper = matches!(
+        style.width,
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_))
+    ) || matches!(
+        style.height,
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_))
+    ) || style.min_width.is_some()
         || style.min_height.is_some();
 
     let abs_stretch_x = is_out_of_flow_position(style.position)
@@ -381,7 +394,7 @@ fn resolve_box_lengths(style: &IssStyle) -> (Length, Length, bool) {
 
     let mut w = match style.width {
         Some(IssLength::Px(px)) => Length::Fixed(px + extra.width),
-        Some(IssLength::Full) | Some(IssLength::Fraction(_, _)) => Length::Fill,
+        Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_)) => Length::Fill,
         Some(IssLength::Auto) | None => {
             if abs_stretch_x
                 || (style.display == Some(Display::Block)
@@ -399,7 +412,7 @@ fn resolve_box_lengths(style: &IssStyle) -> (Length, Length, bool) {
 
     let mut h = match style.height {
         Some(IssLength::Px(px)) => Length::Fixed(px + extra.height),
-        Some(IssLength::Full) | Some(IssLength::Fraction(_, _)) => Length::Fill,
+        Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_)) => Length::Fill,
         Some(IssLength::Auto) | None => {
             if abs_stretch_y {
                 Length::Fill
@@ -409,7 +422,7 @@ fn resolve_box_lengths(style: &IssStyle) -> (Length, Length, bool) {
         }
     };
 
-    if style.flex_grow {
+    if style.is_flex_grow() && style.flex_basis == Some(IssLength::Percent(0.0)) {
         match (style.width, style.height) {
             (None, Some(_)) => w = Length::Fill,
             (Some(_), None) => h = Length::Fill,
@@ -501,12 +514,17 @@ where
             } else {
                 Length::Shrink
             });
-        if style.flex_grow && !inner_hint.height.is_fill() {
+        if style.is_flex_grow()
+            && style.flex_basis == Some(IssLength::Percent(0.0))
+            && !inner_hint.height.is_fill()
+        {
             outer = outer.width(Length::Fill);
         }
         outer.into()
     } else {
-        let outer_w = if inner_hint.width.is_fill() || style.flex_grow {
+        let outer_w = if inner_hint.width.is_fill()
+            || (style.is_flex_grow() && style.flex_basis == Some(IssLength::Percent(0.0)))
+        {
             Length::Fill
         } else {
             Length::Shrink
@@ -767,7 +785,7 @@ where
             style.min_height,
             style.max_height,
             extra,
-            style.flex_grow,
+            style.is_flex_grow(),
             abs_stretch_x,
             abs_stretch_y,
         )
@@ -782,7 +800,7 @@ where
             style.min_height,
             style.max_height,
             extra,
-            style.flex_grow,
+            style.is_flex_grow(),
         )
         .into();
     }
@@ -822,6 +840,42 @@ where
             style.break_after,
             style.break_inside,
             mb,
+        )
+        .into();
+    }
+
+    if style.has_flex_grid_item_meta() {
+        let baseline_hint = style.font_size.map(|sz| {
+            let [pt, _, _, _] = style.resolved_padding();
+            let [bt, _, _, _] = style.resolved_border_widths();
+            let lh = match style.resolved_line_height() {
+                Some(LineHeight::Absolute(px)) => px,
+                Some(LineHeight::Relative(r)) => (sz * r).round(),
+                None => (sz * 1.3).round(),
+            };
+            bt + pt + lh * 0.5 + sz * 0.35
+        });
+        elem = IssFlexGridMeta::new(
+            elem,
+            FlexGridItemMeta {
+                flex_basis: style.flex_basis,
+                flex_grow: style.flex_grow,
+                flex_shrink: style.flex_shrink,
+                order: style.order.unwrap_or(0),
+                grid_col_start: style.grid_col_start,
+                grid_col_end: style.grid_col_end,
+                grid_row_start: style.grid_row_start,
+                grid_row_end: style.grid_row_end,
+                align_self: style.align_self,
+                justify_self: style.justify_self,
+                has_explicit_width: style.width.is_some(),
+                has_explicit_height: style.height.is_some(),
+                min_width: style.min_width,
+                max_width: style.max_width,
+                min_height: style.min_height,
+                max_height: style.max_height,
+                baseline_hint,
+            },
         )
         .into();
     }
@@ -906,9 +960,10 @@ where
     wrap_in_styled_container(content.into(), style, align_x, align_y, false)
 }
 
-/// Creates a Tailwind-styled horizontal flex container (`flex-row`) with `gap-*`, `items-*`,
-/// `justify-*`, `divide-x`, `p-*`, `m-*`, `w-*`, `h-*`, `bg-*`, `border-*`, `ring-*`, `rounded-*`,
-/// `overflow-*`, and `shadow-*`.
+/// Creates a Tailwind-styled horizontal flex container (`flex-row` / `flex-row-reverse`) with
+/// `flex-wrap`/`flex-wrap-reverse`, `gap-*`, `items-*`, `justify-*`, `content-*`, child `basis-*`/
+/// `flex-*`/`grow-*`/`shrink-*`/`order-*`/`self-*`, `divide-x`, `p-*`, `m-*`, `w-*`, `h-*`,
+/// `bg-*`, `border-*`, `ring-*`, `rounded-*`, `overflow-*`, and `shadow-*`.
 pub fn row_tw<'a, Message, Theme, Renderer>(
     children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
     classes: impl IntoIss,
@@ -932,47 +987,6 @@ where
         .iter()
         .any(|c| c.as_widget().size_hint().width.is_fill());
 
-    let gap = style.gap_x.unwrap_or(0.0);
-    let justify = style.justify_content.unwrap_or(JustifyContent::Start);
-    let divide_w = style.divide_x.filter(|&w| w > 0.0);
-
-    let (row_children, effective_spacing) = if let Some(dw) = divide_w {
-        if children_vec.len() >= 2 {
-            let dcol = to_iced_color(style.resolved_divide_color());
-            let mut out = Vec::with_capacity(children_vec.len() * 3);
-            let last_idx = children_vec.len() - 1;
-            for (idx, child) in children_vec.into_iter().enumerate() {
-                out.push(child);
-                if idx < last_idx {
-                    if justify == JustifyContent::Between {
-                        out.push(Space::with_width(Length::Fill).into());
-                    } else if gap > 0.0 {
-                        out.push(Space::with_width(Length::Fixed(gap)).into());
-                    }
-                    out.push(make_divider(Length::Fixed(dw), Length::Fill, dcol));
-                }
-            }
-            (out, 0.0)
-        } else {
-            (children_vec, gap)
-        }
-    } else {
-        match justify {
-            JustifyContent::Between if children_vec.len() >= 2 => {
-                let mut spaced = Vec::with_capacity(children_vec.len() * 2 - 1);
-                let last_idx = children_vec.len() - 1;
-                for (idx, child) in children_vec.into_iter().enumerate() {
-                    spaced.push(child);
-                    if idx < last_idx {
-                        spaced.push(Space::with_width(Length::Fill).into());
-                    }
-                }
-                (spaced, gap / 2.0)
-            }
-            _ => (children_vec, gap),
-        }
-    };
-
     let (box_w, box_h, _) = resolve_box_lengths(&style);
     let outer_has_width = !matches!(box_w, Length::Shrink)
         || (is_out_of_flow_position(style.position)
@@ -983,43 +997,104 @@ where
             && style.pos_top.is_some_and(IssOffset::is_definite)
             && style.pos_bottom.is_some_and(IssOffset::is_definite));
 
-    let inner_width = match justify {
-        JustifyContent::Between if outer_has_width => Length::Fill,
-        JustifyContent::Start if outer_has_width && has_fill_child => Length::Fill,
-        _ if has_fill_child => Length::Fill,
-        _ => Length::Shrink,
-    };
+    let gap_x = style.gap_x.unwrap_or(0.0);
+    let gap_y = style.gap_y.unwrap_or(0.0);
+    let justify = style.justify_content.unwrap_or(JustifyContent::Start);
+    let divide_w = style.divide_x.filter(|&w| w > 0.0);
 
-    let inner_height = if outer_has_height {
+    if let Some(dw) = divide_w {
+        let (row_children, effective_spacing) = if children_vec.len() >= 2 {
+            let dcol = to_iced_color(style.resolved_divide_color());
+            let mut out = Vec::with_capacity(children_vec.len() * 3);
+            let last_idx = children_vec.len() - 1;
+            for (idx, child) in children_vec.into_iter().enumerate() {
+                out.push(child);
+                if idx < last_idx {
+                    if justify == JustifyContent::Between {
+                        out.push(Space::with_width(Length::Fill).into());
+                    } else if gap_x > 0.0 {
+                        out.push(Space::with_width(Length::Fixed(gap_x)).into());
+                    }
+                    out.push(make_divider(Length::Fixed(dw), Length::Fill, dcol));
+                }
+            }
+            (out, 0.0)
+        } else {
+            (children_vec, gap_x)
+        };
+
+        let inner_width = match justify {
+            JustifyContent::Between if outer_has_width => Length::Fill,
+            JustifyContent::Start if outer_has_width && has_fill_child => Length::Fill,
+            _ if has_fill_child => Length::Fill,
+            _ => Length::Shrink,
+        };
+        let inner_height = if outer_has_height {
+            Length::Fill
+        } else {
+            Length::Shrink
+        };
+        let align_y = match style.align_items {
+            Some(AlignItems::Center) => alignment::Vertical::Center,
+            Some(AlignItems::End) => alignment::Vertical::Bottom,
+            _ => alignment::Vertical::Top,
+        };
+        let row = Row::with_children(row_children)
+            .spacing(effective_spacing)
+            .align_y(align_y)
+            .width(inner_width)
+            .height(inner_height);
+        let ctr_align_x = match justify {
+            JustifyContent::Center if !has_fill_child => Some(alignment::Horizontal::Center),
+            JustifyContent::End if !has_fill_child => Some(alignment::Horizontal::Right),
+            _ => None,
+        };
+        return wrap_in_styled_container(row.into(), style, ctr_align_x, None, false);
+    }
+
+    let scroll_x = matches!(style.overflow_x, Some(Overflow::Auto | Overflow::Scroll));
+    let scroll_y = matches!(style.overflow_y, Some(Overflow::Auto | Overflow::Scroll));
+    let inner_width = if scroll_x {
+        Length::Shrink
+    } else if outer_has_width || has_fill_child {
         Length::Fill
     } else {
         Length::Shrink
     };
-
-    let align_y = match style.align_items {
-        Some(AlignItems::Center) => alignment::Vertical::Center,
-        Some(AlignItems::End) => alignment::Vertical::Bottom,
-        Some(AlignItems::Start) | None => alignment::Vertical::Top,
+    let inner_height = if scroll_y {
+        Length::Shrink
+    } else if outer_has_height {
+        Length::Fill
+    } else {
+        Length::Shrink
     };
-
-    let row = Row::with_children(row_children)
-        .spacing(effective_spacing)
-        .align_y(align_y)
-        .width(inner_width)
-        .height(inner_height);
-
-    let ctr_align_x = match justify {
-        JustifyContent::Center if !has_fill_child => Some(alignment::Horizontal::Center),
-        JustifyContent::End if !has_fill_child => Some(alignment::Horizontal::Right),
-        _ => None,
+    let dir = match style.flex_direction {
+        Some(FlexDirection::RowReverse) => FlexDirection::RowReverse,
+        _ => FlexDirection::Row,
     };
+    let wrap = style.flex_wrap.unwrap_or(FlexWrap::Nowrap);
+    let align_content = style.align_content.unwrap_or(AlignContent::Normal);
+    let align_items = style.align_items.unwrap_or(AlignItems::Start);
 
-    wrap_in_styled_container(row.into(), style, ctr_align_x, None, false)
+    let flex = IssFlex::new(
+        children_vec,
+        dir,
+        wrap,
+        gap_x,
+        gap_y,
+        justify,
+        align_content,
+        align_items,
+        inner_width,
+        inner_height,
+    );
+    wrap_in_styled_container(flex.into(), style, None, None, false)
 }
 
-/// Creates a Tailwind-styled vertical flex container (`flex-col`) with `gap-*`, `items-*`,
-/// `justify-*`, `divide-y`, `p-*`, `m-*`, `w-*`, `h-*`, `bg-*`, `border-*`, `ring-*`, `rounded-*`,
-/// `overflow-*`, and `shadow-*`.
+/// Creates a Tailwind-styled vertical flex container (`flex-col` / `flex-col-reverse`) with
+/// `flex-wrap`/`flex-wrap-reverse`, `gap-*`, `items-*`, `justify-*`, `content-*`, child `basis-*`/
+/// `flex-*`/`grow-*`/`shrink-*`/`order-*`/`self-*`, `divide-y`, `p-*`, `m-*`, `w-*`, `h-*`,
+/// `bg-*`, `border-*`, `ring-*`, `rounded-*`, `overflow-*`, and `shadow-*`.
 pub fn col_tw<'a, Message, Theme, Renderer>(
     children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
     classes: impl IntoIss,
@@ -1043,47 +1118,6 @@ where
         .iter()
         .any(|c| c.as_widget().size_hint().height.is_fill());
 
-    let gap = style.gap_y.unwrap_or(0.0);
-    let justify = style.justify_content.unwrap_or(JustifyContent::Start);
-    let divide_w = style.divide_y.filter(|&w| w > 0.0);
-
-    let (col_children, effective_spacing) = if let Some(dw) = divide_w {
-        if children_vec.len() >= 2 {
-            let dcol = to_iced_color(style.resolved_divide_color());
-            let mut out = Vec::with_capacity(children_vec.len() * 3);
-            let last_idx = children_vec.len() - 1;
-            for (idx, child) in children_vec.into_iter().enumerate() {
-                out.push(child);
-                if idx < last_idx {
-                    if justify == JustifyContent::Between {
-                        out.push(Space::with_height(Length::Fill).into());
-                    } else if gap > 0.0 {
-                        out.push(Space::with_height(Length::Fixed(gap)).into());
-                    }
-                    out.push(make_divider(Length::Fill, Length::Fixed(dw), dcol));
-                }
-            }
-            (out, 0.0)
-        } else {
-            (children_vec, gap)
-        }
-    } else {
-        match justify {
-            JustifyContent::Between if children_vec.len() >= 2 => {
-                let mut spaced = Vec::with_capacity(children_vec.len() * 2 - 1);
-                let last_idx = children_vec.len() - 1;
-                for (idx, child) in children_vec.into_iter().enumerate() {
-                    spaced.push(child);
-                    if idx < last_idx {
-                        spaced.push(Space::with_height(Length::Fill).into());
-                    }
-                }
-                (spaced, gap / 2.0)
-            }
-            _ => (children_vec, gap),
-        }
-    };
-
     let (box_w, box_h, _) = resolve_box_lengths(&style);
     let outer_has_width = !matches!(box_w, Length::Shrink)
         || (is_out_of_flow_position(style.position)
@@ -1094,46 +1128,106 @@ where
             && style.pos_top.is_some_and(IssOffset::is_definite)
             && style.pos_bottom.is_some_and(IssOffset::is_definite));
 
-    let inner_width = if outer_has_width {
+    let gap_x = style.gap_x.unwrap_or(0.0);
+    let gap_y = style.gap_y.unwrap_or(0.0);
+    let justify = style.justify_content.unwrap_or(JustifyContent::Start);
+    let divide_w = style.divide_y.filter(|&w| w > 0.0);
+
+    if let Some(dw) = divide_w {
+        let (col_children, effective_spacing) = if children_vec.len() >= 2 {
+            let dcol = to_iced_color(style.resolved_divide_color());
+            let mut out = Vec::with_capacity(children_vec.len() * 3);
+            let last_idx = children_vec.len() - 1;
+            for (idx, child) in children_vec.into_iter().enumerate() {
+                out.push(child);
+                if idx < last_idx {
+                    if justify == JustifyContent::Between {
+                        out.push(Space::with_height(Length::Fill).into());
+                    } else if gap_y > 0.0 {
+                        out.push(Space::with_height(Length::Fixed(gap_y)).into());
+                    }
+                    out.push(make_divider(Length::Fill, Length::Fixed(dw), dcol));
+                }
+            }
+            (out, 0.0)
+        } else {
+            (children_vec, gap_y)
+        };
+
+        let inner_width = if outer_has_width {
+            Length::Fill
+        } else {
+            Length::Shrink
+        };
+        let inner_height = if style.is_scrollable() {
+            Length::Shrink
+        } else {
+            match justify {
+                JustifyContent::Between if outer_has_height => Length::Fill,
+                JustifyContent::Start if outer_has_height && has_fill_child => Length::Fill,
+                _ if has_fill_child => Length::Fill,
+                _ => Length::Shrink,
+            }
+        };
+        let align_x = match style.align_items {
+            Some(AlignItems::Center) => alignment::Horizontal::Center,
+            Some(AlignItems::End) => alignment::Horizontal::Right,
+            _ => alignment::Horizontal::Left,
+        };
+        let col = Column::with_children(col_children)
+            .spacing(effective_spacing)
+            .align_x(align_x)
+            .width(inner_width)
+            .height(inner_height);
+        let ctr_align_y = match justify {
+            JustifyContent::Center if !has_fill_child => Some(alignment::Vertical::Center),
+            JustifyContent::End if !has_fill_child => Some(alignment::Vertical::Bottom),
+            _ => None,
+        };
+        return wrap_in_styled_container(col.into(), style, None, ctr_align_y, false);
+    }
+
+    let scroll_x = matches!(style.overflow_x, Some(Overflow::Auto | Overflow::Scroll));
+    let scroll_y = matches!(style.overflow_y, Some(Overflow::Auto | Overflow::Scroll));
+    let inner_width = if scroll_x {
+        Length::Shrink
+    } else if outer_has_width {
         Length::Fill
     } else {
         Length::Shrink
     };
-
-    let inner_height = if style.is_scrollable() {
+    let inner_height = if scroll_y {
         Length::Shrink
+    } else if outer_has_height || has_fill_child {
+        Length::Fill
     } else {
-        match justify {
-            JustifyContent::Between if outer_has_height => Length::Fill,
-            JustifyContent::Start if outer_has_height && has_fill_child => Length::Fill,
-            _ if has_fill_child => Length::Fill,
-            _ => Length::Shrink,
-        }
+        Length::Shrink
     };
-
-    let align_x = match style.align_items {
-        Some(AlignItems::Center) => alignment::Horizontal::Center,
-        Some(AlignItems::End) => alignment::Horizontal::Right,
-        Some(AlignItems::Start) | None => alignment::Horizontal::Left,
+    let dir = match style.flex_direction {
+        Some(FlexDirection::ColReverse) => FlexDirection::ColReverse,
+        _ => FlexDirection::Col,
     };
+    let wrap = style.flex_wrap.unwrap_or(FlexWrap::Nowrap);
+    let align_content = style.align_content.unwrap_or(AlignContent::Normal);
+    let align_items = style.align_items.unwrap_or(AlignItems::Start);
 
-    let col = Column::with_children(col_children)
-        .spacing(effective_spacing)
-        .align_x(align_x)
-        .width(inner_width)
-        .height(inner_height);
-
-    let ctr_align_y = match justify {
-        JustifyContent::Center if !has_fill_child => Some(alignment::Vertical::Center),
-        JustifyContent::End if !has_fill_child => Some(alignment::Vertical::Bottom),
-        _ => None,
-    };
-
-    wrap_in_styled_container(col.into(), style, None, ctr_align_y, false)
+    let flex = IssFlex::new(
+        children_vec,
+        dir,
+        wrap,
+        gap_x,
+        gap_y,
+        justify,
+        align_content,
+        align_items,
+        inner_width,
+        inner_height,
+    );
+    wrap_in_styled_container(flex.into(), style, None, None, false)
 }
 
-/// Creates a responsive flex container dispatching to [`row_tw`] when `flex-row` is active
-/// and [`col_tw`] when `flex-col` (or default) is active, enabling `flex-col sm:flex-row`.
+/// Creates a responsive flex container dispatching to [`row_tw`] when `flex-row`/`flex-row-reverse`
+/// is active and [`col_tw`] when `flex-col`/`flex-col-reverse` (or default) is active.
 pub fn flex_tw<'a, Message, Theme, Renderer>(
     children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
     classes: impl IntoIss,
@@ -1147,7 +1241,7 @@ where
 {
     let style = classes.into_iss();
     match style.flex_direction {
-        Some(FlexDirection::Row) => row_tw(children, style),
+        Some(FlexDirection::Row | FlexDirection::RowReverse) => row_tw(children, style),
         _ => col_tw(children, style),
     }
 }
@@ -1264,8 +1358,9 @@ where
     wrap_in_styled_container(img.into(), style, None, None, false)
 }
 
-/// Creates a Tailwind-styled equal-column CSS Grid (`grid`, `grid-cols-1..6`, `gap-*`,
-/// `gap-x-*`, `gap-y-*`) matching `display: grid; grid-template-columns: repeat(N, minmax(0, 1fr))`.
+/// Creates a full W3C CSS 2D Grid container (`grid`, `grid-cols-1..12`/`none`/`[...]`,
+/// `grid-rows-1..12`/`none`/`[...]`, `col-*`, `row-*`, `grid-flow-*`, `auto-cols-*`,
+/// `auto-rows-*`, `gap-*`, `justify-*`, `content-*`, `items-*`, `self-*`, `place-*`).
 pub fn grid_tw<'a, Message, Theme, Renderer>(
     children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
     classes: impl IntoIss,
@@ -1281,45 +1376,50 @@ where
     if style.is_hidden() {
         return IssHidden::new().into();
     }
-    let cols = usize::from(style.grid_cols.unwrap_or(1).max(1));
-    let gx = style.gap_x.unwrap_or(0.0);
-    let gy = style.gap_y.unwrap_or(0.0);
-    let align_y = match style.align_items {
-        Some(AlignItems::Center) => alignment::Vertical::Center,
-        Some(AlignItems::End) => alignment::Vertical::Bottom,
-        Some(AlignItems::Start) | None => alignment::Vertical::Top,
-    };
-
-    let mut iter = children
+    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
         .into_iter()
         .filter(|c| !is_hidden_element(c))
-        .peekable();
-    let mut rows: Vec<Element<'a, Message, Theme, Renderer>> = Vec::new();
+        .collect();
 
-    while iter.peek().is_some() {
-        let mut cells: Vec<Element<'a, Message, Theme, Renderer>> = Vec::with_capacity(cols);
-        for _ in 0..cols {
-            if let Some(child) = iter.next() {
-                cells.push(Container::new(child).width(Length::Fill).into());
-            } else {
-                cells.push(Space::with_width(Length::Fill).into());
-            }
-        }
-        rows.push(
-            Row::with_children(cells)
-                .spacing(gx)
-                .align_y(align_y)
-                .width(Length::Fill)
-                .into(),
-        );
-    }
+    let (box_w, box_h, _) = resolve_box_lengths(&style);
+    let outer_has_width = !matches!(box_w, Length::Shrink)
+        || (is_out_of_flow_position(style.position)
+            && style.pos_left.is_some_and(IssOffset::is_definite)
+            && style.pos_right.is_some_and(IssOffset::is_definite));
+    let outer_has_height = !matches!(box_h, Length::Shrink)
+        || (is_out_of_flow_position(style.position)
+            && style.pos_top.is_some_and(IssOffset::is_definite)
+            && style.pos_bottom.is_some_and(IssOffset::is_definite));
 
-    let grid_col = Column::with_children(rows)
-        .spacing(gy)
-        .width(Length::Fill)
-        .height(Length::Shrink);
+    let inner_w = if style.display == Some(Display::InlineGrid) && !outer_has_width {
+        Length::Shrink
+    } else {
+        Length::Fill
+    };
+    let inner_h = if outer_has_height {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
 
-    wrap_in_styled_container(grid_col.into(), style, None, None, false)
+    let grid = IssGrid::new(
+        children_vec,
+        style.grid_template_columns,
+        style.grid_template_rows,
+        style.grid_auto_flow.unwrap_or(GridAutoFlow::Row),
+        style.grid_auto_columns.unwrap_or(GridTrack::Auto),
+        style.grid_auto_rows.unwrap_or(GridTrack::Auto),
+        style.gap_x.unwrap_or(0.0),
+        style.gap_y.unwrap_or(0.0),
+        style.justify_content.unwrap_or(JustifyContent::Normal),
+        style.align_content.unwrap_or(AlignContent::Normal),
+        style.justify_items.unwrap_or(JustifyItems::Stretch),
+        style.align_items.unwrap_or(AlignItems::Start),
+        inner_w,
+        inner_h,
+    );
+
+    wrap_in_styled_container(grid.into(), style, None, None, false)
 }
 
 /// Creates a Tailwind-styled CSS Multi-column Layout container (`columns-<N>`, `columns-3xs`..`7xl`,
@@ -1410,7 +1510,7 @@ where
     let text_align = style.text_align.unwrap_or(TextAlign::Left);
     let width = match style.width {
         Some(IssLength::Px(px)) => Length::Fixed(px),
-        Some(IssLength::Full) | Some(IssLength::Fraction(_, _)) => Length::Fill,
+        Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_)) => Length::Fill,
         Some(IssLength::Auto) | None => Length::Shrink,
     };
 
@@ -1431,6 +1531,42 @@ where
     .into();
 
     elem = apply_outer_margin(elem, &style);
+
+    if style.has_flex_grid_item_meta() {
+        let baseline_hint = style.font_size.map(|sz| {
+            let [pt, _, _, _] = style.resolved_padding();
+            let [bt, _, _, _] = style.resolved_border_widths();
+            let lh = match style.resolved_line_height() {
+                Some(LineHeight::Absolute(px)) => px,
+                Some(LineHeight::Relative(r)) => (sz * r).round(),
+                None => (sz * 1.3).round(),
+            };
+            bt + pt + lh * 0.5 + sz * 0.35
+        });
+        elem = IssFlexGridMeta::new(
+            elem,
+            FlexGridItemMeta {
+                flex_basis: style.flex_basis,
+                flex_grow: style.flex_grow,
+                flex_shrink: style.flex_shrink,
+                order: style.order.unwrap_or(0),
+                grid_col_start: style.grid_col_start,
+                grid_col_end: style.grid_col_end,
+                grid_row_start: style.grid_row_start,
+                grid_row_end: style.grid_row_end,
+                align_self: style.align_self,
+                justify_self: style.justify_self,
+                has_explicit_width: style.width.is_some(),
+                has_explicit_height: style.height.is_some(),
+                min_width: style.min_width,
+                max_width: style.max_width,
+                min_height: style.min_height,
+                max_height: style.max_height,
+                baseline_hint,
+            },
+        )
+        .into();
+    }
 
     if matches!(style.position, Some(Position::Absolute | Position::Fixed)) {
         elem = IssPositioned::new(
@@ -1506,7 +1642,7 @@ where
         if !(style.whitespace_nowrap || style.truncate) {
             t = t.width(match w {
                 IssLength::Px(px) => Length::Fixed(px),
-                IssLength::Full | IssLength::Fraction(_, _) => Length::Fill,
+                IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_) => Length::Fill,
                 IssLength::Auto => Length::Shrink,
             });
         }
@@ -1514,7 +1650,7 @@ where
     if let Some(h) = style.height {
         t = t.height(match h {
             IssLength::Px(px) => Length::Fixed(px),
-            IssLength::Full | IssLength::Fraction(_, _) => Length::Fill,
+            IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_) => Length::Fill,
             IssLength::Auto => Length::Shrink,
         });
     }
@@ -1800,6 +1936,13 @@ mod tests {
          fixed top-1/2 left-1/2 -z-10"
     );
 
+    const COMPILE_TIME_M6: IssStyle = tw!(
+        "flex-row-reverse flex-wrap-reverse basis-1/3 flex-auto grow-2 shrink-0 -order-1 \
+         grid-cols-4 grid-rows-3 col-span-2 row-start-1 row-end-3 grid-flow-dense \
+         auto-cols-fr auto-rows-[48px] justify-evenly justify-items-center justify-self-end \
+         content-between items-stretch self-center place-items-center place-self-stretch"
+    );
+
     #[test]
     fn compile_time_tw_matches_runtime_parser_and_typed_builder() {
         let runtime = "p-4 bg-zinc-900 border border-zinc-700 rounded-xl shadow-md \
@@ -1885,6 +2028,32 @@ mod tests {
             .left_half()
             .neg_z_10();
         assert_eq!(COMPILE_TIME_M5, typed_m5);
+
+        let typed_m6 = IssStyle::new()
+            .flex_row_reverse()
+            .flex_wrap_reverse()
+            .basis_third()
+            .flex_auto()
+            .grow_n(2)
+            .shrink_0()
+            .order(-1)
+            .grid_cols(4)
+            .grid_rows(3)
+            .col_span(2)
+            .row_start(1)
+            .row_end(3)
+            .grid_flow_dense()
+            .auto_cols_fr()
+            .auto_rows_px(48)
+            .justify_evenly()
+            .justify_items_center()
+            .justify_self_end()
+            .content_between()
+            .items_stretch()
+            .self_center()
+            .place_items_center()
+            .place_self_stretch();
+        assert_eq!(COMPILE_TIME_M6, typed_m6);
 
         let vp = IssViewport::dark(800.0);
         assert_eq!(vp.breakpoint(), Breakpoint::Md);

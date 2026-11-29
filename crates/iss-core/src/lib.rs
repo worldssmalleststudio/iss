@@ -12,11 +12,13 @@ pub use builder::{Px, TwUnit};
 pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
-    AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint,
-    Clear, Columns, Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssLength,
-    IssOffset, IssStyle, IssTheme, JustifyContent, LineHeight, ObjectFit, ObjectPosition, Overflow,
-    OverscrollBehavior, Position, ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TextAlign,
-    Visibility, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Breakpoint, Clear, Columns, Display, FlexDirection, FlexWrap, Float, FontFamily,
+    FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Isolation,
+    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
+    LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, Position, ResolvedStyle,
+    ShadowPreset, StateStyle, StylePatch, TextAlign, Visibility, ZIndex, DEFAULT_BORDER_COLOR,
+    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
 #[cfg(test)]
@@ -75,8 +77,9 @@ mod tests {
         assert_eq!(s.flex_direction, Some(FlexDirection::Row));
         assert_eq!(s.align_items, Some(AlignItems::Center));
         assert_eq!(s.justify_content, Some(JustifyContent::Between));
-        assert!(s.flex_grow);
-        assert!(s.flex_shrink_zero);
+        assert_eq!(s.flex_grow, Some(1.0));
+        assert_eq!(s.flex_shrink, Some(0.0));
+        assert_eq!(s.flex_basis, Some(IssLength::Percent(0.0)));
     }
 
     #[test]
@@ -255,7 +258,7 @@ mod tests {
 
         let gr = parse_classes("grid grid-cols-3 gap-x-4 gap-y-2").unwrap();
         assert!(gr.display_grid);
-        assert_eq!(gr.grid_cols, Some(3));
+        assert_eq!(gr.grid_template_columns, Some(GridTemplate::RepeatEqual(3)));
         assert!(gr
             .to_inline_css()
             .contains("grid-template-columns: repeat(3, minmax(0, 1fr))"));
@@ -662,5 +665,165 @@ mod tests {
         assert_eq!(r.box_sizing, Some(BoxSizing::Content));
         assert_eq!(r.isolation, Some(Isolation::Isolate));
         assert_eq!(r.visibility, Some(Visibility::Hidden));
+    }
+
+    #[inline(never)]
+    fn assert_tw_eq(cls: &str, typed: IssStyle) {
+        let parsed = parse_classes(cls).unwrap_or_else(|e| panic!("failed to parse '{cls}': {e}"));
+        assert_eq!(parsed, typed, "{cls}");
+        assert_eq!(parsed.to_inline_css(), typed.to_inline_css(), "css: {cls}");
+    }
+
+    #[test]
+    fn parses_milestone6_flexbox_and_grid_complete_and_matches_typed_builders() {
+        // 1. Flexbox core, wrapping, basis, flex shorthands, grow, shrink, order (#20..#26)
+        assert_tw_eq(
+            "flex-row-reverse flex-wrap-reverse basis-1/3 flex-auto grow-2 shrink-0 order-first",
+            IssStyle::new()
+                .flex_row_reverse()
+                .flex_wrap_reverse()
+                .basis_third()
+                .flex_auto()
+                .grow_n(2)
+                .shrink_0()
+                .order_first(),
+        );
+        assert_tw_eq("flex-col-reverse", IssStyle::new().flex_col_reverse());
+        assert_tw_eq("flex-wrap", IssStyle::new().flex_wrap());
+        assert_tw_eq("flex-nowrap", IssStyle::new().flex_nowrap());
+        assert_tw_eq("flex-initial", IssStyle::new().flex_initial());
+        assert_tw_eq("flex-none", IssStyle::new().flex_none());
+        assert_tw_eq("flex-2", IssStyle::new().flex_num(2));
+        assert_tw_eq(
+            "flex-[2_0_120px]",
+            IssStyle::new().flex_shorthand(2, 0, IssLength::Px(120.0)),
+        );
+        assert_tw_eq("grow", IssStyle::new().grow());
+        assert_tw_eq("grow-0", IssStyle::new().grow_0());
+        assert_tw_eq("grow-[2.5]", IssStyle::new().grow_n(2.5));
+        assert_tw_eq("shrink", IssStyle::new().shrink());
+        assert_tw_eq("shrink-2", IssStyle::new().shrink_n(2));
+        assert_tw_eq("shrink-[0.5]", IssStyle::new().shrink_n(0.5));
+        assert_tw_eq("basis-24", IssStyle::new().basis(24));
+        assert_tw_eq("basis-auto", IssStyle::new().basis_auto());
+        assert_tw_eq("basis-full", IssStyle::new().basis_full());
+        assert_tw_eq("basis-2/3", IssStyle::new().basis_two_thirds());
+        assert_tw_eq("basis-xs", IssStyle::new().basis_xs());
+        assert_tw_eq("basis-7xl", IssStyle::new().basis_7xl());
+        assert_tw_eq("basis-[140px]", IssStyle::new().basis_px(140));
+        assert_tw_eq("basis-[40%]", IssStyle::new().basis_percent(40));
+        assert_tw_eq("order-3", IssStyle::new().order(3));
+        assert_tw_eq("-order-2", IssStyle::new().order(-2));
+        assert_tw_eq("order-last", IssStyle::new().order_last());
+        assert_tw_eq("order-none", IssStyle::new().order_none());
+        assert_tw_eq("order-[42]", IssStyle::new().order(42));
+
+        // 2. CSS Grid 2D templates, placement, auto-flow, auto-tracks (#27..#33)
+        assert_tw_eq("grid-cols-12", IssStyle::new().grid_cols(12));
+        assert_tw_eq("grid-cols-none", IssStyle::new().grid_cols_none());
+        assert_tw_eq("grid-rows-4", IssStyle::new().grid_rows(4));
+        assert_tw_eq("grid-rows-none", IssStyle::new().grid_rows_none());
+        assert_tw_eq(
+            "grid-cols-[80px_minmax(60px,1fr)_auto]",
+            IssStyle::new().grid_cols_tracks(&[
+                GridTrack::Px(80.0),
+                GridTrack::MinMax(GridTrackBound::Px(60.0), GridTrackBound::Fr(1.0)),
+                GridTrack::Auto,
+            ]),
+        );
+        assert!(parse_classes("grid-cols-[80px_minmax(60px,1fr)_auto]")
+            .unwrap()
+            .to_inline_css()
+            .contains("grid-template-columns: 80px minmax(60px, 1fr) auto"));
+        assert_tw_eq(
+            "grid-rows-[repeat(3,48px)]",
+            IssStyle::new().grid_rows_tracks(&[
+                GridTrack::Px(48.0),
+                GridTrack::Px(48.0),
+                GridTrack::Px(48.0),
+            ]),
+        );
+        assert_tw_eq("col-auto", IssStyle::new().col_auto());
+        assert_tw_eq("col-span-2", IssStyle::new().col_span(2));
+        assert_tw_eq("col-span-full", IssStyle::new().col_span_full());
+        assert_tw_eq("col-start-2 col-end-4", IssStyle::new().col_start(2).col_end(4));
+        assert_tw_eq(
+            "col-[2_/_span_2]",
+            IssStyle::new().col_lines(GridLine::Line(2), GridLine::Span(2)),
+        );
+        assert_tw_eq("row-auto", IssStyle::new().row_auto());
+        assert_tw_eq("row-span-2", IssStyle::new().row_span(2));
+        assert_tw_eq("row-span-full", IssStyle::new().row_span_full());
+        assert_tw_eq("row-start-1 row-end-3", IssStyle::new().row_start(1).row_end(3));
+        assert_tw_eq("grid-flow-row", IssStyle::new().grid_flow_row());
+        assert_tw_eq("grid-flow-col", IssStyle::new().grid_flow_col());
+        assert_tw_eq("grid-flow-dense", IssStyle::new().grid_flow_dense());
+        assert_tw_eq("grid-flow-row-dense", IssStyle::new().grid_flow_row_dense());
+        assert_tw_eq("grid-flow-col-dense", IssStyle::new().grid_flow_col_dense());
+        assert_tw_eq("auto-cols-auto", IssStyle::new().auto_cols_auto());
+        assert_tw_eq("auto-cols-min", IssStyle::new().auto_cols_min());
+        assert_tw_eq("auto-cols-max", IssStyle::new().auto_cols_max());
+        assert_tw_eq("auto-cols-fr", IssStyle::new().auto_cols_fr());
+        assert_tw_eq("auto-cols-[64px]", IssStyle::new().auto_cols_px(64));
+        assert_tw_eq("auto-rows-auto", IssStyle::new().auto_rows_auto());
+        assert_tw_eq("auto-rows-min", IssStyle::new().auto_rows_min());
+        assert_tw_eq("auto-rows-max", IssStyle::new().auto_rows_max());
+        assert_tw_eq("auto-rows-fr", IssStyle::new().auto_rows_fr());
+        assert_tw_eq("auto-rows-[48px]", IssStyle::new().auto_rows_px(48));
+
+        // 3. Full 2D alignment (#34..#43)
+        assert_tw_eq("justify-normal", IssStyle::new().justify_normal());
+        assert_tw_eq("justify-start", IssStyle::new().justify_start());
+        assert_tw_eq("justify-end", IssStyle::new().justify_end());
+        assert_tw_eq("justify-center", IssStyle::new().justify_center());
+        assert_tw_eq("justify-between", IssStyle::new().justify_between());
+        assert_tw_eq("justify-around", IssStyle::new().justify_around());
+        assert_tw_eq("justify-evenly", IssStyle::new().justify_evenly());
+        assert_tw_eq("justify-stretch", IssStyle::new().justify_stretch());
+        assert_tw_eq("justify-items-start", IssStyle::new().justify_items_start());
+        assert_tw_eq("justify-items-end", IssStyle::new().justify_items_end());
+        assert_tw_eq("justify-items-center", IssStyle::new().justify_items_center());
+        assert_tw_eq("justify-items-stretch", IssStyle::new().justify_items_stretch());
+        assert_tw_eq("justify-items-normal", IssStyle::new().justify_items_normal());
+        assert_tw_eq("justify-self-auto", IssStyle::new().justify_self_auto());
+        assert_tw_eq("justify-self-start", IssStyle::new().justify_self_start());
+        assert_tw_eq("justify-self-end", IssStyle::new().justify_self_end());
+        assert_tw_eq("justify-self-center", IssStyle::new().justify_self_center());
+        assert_tw_eq("justify-self-stretch", IssStyle::new().justify_self_stretch());
+        assert_tw_eq("content-normal", IssStyle::new().content_normal());
+        assert_tw_eq("content-center", IssStyle::new().content_center());
+        assert_tw_eq("content-start", IssStyle::new().content_start());
+        assert_tw_eq("content-end", IssStyle::new().content_end());
+        assert_tw_eq("content-between", IssStyle::new().content_between());
+        assert_tw_eq("content-around", IssStyle::new().content_around());
+        assert_tw_eq("content-evenly", IssStyle::new().content_evenly());
+        assert_tw_eq("content-stretch", IssStyle::new().content_stretch());
+        assert_tw_eq("items-baseline", IssStyle::new().items_baseline());
+        assert_tw_eq("items-stretch", IssStyle::new().items_stretch());
+        assert_tw_eq("self-auto", IssStyle::new().self_auto());
+        assert_tw_eq("self-start", IssStyle::new().self_start());
+        assert_tw_eq("self-end", IssStyle::new().self_end());
+        assert_tw_eq("self-center", IssStyle::new().self_center());
+        assert_tw_eq("self-stretch", IssStyle::new().self_stretch());
+        assert_tw_eq("self-baseline", IssStyle::new().self_baseline());
+        assert_tw_eq("place-content-center", IssStyle::new().place_content_center());
+        assert_tw_eq("place-content-between", IssStyle::new().place_content_between());
+        assert_tw_eq("place-content-evenly", IssStyle::new().place_content_evenly());
+        assert_tw_eq("place-items-center", IssStyle::new().place_items_center());
+        assert_tw_eq("place-items-end", IssStyle::new().place_items_end());
+        assert_tw_eq("place-items-stretch", IssStyle::new().place_items_stretch());
+        assert_tw_eq("place-self-auto", IssStyle::new().place_self_auto());
+        assert_tw_eq("place-self-start", IssStyle::new().place_self_start());
+        assert_tw_eq("place-self-end", IssStyle::new().place_self_end());
+        assert_tw_eq("place-self-center", IssStyle::new().place_self_center());
+        assert_tw_eq("place-self-stretch", IssStyle::new().place_self_stretch());
+
+        // 4. Responsive resolution preserves M6 fields
+        let resp = parse_classes("grid-cols-1 sm:grid-cols-4 md:grid-flow-dense lg:place-items-center").unwrap();
+        let resolved = resp.resolve_for_width(1024.0);
+        assert_eq!(resolved.grid_template_columns, Some(GridTemplate::RepeatEqual(4)));
+        assert_eq!(resolved.grid_auto_flow, Some(GridAutoFlow::Dense));
+        assert_eq!(resolved.align_items, Some(AlignItems::Center));
+        assert_eq!(resolved.justify_items, Some(JustifyItems::Center));
     }
 }

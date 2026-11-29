@@ -3,11 +3,12 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    Clear, Columns, Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssColor,
-    IssLength, IssOffset, IssStyle, JustifyContent, LineHeight, ObjectFit, ObjectPosition,
-    Overflow, OverscrollBehavior, Position, ShadowPreset, StateStyle, StylePatch, TextAlign,
-    Visibility, ZIndex,
+    parse_classes, AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing,
+    BreakEdge, BreakInside, Clear, Columns, Display, FlexDirection, FlexWrap, Float, FontFamily,
+    FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Isolation,
+    IssColor, IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf,
+    LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, Position, ShadowPreset,
+    StateStyle, StylePatch, TextAlign, Visibility, ZIndex,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -111,13 +112,6 @@ fn emit_opt_f32(v: Option<f32>) -> String {
     }
 }
 
-fn emit_opt_u8(v: Option<u8>) -> String {
-    match v {
-        Some(x) => format!("Some({x}_u8)"),
-        None => String::from("None"),
-    }
-}
-
 fn emit_opt_z_index(v: Option<ZIndex>) -> String {
     match v {
         None => String::from("None"),
@@ -180,6 +174,13 @@ fn emit_opt_color(c: Option<IssColor>) -> String {
     }
 }
 
+fn emit_opt_i32(v: Option<i32>) -> String {
+    match v {
+        Some(x) => format!("Some({x}_i32)"),
+        None => String::from("None"),
+    }
+}
+
 fn emit_opt_length(len: Option<IssLength>) -> String {
     match len {
         None => String::from("None"),
@@ -191,6 +192,9 @@ fn emit_opt_length(len: Option<IssLength>) -> String {
         Some(IssLength::Fraction(n, d)) => {
             format!("Some(::iss::__private_core::IssLength::Fraction({n}, {d}))")
         }
+        Some(IssLength::Percent(p)) => {
+            format!("Some(::iss::__private_core::IssLength::Percent({p:?}_f32))")
+        }
     }
 }
 
@@ -198,7 +202,115 @@ fn emit_opt_flex_dir(d: Option<FlexDirection>) -> &'static str {
     match d {
         None => "None",
         Some(FlexDirection::Row) => "Some(::iss::__private_core::FlexDirection::Row)",
+        Some(FlexDirection::RowReverse) => {
+            "Some(::iss::__private_core::FlexDirection::RowReverse)"
+        }
         Some(FlexDirection::Col) => "Some(::iss::__private_core::FlexDirection::Col)",
+        Some(FlexDirection::ColReverse) => {
+            "Some(::iss::__private_core::FlexDirection::ColReverse)"
+        }
+    }
+}
+
+fn emit_opt_flex_wrap(w: Option<FlexWrap>) -> &'static str {
+    match w {
+        None => "None",
+        Some(FlexWrap::Nowrap) => "Some(::iss::__private_core::FlexWrap::Nowrap)",
+        Some(FlexWrap::Wrap) => "Some(::iss::__private_core::FlexWrap::Wrap)",
+        Some(FlexWrap::WrapReverse) => "Some(::iss::__private_core::FlexWrap::WrapReverse)",
+    }
+}
+
+fn emit_grid_track_bound(b: GridTrackBound) -> String {
+    match b {
+        GridTrackBound::Auto => String::from("::iss::__private_core::GridTrackBound::Auto"),
+        GridTrackBound::MinContent => {
+            String::from("::iss::__private_core::GridTrackBound::MinContent")
+        }
+        GridTrackBound::MaxContent => {
+            String::from("::iss::__private_core::GridTrackBound::MaxContent")
+        }
+        GridTrackBound::Px(v) => {
+            format!("::iss::__private_core::GridTrackBound::Px({v:?}_f32)")
+        }
+        GridTrackBound::Percent(p) => {
+            format!("::iss::__private_core::GridTrackBound::Percent({p:?}_f32)")
+        }
+        GridTrackBound::Fr(f) => {
+            format!("::iss::__private_core::GridTrackBound::Fr({f:?}_f32)")
+        }
+    }
+}
+
+fn emit_grid_track(t: GridTrack) -> String {
+    match t {
+        GridTrack::Auto => String::from("::iss::__private_core::GridTrack::Auto"),
+        GridTrack::MinContent => String::from("::iss::__private_core::GridTrack::MinContent"),
+        GridTrack::MaxContent => String::from("::iss::__private_core::GridTrack::MaxContent"),
+        GridTrack::Px(v) => format!("::iss::__private_core::GridTrack::Px({v:?}_f32)"),
+        GridTrack::Percent(p) => format!("::iss::__private_core::GridTrack::Percent({p:?}_f32)"),
+        GridTrack::Fr(f) => format!("::iss::__private_core::GridTrack::Fr({f:?}_f32)"),
+        GridTrack::MinMax(a, b) => format!(
+            "::iss::__private_core::GridTrack::MinMax({}, {})",
+            emit_grid_track_bound(a),
+            emit_grid_track_bound(b)
+        ),
+    }
+}
+
+fn emit_opt_grid_track(t: Option<GridTrack>) -> String {
+    match t {
+        None => String::from("None"),
+        Some(v) => format!("Some({})", emit_grid_track(v)),
+    }
+}
+
+fn emit_opt_grid_template(tpl: Option<GridTemplate>) -> String {
+    match tpl {
+        None => String::from("None"),
+        Some(GridTemplate::None) => {
+            String::from("Some(::iss::__private_core::GridTemplate::None)")
+        }
+        Some(GridTemplate::Subgrid) => {
+            String::from("Some(::iss::__private_core::GridTemplate::Subgrid)")
+        }
+        Some(GridTemplate::RepeatEqual(n)) => {
+            format!("Some(::iss::__private_core::GridTemplate::RepeatEqual({n}_u8))")
+        }
+        Some(tpl @ GridTemplate::Tracks { .. }) => {
+            let items: Vec<String> = (0..tpl.track_count())
+                .filter_map(|i| tpl.track_at(i))
+                .map(emit_grid_track)
+                .collect();
+            format!(
+                "Some(::iss::__private_core::GridTemplate::from_tracks(&[{}]))",
+                items.join(", ")
+            )
+        }
+    }
+}
+
+fn emit_opt_grid_line(line: Option<GridLine>) -> String {
+    match line {
+        None => String::from("None"),
+        Some(GridLine::Auto) => String::from("Some(::iss::__private_core::GridLine::Auto)"),
+        Some(GridLine::Line(n)) => {
+            format!("Some(::iss::__private_core::GridLine::Line({n}_i16))")
+        }
+        Some(GridLine::Span(n)) => {
+            format!("Some(::iss::__private_core::GridLine::Span({n}_u16))")
+        }
+    }
+}
+
+fn emit_opt_grid_auto_flow(flow: Option<GridAutoFlow>) -> &'static str {
+    match flow {
+        None => "None",
+        Some(GridAutoFlow::Row) => "Some(::iss::__private_core::GridAutoFlow::Row)",
+        Some(GridAutoFlow::Col) => "Some(::iss::__private_core::GridAutoFlow::Col)",
+        Some(GridAutoFlow::Dense) => "Some(::iss::__private_core::GridAutoFlow::Dense)",
+        Some(GridAutoFlow::RowDense) => "Some(::iss::__private_core::GridAutoFlow::RowDense)",
+        Some(GridAutoFlow::ColDense) => "Some(::iss::__private_core::GridAutoFlow::ColDense)",
     }
 }
 
@@ -206,18 +318,73 @@ fn emit_opt_align(a: Option<AlignItems>) -> &'static str {
     match a {
         None => "None",
         Some(AlignItems::Start) => "Some(::iss::__private_core::AlignItems::Start)",
-        Some(AlignItems::Center) => "Some(::iss::__private_core::AlignItems::Center)",
         Some(AlignItems::End) => "Some(::iss::__private_core::AlignItems::End)",
+        Some(AlignItems::Center) => "Some(::iss::__private_core::AlignItems::Center)",
+        Some(AlignItems::Baseline) => "Some(::iss::__private_core::AlignItems::Baseline)",
+        Some(AlignItems::Stretch) => "Some(::iss::__private_core::AlignItems::Stretch)",
+    }
+}
+
+fn emit_opt_align_self(a: Option<AlignSelf>) -> &'static str {
+    match a {
+        None => "None",
+        Some(AlignSelf::Auto) => "Some(::iss::__private_core::AlignSelf::Auto)",
+        Some(AlignSelf::Start) => "Some(::iss::__private_core::AlignSelf::Start)",
+        Some(AlignSelf::End) => "Some(::iss::__private_core::AlignSelf::End)",
+        Some(AlignSelf::Center) => "Some(::iss::__private_core::AlignSelf::Center)",
+        Some(AlignSelf::Stretch) => "Some(::iss::__private_core::AlignSelf::Stretch)",
+        Some(AlignSelf::Baseline) => "Some(::iss::__private_core::AlignSelf::Baseline)",
+    }
+}
+
+fn emit_opt_align_content(a: Option<AlignContent>) -> &'static str {
+    match a {
+        None => "None",
+        Some(AlignContent::Normal) => "Some(::iss::__private_core::AlignContent::Normal)",
+        Some(AlignContent::Center) => "Some(::iss::__private_core::AlignContent::Center)",
+        Some(AlignContent::Start) => "Some(::iss::__private_core::AlignContent::Start)",
+        Some(AlignContent::End) => "Some(::iss::__private_core::AlignContent::End)",
+        Some(AlignContent::Between) => "Some(::iss::__private_core::AlignContent::Between)",
+        Some(AlignContent::Around) => "Some(::iss::__private_core::AlignContent::Around)",
+        Some(AlignContent::Evenly) => "Some(::iss::__private_core::AlignContent::Evenly)",
+        Some(AlignContent::Stretch) => "Some(::iss::__private_core::AlignContent::Stretch)",
+        Some(AlignContent::Baseline) => "Some(::iss::__private_core::AlignContent::Baseline)",
     }
 }
 
 fn emit_opt_justify(j: Option<JustifyContent>) -> &'static str {
     match j {
         None => "None",
+        Some(JustifyContent::Normal) => "Some(::iss::__private_core::JustifyContent::Normal)",
         Some(JustifyContent::Start) => "Some(::iss::__private_core::JustifyContent::Start)",
-        Some(JustifyContent::Center) => "Some(::iss::__private_core::JustifyContent::Center)",
         Some(JustifyContent::End) => "Some(::iss::__private_core::JustifyContent::End)",
+        Some(JustifyContent::Center) => "Some(::iss::__private_core::JustifyContent::Center)",
         Some(JustifyContent::Between) => "Some(::iss::__private_core::JustifyContent::Between)",
+        Some(JustifyContent::Around) => "Some(::iss::__private_core::JustifyContent::Around)",
+        Some(JustifyContent::Evenly) => "Some(::iss::__private_core::JustifyContent::Evenly)",
+        Some(JustifyContent::Stretch) => "Some(::iss::__private_core::JustifyContent::Stretch)",
+    }
+}
+
+fn emit_opt_justify_items(j: Option<JustifyItems>) -> &'static str {
+    match j {
+        None => "None",
+        Some(JustifyItems::Start) => "Some(::iss::__private_core::JustifyItems::Start)",
+        Some(JustifyItems::End) => "Some(::iss::__private_core::JustifyItems::End)",
+        Some(JustifyItems::Center) => "Some(::iss::__private_core::JustifyItems::Center)",
+        Some(JustifyItems::Stretch) => "Some(::iss::__private_core::JustifyItems::Stretch)",
+        Some(JustifyItems::Normal) => "Some(::iss::__private_core::JustifyItems::Normal)",
+    }
+}
+
+fn emit_opt_justify_self(j: Option<JustifySelf>) -> &'static str {
+    match j {
+        None => "None",
+        Some(JustifySelf::Auto) => "Some(::iss::__private_core::JustifySelf::Auto)",
+        Some(JustifySelf::Start) => "Some(::iss::__private_core::JustifySelf::Start)",
+        Some(JustifySelf::End) => "Some(::iss::__private_core::JustifySelf::End)",
+        Some(JustifySelf::Center) => "Some(::iss::__private_core::JustifySelf::Center)",
+        Some(JustifySelf::Stretch) => "Some(::iss::__private_core::JustifySelf::Stretch)",
     }
 }
 
@@ -531,12 +698,27 @@ fn emit_opt_patch(p: &Option<StylePatch>) -> String {
             object_position: {}, \
             display_flex: {}, \
             flex_direction: {}, \
-            display_grid: {}, \
-            grid_cols: {}, \
-            align_items: {}, \
-            justify_content: {}, \
+            flex_wrap: {}, \
+            flex_basis: {}, \
             flex_grow: {}, \
-            flex_shrink_zero: {}, \
+            flex_shrink: {}, \
+            order: {}, \
+            display_grid: {}, \
+            grid_template_columns: {}, \
+            grid_template_rows: {}, \
+            grid_col_start: {}, \
+            grid_col_end: {}, \
+            grid_row_start: {}, \
+            grid_row_end: {}, \
+            grid_auto_flow: {}, \
+            grid_auto_columns: {}, \
+            grid_auto_rows: {}, \
+            justify_content: {}, \
+            justify_items: {}, \
+            justify_self: {}, \
+            align_content: {}, \
+            align_items: {}, \
+            align_self: {}, \
             overflow_x: {}, \
             overflow_y: {}, \
             overscroll_x: {}, \
@@ -604,12 +786,27 @@ fn emit_opt_patch(p: &Option<StylePatch>) -> String {
         emit_opt_object_position(s.object_position),
         emit_opt_bool(s.display_flex),
         emit_opt_flex_dir(s.flex_direction),
+        emit_opt_flex_wrap(s.flex_wrap),
+        emit_opt_length(s.flex_basis),
+        emit_opt_f32(s.flex_grow),
+        emit_opt_f32(s.flex_shrink),
+        emit_opt_i32(s.order),
         emit_opt_bool(s.display_grid),
-        emit_opt_u8(s.grid_cols),
-        emit_opt_align(s.align_items),
+        emit_opt_grid_template(s.grid_template_columns),
+        emit_opt_grid_template(s.grid_template_rows),
+        emit_opt_grid_line(s.grid_col_start),
+        emit_opt_grid_line(s.grid_col_end),
+        emit_opt_grid_line(s.grid_row_start),
+        emit_opt_grid_line(s.grid_row_end),
+        emit_opt_grid_auto_flow(s.grid_auto_flow),
+        emit_opt_grid_track(s.grid_auto_columns),
+        emit_opt_grid_track(s.grid_auto_rows),
         emit_opt_justify(s.justify_content),
-        emit_opt_bool(s.flex_grow),
-        emit_opt_bool(s.flex_shrink_zero),
+        emit_opt_justify_items(s.justify_items),
+        emit_opt_justify_self(s.justify_self),
+        emit_opt_align_content(s.align_content),
+        emit_opt_align(s.align_items),
+        emit_opt_align_self(s.align_self),
         emit_opt_overflow(s.overflow_x),
         emit_opt_overflow(s.overflow_y),
         emit_opt_overscroll(s.overscroll_x),
@@ -682,12 +879,27 @@ fn emit_style(s: &IssStyle) -> String {
             object_position: {}, \
             display_flex: {}, \
             flex_direction: {}, \
-            display_grid: {}, \
-            grid_cols: {}, \
-            align_items: {}, \
-            justify_content: {}, \
+            flex_wrap: {}, \
+            flex_basis: {}, \
             flex_grow: {}, \
-            flex_shrink_zero: {}, \
+            flex_shrink: {}, \
+            order: {}, \
+            display_grid: {}, \
+            grid_template_columns: {}, \
+            grid_template_rows: {}, \
+            grid_col_start: {}, \
+            grid_col_end: {}, \
+            grid_row_start: {}, \
+            grid_row_end: {}, \
+            grid_auto_flow: {}, \
+            grid_auto_columns: {}, \
+            grid_auto_rows: {}, \
+            justify_content: {}, \
+            justify_items: {}, \
+            justify_self: {}, \
+            align_content: {}, \
+            align_items: {}, \
+            align_self: {}, \
             overflow_x: {}, \
             overflow_y: {}, \
             overscroll_x: {}, \
@@ -768,12 +980,27 @@ fn emit_style(s: &IssStyle) -> String {
         emit_opt_object_position(s.object_position),
         s.display_flex,
         emit_opt_flex_dir(s.flex_direction),
+        emit_opt_flex_wrap(s.flex_wrap),
+        emit_opt_length(s.flex_basis),
+        emit_opt_f32(s.flex_grow),
+        emit_opt_f32(s.flex_shrink),
+        emit_opt_i32(s.order),
         s.display_grid,
-        emit_opt_u8(s.grid_cols),
-        emit_opt_align(s.align_items),
+        emit_opt_grid_template(s.grid_template_columns),
+        emit_opt_grid_template(s.grid_template_rows),
+        emit_opt_grid_line(s.grid_col_start),
+        emit_opt_grid_line(s.grid_col_end),
+        emit_opt_grid_line(s.grid_row_start),
+        emit_opt_grid_line(s.grid_row_end),
+        emit_opt_grid_auto_flow(s.grid_auto_flow),
+        emit_opt_grid_track(s.grid_auto_columns),
+        emit_opt_grid_track(s.grid_auto_rows),
         emit_opt_justify(s.justify_content),
-        s.flex_grow,
-        s.flex_shrink_zero,
+        emit_opt_justify_items(s.justify_items),
+        emit_opt_justify_self(s.justify_self),
+        emit_opt_align_content(s.align_content),
+        emit_opt_align(s.align_items),
+        emit_opt_align_self(s.align_self),
         emit_opt_overflow(s.overflow_x),
         emit_opt_overflow(s.overflow_y),
         emit_opt_overscroll(s.overscroll_x),
