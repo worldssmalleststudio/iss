@@ -3,9 +3,9 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AlignItems, FlexDirection, FontFamily, FontWeight, IssColor, IssLength,
-    IssStyle, JustifyContent, LineHeight, Overflow, Position, ShadowPreset, StateStyle, StylePatch,
-    TextAlign,
+    parse_classes, AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Columns,
+    FlexDirection, FontFamily, FontWeight, IssColor, IssLength, IssStyle, JustifyContent,
+    LineHeight, Overflow, Position, ShadowPreset, StateStyle, StylePatch, TextAlign,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -220,6 +220,65 @@ fn emit_opt_position(p: Option<Position>) -> &'static str {
     }
 }
 
+fn emit_opt_aspect_ratio(ar: Option<AspectRatio>) -> String {
+    match ar {
+        None => String::from("None"),
+        Some(AspectRatio::Auto) => String::from("Some(::iss::__private_core::AspectRatio::Auto)"),
+        Some(AspectRatio::Ratio(w, h)) => {
+            format!("Some(::iss::__private_core::AspectRatio::Ratio({w:?}_f32, {h:?}_f32))")
+        }
+    }
+}
+
+fn emit_opt_columns(c: Option<Columns>) -> String {
+    match c {
+        None => String::from("None"),
+        Some(Columns::Auto) => String::from("Some(::iss::__private_core::Columns::Auto)"),
+        Some(Columns::Count(n)) => {
+            format!("Some(::iss::__private_core::Columns::Count({n}_u16))")
+        }
+        Some(Columns::Width(px)) => {
+            format!("Some(::iss::__private_core::Columns::Width({px:?}_f32))")
+        }
+    }
+}
+
+fn emit_opt_break_edge(b: Option<BreakEdge>) -> &'static str {
+    match b {
+        None => "None",
+        Some(BreakEdge::Auto) => "Some(::iss::__private_core::BreakEdge::Auto)",
+        Some(BreakEdge::Avoid) => "Some(::iss::__private_core::BreakEdge::Avoid)",
+        Some(BreakEdge::All) => "Some(::iss::__private_core::BreakEdge::All)",
+        Some(BreakEdge::AvoidPage) => "Some(::iss::__private_core::BreakEdge::AvoidPage)",
+        Some(BreakEdge::Page) => "Some(::iss::__private_core::BreakEdge::Page)",
+        Some(BreakEdge::Left) => "Some(::iss::__private_core::BreakEdge::Left)",
+        Some(BreakEdge::Right) => "Some(::iss::__private_core::BreakEdge::Right)",
+        Some(BreakEdge::Column) => "Some(::iss::__private_core::BreakEdge::Column)",
+    }
+}
+
+fn emit_opt_break_inside(b: Option<BreakInside>) -> &'static str {
+    match b {
+        None => "None",
+        Some(BreakInside::Auto) => "Some(::iss::__private_core::BreakInside::Auto)",
+        Some(BreakInside::Avoid) => "Some(::iss::__private_core::BreakInside::Avoid)",
+        Some(BreakInside::AvoidPage) => "Some(::iss::__private_core::BreakInside::AvoidPage)",
+        Some(BreakInside::AvoidColumn) => "Some(::iss::__private_core::BreakInside::AvoidColumn)",
+    }
+}
+
+fn emit_opt_box_decoration_break(b: Option<BoxDecorationBreak>) -> &'static str {
+    match b {
+        None => "None",
+        Some(BoxDecorationBreak::Clone) => {
+            "Some(::iss::__private_core::BoxDecorationBreak::Clone)"
+        }
+        Some(BoxDecorationBreak::Slice) => {
+            "Some(::iss::__private_core::BoxDecorationBreak::Slice)"
+        }
+    }
+}
+
 fn emit_opt_line_height(lh: Option<LineHeight>) -> String {
     match lh {
         None => String::from("None"),
@@ -325,6 +384,12 @@ fn emit_opt_patch(p: &Option<StylePatch>) -> String {
             max_width: {}, \
             min_height: {}, \
             max_height: {}, \
+            aspect_ratio: {}, \
+            columns: {}, \
+            break_before: {}, \
+            break_after: {}, \
+            break_inside: {}, \
+            box_decoration_break: {}, \
             display_flex: {}, \
             flex_direction: {}, \
             display_grid: {}, \
@@ -382,6 +447,12 @@ fn emit_opt_patch(p: &Option<StylePatch>) -> String {
         emit_opt_length(s.max_width),
         emit_opt_length(s.min_height),
         emit_opt_length(s.max_height),
+        emit_opt_aspect_ratio(s.aspect_ratio),
+        emit_opt_columns(s.columns),
+        emit_opt_break_edge(s.break_before),
+        emit_opt_break_edge(s.break_after),
+        emit_opt_break_inside(s.break_inside),
+        emit_opt_box_decoration_break(s.box_decoration_break),
         emit_opt_bool(s.display_flex),
         emit_opt_flex_dir(s.flex_direction),
         emit_opt_bool(s.display_grid),
@@ -444,6 +515,12 @@ fn emit_style(s: &IssStyle) -> String {
             max_width: {}, \
             min_height: {}, \
             max_height: {}, \
+            aspect_ratio: {}, \
+            columns: {}, \
+            break_before: {}, \
+            break_after: {}, \
+            break_inside: {}, \
+            box_decoration_break: {}, \
             display_flex: {}, \
             flex_direction: {}, \
             display_grid: {}, \
@@ -514,6 +591,12 @@ fn emit_style(s: &IssStyle) -> String {
         emit_opt_length(s.max_width),
         emit_opt_length(s.min_height),
         emit_opt_length(s.max_height),
+        emit_opt_aspect_ratio(s.aspect_ratio),
+        emit_opt_columns(s.columns),
+        emit_opt_break_edge(s.break_before),
+        emit_opt_break_edge(s.break_after),
+        emit_opt_break_inside(s.break_inside),
+        emit_opt_box_decoration_break(s.box_decoration_break),
         s.display_flex,
         emit_opt_flex_dir(s.flex_direction),
         s.display_grid,

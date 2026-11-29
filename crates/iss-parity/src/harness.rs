@@ -512,8 +512,67 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-15).\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-19).\n",
         results.len()
+    ));
+
+    // Append Tailwind CSS v4 Layout sidebar progress checklist
+    let score_for = |id: &str| -> String {
+        results
+            .iter()
+            .find(|r| r.fixture_id == id)
+            .map(|r| format!("{:.2}%", r.tol_match_pct))
+            .unwrap_or_else(|| String::from("N/A"))
+    };
+    md.push_str("\n## Tailwind CSS v4 Layout Docs Sidebar Progress\n\n");
+    md.push_str(&format!(
+        "- [x] `aspect-ratio` (`page_16_aspect_ratio`) - **{}** (DONE)\n",
+        score_for("page_16_aspect_ratio")
+    ));
+    md.push_str(&format!(
+        "- [x] `columns` (`page_17_columns`) - **{}** (DONE)\n",
+        score_for("page_17_columns")
+    ));
+    md.push_str(&format!(
+        "- [x] `break-after` (`page_18_column_breaks`) - **{}** (DONE)\n",
+        score_for("page_18_column_breaks")
+    ));
+    md.push_str(&format!(
+        "- [x] `break-before` (`page_18_column_breaks`) - **{}** (DONE)\n",
+        score_for("page_18_column_breaks")
+    ));
+    md.push_str(&format!(
+        "- [x] `break-inside` (`page_18_column_breaks`) - **{}** (DONE)\n",
+        score_for("page_18_column_breaks")
+    ));
+    md.push_str(&format!(
+        "- [x] `box-decoration-break` (`page_19_box_decoration`) - **{}** (DONE)\n",
+        score_for("page_19_box_decoration")
+    ));
+    md.push_str("- [ ] `box-sizing`\n");
+    md.push_str("- [ ] `display`\n");
+    md.push_str("- [ ] `float`\n");
+    md.push_str("- [ ] `clear`\n");
+    md.push_str("- [ ] `isolation`\n");
+    md.push_str("- [ ] `object-fit`\n");
+    md.push_str("- [ ] `object-position`\n");
+    md.push_str(&format!(
+        "- [x] `overflow` (`page_09_overflow`) - **{}** (DONE)\n",
+        score_for("page_09_overflow")
+    ));
+    md.push_str("- [ ] `overscroll-behavior`\n");
+    md.push_str(&format!(
+        "- [x] `position` (`page_15_overlays`) - **{}** (DONE)\n",
+        score_for("page_15_overlays")
+    ));
+    md.push_str(&format!(
+        "- [x] `top / right / bottom / left` (`page_15_overlays`) - **{}** (DONE)\n",
+        score_for("page_15_overlays")
+    ));
+    md.push_str("- [ ] `visibility`\n");
+    md.push_str(&format!(
+        "- [x] `z-index` (`page_15_overlays`) - **{}** (DONE)\n",
+        score_for("page_15_overlays")
     ));
 
     md

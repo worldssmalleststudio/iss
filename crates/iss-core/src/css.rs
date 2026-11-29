@@ -1,8 +1,9 @@
 //! Exact Tailwind CSS v4 inline CSS emitter for 1:1 HTML parity fixtures.
 
 use crate::style::{
-    AlignItems, FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, JustifyContent,
-    LineHeight, Overflow, Position, ShadowPreset, TextAlign, DEFAULT_BORDER_COLOR,
+    AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Columns, FlexDirection,
+    FontFamily, FontWeight, IssLength, IssStyle, JustifyContent, LineHeight, Overflow, Position,
+    ShadowPreset, TextAlign, DEFAULT_BORDER_COLOR,
 };
 
 fn fmt_num(v: f32) -> String {
@@ -39,6 +40,28 @@ fn fmt_overflow(o: Overflow) -> &'static str {
         Overflow::Visible => "visible",
         Overflow::Hidden => "hidden",
         Overflow::Auto => "auto",
+    }
+}
+
+fn fmt_break_edge(b: BreakEdge) -> &'static str {
+    match b {
+        BreakEdge::Auto => "auto",
+        BreakEdge::Avoid => "avoid",
+        BreakEdge::All => "all",
+        BreakEdge::AvoidPage => "avoid-page",
+        BreakEdge::Page => "page",
+        BreakEdge::Left => "left",
+        BreakEdge::Right => "right",
+        BreakEdge::Column => "column",
+    }
+}
+
+fn fmt_break_inside(b: BreakInside) -> &'static str {
+    match b {
+        BreakInside::Auto => "auto",
+        BreakInside::Avoid => "avoid",
+        BreakInside::AvoidPage => "avoid-page",
+        BreakInside::AvoidColumn => "avoid-column",
     }
 }
 
@@ -202,6 +225,48 @@ impl IssStyle {
                     fmt_length(max_h)
                 }
             ));
+        }
+
+        // Aspect Ratio
+        if let Some(ar) = self.aspect_ratio {
+            match ar {
+                AspectRatio::Auto => decls.push(String::from("aspect-ratio: auto")),
+                AspectRatio::Ratio(w, h) => {
+                    decls.push(format!("aspect-ratio: {} / {}", fmt_num(w), fmt_num(h)));
+                }
+            }
+        }
+
+        // Multi-Column Layout & Column/Page Breaks
+        if let Some(cols) = self.columns {
+            match cols {
+                Columns::Auto => decls.push(String::from("columns: auto")),
+                Columns::Count(n) => decls.push(format!("columns: {n}")),
+                Columns::Width(px) => decls.push(format!("columns: {}", fmt_px(px))),
+            }
+        }
+        if let Some(bb) = self.break_before {
+            decls.push(format!("break-before: {}", fmt_break_edge(bb)));
+        }
+        if let Some(ba) = self.break_after {
+            decls.push(format!("break-after: {}", fmt_break_edge(ba)));
+        }
+        if let Some(bi) = self.break_inside {
+            decls.push(format!("break-inside: {}", fmt_break_inside(bi)));
+        }
+
+        // Box Decoration Break
+        if let Some(bdb) = self.box_decoration_break {
+            match bdb {
+                BoxDecorationBreak::Clone => {
+                    decls.push(String::from("-webkit-box-decoration-break: clone"));
+                    decls.push(String::from("box-decoration-break: clone"));
+                }
+                BoxDecorationBreak::Slice => {
+                    decls.push(String::from("-webkit-box-decoration-break: slice"));
+                    decls.push(String::from("box-decoration-break: slice"));
+                }
+            }
         }
 
         // Overflow

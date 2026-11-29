@@ -88,6 +88,67 @@ pub enum Position {
     Absolute,
 }
 
+/// Aspect ratio constraint (`aspect-square`, `aspect-video`, `aspect-auto`, `aspect-<w>/<h>`, `aspect-[<value>]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AspectRatio {
+    /// `aspect-auto` (`aspect-ratio: auto`).
+    Auto,
+    /// Fixed width-to-height ratio `w / h` (both positive finite values).
+    Ratio(f32, f32),
+}
+
+impl AspectRatio {
+    /// Returns `Some(w / h)` for explicit ratios, or `None` for `Auto`.
+    #[inline]
+    pub fn ratio(self) -> Option<f32> {
+        match self {
+            Self::Auto => None,
+            Self::Ratio(w, h) if w > 0.0 && h > 0.0 => Some(w / h),
+            Self::Ratio(_, _) => None,
+        }
+    }
+}
+
+/// CSS Multi-column layout specification (`columns-<N>`, `columns-3xs`..`columns-7xl`, `columns-auto`, `columns-[<value>]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Columns {
+    /// `columns-auto` (`columns: auto`).
+    Auto,
+    /// Fixed column count (`columns-1`..`columns-12`, `columns-[N]`).
+    Count(u16),
+    /// Ideal column width in pixels (`columns-3xs`..`columns-7xl`, `columns-[140px]`).
+    Width(f32),
+}
+
+/// Column/page break behavior before or after an element (`break-before-*`, `break-after-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakEdge {
+    Auto,
+    Avoid,
+    All,
+    AvoidPage,
+    Page,
+    Left,
+    Right,
+    Column,
+}
+
+/// Column/page break behavior inside an element (`break-inside-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakInside {
+    Auto,
+    Avoid,
+    AvoidPage,
+    AvoidColumn,
+}
+
+/// Box fragment decoration across line/column breaks (`box-decoration-clone`, `box-decoration-slice`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxDecorationBreak {
+    Clone,
+    Slice,
+}
+
 /// Tailwind CSS v4 responsive breakpoints (`sm`, `md`, `lg`, `xl`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Breakpoint {
@@ -325,6 +386,14 @@ pub struct StylePatch {
     pub max_width: Option<IssLength>,
     pub min_height: Option<IssLength>,
     pub max_height: Option<IssLength>,
+    pub aspect_ratio: Option<AspectRatio>,
+
+    // Multi-Column Layout & Breaks
+    pub columns: Option<Columns>,
+    pub break_before: Option<BreakEdge>,
+    pub break_after: Option<BreakEdge>,
+    pub break_inside: Option<BreakInside>,
+    pub box_decoration_break: Option<BoxDecorationBreak>,
 
     // Flexbox, Grid & Alignment
     pub display_flex: Option<bool>,
@@ -400,6 +469,12 @@ impl StylePatch {
         max_width: None,
         min_height: None,
         max_height: None,
+        aspect_ratio: None,
+        columns: None,
+        break_before: None,
+        break_after: None,
+        break_inside: None,
+        box_decoration_break: None,
         display_flex: None,
         flex_direction: None,
         display_grid: None,
@@ -459,6 +534,12 @@ impl StylePatch {
             && self.max_width.is_none()
             && self.min_height.is_none()
             && self.max_height.is_none()
+            && self.aspect_ratio.is_none()
+            && self.columns.is_none()
+            && self.break_before.is_none()
+            && self.break_after.is_none()
+            && self.break_inside.is_none()
+            && self.box_decoration_break.is_none()
             && self.display_flex.is_none()
             && self.flex_direction.is_none()
             && self.display_grid.is_none()
@@ -538,6 +619,14 @@ pub struct IssStyle {
     pub max_width: Option<IssLength>,
     pub min_height: Option<IssLength>,
     pub max_height: Option<IssLength>,
+    pub aspect_ratio: Option<AspectRatio>,
+
+    // Multi-Column Layout & Breaks
+    pub columns: Option<Columns>,
+    pub break_before: Option<BreakEdge>,
+    pub break_after: Option<BreakEdge>,
+    pub break_inside: Option<BreakInside>,
+    pub box_decoration_break: Option<BoxDecorationBreak>,
 
     // Flexbox, Grid & Alignment
     pub display_flex: bool,
@@ -632,6 +721,12 @@ impl IssStyle {
         max_width: None,
         min_height: None,
         max_height: None,
+        aspect_ratio: None,
+        columns: None,
+        break_before: None,
+        break_after: None,
+        break_inside: None,
+        box_decoration_break: None,
         display_flex: false,
         flex_direction: None,
         display_grid: false,
@@ -859,6 +954,24 @@ impl IssStyle {
         }
         if let Some(v) = patch.max_height {
             self.max_height = Some(v);
+        }
+        if let Some(v) = patch.aspect_ratio {
+            self.aspect_ratio = Some(v);
+        }
+        if let Some(v) = patch.columns {
+            self.columns = Some(v);
+        }
+        if let Some(v) = patch.break_before {
+            self.break_before = Some(v);
+        }
+        if let Some(v) = patch.break_after {
+            self.break_after = Some(v);
+        }
+        if let Some(v) = patch.break_inside {
+            self.break_inside = Some(v);
+        }
+        if let Some(v) = patch.box_decoration_break {
+            self.box_decoration_break = Some(v);
         }
 
         if let Some(v) = patch.display_flex {

@@ -8,8 +8,9 @@ use std::fmt;
 
 use crate::color::{parse_color_token, IssColor};
 use crate::style::{
-    AlignItems, FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, JustifyContent,
-    LineHeight, Overflow, Position, ShadowPreset, StateStyle, StylePatch, TextAlign,
+    AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Columns, FlexDirection,
+    FontFamily, FontWeight, IssLength, IssStyle, JustifyContent, LineHeight, Overflow, Position,
+    ShadowPreset, StateStyle, StylePatch, TextAlign,
 };
 
 /// Error returned when parsing a Tailwind utility class list fails.
@@ -64,6 +65,12 @@ trait StyleTarget {
     fn set_max_width(&mut self, len: IssLength);
     fn set_min_height(&mut self, len: IssLength);
     fn set_max_height(&mut self, len: IssLength);
+    fn set_aspect_ratio(&mut self, ar: AspectRatio);
+    fn set_columns(&mut self, cols: Columns);
+    fn set_break_before(&mut self, b: BreakEdge);
+    fn set_break_after(&mut self, b: BreakEdge);
+    fn set_break_inside(&mut self, b: BreakInside);
+    fn set_box_decoration_break(&mut self, b: BoxDecorationBreak);
     fn set_display_flex(&mut self);
     fn set_flex_direction(&mut self, dir: FlexDirection);
     fn set_display_grid(&mut self);
@@ -127,6 +134,12 @@ impl StyleTarget for IssStyle {
     fn set_max_width(&mut self, len: IssLength) { self.max_width = Some(len); }
     fn set_min_height(&mut self, len: IssLength) { self.min_height = Some(len); }
     fn set_max_height(&mut self, len: IssLength) { self.max_height = Some(len); }
+    fn set_aspect_ratio(&mut self, ar: AspectRatio) { self.aspect_ratio = Some(ar); }
+    fn set_columns(&mut self, cols: Columns) { self.columns = Some(cols); }
+    fn set_break_before(&mut self, b: BreakEdge) { self.break_before = Some(b); }
+    fn set_break_after(&mut self, b: BreakEdge) { self.break_after = Some(b); }
+    fn set_break_inside(&mut self, b: BreakInside) { self.break_inside = Some(b); }
+    fn set_box_decoration_break(&mut self, b: BoxDecorationBreak) { self.box_decoration_break = Some(b); }
     fn set_display_flex(&mut self) { self.display_flex = true; }
     fn set_flex_direction(&mut self, dir: FlexDirection) {
         self.display_flex = true;
@@ -225,6 +238,12 @@ impl StyleTarget for StylePatch {
     fn set_max_width(&mut self, len: IssLength) { self.max_width = Some(len); }
     fn set_min_height(&mut self, len: IssLength) { self.min_height = Some(len); }
     fn set_max_height(&mut self, len: IssLength) { self.max_height = Some(len); }
+    fn set_aspect_ratio(&mut self, ar: AspectRatio) { self.aspect_ratio = Some(ar); }
+    fn set_columns(&mut self, cols: Columns) { self.columns = Some(cols); }
+    fn set_break_before(&mut self, b: BreakEdge) { self.break_before = Some(b); }
+    fn set_break_after(&mut self, b: BreakEdge) { self.break_after = Some(b); }
+    fn set_break_inside(&mut self, b: BreakInside) { self.break_inside = Some(b); }
+    fn set_box_decoration_break(&mut self, b: BoxDecorationBreak) { self.box_decoration_break = Some(b); }
     fn set_display_flex(&mut self) { self.display_flex = Some(true); }
     fn set_flex_direction(&mut self, dir: FlexDirection) {
         self.display_flex = Some(true);
@@ -798,7 +817,109 @@ fn apply_base_token<T: StyleTarget>(
             style.set_truncate();
             return Ok(());
         }
+        "box-decoration-clone" => {
+            style.set_box_decoration_break(BoxDecorationBreak::Clone);
+            return Ok(());
+        }
+        "box-decoration-slice" => {
+            style.set_box_decoration_break(BoxDecorationBreak::Slice);
+            return Ok(());
+        }
+        "break-after-auto" => {
+            style.set_break_after(BreakEdge::Auto);
+            return Ok(());
+        }
+        "break-after-avoid" => {
+            style.set_break_after(BreakEdge::Avoid);
+            return Ok(());
+        }
+        "break-after-all" => {
+            style.set_break_after(BreakEdge::All);
+            return Ok(());
+        }
+        "break-after-avoid-page" => {
+            style.set_break_after(BreakEdge::AvoidPage);
+            return Ok(());
+        }
+        "break-after-page" => {
+            style.set_break_after(BreakEdge::Page);
+            return Ok(());
+        }
+        "break-after-left" => {
+            style.set_break_after(BreakEdge::Left);
+            return Ok(());
+        }
+        "break-after-right" => {
+            style.set_break_after(BreakEdge::Right);
+            return Ok(());
+        }
+        "break-after-column" => {
+            style.set_break_after(BreakEdge::Column);
+            return Ok(());
+        }
+        "break-before-auto" => {
+            style.set_break_before(BreakEdge::Auto);
+            return Ok(());
+        }
+        "break-before-avoid" => {
+            style.set_break_before(BreakEdge::Avoid);
+            return Ok(());
+        }
+        "break-before-all" => {
+            style.set_break_before(BreakEdge::All);
+            return Ok(());
+        }
+        "break-before-avoid-page" => {
+            style.set_break_before(BreakEdge::AvoidPage);
+            return Ok(());
+        }
+        "break-before-page" => {
+            style.set_break_before(BreakEdge::Page);
+            return Ok(());
+        }
+        "break-before-left" => {
+            style.set_break_before(BreakEdge::Left);
+            return Ok(());
+        }
+        "break-before-right" => {
+            style.set_break_before(BreakEdge::Right);
+            return Ok(());
+        }
+        "break-before-column" => {
+            style.set_break_before(BreakEdge::Column);
+            return Ok(());
+        }
+        "break-inside-auto" => {
+            style.set_break_inside(BreakInside::Auto);
+            return Ok(());
+        }
+        "break-inside-avoid" => {
+            style.set_break_inside(BreakInside::Avoid);
+            return Ok(());
+        }
+        "break-inside-avoid-page" => {
+            style.set_break_inside(BreakInside::AvoidPage);
+            return Ok(());
+        }
+        "break-inside-avoid-column" => {
+            style.set_break_inside(BreakInside::AvoidColumn);
+            return Ok(());
+        }
         _ => {}
+    }
+
+    // Aspect ratio: aspect-square, aspect-video, aspect-auto, aspect-<w>/<h>, aspect-[<value>]
+    if let Some(rest) = token.strip_prefix("aspect-") {
+        let ar = parse_aspect_ratio(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_aspect_ratio(ar);
+        return Ok(());
+    }
+
+    // Multi-column layout: columns-<N>, columns-3xs..7xl, columns-auto, columns-[<value>]
+    if let Some(rest) = token.strip_prefix("columns-") {
+        let cols = parse_columns(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_columns(cols);
+        return Ok(());
     }
 
     // Per-corner & uniform border radius: rounded, rounded-*, rounded-t/r/b/l/tl/tr/br/bl(-*)
@@ -1422,6 +1543,90 @@ fn parse_opacity(token: &str) -> Option<f32> {
     let pct: u8 = token.parse().ok()?;
     if pct <= 100 {
         Some((pct as f32) / 100.0)
+    } else {
+        None
+    }
+}
+
+/// Parses Tailwind CSS v4 `aspect-*` values (`square`, `video`, `auto`, `<w>/<h>`, `[<value>]`).
+fn parse_aspect_ratio(token: &str) -> Option<AspectRatio> {
+    match token {
+        "auto" => return Some(AspectRatio::Auto),
+        "square" => return Some(AspectRatio::Ratio(1.0, 1.0)),
+        "video" => return Some(AspectRatio::Ratio(16.0, 9.0)),
+        _ => {}
+    }
+
+    let inner = token
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(token);
+    let is_arbitrary = token.starts_with('[') && token.ends_with(']');
+
+    if let Some((w_str, h_str)) = inner.split_once('/') {
+        let w: f32 = w_str.trim().parse().ok()?;
+        let h: f32 = h_str.trim().parse().ok()?;
+        if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
+            return Some(AspectRatio::Ratio(w, h));
+        }
+        return None;
+    }
+
+    if is_arbitrary {
+        let v: f32 = inner.trim().parse().ok()?;
+        if v.is_finite() && v > 0.0 {
+            return Some(AspectRatio::Ratio(v, 1.0));
+        }
+    }
+
+    None
+}
+
+/// Parses Tailwind CSS v4 `columns-*` values (`auto`, `<N>`, `3xs`..`7xl`, `[<value>]`).
+fn parse_columns(token: &str) -> Option<Columns> {
+    match token {
+        "auto" => return Some(Columns::Auto),
+        "3xs" => return Some(Columns::Width(256.0)),
+        "2xs" => return Some(Columns::Width(288.0)),
+        "xs" => return Some(Columns::Width(320.0)),
+        "sm" => return Some(Columns::Width(384.0)),
+        "md" => return Some(Columns::Width(448.0)),
+        "lg" => return Some(Columns::Width(512.0)),
+        "xl" => return Some(Columns::Width(576.0)),
+        "2xl" => return Some(Columns::Width(672.0)),
+        "3xl" => return Some(Columns::Width(768.0)),
+        "4xl" => return Some(Columns::Width(896.0)),
+        "5xl" => return Some(Columns::Width(1024.0)),
+        "6xl" => return Some(Columns::Width(1152.0)),
+        "7xl" => return Some(Columns::Width(1280.0)),
+        _ => {}
+    }
+
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(px_str) = inner.strip_suffix("px") {
+            let px: f32 = px_str.parse().ok()?;
+            if px.is_finite() && px > 0.0 {
+                return Some(Columns::Width(px));
+            }
+            return None;
+        }
+        if let Some(rem_str) = inner.strip_suffix("rem") {
+            let rem: f32 = rem_str.parse().ok()?;
+            if rem.is_finite() && rem > 0.0 {
+                return Some(Columns::Width(rem * 16.0));
+            }
+            return None;
+        }
+        let n: u16 = inner.parse().ok()?;
+        if n >= 1 {
+            return Some(Columns::Count(n));
+        }
+        return None;
+    }
+
+    let n: u16 = token.parse().ok()?;
+    if n >= 1 {
+        Some(Columns::Count(n))
     } else {
         None
     }

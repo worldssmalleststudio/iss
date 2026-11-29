@@ -7,8 +7,9 @@
 use crate::color::IssColor;
 use crate::parser::{apply_glass_preset, apply_glass_preset_patch};
 use crate::style::{
-    AlignItems, FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, JustifyContent,
-    LineHeight, Overflow, Position, ShadowPreset, StateStyle, StylePatch, TextAlign,
+    AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Columns, FlexDirection,
+    FontFamily, FontWeight, IssLength, IssStyle, JustifyContent, LineHeight, Overflow, Position,
+    ShadowPreset, StateStyle, StylePatch, TextAlign,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -897,6 +898,266 @@ macro_rules! impl_common_style_builders {
             #[inline]
             pub const fn max_h_none(mut self) -> Self {
                 self.max_height = Some(IssLength::Auto);
+                self
+            }
+
+            // --- Aspect Ratio ---
+
+            #[inline]
+            pub const fn aspect_square(mut self) -> Self {
+                self.aspect_ratio = Some(AspectRatio::Ratio(1.0, 1.0));
+                self
+            }
+
+            #[inline]
+            pub const fn aspect_video(mut self) -> Self {
+                self.aspect_ratio = Some(AspectRatio::Ratio(16.0, 9.0));
+                self
+            }
+
+            #[inline]
+            pub const fn aspect_auto(mut self) -> Self {
+                self.aspect_ratio = Some(AspectRatio::Auto);
+                self
+            }
+
+            #[inline]
+            pub fn aspect_ratio(mut self, w: impl Px, h: impl Px) -> Self {
+                self.aspect_ratio = Some(AspectRatio::Ratio(w.to_px_raw(), h.to_px_raw()));
+                self
+            }
+
+            // --- Multi-Column Layout ---
+
+            #[inline]
+            pub const fn columns(mut self, count: u16) -> Self {
+                self.columns = Some(Columns::Count(if count == 0 { 1 } else { count }));
+                self
+            }
+
+            #[inline]
+            pub fn columns_width(mut self, px: impl Px) -> Self {
+                self.columns = Some(Columns::Width(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_auto(mut self) -> Self {
+                self.columns = Some(Columns::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn columns_3xs(mut self) -> Self {
+                self.columns = Some(Columns::Width(256.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_2xs(mut self) -> Self {
+                self.columns = Some(Columns::Width(288.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_xs(mut self) -> Self {
+                self.columns = Some(Columns::Width(320.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_sm(mut self) -> Self {
+                self.columns = Some(Columns::Width(384.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_md(mut self) -> Self {
+                self.columns = Some(Columns::Width(448.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_lg(mut self) -> Self {
+                self.columns = Some(Columns::Width(512.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_xl(mut self) -> Self {
+                self.columns = Some(Columns::Width(576.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_2xl(mut self) -> Self {
+                self.columns = Some(Columns::Width(672.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_3xl(mut self) -> Self {
+                self.columns = Some(Columns::Width(768.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_4xl(mut self) -> Self {
+                self.columns = Some(Columns::Width(896.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_5xl(mut self) -> Self {
+                self.columns = Some(Columns::Width(1024.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_6xl(mut self) -> Self {
+                self.columns = Some(Columns::Width(1152.0));
+                self
+            }
+
+            #[inline]
+            pub const fn columns_7xl(mut self) -> Self {
+                self.columns = Some(Columns::Width(1280.0));
+                self
+            }
+
+            // --- Break After / Before / Inside ---
+
+            #[inline]
+            pub const fn break_after_auto(mut self) -> Self {
+                self.break_after = Some(BreakEdge::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn break_after_avoid(mut self) -> Self {
+                self.break_after = Some(BreakEdge::Avoid);
+                self
+            }
+
+            #[inline]
+            pub const fn break_after_all(mut self) -> Self {
+                self.break_after = Some(BreakEdge::All);
+                self
+            }
+
+            #[inline]
+            pub const fn break_after_avoid_page(mut self) -> Self {
+                self.break_after = Some(BreakEdge::AvoidPage);
+                self
+            }
+
+            #[inline]
+            pub const fn break_after_page(mut self) -> Self {
+                self.break_after = Some(BreakEdge::Page);
+                self
+            }
+
+            #[inline]
+            pub const fn break_after_left(mut self) -> Self {
+                self.break_after = Some(BreakEdge::Left);
+                self
+            }
+
+            #[inline]
+            pub const fn break_after_right(mut self) -> Self {
+                self.break_after = Some(BreakEdge::Right);
+                self
+            }
+
+            #[inline]
+            pub const fn break_after_column(mut self) -> Self {
+                self.break_after = Some(BreakEdge::Column);
+                self
+            }
+
+            #[inline]
+            pub const fn break_before_auto(mut self) -> Self {
+                self.break_before = Some(BreakEdge::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn break_before_avoid(mut self) -> Self {
+                self.break_before = Some(BreakEdge::Avoid);
+                self
+            }
+
+            #[inline]
+            pub const fn break_before_all(mut self) -> Self {
+                self.break_before = Some(BreakEdge::All);
+                self
+            }
+
+            #[inline]
+            pub const fn break_before_avoid_page(mut self) -> Self {
+                self.break_before = Some(BreakEdge::AvoidPage);
+                self
+            }
+
+            #[inline]
+            pub const fn break_before_page(mut self) -> Self {
+                self.break_before = Some(BreakEdge::Page);
+                self
+            }
+
+            #[inline]
+            pub const fn break_before_left(mut self) -> Self {
+                self.break_before = Some(BreakEdge::Left);
+                self
+            }
+
+            #[inline]
+            pub const fn break_before_right(mut self) -> Self {
+                self.break_before = Some(BreakEdge::Right);
+                self
+            }
+
+            #[inline]
+            pub const fn break_before_column(mut self) -> Self {
+                self.break_before = Some(BreakEdge::Column);
+                self
+            }
+
+            #[inline]
+            pub const fn break_inside_auto(mut self) -> Self {
+                self.break_inside = Some(BreakInside::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn break_inside_avoid(mut self) -> Self {
+                self.break_inside = Some(BreakInside::Avoid);
+                self
+            }
+
+            #[inline]
+            pub const fn break_inside_avoid_page(mut self) -> Self {
+                self.break_inside = Some(BreakInside::AvoidPage);
+                self
+            }
+
+            #[inline]
+            pub const fn break_inside_avoid_column(mut self) -> Self {
+                self.break_inside = Some(BreakInside::AvoidColumn);
+                self
+            }
+
+            // --- Box Decoration Break ---
+
+            #[inline]
+            pub const fn box_decoration_clone(mut self) -> Self {
+                self.box_decoration_break = Some(BoxDecorationBreak::Clone);
+                self
+            }
+
+            #[inline]
+            pub const fn box_decoration_slice(mut self) -> Self {
+                self.box_decoration_break = Some(BoxDecorationBreak::Slice);
                 self
             }
 

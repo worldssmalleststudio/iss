@@ -33,6 +33,7 @@
 extern crate self as iss;
 
 mod decorators;
+mod layout_widgets;
 mod sized;
 
 use iced::alignment;
@@ -45,13 +46,15 @@ use iced::widget::{
 use iced::{Background, Color, Element, Length, Padding, Pixels, Shadow, Vector};
 
 pub use crate::decorators::IssRoundedClip;
+pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
 #[doc(hidden)]
 pub use iss_core as __private_core;
 pub use iss_core::{
-    palette, parse_classes, AlignItems, Breakpoint, FlexDirection, FontFamily, FontWeight,
-    IssColor, IssLength, IssStyle, IssTheme, JustifyContent, LineHeight, Overflow, ParseError,
-    Position, Px, ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TextAlign, TwUnit,
-    DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
+    palette, parse_classes, AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside,
+    Breakpoint, Columns, FlexDirection, FontFamily, FontWeight, IssColor, IssLength, IssStyle,
+    IssTheme, JustifyContent, LineHeight, Overflow, ParseError, Position, Px, ResolvedStyle,
+    ShadowPreset, StateStyle, StylePatch, TextAlign, TwUnit, DEFAULT_BORDER_COLOR,
+    DEFAULT_RING_COLOR,
 };
 pub use iss_macros::tw;
 
@@ -60,10 +63,12 @@ pub use iss_macros::tw;
 /// Unused surfaces tree-shake cleanly to 0 bytes with `lto = "thin"`.
 pub mod typed {
     pub use crate::{
-        box_tw, button_tw, col_tw, flex_tw, grid_tw, input_tw, palette, row_tw, stack_tw, text_tw,
-        tw_resolve, tw_responsive, tw_themed, Breakpoint, FontFamily, IntoIss, IssColor,
-        IssLength, IssRoundedClip, IssStyle, IssTheme, IssViewport, LineHeight, Overflow, Position,
-        Px, ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TwExt, TwUnit,
+        box_tw, button_tw, col_tw, columns_tw, flex_tw, grid_tw, inline_box_tw, input_tw, palette,
+        row_tw, stack_tw, text_tw, tw_resolve, tw_responsive, tw_themed, AspectRatio,
+        BoxDecorationBreak, BreakEdge, BreakInside, Breakpoint, Columns, FontFamily, IntoIss,
+        IssAspectRatio, IssBoxDecoration, IssColor, IssColumns, IssLength, IssRoundedClip,
+        IssStyle, IssTheme, IssViewport, LineHeight, Overflow, Position, Px, ResolvedStyle,
+        ShadowPreset, StateStyle, StylePatch, TwExt, TwUnit,
     };
 
     /// Starts a new typed [`IssStyle`] builder (`IssStyle::new()`).
@@ -77,9 +82,11 @@ pub mod typed {
 /// `tw!`, and widget constructors over the single [`IssStyle`] IR.
 pub mod short {
     pub use crate::{
-        box_tw, button_tw, col_tw, flex_tw, grid_tw, input_tw, palette, row_tw, stack_tw, text_tw,
-        tw, tw_resolve, tw_responsive, tw_themed, IntoIss, IssColor, IssStyle, IssTheme,
-        IssViewport, Px, ResolvedStyle, StateStyle, StylePatch, TwExt, TwUnit,
+        box_tw, button_tw, col_tw, columns_tw, flex_tw, grid_tw, inline_box_tw, input_tw, palette,
+        row_tw, stack_tw, text_tw, tw, tw_resolve, tw_responsive, tw_themed, AspectRatio,
+        BoxDecorationBreak, BreakEdge, BreakInside, Columns, IntoIss, IssAspectRatio,
+        IssBoxDecoration, IssColor, IssColumns, IssStyle, IssTheme, IssViewport, Px, ResolvedStyle,
+        StateStyle, StylePatch, TwExt, TwUnit,
     };
 
     /// Shorthand for `IssStyle::new()`.
@@ -98,6 +105,7 @@ pub mod short {
 use crate::decorators::{
     corners_to_radius, IssAlignSnap, IssClip, IssPositioned, IssRing, IssStack, IssSurface,
 };
+use crate::layout_widgets::IssBreakMeta;
 use crate::sized::IssSized;
 
 /// Unified input trait accepting compile-time [`IssStyle`] (from [`tw!`]) or dynamic `&str`.
@@ -666,7 +674,29 @@ where
 
     let mut elem = surface;
 
-    if needs_sized {
+    let abs_stretch_x = style.position == Some(Position::Absolute)
+        && style.pos_left.is_some()
+        && style.pos_right.is_some();
+    let abs_stretch_y = style.position == Some(Position::Absolute)
+        && style.pos_top.is_some()
+        && style.pos_bottom.is_some();
+
+    if let Some(ratio) = style.aspect_ratio.and_then(AspectRatio::ratio) {
+        elem = IssAspectRatio::new(
+            elem,
+            ratio,
+            style.width,
+            style.height,
+            style.min_width,
+            style.max_width,
+            style.min_height,
+            style.max_height,
+            style.flex_grow,
+            abs_stretch_x,
+            abs_stretch_y,
+        )
+        .into();
+    } else if needs_sized {
         elem = IssSized::new(
             elem,
             style.width,
@@ -688,6 +718,22 @@ where
     }
 
     elem = apply_outer_margin(elem, &style);
+
+    let mb = style.margin_bottom.unwrap_or(0.0);
+    if style.break_before.is_some()
+        || style.break_after.is_some()
+        || style.break_inside.is_some()
+        || mb > 0.0
+    {
+        elem = IssBreakMeta::new(
+            elem,
+            style.break_before,
+            style.break_after,
+            style.break_inside,
+            mb,
+        )
+        .into();
+    }
 
     if style.position == Some(Position::Absolute) {
         elem = IssPositioned::new(
@@ -1071,6 +1117,122 @@ where
     wrap_in_styled_container(grid_col.into(), style, None, None, false)
 }
 
+/// Creates a Tailwind-styled CSS Multi-column Layout container (`columns-<N>`, `columns-3xs`..`7xl`,
+/// `columns-auto`, `columns-[<value>]`) honoring `gap-*` / `gap-x-*` (default `16px` = `1em`),
+/// `mb-*` vertical spacing, and child `break-before-*` / `break-after-*` / `break-inside-*` directives.
+pub fn columns_tw<'a, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let style = classes.into_iss();
+    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children.into_iter().collect();
+    let cols_spec = style.columns.unwrap_or(Columns::Auto);
+    let col_gap = style.gap_x.unwrap_or(16.0);
+    let (_, box_h, _) = resolve_box_lengths(&style);
+    let inner_h = if !matches!(box_h, Length::Shrink) {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+
+    let multicol = IssColumns::new(children_vec, cols_spec, col_gap, Length::Fill, inner_h);
+    wrap_in_styled_container(multicol.into(), style, None, None, false)
+}
+
+/// Creates a multi-line styled inline text box honoring CSS `box-decoration-break: clone | slice`
+/// (`box-decoration-clone`, `box-decoration-slice`), splitting explicit `\n` lines into independently
+/// decorated (`clone`) or sliced (`slice`) fragments with `px-*`, `py-*`, `bg-*`, `border-*`,
+/// `rounded-*`, `text-*`, and `leading-*`.
+pub fn inline_box_tw<'a, Message, Theme, Renderer>(
+    content: &'a str,
+    classes: impl IntoIss,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + text::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as text::Catalog>::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+{
+    let style = classes.into_iss();
+    let mode = style
+        .box_decoration_break
+        .unwrap_or(BoxDecorationBreak::Slice);
+    let font_sz = style.font_size.unwrap_or(16.0);
+    let line_h = match style.resolved_line_height() {
+        Some(LineHeight::Absolute(px)) => px,
+        Some(LineHeight::Relative(r)) => (font_sz * r).round(),
+        None => (font_sz * 1.3).round(),
+    };
+    // Exact Inter ascent+descent inline content height ratio (~1.21x font-size).
+    let content_h = (font_sz * 1.21).round();
+
+    let mut line_style = style;
+    line_style.whitespace_nowrap = true;
+    line_style.width = None;
+    line_style.height = None;
+    line_style.line_height = Some(LineHeight::Absolute(line_h));
+
+    let lines: Vec<Element<'a, Message, Theme, Renderer>> = content
+        .split('\n')
+        .map(|segment| text_tw(segment, line_style).into())
+        .collect();
+
+    let bg = style.resolved_bg(None).map(to_iced_color);
+    let border_widths = style.resolved_border_widths();
+    let border_color = resolve_border_color(&style);
+    let border_radius = style.resolved_border_radius();
+    let shadow = style
+        .shadow
+        .map(|sh| to_iced_shadow(sh, style.opacity))
+        .unwrap_or_default();
+    let text_align = style.text_align.unwrap_or(TextAlign::Left);
+    let width = match style.width {
+        Some(IssLength::Px(px)) => Length::Fixed(px),
+        Some(IssLength::Full) | Some(IssLength::Fraction(_, _)) => Length::Fill,
+        Some(IssLength::Auto) | None => Length::Shrink,
+    };
+
+    let mut elem: Element<'a, Message, Theme, Renderer> = IssBoxDecoration::new(
+        lines,
+        mode,
+        style.resolved_padding(),
+        border_widths,
+        border_color,
+        border_radius,
+        bg,
+        shadow,
+        line_h,
+        content_h,
+        text_align,
+        width,
+    )
+    .into();
+
+    elem = apply_outer_margin(elem, &style);
+
+    if style.position == Some(Position::Absolute) {
+        elem = IssPositioned::new(
+            elem,
+            style.pos_top,
+            style.pos_right,
+            style.pos_bottom,
+            style.pos_left,
+            style.z_index,
+        )
+        .into();
+    }
+
+    elem
+}
+
 /// Creates a Tailwind-styled [`Text`] widget (`text-*` size/paired line-height/color/alignment,
 /// `leading-*`, `font-*` weight & family, `whitespace-nowrap`, `truncate`, `w-*`/`h-*`).
 pub fn text_tw<'a, Theme, Renderer>(
@@ -1412,6 +1574,11 @@ mod tests {
          dark:bg-zinc-900 dark:text-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-800"
     );
 
+    const COMPILE_TIME_M4: IssStyle = tw!(
+        "w-40 aspect-video columns-3 break-before-column break-after-avoid \
+         break-inside-avoid-column box-decoration-clone"
+    );
+
     #[test]
     fn compile_time_tw_matches_runtime_parser_and_typed_builder() {
         let runtime = "p-4 bg-zinc-900 border border-zinc-700 rounded-xl shadow-md \
@@ -1470,6 +1637,16 @@ mod tests {
             })
             .dark_hover(|h| h.bg(palette::ZINC_800));
         assert_eq!(COMPILE_TIME_M3, typed_m3);
+
+        let typed_m4 = IssStyle::new()
+            .w(40)
+            .aspect_video()
+            .columns(3)
+            .break_before_column()
+            .break_after_avoid()
+            .break_inside_avoid_column()
+            .box_decoration_clone();
+        assert_eq!(COMPILE_TIME_M4, typed_m4);
 
         let vp = IssViewport::dark(800.0);
         assert_eq!(vp.breakpoint(), Breakpoint::Md);

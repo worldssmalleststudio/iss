@@ -12,9 +12,10 @@ pub use builder::{Px, TwUnit};
 pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
-    AlignItems, Breakpoint, FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, IssTheme,
-    JustifyContent, LineHeight, Overflow, Position, ResolvedStyle, ShadowPreset, StateStyle,
-    StylePatch, TextAlign, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
+    AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Breakpoint, Columns,
+    FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, IssTheme, JustifyContent,
+    LineHeight, Overflow, Position, ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TextAlign,
+    DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
 };
 
 #[cfg(test)]
@@ -432,5 +433,119 @@ mod tests {
         assert!(css.contains("gap: 12px"));
         assert!(css.contains("background-color: #f5e027"));
         assert!(css.contains("border-radius: 12px"));
+    }
+
+    #[test]
+    fn parses_milestone4_layout_utilities_and_matches_typed_builders() {
+        // 1. aspect-ratio
+        assert_eq!(
+            parse_classes("aspect-square").unwrap(),
+            IssStyle::new().aspect_square()
+        );
+        assert_eq!(
+            parse_classes("aspect-video").unwrap(),
+            IssStyle::new().aspect_video()
+        );
+        assert_eq!(
+            parse_classes("aspect-auto").unwrap(),
+            IssStyle::new().aspect_auto()
+        );
+        assert_eq!(
+            parse_classes("aspect-4/3").unwrap(),
+            IssStyle::new().aspect_ratio(4, 3)
+        );
+        assert_eq!(
+            parse_classes("aspect-[4/3]").unwrap(),
+            IssStyle::new().aspect_ratio(4, 3)
+        );
+        assert_eq!(
+            parse_classes("aspect-[1.5]").unwrap(),
+            IssStyle::new().aspect_ratio(1.5, 1)
+        );
+        assert_eq!(
+            parse_classes("aspect-21/9").unwrap().to_inline_css(),
+            "aspect-ratio: 21 / 9"
+        );
+        assert!(parse_classes("aspect-0/1").is_err());
+        assert!(parse_classes("aspect-1/0").is_err());
+        assert!(parse_classes("aspect-banana").is_err());
+
+        // 2. columns
+        assert_eq!(
+            parse_classes("columns-3").unwrap(),
+            IssStyle::new().columns(3)
+        );
+        assert_eq!(
+            parse_classes("columns-[4]").unwrap(),
+            IssStyle::new().columns(4)
+        );
+        assert_eq!(
+            parse_classes("columns-[140px]").unwrap(),
+            IssStyle::new().columns_width(140)
+        );
+        assert_eq!(
+            parse_classes("columns-auto").unwrap(),
+            IssStyle::new().columns_auto()
+        );
+        let col_stops = [
+            ("columns-3xs", IssStyle::new().columns_3xs(), 256.0),
+            ("columns-2xs", IssStyle::new().columns_2xs(), 288.0),
+            ("columns-xs", IssStyle::new().columns_xs(), 320.0),
+            ("columns-sm", IssStyle::new().columns_sm(), 384.0),
+            ("columns-md", IssStyle::new().columns_md(), 448.0),
+            ("columns-lg", IssStyle::new().columns_lg(), 512.0),
+            ("columns-xl", IssStyle::new().columns_xl(), 576.0),
+            ("columns-2xl", IssStyle::new().columns_2xl(), 672.0),
+            ("columns-3xl", IssStyle::new().columns_3xl(), 768.0),
+            ("columns-4xl", IssStyle::new().columns_4xl(), 896.0),
+            ("columns-5xl", IssStyle::new().columns_5xl(), 1024.0),
+            ("columns-6xl", IssStyle::new().columns_6xl(), 1152.0),
+            ("columns-7xl", IssStyle::new().columns_7xl(), 1280.0),
+        ];
+        for (cls, typed, px) in col_stops {
+            let parsed = parse_classes(cls).unwrap();
+            assert_eq!(parsed, typed, "{cls}");
+            assert_eq!(parsed.columns, Some(Columns::Width(px)), "{cls}");
+        }
+        assert!(parse_classes("columns-0").is_err());
+        assert!(parse_classes("columns-[0px]").is_err());
+
+        // 3. break-after / break-before / break-inside
+        let breaks = parse_classes("break-before-column break-after-avoid break-inside-avoid-column").unwrap();
+        let typed_breaks = IssStyle::new()
+            .break_before_column()
+            .break_after_avoid()
+            .break_inside_avoid_column();
+        assert_eq!(breaks, typed_breaks);
+        let bcss = breaks.to_inline_css();
+        assert!(bcss.contains("break-before: column"));
+        assert!(bcss.contains("break-after: avoid"));
+        assert!(bcss.contains("break-inside: avoid-column"));
+
+        for edge in ["auto", "avoid", "all", "avoid-page", "page", "left", "right", "column"] {
+            assert!(parse_classes(&format!("break-after-{edge}")).is_ok());
+            assert!(parse_classes(&format!("break-before-{edge}")).is_ok());
+        }
+        for inside in ["auto", "avoid", "avoid-page", "avoid-column"] {
+            assert!(parse_classes(&format!("break-inside-{inside}")).is_ok());
+        }
+
+        // 4. box-decoration-break
+        let bdc = parse_classes("box-decoration-clone").unwrap();
+        assert_eq!(bdc, IssStyle::new().box_decoration_clone());
+        assert!(bdc.to_inline_css().contains("box-decoration-break: clone"));
+        assert!(bdc
+            .to_inline_css()
+            .contains("-webkit-box-decoration-break: clone"));
+
+        let bds = parse_classes("box-decoration-slice").unwrap();
+        assert_eq!(bds, IssStyle::new().box_decoration_slice());
+        assert!(bds.to_inline_css().contains("box-decoration-break: slice"));
+
+        // 5. Responsive resolution works for all Milestone 4 fields
+        let resp = parse_classes("columns-1 sm:columns-3 md:aspect-video").unwrap();
+        let resolved = resp.resolve_for_width(800.0);
+        assert_eq!(resolved.columns, Some(Columns::Count(3)));
+        assert_eq!(resolved.aspect_ratio, Some(AspectRatio::Ratio(16.0, 9.0)));
     }
 }

@@ -24,5 +24,31 @@
 | `page_13_responsive_wide` | Page 13b: Responsive Breakpoints at 720px (`sm:` wide) | `720x320` | **98.68%** | 97.48% | 1.219 | >= 98.5% | PASS |
 | `page_14_dark_mode` | Page 14: Dark Mode (`dark:`) & `IssTheme` (Light vs Dark side-by-side) | `480x320` | **98.16%** | 89.53% | 0.809 | >= 98.0% | PASS |
 | `page_15_overlays` | Page 15: Position & Stack Overlays (`relative`, `absolute`, `inset-0`, `top/right/bottom/left`, `z-*`) | `480x320` | **98.15%** | 91.65% | 0.838 | >= 98.0% | PASS |
+| `page_16_aspect_ratio` | Page 16: Aspect Ratio (`aspect-square`, `aspect-video`, `aspect-4/3`, `aspect-[3/2]`, `aspect-auto`) | `480x320` | **99.34%** | 98.92% | 0.183 | >= 99.0% | PASS |
+| `page_17_columns` | Page 17: Columns (`columns-3 gap-3` masonry + `columns-[140px] gap-2` responsive auto-count) | `480x320` | **99.32%** | 99.10% | 0.173 | >= 98.5% | PASS |
+| `page_18_column_breaks` | Page 18: Column Breaks (`break-after-column`, `break-before-column`, `break-inside-avoid-column`) | `480x320` | **99.14%** | 83.83% | 0.363 | >= 98.5% | PASS |
+| `page_19_box_decoration` | Page 19: Box Decoration Break (`box-decoration-clone` vs `box-decoration-slice`) | `480x320` | **97.73%** | 89.92% | 0.944 | >= 97.5% | PASS |
 
-**Overall Mean Parity:** `99.05%` (tolerance match) / `94.51%` (exact 0-diff match) / `0.375` RGB MAE across all 16 fixture runs (Pages 1-15).
+**Overall Mean Parity:** `99.02%` (tolerance match) / `94.20%` (exact 0-diff match) / `0.383` RGB MAE across all 20 fixture runs (Pages 1-19).
+
+## Tailwind CSS v4 Layout Docs Sidebar Progress
+
+- [x] `aspect-ratio` (`page_16_aspect_ratio`) - **99.34%** (DONE)
+- [x] `columns` (`page_17_columns`) - **99.32%** (DONE)
+- [x] `break-after` (`page_18_column_breaks`) - **99.14%** (DONE)
+- [x] `break-before` (`page_18_column_breaks`) - **99.14%** (DONE)
+- [x] `break-inside` (`page_18_column_breaks`) - **99.14%** (DONE)
+- [x] `box-decoration-break` (`page_19_box_decoration`) - **97.73%** (DONE)
+- [ ] `box-sizing`
+- [ ] `display`
+- [ ] `float`
+- [ ] `clear`
+- [ ] `isolation`
+- [ ] `object-fit`
+- [ ] `object-position`
+- [x] `overflow` (`page_09_overflow`) - **99.69%** (DONE)
+- [ ] `overscroll-behavior`
+- [x] `position` (`page_15_overlays`) - **98.15%** (DONE)
+- [x] `top / right / bottom / left` (`page_15_overlays`) - **98.15%** (DONE)
+- [ ] `visibility`
+- [x] `z-index` (`page_15_overlays`) - **98.15%** (DONE)
