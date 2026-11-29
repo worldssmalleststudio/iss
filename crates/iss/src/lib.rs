@@ -1,0 +1,789 @@
+//! ISS (Iced Style Sheet) — One canonical Tailwind CSS v4 styling engine for Iced 0.13.
+//!
+//! # Examples
+//!
+//! Compile-time checked styles via [`tw!`]:
+//! ```
+//! use iss::{tw, IssStyle};
+//!
+//! const CARD: IssStyle = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl shadow-md");
+//! assert_eq!(CARD.pad_top, Some(16.0));
+//! ```
+//!
+//! Invalid classes fail to compile with an exact diagnostic:
+//! ```compile_fail
+//! use iss::tw;
+//! let _ = tw!("p-4 bg-banana-500");
+//! ```
+
+extern crate self as iss;
+
+mod sized;
+
+use iced::alignment;
+use iced::border::{Border, Radius};
+use iced::font::{Font, Weight};
+use iced::widget::{button, container, text, text_input, Button, Column, Container, Row, Space, Text, TextInput};
+use iced::{Background, Color, Element, Length, Padding, Shadow, Vector};
+
+#[doc(hidden)]
+pub use iss_core as __private_core;
+pub use iss_core::{
+    parse_classes, AlignItems, FlexDirection, FontWeight, IssColor, IssLength, IssStyle,
+    JustifyContent, ParseError, ShadowPreset, StateStyle, TextAlign,
+};
+pub use iss_macros::tw;
+
+use crate::sized::IssSized;
+
+const DEFAULT_BORDER_COLOR: IssColor = IssColor::rgba(229, 231, 235, 255);
+
+/// Unified input trait accepting compile-time [`IssStyle`] (from [`tw!`]) or dynamic `&str`.
+///
+/// Both paths share the exact same single Tailwind CSS v4 utility grammar.
+pub trait IntoIss {
+    fn into_iss(self) -> IssStyle;
+}
+
+impl IntoIss for IssStyle {
+    #[inline]
+    fn into_iss(self) -> IssStyle {
+        self
+    }
+}
+
+impl IntoIss for &IssStyle {
+    #[inline]
+    fn into_iss(self) -> IssStyle {
+        *self
+    }
+}
+
+impl IntoIss for &str {
+    fn into_iss(self) -> IssStyle {
+        match parse_classes(self) {
+            Ok(style) => style,
+            Err(err) => panic!("ISS runtime class parse error: {err}"),
+        }
+    }
+}
+
+impl IntoIss for String {
+    fn into_iss(self) -> IssStyle {
+        self.as_str().into_iss()
+    }
+}
+
+/// Extension trait adding `.tw(...)` styling to any Iced widget or [`Element`].
+pub trait TwExt<'a, Message, Theme, Renderer>: Sized
+where
+    Message: 'a,
+    Theme: container::Catalog + 'a,
+    Theme::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    /// Wraps this widget in a styled Tailwind container.
+    fn tw(self, classes: impl IntoIss) -> Element<'a, Message, Theme, Renderer>;
+}
+
+impl<'a, T, Message, Theme, Renderer> TwExt<'a, Message, Theme, Renderer> for T
+where
+    T: Into<Element<'a, Message, Theme, Renderer>>,
+    Message: 'a,
+    Theme: container::Catalog + 'a,
+    Theme::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn tw(self, classes: impl IntoIss) -> Element<'a, Message, Theme, Renderer> {
+        box_tw(self, classes)
+    }
+}
+
+/// Converts an [`IssColor`] into an [`iced::Color`].
+#[inline]
+pub fn to_iced_color(c: IssColor) -> Color {
+    Color::from_rgba8(c.r, c.g, c.b, f32::from(c.a) / 255.0)
+}
+
+/// Converts a [`FontWeight`] into an [`iced::font::Weight`].
+#[inline]
+pub fn to_iced_weight(w: FontWeight) -> Weight {
+    match w {
+        FontWeight::Normal => Weight::Normal,
+        FontWeight::Medium => Weight::Medium,
+        FontWeight::Semibold => Weight::Semibold,
+        FontWeight::Bold => Weight::Bold,
+    }
+}
+
+/// Converts a [`ShadowPreset`] into an [`iced::Shadow`].
+#[inline]
+pub fn to_iced_shadow(preset: ShadowPreset, opacity: Option<f32>) -> Shadow {
+    let (ox, oy, blur, alpha) = preset.to_iced_params();
+    let final_alpha = alpha * opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+    Shadow {
+        color: Color::from_rgba(0.0, 0.0, 0.0, final_alpha),
+        offset: Vector::new(ox, oy),
+        blur_radius: blur,
+    }
+}
+
+fn effective_padding(style: &IssStyle) -> Padding {
+    let [t, r, b, l] = style.resolved_padding();
+    // CSS `box-sizing: border-box` places padding inside the border; Iced's Container
+    // draws border inside bounds without offsetting padding, so we add border_width.
+    let bw = style.border_width.unwrap_or(0.0);
+    Padding {
+        top: t + bw,
+        right: r + bw,
+        bottom: b + bw,
+        left: l + bw,
+    }
+}
+
+fn resolve_box_lengths(style: &IssStyle) -> (Length, Length, bool) {
+    let needs_sized_wrapper = matches!(style.width, Some(IssLength::Fraction(_, _)))
+        || matches!(style.height, Some(IssLength::Fraction(_, _)))
+        || style.min_width.is_some()
+        || style.min_height.is_some();
+
+    let mut w = match style.width {
+        Some(IssLength::Px(px)) => Length::Fixed(px),
+        Some(IssLength::Full) | Some(IssLength::Fraction(_, _)) => Length::Fill,
+        Some(IssLength::Auto) | None => Length::Shrink,
+    };
+
+    let mut h = match style.height {
+        Some(IssLength::Px(px)) => Length::Fixed(px),
+        Some(IssLength::Full) | Some(IssLength::Fraction(_, _)) => Length::Fill,
+        Some(IssLength::Auto) | None => Length::Shrink,
+    };
+
+    if style.flex_grow {
+        match (style.width, style.height) {
+            (None, Some(_)) => w = Length::Fill,
+            (Some(_), None) => h = Length::Fill,
+            (None, None) => w = Length::Fill,
+            (Some(_), Some(_)) => {}
+        }
+    }
+
+    (w, h, needs_sized_wrapper)
+}
+
+fn build_container_style(style: &IssStyle) -> container::Style {
+    let background = style
+        .resolved_bg(None)
+        .map(|c| Background::Color(to_iced_color(c)));
+
+    let bw = style.border_width.unwrap_or(0.0);
+    let border_color = if bw > 0.0 {
+        let c = style
+            .resolved_border_color(None)
+            .unwrap_or_else(|| {
+                match style.opacity {
+                    Some(op) => DEFAULT_BORDER_COLOR.with_opacity(op),
+                    None => DEFAULT_BORDER_COLOR,
+                }
+            });
+        to_iced_color(c)
+    } else {
+        Color::TRANSPARENT
+    };
+
+    let border = Border {
+        color: border_color,
+        width: bw,
+        radius: Radius::new(style.border_radius.unwrap_or(0.0)),
+    };
+
+    let shadow = style
+        .shadow
+        .map(|sh| to_iced_shadow(sh, style.opacity))
+        .unwrap_or_default();
+
+    let text_color = style.resolved_text_color(None).map(to_iced_color);
+
+    container::Style {
+        text_color,
+        background,
+        border,
+        shadow,
+    }
+}
+
+fn wrap_in_styled_container<'a, Message, Theme, Renderer>(
+    content: Element<'a, Message, Theme, Renderer>,
+    style: IssStyle,
+    align_x_override: Option<alignment::Horizontal>,
+    align_y_override: Option<alignment::Vertical>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + 'a,
+    Theme::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let (width, height, needs_sized) = resolve_box_lengths(&style);
+    let cstyle = build_container_style(&style);
+
+    let mut ctr = Container::new(content)
+        .padding(effective_padding(&style))
+        .width(width)
+        .height(height)
+        .style(move |_theme: &Theme| cstyle);
+
+    if let Some(IssLength::Px(mw)) = style.max_width {
+        ctr = ctr.max_width(mw);
+    }
+    if let Some(IssLength::Px(mh)) = style.max_height {
+        ctr = ctr.max_height(mh);
+    }
+
+    if let Some(ax) = align_x_override {
+        ctr = ctr.align_x(ax);
+    }
+    if let Some(ay) = align_y_override {
+        ctr = ctr.align_y(ay);
+    }
+
+    let elem: Element<'a, Message, Theme, Renderer> = ctr.into();
+
+    if needs_sized {
+        IssSized::new(
+            elem,
+            style.width,
+            style.height,
+            style.min_width,
+            style.max_width,
+            style.min_height,
+            style.max_height,
+            style.flex_grow,
+        )
+        .into()
+    } else {
+        elem
+    }
+}
+
+/// Wraps any element in a Tailwind-styled [`Container`].
+pub fn box_tw<'a, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + 'a,
+    Theme::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let style = classes.into_iss();
+    let align_x = match style.justify_content {
+        Some(JustifyContent::Center) => Some(alignment::Horizontal::Center),
+        Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
+        _ => None,
+    };
+    let align_y = match style.align_items {
+        Some(AlignItems::Center) => Some(alignment::Vertical::Center),
+        Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
+        _ => None,
+    };
+    wrap_in_styled_container(content.into(), style, align_x, align_y)
+}
+
+/// Creates a Tailwind-styled horizontal flex container (`flex-row`) with `gap-*`, `items-*`,
+/// `justify-*`, `p-*`, `w-*`, `h-*`, `bg-*`, `border-*`, `rounded-*`, and `shadow-*`.
+pub fn row_tw<'a, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + 'a,
+    Theme::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let style = classes.into_iss();
+    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children.into_iter().collect();
+    let has_fill_child = children_vec
+        .iter()
+        .any(|c| c.as_widget().size_hint().width.is_fill());
+
+    let gap = style.gap_x.unwrap_or(0.0);
+    let justify = style.justify_content.unwrap_or(JustifyContent::Start);
+
+    let (row_children, effective_spacing) = match justify {
+        JustifyContent::Between if children_vec.len() >= 2 => {
+            let mut spaced = Vec::with_capacity(children_vec.len() * 2 - 1);
+            let last_idx = children_vec.len() - 1;
+            for (idx, child) in children_vec.into_iter().enumerate() {
+                spaced.push(child);
+                if idx < last_idx {
+                    spaced.push(Space::with_width(Length::Fill).into());
+                }
+            }
+            (spaced, gap / 2.0)
+        }
+        _ => (children_vec, gap),
+    };
+
+    let outer_has_width = matches!(
+        style.width,
+        Some(IssLength::Px(_) | IssLength::Full | IssLength::Fraction(_, _))
+    ) || style.flex_grow;
+    let outer_has_height = matches!(
+        style.height,
+        Some(IssLength::Px(_) | IssLength::Full | IssLength::Fraction(_, _))
+    );
+
+    let inner_width = match justify {
+        JustifyContent::Between if outer_has_width => Length::Fill,
+        JustifyContent::Start if outer_has_width && has_fill_child => Length::Fill,
+        _ if has_fill_child => Length::Fill,
+        _ => Length::Shrink,
+    };
+
+    let inner_height = if outer_has_height {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+
+    let align_y = match style.align_items {
+        Some(AlignItems::Center) => alignment::Vertical::Center,
+        Some(AlignItems::End) => alignment::Vertical::Bottom,
+        Some(AlignItems::Start) | None => alignment::Vertical::Top,
+    };
+
+    let row = Row::with_children(row_children)
+        .spacing(effective_spacing)
+        .align_y(align_y)
+        .width(inner_width)
+        .height(inner_height);
+
+    let ctr_align_x = match justify {
+        JustifyContent::Center if !has_fill_child => Some(alignment::Horizontal::Center),
+        JustifyContent::End if !has_fill_child => Some(alignment::Horizontal::Right),
+        _ => None,
+    };
+
+    wrap_in_styled_container(row.into(), style, ctr_align_x, None)
+}
+
+/// Creates a Tailwind-styled vertical flex container (`flex-col`) with `gap-*`, `items-*`,
+/// `justify-*`, `p-*`, `w-*`, `h-*`, `bg-*`, `border-*`, `rounded-*`, and `shadow-*`.
+pub fn col_tw<'a, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + 'a,
+    Theme::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let style = classes.into_iss();
+    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children.into_iter().collect();
+    let has_fill_child = children_vec
+        .iter()
+        .any(|c| c.as_widget().size_hint().height.is_fill());
+
+    let gap = style.gap_y.unwrap_or(0.0);
+    let justify = style.justify_content.unwrap_or(JustifyContent::Start);
+
+    let (col_children, effective_spacing) = match justify {
+        JustifyContent::Between if children_vec.len() >= 2 => {
+            let mut spaced = Vec::with_capacity(children_vec.len() * 2 - 1);
+            let last_idx = children_vec.len() - 1;
+            for (idx, child) in children_vec.into_iter().enumerate() {
+                spaced.push(child);
+                if idx < last_idx {
+                    spaced.push(Space::with_height(Length::Fill).into());
+                }
+            }
+            (spaced, gap / 2.0)
+        }
+        _ => (children_vec, gap),
+    };
+
+    let outer_has_width = matches!(
+        style.width,
+        Some(IssLength::Px(_) | IssLength::Full | IssLength::Fraction(_, _))
+    );
+    let outer_has_height = matches!(
+        style.height,
+        Some(IssLength::Px(_) | IssLength::Full | IssLength::Fraction(_, _))
+    ) || style.flex_grow;
+
+    let inner_width = if outer_has_width {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+
+    let inner_height = match justify {
+        JustifyContent::Between if outer_has_height => Length::Fill,
+        JustifyContent::Start if outer_has_height && has_fill_child => Length::Fill,
+        _ if has_fill_child => Length::Fill,
+        _ => Length::Shrink,
+    };
+
+    let align_x = match style.align_items {
+        Some(AlignItems::Center) => alignment::Horizontal::Center,
+        Some(AlignItems::End) => alignment::Horizontal::Right,
+        Some(AlignItems::Start) | None => alignment::Horizontal::Left,
+    };
+
+    let col = Column::with_children(col_children)
+        .spacing(effective_spacing)
+        .align_x(align_x)
+        .width(inner_width)
+        .height(inner_height);
+
+    let ctr_align_y = match justify {
+        JustifyContent::Center if !has_fill_child => Some(alignment::Vertical::Center),
+        JustifyContent::End if !has_fill_child => Some(alignment::Vertical::Bottom),
+        _ => None,
+    };
+
+    wrap_in_styled_container(col.into(), style, None, ctr_align_y)
+}
+
+/// Creates a Tailwind-styled [`Text`] widget (`text-*` size/color/alignment, `font-*` weight, `w-*`/`h-*`).
+pub fn text_tw<'a, Theme, Renderer>(
+    content: impl text::IntoFragment<'a>,
+    classes: impl IntoIss,
+) -> Text<'a, Theme, Renderer>
+where
+    Theme: text::Catalog + 'a,
+    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>,
+{
+    let style = classes.into_iss();
+    let mut t = Text::new(content);
+
+    if let Some(sz) = style.font_size {
+        t = t.size(sz);
+    }
+    if let Some(weight) = style.font_weight {
+        t = t.font(Font {
+            weight: to_iced_weight(weight),
+            ..Font::DEFAULT
+        });
+    }
+    if let Some(color) = style.resolved_text_color(None) {
+        t = t.color(to_iced_color(color));
+    }
+    if let Some(align) = style.text_align {
+        t = t.align_x(match align {
+            TextAlign::Left => alignment::Horizontal::Left,
+            TextAlign::Center => alignment::Horizontal::Center,
+            TextAlign::Right => alignment::Horizontal::Right,
+        });
+    }
+    if let Some(w) = style.width {
+        t = t.width(match w {
+            IssLength::Px(px) => Length::Fixed(px),
+            IssLength::Full | IssLength::Fraction(_, _) => Length::Fill,
+            IssLength::Auto => Length::Shrink,
+        });
+    }
+    if let Some(h) = style.height {
+        t = t.height(match h {
+            IssLength::Px(px) => Length::Fixed(px),
+            IssLength::Full | IssLength::Fraction(_, _) => Length::Fill,
+            IssLength::Auto => Length::Shrink,
+        });
+    }
+
+    t
+}
+
+fn merge_state(base: &StateStyle, overlay: &StateStyle) -> StateStyle {
+    StateStyle {
+        bg: overlay.bg.or(base.bg),
+        text_color: overlay.text_color.or(base.text_color),
+        border_color: overlay.border_color.or(base.border_color),
+        border_width: overlay.border_width.or(base.border_width),
+        border_radius: overlay.border_radius.or(base.border_radius),
+        shadow: overlay.shadow.or(base.shadow),
+        opacity: overlay.opacity.or(base.opacity),
+    }
+}
+
+fn button_style_for_status(style: &IssStyle, status: button::Status) -> button::Style {
+    let active_overlay = merge_state(&style.hover, &style.active);
+    let state_opt: Option<&StateStyle> = match status {
+        button::Status::Active => None,
+        button::Status::Hovered => Some(&style.hover),
+        button::Status::Pressed => Some(&active_overlay),
+        button::Status::Disabled => Some(&style.disabled),
+    };
+
+    let opacity = state_opt.and_then(|s| s.opacity).or(style.opacity);
+    let background = style
+        .resolved_bg(state_opt)
+        .map(|c| Background::Color(to_iced_color(c)));
+
+    let text_color = style
+        .resolved_text_color(state_opt)
+        .map(to_iced_color)
+        .unwrap_or_else(|| {
+            let mut c = Color::WHITE;
+            if let Some(op) = opacity {
+                c.a *= op.clamp(0.0, 1.0);
+            }
+            c
+        });
+
+    let bw = state_opt
+        .and_then(|s| s.border_width)
+        .or(style.border_width)
+        .unwrap_or(0.0);
+
+    let border_color = if bw > 0.0 {
+        let c = style.resolved_border_color(state_opt).unwrap_or_else(|| {
+            match opacity {
+                Some(op) => DEFAULT_BORDER_COLOR.with_opacity(op),
+                None => DEFAULT_BORDER_COLOR,
+            }
+        });
+        to_iced_color(c)
+    } else {
+        Color::TRANSPARENT
+    };
+
+    let radius = state_opt
+        .and_then(|s| s.border_radius)
+        .or(style.border_radius)
+        .unwrap_or(0.0);
+
+    let shadow = state_opt
+        .and_then(|s| s.shadow)
+        .or(style.shadow)
+        .map(|sh| to_iced_shadow(sh, opacity))
+        .unwrap_or_default();
+
+    button::Style {
+        background,
+        text_color,
+        border: Border {
+            color: border_color,
+            width: bw,
+            radius: Radius::new(radius),
+        },
+        shadow,
+    }
+}
+
+/// Creates a Tailwind-styled [`Button`] with full `hover:*`, `active:*`, and `disabled:*` states.
+pub fn button_tw<'a, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss,
+) -> Button<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: button::Catalog + 'a,
+    Theme::Class<'a>: From<button::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let style = classes.into_iss();
+    let (width, height, _) = resolve_box_lengths(&style);
+
+    Button::new(content)
+        .padding(effective_padding(&style))
+        .width(width)
+        .height(height)
+        .style(move |_theme: &Theme, status| button_style_for_status(&style, status))
+}
+
+fn input_style_for_status(style: &IssStyle, status: text_input::Status) -> text_input::Style {
+    let state_opt: Option<&StateStyle> = match status {
+        text_input::Status::Active => None,
+        text_input::Status::Hovered => Some(&style.hover),
+        text_input::Status::Focused => Some(&style.focus),
+        text_input::Status::Disabled => Some(&style.disabled),
+    };
+
+    let opacity = state_opt.and_then(|s| s.opacity).or(style.opacity);
+    let background = style
+        .resolved_bg(state_opt)
+        .map(|c| Background::Color(to_iced_color(c)))
+        .unwrap_or(Background::Color(Color::TRANSPARENT));
+
+    let value = style
+        .resolved_text_color(state_opt)
+        .map(to_iced_color)
+        .unwrap_or_else(|| {
+            let mut c = Color::WHITE;
+            if let Some(op) = opacity {
+                c.a *= op.clamp(0.0, 1.0);
+            }
+            c
+        });
+
+    let placeholder = Color {
+        a: value.a * 0.5,
+        ..value
+    };
+
+    let bw = state_opt
+        .and_then(|s| s.border_width)
+        .or(style.border_width)
+        .unwrap_or(0.0);
+
+    let border_color = if bw > 0.0 {
+        let c = style.resolved_border_color(state_opt).unwrap_or_else(|| {
+            match opacity {
+                Some(op) => DEFAULT_BORDER_COLOR.with_opacity(op),
+                None => DEFAULT_BORDER_COLOR,
+            }
+        });
+        to_iced_color(c)
+    } else {
+        Color::TRANSPARENT
+    };
+
+    let radius = state_opt
+        .and_then(|s| s.border_radius)
+        .or(style.border_radius)
+        .unwrap_or(0.0);
+
+    let selection = Color::from_rgba(0.23, 0.51, 0.96, 0.35);
+
+    text_input::Style {
+        background,
+        border: Border {
+            color: border_color,
+            width: bw,
+            radius: Radius::new(radius),
+        },
+        icon: placeholder,
+        placeholder,
+        value,
+        selection,
+    }
+}
+
+/// Creates a Tailwind-styled [`TextInput`] with full `hover:*`, `focus:*`, and `disabled:*` states.
+pub fn input_tw<'a, Message, Theme, Renderer>(
+    placeholder: &str,
+    value: &str,
+    classes: impl IntoIss,
+) -> TextInput<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: text_input::Catalog + 'a,
+    Theme::Class<'a>: From<text_input::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+{
+    let style = classes.into_iss();
+    let (width, _, _) = resolve_box_lengths(&style);
+
+    let mut pad = effective_padding(&style);
+    if let Some(IssLength::Px(target_h)) = style.height {
+        if style.pad_top.is_none() && style.pad_bottom.is_none() {
+            let font_sz = style.font_size.unwrap_or(16.0);
+            let line_h = font_sz * 1.3;
+            let extra = ((target_h - line_h) / 2.0).max(0.0);
+            pad.top = extra;
+            pad.bottom = extra;
+        }
+    }
+
+    let mut input = TextInput::new(placeholder, value)
+        .width(width)
+        .padding(pad)
+        .style(move |_theme: &Theme, status| input_style_for_status(&style, status));
+
+    if let Some(sz) = style.font_size {
+        input = input.size(sz);
+    }
+    if let Some(weight) = style.font_weight {
+        input = input.font(Font {
+            weight: to_iced_weight(weight),
+            ..Font::DEFAULT
+        });
+    }
+    if let Some(align) = style.text_align {
+        input = input.align_x(match align {
+            TextAlign::Left => alignment::Horizontal::Left,
+            TextAlign::Center => alignment::Horizontal::Center,
+            TextAlign::Right => alignment::Horizontal::Right,
+        });
+    }
+
+    input
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COMPILE_TIME_CARD: IssStyle = tw!(
+        "p-4 bg-zinc-900 border border-zinc-700 rounded-xl shadow-md \
+         hover:bg-zinc-800 active:bg-zinc-700 focus:border-[#F5E027] disabled:opacity-50"
+    );
+
+    #[test]
+    fn compile_time_tw_matches_runtime_parser() {
+        let runtime = "p-4 bg-zinc-900 border border-zinc-700 rounded-xl shadow-md \
+            hover:bg-zinc-800 active:bg-zinc-700 focus:border-[#F5E027] disabled:opacity-50"
+            .into_iss();
+        assert_eq!(COMPILE_TIME_CARD, runtime);
+    }
+
+    #[test]
+    fn button_and_input_state_transitions_apply_overrides() {
+        let idle = button_style_for_status(&COMPILE_TIME_CARD, button::Status::Active);
+        let hovered = button_style_for_status(&COMPILE_TIME_CARD, button::Status::Hovered);
+        let pressed = button_style_for_status(&COMPILE_TIME_CARD, button::Status::Pressed);
+        let disabled = button_style_for_status(&COMPILE_TIME_CARD, button::Status::Disabled);
+
+        assert_eq!(
+            idle.background,
+            Some(Background::Color(to_iced_color(IssColor::from_hex_u32(0x18181b))))
+        );
+        assert_eq!(
+            hovered.background,
+            Some(Background::Color(to_iced_color(IssColor::from_hex_u32(0x27272a))))
+        );
+        assert_eq!(
+            pressed.background,
+            Some(Background::Color(to_iced_color(IssColor::from_hex_u32(0x3f3f46))))
+        );
+        assert_eq!(
+            disabled.background,
+            Some(Background::Color(to_iced_color(
+                IssColor::from_hex_u32(0x18181b).with_opacity(0.5)
+            )))
+        );
+
+        let focused = input_style_for_status(&COMPILE_TIME_CARD, text_input::Status::Focused);
+        assert_eq!(
+            focused.border.color,
+            to_iced_color(IssColor::from_hex_u32(0xf5e027))
+        );
+    }
+
+    #[test]
+    fn widget_constructors_compile_with_default_iced_renderer() {
+        let label = text_tw::<iced::Theme, iced::Renderer>("ISS Ready", tw!("text-sm font-bold text-white"));
+        let btn: Element<'_, (), iced::Theme, iced::Renderer> =
+            button_tw(label, tw!("px-4 py-2 bg-[#F5E027] hover:bg-yellow-300 text-[#141416] rounded-lg"))
+                .on_press(())
+                .into();
+        let inp: Element<'_, (), iced::Theme, iced::Renderer> =
+            input_tw("Placeholder", "", tw!("w-full px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg"))
+                .into();
+        let _tree: Element<'_, (), iced::Theme, iced::Renderer> = col_tw(
+            [
+                row_tw([btn], tw!("w-full items-center justify-between gap-3")),
+                inp,
+            ],
+            tw!("w-full p-4 gap-3 bg-zinc-950"),
+        );
+        let _ext: Element<'_, (), iced::Theme, iced::Renderer> =
+            iced::widget::text("Dynamic").tw("p-2 bg-zinc-800 rounded-md");
+    }
+}

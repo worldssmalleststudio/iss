@@ -1,0 +1,292 @@
+//! Zero-dependency compile-time `tw!("...")` procedural macro for ISS.
+
+use proc_macro::{TokenStream, TokenTree};
+
+use iss_core::{
+    parse_classes, AlignItems, FlexDirection, FontWeight, IssColor, IssLength, IssStyle,
+    JustifyContent, ShadowPreset, StateStyle, TextAlign,
+};
+
+/// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
+/// directly into a zero-cost `iss::IssStyle` value with zero runtime parsing.
+///
+/// Invalid or unknown classes trigger a compile error naming the offending token.
+#[proc_macro]
+pub fn tw(input: TokenStream) -> TokenStream {
+    let class_str = match extract_string_literal(input) {
+        Ok(s) => s,
+        Err(msg) => return compile_error_tokens(&msg),
+    };
+
+    let style = match parse_classes(&class_str) {
+        Ok(s) => s,
+        Err(err) => return compile_error_tokens(&format!("tw! error: {err}")),
+    };
+
+    emit_style(&style)
+        .parse()
+        .expect("generated IssStyle tokens must be valid Rust")
+}
+
+fn compile_error_tokens(msg: &str) -> TokenStream {
+    format!("compile_error!({msg:?})")
+        .parse()
+        .expect("valid compile_error! invocation")
+}
+
+fn extract_string_literal(input: TokenStream) -> Result<String, String> {
+    let mut iter = input.into_iter();
+    let first = iter
+        .next()
+        .ok_or_else(|| String::from("tw! expects a string literal argument"))?;
+
+    if iter.next().is_some() {
+        return Err(String::from(
+            "tw! expects a single string literal argument, found extra tokens",
+        ));
+    }
+
+    match first {
+        TokenTree::Literal(lit) => parse_rust_string_literal(&lit.to_string()),
+        _ => Err(String::from("tw! expects a string literal argument")),
+    }
+}
+
+fn parse_rust_string_literal(raw: &str) -> Result<String, String> {
+    // Raw string literals: r"...", r#"..."#, etc.
+    if let Some(rest) = raw.strip_prefix('r') {
+        let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+        let after_hashes = &rest[hashes..];
+        if !after_hashes.starts_with('"') {
+            return Err(String::from("tw! expects a string literal"));
+        }
+        let suffix = format!("\"{}", "#".repeat(hashes));
+        let inner = after_hashes
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix(&suffix))
+            .ok_or_else(|| String::from("malformed raw string literal in tw!"))?;
+        return Ok(inner.to_owned());
+    }
+
+    // Standard string literal: "..."
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or_else(|| String::from("tw! expects a string literal"))?;
+
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('\'') => out.push('\''),
+            Some('0') => out.push('\0'),
+            Some('\n') => {
+                while matches!(chars.peek(), Some(' ' | '\t' | '\n' | '\r')) {
+                    chars.next();
+                }
+            }
+            Some(other) => {
+                return Err(format!("unsupported escape sequence '\\{other}' in tw!"));
+            }
+            None => return Err(String::from("unterminated escape sequence in tw!")),
+        }
+    }
+    Ok(out)
+}
+
+fn emit_opt_f32(v: Option<f32>) -> String {
+    match v {
+        Some(x) => format!("Some({x:?}_f32)"),
+        None => String::from("None"),
+    }
+}
+
+fn emit_color(c: IssColor) -> String {
+    format!(
+        "::iss::__private_core::IssColor {{ r: {}, g: {}, b: {}, a: {} }}",
+        c.r, c.g, c.b, c.a
+    )
+}
+
+fn emit_opt_color(c: Option<IssColor>) -> String {
+    match c {
+        Some(v) => format!("Some({})", emit_color(v)),
+        None => String::from("None"),
+    }
+}
+
+fn emit_opt_length(len: Option<IssLength>) -> String {
+    match len {
+        None => String::from("None"),
+        Some(IssLength::Px(px)) => {
+            format!("Some(::iss::__private_core::IssLength::Px({px:?}_f32))")
+        }
+        Some(IssLength::Full) => String::from("Some(::iss::__private_core::IssLength::Full)"),
+        Some(IssLength::Auto) => String::from("Some(::iss::__private_core::IssLength::Auto)"),
+        Some(IssLength::Fraction(n, d)) => {
+            format!("Some(::iss::__private_core::IssLength::Fraction({n}, {d}))")
+        }
+    }
+}
+
+fn emit_opt_flex_dir(d: Option<FlexDirection>) -> &'static str {
+    match d {
+        None => "None",
+        Some(FlexDirection::Row) => "Some(::iss::__private_core::FlexDirection::Row)",
+        Some(FlexDirection::Col) => "Some(::iss::__private_core::FlexDirection::Col)",
+    }
+}
+
+fn emit_opt_align(a: Option<AlignItems>) -> &'static str {
+    match a {
+        None => "None",
+        Some(AlignItems::Start) => "Some(::iss::__private_core::AlignItems::Start)",
+        Some(AlignItems::Center) => "Some(::iss::__private_core::AlignItems::Center)",
+        Some(AlignItems::End) => "Some(::iss::__private_core::AlignItems::End)",
+    }
+}
+
+fn emit_opt_justify(j: Option<JustifyContent>) -> &'static str {
+    match j {
+        None => "None",
+        Some(JustifyContent::Start) => "Some(::iss::__private_core::JustifyContent::Start)",
+        Some(JustifyContent::Center) => "Some(::iss::__private_core::JustifyContent::Center)",
+        Some(JustifyContent::End) => "Some(::iss::__private_core::JustifyContent::End)",
+        Some(JustifyContent::Between) => "Some(::iss::__private_core::JustifyContent::Between)",
+    }
+}
+
+fn emit_opt_font_weight(w: Option<FontWeight>) -> &'static str {
+    match w {
+        None => "None",
+        Some(FontWeight::Normal) => "Some(::iss::__private_core::FontWeight::Normal)",
+        Some(FontWeight::Medium) => "Some(::iss::__private_core::FontWeight::Medium)",
+        Some(FontWeight::Semibold) => "Some(::iss::__private_core::FontWeight::Semibold)",
+        Some(FontWeight::Bold) => "Some(::iss::__private_core::FontWeight::Bold)",
+    }
+}
+
+fn emit_opt_text_align(a: Option<TextAlign>) -> &'static str {
+    match a {
+        None => "None",
+        Some(TextAlign::Left) => "Some(::iss::__private_core::TextAlign::Left)",
+        Some(TextAlign::Center) => "Some(::iss::__private_core::TextAlign::Center)",
+        Some(TextAlign::Right) => "Some(::iss::__private_core::TextAlign::Right)",
+    }
+}
+
+fn emit_opt_shadow(s: Option<ShadowPreset>) -> &'static str {
+    match s {
+        None => "None",
+        Some(ShadowPreset::None) => "Some(::iss::__private_core::ShadowPreset::None)",
+        Some(ShadowPreset::Xs) => "Some(::iss::__private_core::ShadowPreset::Xs)",
+        Some(ShadowPreset::Sm) => "Some(::iss::__private_core::ShadowPreset::Sm)",
+        Some(ShadowPreset::Md) => "Some(::iss::__private_core::ShadowPreset::Md)",
+        Some(ShadowPreset::Lg) => "Some(::iss::__private_core::ShadowPreset::Lg)",
+        Some(ShadowPreset::Xl) => "Some(::iss::__private_core::ShadowPreset::Xl)",
+    }
+}
+
+fn emit_state(st: &StateStyle) -> String {
+    if st.is_empty() {
+        return String::from("::iss::__private_core::StateStyle::EMPTY");
+    }
+    format!(
+        "::iss::__private_core::StateStyle {{ \
+            bg: {}, \
+            text_color: {}, \
+            border_color: {}, \
+            border_width: {}, \
+            border_radius: {}, \
+            shadow: {}, \
+            opacity: {} \
+        }}",
+        emit_opt_color(st.bg),
+        emit_opt_color(st.text_color),
+        emit_opt_color(st.border_color),
+        emit_opt_f32(st.border_width),
+        emit_opt_f32(st.border_radius),
+        emit_opt_shadow(st.shadow),
+        emit_opt_f32(st.opacity),
+    )
+}
+
+fn emit_style(s: &IssStyle) -> String {
+    format!(
+        "::iss::__private_core::IssStyle {{ \
+            pad_top: {}, \
+            pad_right: {}, \
+            pad_bottom: {}, \
+            pad_left: {}, \
+            gap_x: {}, \
+            gap_y: {}, \
+            width: {}, \
+            height: {}, \
+            min_width: {}, \
+            max_width: {}, \
+            min_height: {}, \
+            max_height: {}, \
+            display_flex: {}, \
+            flex_direction: {}, \
+            align_items: {}, \
+            justify_content: {}, \
+            flex_grow: {}, \
+            flex_shrink_zero: {}, \
+            bg: {}, \
+            opacity: {}, \
+            border_width: {}, \
+            border_color: {}, \
+            border_radius: {}, \
+            font_size: {}, \
+            font_weight: {}, \
+            text_color: {}, \
+            text_align: {}, \
+            shadow: {}, \
+            hover: {}, \
+            active: {}, \
+            focus: {}, \
+            disabled: {} \
+        }}",
+        emit_opt_f32(s.pad_top),
+        emit_opt_f32(s.pad_right),
+        emit_opt_f32(s.pad_bottom),
+        emit_opt_f32(s.pad_left),
+        emit_opt_f32(s.gap_x),
+        emit_opt_f32(s.gap_y),
+        emit_opt_length(s.width),
+        emit_opt_length(s.height),
+        emit_opt_length(s.min_width),
+        emit_opt_length(s.max_width),
+        emit_opt_length(s.min_height),
+        emit_opt_length(s.max_height),
+        s.display_flex,
+        emit_opt_flex_dir(s.flex_direction),
+        emit_opt_align(s.align_items),
+        emit_opt_justify(s.justify_content),
+        s.flex_grow,
+        s.flex_shrink_zero,
+        emit_opt_color(s.bg),
+        emit_opt_f32(s.opacity),
+        emit_opt_f32(s.border_width),
+        emit_opt_color(s.border_color),
+        emit_opt_f32(s.border_radius),
+        emit_opt_f32(s.font_size),
+        emit_opt_font_weight(s.font_weight),
+        emit_opt_color(s.text_color),
+        emit_opt_text_align(s.text_align),
+        emit_opt_shadow(s.shadow),
+        emit_state(&s.hover),
+        emit_state(&s.active),
+        emit_state(&s.focus),
+        emit_state(&s.disabled),
+    )
+}

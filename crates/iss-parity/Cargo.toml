@@ -1,0 +1,17 @@
+[package]
+name = "iss-parity"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "1:1 HTML (headless Chromium) vs Iced (tiny-skia) pixel parity harness for ISS"
+
+[dependencies]
+iss = { path = "../iss", default-features = false, features = ["tiny-skia"] }
+iss-core = { path = "../iss-core" }
+iced = { version = "0.13", default-features = false, features = ["tiny-skia", "advanced"] }
+iced_runtime = "0.13"
+iced_graphics = "0.13"
+iced_tiny_skia = { version = "0.13", default-features = false }
+tiny-skia = "0.11"
+png = "0.17"

@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/iss-core",
+    "crates/iss-macros",
+    "crates/iss",
+    "crates/iss-parity",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["World's Smallest Studio"]
+license = "MIT"
+repository = "https://github.com/WorldsSmallestStudio/iss"
+description = "ISS (Iced Style Sheet) — Pure Tailwind CSS v4 utility styling engine for Iced"
+
+[profile.release]
+lto = "thin"

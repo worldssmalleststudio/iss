@@ -1,0 +1,405 @@
+//! Offscreen rendering (`iced_tiny_skia` + headless `/usr/bin/helium-browser`) and pixel comparison.
+
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use iced::advanced::renderer;
+use iced::{mouse, Font, Pixels, Rectangle, Size, Theme};
+use iced_graphics::Viewport;
+use iced_runtime::user_interface::{Cache, UserInterface};
+use iss::to_iced_color;
+
+use crate::fixtures::{ParityFixture, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Decoded RGBA8 image buffer.
+#[derive(Debug, Clone)]
+pub struct RgbaImage {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+/// Metrics comparing HTML reference vs Iced render.
+#[derive(Debug, Clone)]
+pub struct ParityMetrics {
+    pub fixture_id: String,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    pub exact_match_pct: f64,
+    pub tol_match_pct: f64,
+    pub mae_rgb: f64,
+    pub max_channel_diff: u8,
+    pub min_required_pct: f64,
+    pub passed: bool,
+}
+
+/// RAII temp directory cleanup guard so `/tmp/iss-parity-*` is always removed.
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(prefix: &str) -> Self {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let path = PathBuf::from(format!("/tmp/iss-parity-{prefix}-{pid}-{seq}"));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create temp dir under /tmp/iss-parity-*");
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Renders a fixture's Iced widget tree offscreen via `iced_tiny_skia` at `480×320`.
+pub fn render_iced(fixture: &ParityFixture) -> RgbaImage {
+    let width = VIEWPORT_WIDTH;
+    let height = VIEWPORT_HEIGHT;
+    let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
+    let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let element = fixture.root.to_iced();
+
+    let mut ui = UserInterface::build(
+        element,
+        viewport.logical_size(),
+        Cache::new(),
+        &mut renderer,
+    );
+    ui.draw(
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style::default(),
+        mouse::Cursor::Unavailable,
+    );
+
+    let mut pixmap = tiny_skia::Pixmap::new(width, height).expect("allocate tiny-skia pixmap");
+    let mut clip_mask = tiny_skia::Mask::new(width, height).expect("allocate tiny-skia mask");
+    let damage = Rectangle::with_size(viewport.logical_size());
+    let bg = to_iced_color(CANVAS_BG);
+
+    renderer.draw(
+        &mut pixmap.as_mut(),
+        &mut clip_mask,
+        &viewport,
+        &[damage],
+        bg,
+        &[] as &[&str],
+    );
+
+    // `iced_tiny_skia::engine::into_color` stores premultiplied BGRA in `tiny_skia::Pixmap`.
+    // Convert back to un-premultiplied RGBA8 for PNG output and comparison.
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for px in pixmap.data().chunks_exact(4) {
+        let [b, g, r, a] = [px[0], px[1], px[2], px[3]];
+        let (r, g, b) = if a == 0 {
+            (0, 0, 0)
+        } else if a == 255 {
+            (r, g, b)
+        } else {
+            let af = f32::from(a) / 255.0;
+            (
+                (f32::from(r) / af).round().min(255.0) as u8,
+                (f32::from(g) / af).round().min(255.0) as u8,
+                (f32::from(b) / af).round().min(255.0) as u8,
+            )
+        };
+        rgba.extend_from_slice(&[r, g, b, a]);
+    }
+
+    RgbaImage {
+        width,
+        height,
+        data: rgba,
+    }
+}
+
+/// Renders a fixture's HTML document via headless `/usr/bin/helium-browser` at `480×320`.
+pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
+    let temp = TempDirGuard::new(fixture.id);
+    let profile_dir = temp.path().join("profile");
+    fs::create_dir_all(&profile_dir).expect("create helium profile dir");
+
+    let html_path = temp.path().join("fixture.html");
+    let png_path = temp.path().join("html.png");
+    fs::write(&html_path, fixture.root.to_html_document()).expect("write fixture HTML");
+
+    let browser = std::env::var("ISS_HEADLESS_BROWSER")
+        .unwrap_or_else(|_| String::from("/usr/bin/helium-browser"));
+
+    let file_url = format!("file://{}", html_path.display());
+    let output = Command::new(&browser)
+        .arg("--headless=new")
+        .arg("--disable-gpu")
+        .arg("--no-sandbox")
+        .arg("--hide-scrollbars")
+        .arg("--virtual-time-budget=1000")
+        .arg("--force-device-scale-factor=1")
+        .arg(format!("--window-size={VIEWPORT_WIDTH},{VIEWPORT_HEIGHT}"))
+        .arg(format!("--user-data-dir={}", profile_dir.display()))
+        .arg(format!("--screenshot={}", png_path.display()))
+        .arg(&file_url)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to launch headless browser '{browser}': {e}"));
+
+    assert!(
+        output.status.success(),
+        "headless browser failed for {}: status={:?}, stderr={}",
+        fixture.id,
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let img = read_png_rgba(&png_path);
+    assert_eq!(
+        (img.width, img.height),
+        (VIEWPORT_WIDTH, VIEWPORT_HEIGHT),
+        "HTML screenshot dimensions mismatch for {}",
+        fixture.id
+    );
+    img
+}
+
+/// Decodes a PNG file into RGBA8.
+pub fn read_png_rgba(path: &Path) -> RgbaImage {
+    let file = File::open(path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+    let mut decoder = png::Decoder::new(BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().expect("read PNG info");
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).expect("decode PNG frame");
+    let bytes = &buf[..info.buffer_size()];
+
+    let data = match info.color_type {
+        png::ColorType::Rgba => bytes.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for c in bytes.chunks_exact(3) {
+                out.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+            out
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for c in bytes.chunks_exact(2) {
+                out.extend_from_slice(&[c[0], c[0], c[0], c[1]]);
+            }
+            out
+        }
+        png::ColorType::Grayscale => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for &g in bytes {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        other => panic!("unsupported PNG color type: {other:?}"),
+    };
+
+    RgbaImage {
+        width: info.width,
+        height: info.height,
+        data,
+    }
+}
+
+/// Encodes an RGBA8 image as PNG.
+pub fn write_png_rgba(path: &Path, img: &RgbaImage) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create PNG output parent dir");
+    }
+    let file = File::create(path).unwrap_or_else(|e| panic!("create {}: {e}", path.display()));
+    let mut encoder = png::Encoder::new(BufWriter::new(file), img.width, img.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("write PNG header");
+    writer.write_image_data(&img.data).expect("write PNG data");
+}
+
+/// Compares HTML and Iced renders pixel-by-pixel (with per-channel tolerance `channel_tol`
+/// to account for minor anti-aliasing/rasterizer rounding while strictly enforcing exact layout,
+/// spacing, colors, borders, radii, and alignment).
+pub fn compare_images(
+    fixture: &ParityFixture,
+    html: &RgbaImage,
+    iced: &RgbaImage,
+    channel_tol: u8,
+) -> (ParityMetrics, RgbaImage) {
+    assert_eq!(html.width, iced.width);
+    assert_eq!(html.height, iced.height);
+
+    let total_pixels = (html.width * html.height) as usize;
+    let mut exact_matches: usize = 0;
+    let mut tol_matches: usize = 0;
+    let mut abs_err_sum: u64 = 0;
+    let mut max_diff: u8 = 0;
+
+    let mut diff_data = Vec::with_capacity(total_pixels * 4);
+
+    for i in 0..total_pixels {
+        let base = i * 4;
+        let dr = html.data[base].abs_diff(iced.data[base]);
+        let dg = html.data[base + 1].abs_diff(iced.data[base + 1]);
+        let db = html.data[base + 2].abs_diff(iced.data[base + 2]);
+        let px_max = dr.max(dg).max(db);
+
+        abs_err_sum += u64::from(dr) + u64::from(dg) + u64::from(db);
+        if px_max > max_diff {
+            max_diff = px_max;
+        }
+        if px_max == 0 {
+            exact_matches += 1;
+        }
+        if px_max <= channel_tol {
+            tol_matches += 1;
+            // Subtle dim copy of Iced pixel where matching
+            diff_data.extend_from_slice(&[
+                iced.data[base] / 3,
+                iced.data[base + 1] / 3,
+                iced.data[base + 2] / 3,
+                255,
+            ]);
+        } else {
+            // Vivid magenta highlight where mismatched
+            let mag = (u16::from(px_max) * 3).min(255) as u8;
+            diff_data.extend_from_slice(&[255, 255_u8.saturating_sub(mag), 255, 255]);
+        }
+    }
+
+    let exact_match_pct = (exact_matches as f64 / total_pixels as f64) * 100.0;
+    let tol_match_pct = (tol_matches as f64 / total_pixels as f64) * 100.0;
+    let mae_rgb = abs_err_sum as f64 / (total_pixels as f64 * 3.0);
+
+    let metrics = ParityMetrics {
+        fixture_id: fixture.id.to_owned(),
+        title: fixture.title.to_owned(),
+        width: html.width,
+        height: html.height,
+        exact_match_pct,
+        tol_match_pct,
+        mae_rgb,
+        max_channel_diff: max_diff,
+        min_required_pct: fixture.min_match_pct,
+        passed: tol_match_pct >= fixture.min_match_pct,
+    };
+
+    let diff_img = RgbaImage {
+        width: html.width,
+        height: html.height,
+        data: diff_data,
+    };
+
+    (metrics, diff_img)
+}
+
+/// Composites `[HTML | 4px divider | Iced | 4px divider | Diff]` side-by-side PNG.
+pub fn compose_side_by_side(html: &RgbaImage, iced: &RgbaImage, diff: &RgbaImage) -> RgbaImage {
+    let div: u32 = 4;
+    let w = html.width;
+    let h = html.height;
+    let total_w = w * 3 + div * 2;
+    let mut out = vec![0u8; (total_w * h * 4) as usize];
+
+    for y in 0..h {
+        let dst_row = (y * total_w * 4) as usize;
+        let src_row = (y * w * 4) as usize;
+        let row_bytes = (w * 4) as usize;
+
+        // Left: HTML
+        out[dst_row..dst_row + row_bytes].copy_from_slice(&html.data[src_row..src_row + row_bytes]);
+
+        // Divider 1 (yellow accent #F5E027)
+        for dx in 0..div {
+            let p = dst_row + ((w + dx) * 4) as usize;
+            out[p..p + 4].copy_from_slice(&[0xF5, 0xE0, 0x27, 0xFF]);
+        }
+
+        // Middle: Iced
+        let mid_off = dst_row + ((w + div) * 4) as usize;
+        out[mid_off..mid_off + row_bytes].copy_from_slice(&iced.data[src_row..src_row + row_bytes]);
+
+        // Divider 2
+        for dx in 0..div {
+            let p = dst_row + ((w * 2 + div + dx) * 4) as usize;
+            out[p..p + 4].copy_from_slice(&[0xF5, 0xE0, 0x27, 0xFF]);
+        }
+
+        // Right: Diff
+        let right_off = dst_row + ((w * 2 + div * 2) * 4) as usize;
+        out[right_off..right_off + row_bytes]
+            .copy_from_slice(&diff.data[src_row..src_row + row_bytes]);
+    }
+
+    RgbaImage {
+        width: total_w,
+        height: h,
+        data: out,
+    }
+}
+
+/// Runs a single parity fixture end-to-end, optionally writing side-by-side PNG to `out_dir`.
+pub fn run_fixture(fixture: &ParityFixture, out_dir: Option<&Path>) -> ParityMetrics {
+    let html = render_html(fixture);
+    let iced = render_iced(fixture);
+    // Strict ±8 per-channel tolerance (out of 255) covers gamma/AA rounding on rounded corners & shadows
+    let (metrics, diff) = compare_images(fixture, &html, &iced, 8);
+
+    if let Some(dir) = out_dir {
+        let side_by_side = compose_side_by_side(&html, &iced, &diff);
+        write_png_rgba(&dir.join(format!("{}.png", fixture.id)), &side_by_side);
+    }
+
+    metrics
+}
+
+/// Formats a GitHub-flavored Markdown summary table for all parity metrics.
+pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
+    let mut md = String::new();
+    md.push_str("# ISS 1:1 HTML-vs-Iced Pixel Parity Report\n\n");
+    md.push_str(&format!(
+        "- **Viewport:** `{}x{}` (`1x` device scale factor)\n",
+        VIEWPORT_WIDTH, VIEWPORT_HEIGHT
+    ));
+    md.push_str("- **HTML Reference:** Headless Chromium (`/usr/bin/helium-browser --headless=new`)\n");
+    md.push_str("- **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.13`)\n");
+    md.push_str("- **Pixel Tolerance:** `<= 8/255` per RGB channel (strict geometric + color fidelity)\n\n");
+    md.push_str("| Fixture | Tailwind Docs Page | Match % (<=8 tol) | Exact Match % | RGB MAE | Threshold | Status |\n");
+    md.push_str("| :--- | :--- | ---: | ---: | ---: | ---: | :---: |\n");
+
+    for m in results {
+        let status = if m.passed { "PASS" } else { "FAIL" };
+        md.push_str(&format!(
+            "| `{}` | {} | **{:.2}%** | {:.2}% | {:.3} | >= {:.1}% | {} |\n",
+            m.fixture_id,
+            m.title,
+            m.tol_match_pct,
+            m.exact_match_pct,
+            m.mae_rgb,
+            m.min_required_pct,
+            status
+        ));
+    }
+
+    let avg_tol = results.iter().map(|r| r.tol_match_pct).sum::<f64>() / (results.len() as f64);
+    let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
+    let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
+    md.push_str(&format!(
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} pages.\n",
+        results.len()
+    ));
+
+    md
+}
