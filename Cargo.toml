@@ -13,7 +13,7 @@ edition = "2021"
 authors = ["World's Smallest Studio"]
 license = "MIT"
 repository = "https://github.com/WorldsSmallestStudio/iss"
-description = "ISS (Iced Style Sheet) — Pure Tailwind CSS v4 utility styling engine for Iced"
+description = "ISS (Iced Style Sheet): Pure Tailwind CSS v4 utility styling engine for Iced"
 
 [profile.release]
 lto = "thin"

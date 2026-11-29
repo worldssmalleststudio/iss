@@ -1,6 +1,7 @@
 //! Core style data types produced by `parse_classes` and `tw!(...)`.
 
 use crate::color::IssColor;
+use crate::palette;
 
 /// Sizing value for width/height utilities.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +81,123 @@ pub enum Overflow {
     Auto,
 }
 
+/// CSS positioning mode (`relative`, `absolute`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Position {
+    Relative,
+    Absolute,
+}
+
+/// Tailwind CSS v4 responsive breakpoints (`sm`, `md`, `lg`, `xl`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Breakpoint {
+    Base,
+    Sm,
+    Md,
+    Lg,
+    Xl,
+}
+
+impl Breakpoint {
+    /// Minimum viewport width for `sm:` (`640px`).
+    pub const SM_PX: f32 = 640.0;
+    /// Minimum viewport width for `md:` (`768px`).
+    pub const MD_PX: f32 = 768.0;
+    /// Minimum viewport width for `lg:` (`1024px`).
+    pub const LG_PX: f32 = 1024.0;
+    /// Minimum viewport width for `xl:` (`1280px`).
+    pub const XL_PX: f32 = 1280.0;
+
+    /// Returns the active Tailwind v4 breakpoint for the given viewport width in pixels.
+    #[inline]
+    pub fn from_width(viewport_width: f32) -> Self {
+        if viewport_width >= Self::XL_PX {
+            Self::Xl
+        } else if viewport_width >= Self::LG_PX {
+            Self::Lg
+        } else if viewport_width >= Self::MD_PX {
+            Self::Md
+        } else if viewport_width >= Self::SM_PX {
+            Self::Sm
+        } else {
+            Self::Base
+        }
+    }
+}
+
+/// Semantic Light/Dark theme token set for ISS desktop applications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IssTheme {
+    pub is_dark: bool,
+    pub canvas: IssColor,
+    pub surface: IssColor,
+    pub surface_elevated: IssColor,
+    pub surface_muted: IssColor,
+    pub border: IssColor,
+    pub border_subtle: IssColor,
+    pub text_primary: IssColor,
+    pub text_secondary: IssColor,
+    pub text_muted: IssColor,
+    pub accent: IssColor,
+    pub accent_fg: IssColor,
+}
+
+impl IssTheme {
+    /// Default dark semantic theme tokens (zinc-950 canvas, zinc-900 surface, `#F5E027` accent).
+    pub const DARK: Self = Self {
+        is_dark: true,
+        canvas: palette::ZINC_950,
+        surface: palette::ZINC_900,
+        surface_elevated: palette::ZINC_800,
+        surface_muted: IssColor::hex(0x141416),
+        border: palette::ZINC_800,
+        border_subtle: palette::ZINC_700,
+        text_primary: palette::ZINC_100,
+        text_secondary: palette::ZINC_300,
+        text_muted: palette::ZINC_400,
+        accent: IssColor::hex(0xF5E027),
+        accent_fg: IssColor::hex(0x141416),
+    };
+
+    /// Default light semantic theme tokens (zinc-50 canvas, white surface, `#F5E027` accent).
+    pub const LIGHT: Self = Self {
+        is_dark: false,
+        canvas: palette::ZINC_50,
+        surface: palette::WHITE,
+        surface_elevated: palette::ZINC_100,
+        surface_muted: palette::ZINC_100,
+        border: palette::ZINC_200,
+        border_subtle: palette::ZINC_300,
+        text_primary: palette::ZINC_900,
+        text_secondary: palette::ZINC_700,
+        text_muted: palette::ZINC_500,
+        accent: IssColor::hex(0xF5E027),
+        accent_fg: IssColor::hex(0x141416),
+    };
+
+    /// Selects [`IssTheme::DARK`] or [`IssTheme::LIGHT`] from a boolean flag.
+    #[inline]
+    pub const fn from_dark(is_dark: bool) -> Self {
+        if is_dark {
+            Self::DARK
+        } else {
+            Self::LIGHT
+        }
+    }
+
+    /// Resolves `dark:` overrides on a style according to this theme's mode.
+    #[inline]
+    pub fn resolve(&self, style: IssStyle) -> ResolvedStyle {
+        style.resolve_dark(self.is_dark)
+    }
+
+    /// Resolves both responsive breakpoints and `dark:` overrides for a given viewport width.
+    #[inline]
+    pub fn resolve_at(&self, style: IssStyle, viewport_width: f32) -> ResolvedStyle {
+        style.resolve(viewport_width, self.is_dark)
+    }
+}
+
 /// Tailwind v4 shadow scale (`shadow-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShadowPreset {
@@ -130,7 +248,8 @@ pub struct StateStyle {
     pub text_color: Option<IssColor>,
     pub border_color: Option<IssColor>,
     pub border_width: Option<f32>,
-    pub border_radius: Option<f32>,
+    /// Per-corner border radii `[top_left, top_right, bottom_right, bottom_left]`.
+    pub border_radius: Option<[f32; 4]>,
     pub ring_width: Option<f32>,
     pub ring_color: Option<IssColor>,
     pub shadow: Option<ShadowPreset>,
@@ -161,7 +280,233 @@ impl StateStyle {
             && self.shadow.is_none()
             && self.opacity.is_none()
     }
+
+    /// Merges `overlay` onto `self`, preferring `Some` fields from `overlay`.
+    pub fn merge(&self, overlay: &Self) -> Self {
+        Self {
+            bg: overlay.bg.or(self.bg),
+            text_color: overlay.text_color.or(self.text_color),
+            border_color: overlay.border_color.or(self.border_color),
+            border_width: overlay.border_width.or(self.border_width),
+            border_radius: overlay.border_radius.or(self.border_radius),
+            ring_width: overlay.ring_width.or(self.ring_width),
+            ring_color: overlay.ring_color.or(self.ring_color),
+            shadow: overlay.shadow.or(self.shadow),
+            opacity: overlay.opacity.or(self.opacity),
+        }
+    }
 }
+
+/// Zero-allocation, `const`-constructible override layer for responsive breakpoints
+/// (`sm:`, `md:`, `lg:`, `xl:`) and dark mode (`dark:`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StylePatch {
+    // Spacing (Padding)
+    pub pad_top: Option<f32>,
+    pub pad_right: Option<f32>,
+    pub pad_bottom: Option<f32>,
+    pub pad_left: Option<f32>,
+
+    // Spacing (Margin)
+    pub margin_top: Option<f32>,
+    pub margin_right: Option<f32>,
+    pub margin_bottom: Option<f32>,
+    pub margin_left: Option<f32>,
+    pub margin_x_auto: Option<bool>,
+
+    // Spacing (Gap)
+    pub gap_x: Option<f32>,
+    pub gap_y: Option<f32>,
+
+    // Sizing
+    pub width: Option<IssLength>,
+    pub height: Option<IssLength>,
+    pub min_width: Option<IssLength>,
+    pub max_width: Option<IssLength>,
+    pub min_height: Option<IssLength>,
+    pub max_height: Option<IssLength>,
+
+    // Flexbox, Grid & Alignment
+    pub display_flex: Option<bool>,
+    pub flex_direction: Option<FlexDirection>,
+    pub display_grid: Option<bool>,
+    pub grid_cols: Option<u8>,
+    pub align_items: Option<AlignItems>,
+    pub justify_content: Option<JustifyContent>,
+    pub flex_grow: Option<bool>,
+    pub flex_shrink_zero: Option<bool>,
+
+    // Overflow & Clipping
+    pub overflow_x: Option<Overflow>,
+    pub overflow_y: Option<Overflow>,
+
+    // Positioning & Stacking
+    pub position: Option<Position>,
+    pub pos_top: Option<f32>,
+    pub pos_right: Option<f32>,
+    pub pos_bottom: Option<f32>,
+    pub pos_left: Option<f32>,
+    pub z_index: Option<i16>,
+
+    // Backgrounds, Colors & Opacity
+    pub bg: Option<IssColor>,
+    pub opacity: Option<f32>,
+
+    // Borders, Rings, Dividers & Per-Corner Radius
+    pub border_top: Option<f32>,
+    pub border_right: Option<f32>,
+    pub border_bottom: Option<f32>,
+    pub border_left: Option<f32>,
+    pub border_color: Option<IssColor>,
+    /// Per-corner radius overrides `[top_left, top_right, bottom_right, bottom_left]`.
+    pub border_radius: [Option<f32>; 4],
+    pub ring_width: Option<f32>,
+    pub ring_color: Option<IssColor>,
+    pub divide_x: Option<f32>,
+    pub divide_y: Option<f32>,
+    pub divide_color: Option<IssColor>,
+
+    // Typography
+    pub font_size: Option<f32>,
+    pub paired_line_height: Option<f32>,
+    pub line_height: Option<LineHeight>,
+    pub font_weight: Option<FontWeight>,
+    pub font_family: Option<FontFamily>,
+    pub text_color: Option<IssColor>,
+    pub text_align: Option<TextAlign>,
+    pub whitespace_nowrap: Option<bool>,
+    pub truncate: Option<bool>,
+
+    // Shadows
+    pub shadow: Option<ShadowPreset>,
+}
+
+impl StylePatch {
+    pub const EMPTY: Self = Self {
+        pad_top: None,
+        pad_right: None,
+        pad_bottom: None,
+        pad_left: None,
+        margin_top: None,
+        margin_right: None,
+        margin_bottom: None,
+        margin_left: None,
+        margin_x_auto: None,
+        gap_x: None,
+        gap_y: None,
+        width: None,
+        height: None,
+        min_width: None,
+        max_width: None,
+        min_height: None,
+        max_height: None,
+        display_flex: None,
+        flex_direction: None,
+        display_grid: None,
+        grid_cols: None,
+        align_items: None,
+        justify_content: None,
+        flex_grow: None,
+        flex_shrink_zero: None,
+        overflow_x: None,
+        overflow_y: None,
+        position: None,
+        pos_top: None,
+        pos_right: None,
+        pos_bottom: None,
+        pos_left: None,
+        z_index: None,
+        bg: None,
+        opacity: None,
+        border_top: None,
+        border_right: None,
+        border_bottom: None,
+        border_left: None,
+        border_color: None,
+        border_radius: [None, None, None, None],
+        ring_width: None,
+        ring_color: None,
+        divide_x: None,
+        divide_y: None,
+        divide_color: None,
+        font_size: None,
+        paired_line_height: None,
+        line_height: None,
+        font_weight: None,
+        font_family: None,
+        text_color: None,
+        text_align: None,
+        whitespace_nowrap: None,
+        truncate: None,
+        shadow: None,
+    };
+
+    pub const fn is_empty(&self) -> bool {
+        self.pad_top.is_none()
+            && self.pad_right.is_none()
+            && self.pad_bottom.is_none()
+            && self.pad_left.is_none()
+            && self.margin_top.is_none()
+            && self.margin_right.is_none()
+            && self.margin_bottom.is_none()
+            && self.margin_left.is_none()
+            && self.margin_x_auto.is_none()
+            && self.gap_x.is_none()
+            && self.gap_y.is_none()
+            && self.width.is_none()
+            && self.height.is_none()
+            && self.min_width.is_none()
+            && self.max_width.is_none()
+            && self.min_height.is_none()
+            && self.max_height.is_none()
+            && self.display_flex.is_none()
+            && self.flex_direction.is_none()
+            && self.display_grid.is_none()
+            && self.grid_cols.is_none()
+            && self.align_items.is_none()
+            && self.justify_content.is_none()
+            && self.flex_grow.is_none()
+            && self.flex_shrink_zero.is_none()
+            && self.overflow_x.is_none()
+            && self.overflow_y.is_none()
+            && self.position.is_none()
+            && self.pos_top.is_none()
+            && self.pos_right.is_none()
+            && self.pos_bottom.is_none()
+            && self.pos_left.is_none()
+            && self.z_index.is_none()
+            && self.bg.is_none()
+            && self.opacity.is_none()
+            && self.border_top.is_none()
+            && self.border_right.is_none()
+            && self.border_bottom.is_none()
+            && self.border_left.is_none()
+            && self.border_color.is_none()
+            && self.border_radius[0].is_none()
+            && self.border_radius[1].is_none()
+            && self.border_radius[2].is_none()
+            && self.border_radius[3].is_none()
+            && self.ring_width.is_none()
+            && self.ring_color.is_none()
+            && self.divide_x.is_none()
+            && self.divide_y.is_none()
+            && self.divide_color.is_none()
+            && self.font_size.is_none()
+            && self.paired_line_height.is_none()
+            && self.line_height.is_none()
+            && self.font_weight.is_none()
+            && self.font_family.is_none()
+            && self.text_color.is_none()
+            && self.text_align.is_none()
+            && self.whitespace_nowrap.is_none()
+            && self.truncate.is_none()
+            && self.shadow.is_none()
+    }
+}
+
+/// Alias representing a resolved [`IssStyle`] after merging active responsive breakpoints and/or
+/// dark mode overrides into base properties (zero heap allocation, pure value merge).
+pub type ResolvedStyle = IssStyle;
 
 /// Parsed Tailwind CSS v4 utility style.
 ///
@@ -208,14 +553,26 @@ pub struct IssStyle {
     pub overflow_x: Option<Overflow>,
     pub overflow_y: Option<Overflow>,
 
+    // Positioning & Stacking
+    pub position: Option<Position>,
+    pub pos_top: Option<f32>,
+    pub pos_right: Option<f32>,
+    pub pos_bottom: Option<f32>,
+    pub pos_left: Option<f32>,
+    pub z_index: Option<i16>,
+
     // Backgrounds, Colors & Opacity
     pub bg: Option<IssColor>,
     pub opacity: Option<f32>,
 
-    // Borders, Rings, Dividers & Radius
-    pub border_width: Option<f32>,
+    // Borders, Rings, Dividers & Per-Corner Radius
+    pub border_top: Option<f32>,
+    pub border_right: Option<f32>,
+    pub border_bottom: Option<f32>,
+    pub border_left: Option<f32>,
     pub border_color: Option<IssColor>,
-    pub border_radius: Option<f32>,
+    /// Per-corner border radii `[top_left, top_right, bottom_right, bottom_left]`.
+    pub border_radius: Option<[f32; 4]>,
     pub ring_width: Option<f32>,
     pub ring_color: Option<IssColor>,
     pub divide_x: Option<f32>,
@@ -241,6 +598,19 @@ pub struct IssStyle {
     pub active: StateStyle,
     pub focus: StateStyle,
     pub disabled: StateStyle,
+
+    // Responsive Breakpoints (`sm:`, `md:`, `lg:`, `xl:`)
+    pub sm: Option<StylePatch>,
+    pub md: Option<StylePatch>,
+    pub lg: Option<StylePatch>,
+    pub xl: Option<StylePatch>,
+
+    // Dark Mode (`dark:` & `dark:hover/active/focus/disabled:*`)
+    pub dark: Option<StylePatch>,
+    pub dark_hover: StateStyle,
+    pub dark_active: StateStyle,
+    pub dark_focus: StateStyle,
+    pub dark_disabled: StateStyle,
 }
 
 impl IssStyle {
@@ -272,9 +642,18 @@ impl IssStyle {
         flex_shrink_zero: false,
         overflow_x: None,
         overflow_y: None,
+        position: None,
+        pos_top: None,
+        pos_right: None,
+        pos_bottom: None,
+        pos_left: None,
+        z_index: None,
         bg: None,
         opacity: None,
-        border_width: None,
+        border_top: None,
+        border_right: None,
+        border_bottom: None,
+        border_left: None,
         border_color: None,
         border_radius: None,
         ring_width: None,
@@ -296,6 +675,15 @@ impl IssStyle {
         active: StateStyle::EMPTY,
         focus: StateStyle::EMPTY,
         disabled: StateStyle::EMPTY,
+        sm: None,
+        md: None,
+        lg: None,
+        xl: None,
+        dark: None,
+        dark_hover: StateStyle::EMPTY,
+        dark_active: StateStyle::EMPTY,
+        dark_focus: StateStyle::EMPTY,
+        dark_disabled: StateStyle::EMPTY,
     };
 
     /// Returns resolved `[top, right, bottom, left]` padding in pixels.
@@ -334,6 +722,51 @@ impl IssStyle {
             || self.margin_left.is_some()
     }
 
+    /// Returns resolved `[top, right, bottom, left]` border widths in pixels.
+    pub fn resolved_border_widths(&self) -> [f32; 4] {
+        [
+            self.border_top.unwrap_or(0.0),
+            self.border_right.unwrap_or(0.0),
+            self.border_bottom.unwrap_or(0.0),
+            self.border_left.unwrap_or(0.0),
+        ]
+    }
+
+    /// Returns whether any border side was explicitly set (including `border-0`).
+    pub fn has_any_border_width_set(&self) -> bool {
+        self.border_top.is_some()
+            || self.border_right.is_some()
+            || self.border_bottom.is_some()
+            || self.border_left.is_some()
+    }
+
+    /// Returns whether any border side has a positive width (`> 0.0`).
+    pub fn has_border(&self) -> bool {
+        let [t, r, b, l] = self.resolved_border_widths();
+        t > 0.0 || r > 0.0 || b > 0.0 || l > 0.0
+    }
+
+    /// Returns `Some(w)` if all four resolved border widths are equal, or `None` if sides differ.
+    pub fn uniform_border_width(&self) -> Option<f32> {
+        let [t, r, b, l] = self.resolved_border_widths();
+        if (t - r).abs() < 1e-4 && (r - b).abs() < 1e-4 && (b - l).abs() < 1e-4 {
+            Some(t)
+        } else {
+            None
+        }
+    }
+
+    /// Returns resolved `[top_left, top_right, bottom_right, bottom_left]` border radii in pixels.
+    pub fn resolved_border_radius(&self) -> [f32; 4] {
+        self.border_radius.unwrap_or([0.0; 4])
+    }
+
+    /// Returns whether any corner has a positive border radius (`> 0.0`).
+    pub fn has_border_radius(&self) -> bool {
+        let [tl, tr, br, bl] = self.resolved_border_radius();
+        tl > 0.0 || tr > 0.0 || br > 0.0 || bl > 0.0
+    }
+
     /// Returns effective line-height: explicit `leading-*` overrides the Tailwind v4 paired
     /// `text-*` default line-height regardless of class ordering.
     pub fn resolved_line_height(&self) -> Option<LineHeight> {
@@ -352,6 +785,280 @@ impl IssStyle {
         matches!(self.overflow_x, Some(Overflow::Hidden))
             || matches!(self.overflow_y, Some(Overflow::Hidden))
             || self.truncate
+    }
+
+    /// Returns whether this style carries any responsive or dark-mode variant overrides.
+    pub const fn has_variants(&self) -> bool {
+        self.sm.is_some()
+            || self.md.is_some()
+            || self.lg.is_some()
+            || self.xl.is_some()
+            || self.dark.is_some()
+            || !self.dark_hover.is_empty()
+            || !self.dark_active.is_empty()
+            || !self.dark_focus.is_empty()
+            || !self.dark_disabled.is_empty()
+    }
+
+    /// Applies a [`StylePatch`] on top of `self` in-place (zero heap allocation).
+    pub fn apply_patch(&mut self, patch: &StylePatch) {
+        if let Some(v) = patch.pad_top {
+            self.pad_top = Some(v);
+        }
+        if let Some(v) = patch.pad_right {
+            self.pad_right = Some(v);
+        }
+        if let Some(v) = patch.pad_bottom {
+            self.pad_bottom = Some(v);
+        }
+        if let Some(v) = patch.pad_left {
+            self.pad_left = Some(v);
+        }
+
+        if let Some(v) = patch.margin_top {
+            self.margin_top = Some(v);
+        }
+        if let Some(v) = patch.margin_right {
+            self.margin_right = Some(v);
+        }
+        if let Some(v) = patch.margin_bottom {
+            self.margin_bottom = Some(v);
+        }
+        if let Some(v) = patch.margin_left {
+            self.margin_left = Some(v);
+        }
+        if let Some(auto) = patch.margin_x_auto {
+            self.margin_x_auto = auto;
+            if auto {
+                self.margin_left = None;
+                self.margin_right = None;
+            }
+        }
+
+        if let Some(v) = patch.gap_x {
+            self.gap_x = Some(v);
+        }
+        if let Some(v) = patch.gap_y {
+            self.gap_y = Some(v);
+        }
+
+        if let Some(v) = patch.width {
+            self.width = Some(v);
+        }
+        if let Some(v) = patch.height {
+            self.height = Some(v);
+        }
+        if let Some(v) = patch.min_width {
+            self.min_width = Some(v);
+        }
+        if let Some(v) = patch.max_width {
+            self.max_width = Some(v);
+        }
+        if let Some(v) = patch.min_height {
+            self.min_height = Some(v);
+        }
+        if let Some(v) = patch.max_height {
+            self.max_height = Some(v);
+        }
+
+        if let Some(v) = patch.display_flex {
+            self.display_flex = v;
+        }
+        if let Some(v) = patch.flex_direction {
+            self.flex_direction = Some(v);
+        }
+        if let Some(v) = patch.display_grid {
+            self.display_grid = v;
+        }
+        if let Some(v) = patch.grid_cols {
+            self.grid_cols = Some(v);
+        }
+        if let Some(v) = patch.align_items {
+            self.align_items = Some(v);
+        }
+        if let Some(v) = patch.justify_content {
+            self.justify_content = Some(v);
+        }
+        if let Some(v) = patch.flex_grow {
+            self.flex_grow = v;
+        }
+        if let Some(v) = patch.flex_shrink_zero {
+            self.flex_shrink_zero = v;
+        }
+
+        if let Some(v) = patch.overflow_x {
+            self.overflow_x = Some(v);
+        }
+        if let Some(v) = patch.overflow_y {
+            self.overflow_y = Some(v);
+        }
+
+        if let Some(v) = patch.position {
+            self.position = Some(v);
+        }
+        if let Some(v) = patch.pos_top {
+            self.pos_top = Some(v);
+        }
+        if let Some(v) = patch.pos_right {
+            self.pos_right = Some(v);
+        }
+        if let Some(v) = patch.pos_bottom {
+            self.pos_bottom = Some(v);
+        }
+        if let Some(v) = patch.pos_left {
+            self.pos_left = Some(v);
+        }
+        if let Some(v) = patch.z_index {
+            self.z_index = Some(v);
+        }
+
+        if let Some(v) = patch.bg {
+            self.bg = Some(v);
+        }
+        if let Some(v) = patch.opacity {
+            self.opacity = Some(v);
+        }
+
+        if let Some(v) = patch.border_top {
+            self.border_top = Some(v);
+        }
+        if let Some(v) = patch.border_right {
+            self.border_right = Some(v);
+        }
+        if let Some(v) = patch.border_bottom {
+            self.border_bottom = Some(v);
+        }
+        if let Some(v) = patch.border_left {
+            self.border_left = Some(v);
+        }
+        if let Some(v) = patch.border_color {
+            self.border_color = Some(v);
+        }
+        if patch.border_radius.iter().any(Option::is_some) {
+            let mut cur = self.border_radius.unwrap_or([0.0; 4]);
+            for (i, opt) in patch.border_radius.iter().enumerate() {
+                if let Some(r) = opt {
+                    cur[i] = *r;
+                }
+            }
+            self.border_radius = Some(cur);
+        }
+
+        if let Some(v) = patch.ring_width {
+            self.ring_width = Some(v);
+        }
+        if let Some(v) = patch.ring_color {
+            self.ring_color = Some(v);
+        }
+        if let Some(v) = patch.divide_x {
+            self.divide_x = Some(v);
+        }
+        if let Some(v) = patch.divide_y {
+            self.divide_y = Some(v);
+        }
+        if let Some(v) = patch.divide_color {
+            self.divide_color = Some(v);
+        }
+
+        if let Some(v) = patch.font_size {
+            self.font_size = Some(v);
+            self.paired_line_height = patch.paired_line_height;
+        } else if let Some(plh) = patch.paired_line_height {
+            self.paired_line_height = Some(plh);
+        }
+        if let Some(v) = patch.line_height {
+            self.line_height = Some(v);
+        }
+        if let Some(v) = patch.font_weight {
+            self.font_weight = Some(v);
+        }
+        if let Some(v) = patch.font_family {
+            self.font_family = Some(v);
+        }
+        if let Some(v) = patch.text_color {
+            self.text_color = Some(v);
+        }
+        if let Some(v) = patch.text_align {
+            self.text_align = Some(v);
+        }
+        if let Some(v) = patch.whitespace_nowrap {
+            self.whitespace_nowrap = v;
+        }
+        if let Some(v) = patch.truncate {
+            self.truncate = v;
+        }
+        if let Some(v) = patch.shadow {
+            self.shadow = Some(v);
+        }
+    }
+
+    /// Resolves responsive breakpoints in Tailwind CSS v4 cascade order (`base -> sm -> md -> lg -> xl`)
+    /// with zero heap allocation. Preserves `dark:` overrides for subsequent theme resolution.
+    pub fn resolve_for_width(&self, viewport_width: f32) -> ResolvedStyle {
+        let mut out = *self;
+        out.sm = None;
+        out.md = None;
+        out.lg = None;
+        out.xl = None;
+
+        if viewport_width >= Breakpoint::SM_PX {
+            if let Some(ref p) = self.sm {
+                out.apply_patch(p);
+            }
+        }
+        if viewport_width >= Breakpoint::MD_PX {
+            if let Some(ref p) = self.md {
+                out.apply_patch(p);
+            }
+        }
+        if viewport_width >= Breakpoint::LG_PX {
+            if let Some(ref p) = self.lg {
+                out.apply_patch(p);
+            }
+        }
+        if viewport_width >= Breakpoint::XL_PX {
+            if let Some(ref p) = self.xl {
+                out.apply_patch(p);
+            }
+        }
+
+        out
+    }
+
+    /// Resolves `dark:` overrides according to `is_dark` with zero heap allocation.
+    pub fn resolve_dark(&self, is_dark: bool) -> ResolvedStyle {
+        let mut out = *self;
+        out.dark = None;
+        out.dark_hover = StateStyle::EMPTY;
+        out.dark_active = StateStyle::EMPTY;
+        out.dark_focus = StateStyle::EMPTY;
+        out.dark_disabled = StateStyle::EMPTY;
+
+        if is_dark {
+            if let Some(ref p) = self.dark {
+                out.apply_patch(p);
+            }
+            if !self.dark_hover.is_empty() {
+                out.hover = out.hover.merge(&self.dark_hover);
+            }
+            if !self.dark_active.is_empty() {
+                out.active = out.active.merge(&self.dark_active);
+            }
+            if !self.dark_focus.is_empty() {
+                out.focus = out.focus.merge(&self.dark_focus);
+            }
+            if !self.dark_disabled.is_empty() {
+                out.disabled = out.disabled.merge(&self.dark_disabled);
+            }
+        }
+
+        out
+    }
+
+    /// Resolves both responsive breakpoints (`base -> sm -> md -> lg -> xl`) and dark mode (`dark:`)
+    /// in a single zero-allocation value merge.
+    pub fn resolve(&self, viewport_width: f32, is_dark: bool) -> ResolvedStyle {
+        self.resolve_for_width(viewport_width).resolve_dark(is_dark)
     }
 
     /// Returns effective background color after applying any `StateStyle` override and opacity.

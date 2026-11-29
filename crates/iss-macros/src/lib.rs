@@ -4,7 +4,8 @@ use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
     parse_classes, AlignItems, FlexDirection, FontFamily, FontWeight, IssColor, IssLength,
-    IssStyle, JustifyContent, LineHeight, Overflow, ShadowPreset, StateStyle, TextAlign,
+    IssStyle, JustifyContent, LineHeight, Overflow, Position, ShadowPreset, StateStyle, StylePatch,
+    TextAlign,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -53,7 +54,6 @@ fn extract_string_literal(input: TokenStream) -> Result<String, String> {
 }
 
 fn parse_rust_string_literal(raw: &str) -> Result<String, String> {
-    // Raw string literals: r"...", r#"..."#, etc.
     if let Some(rest) = raw.strip_prefix('r') {
         let hashes = rest.bytes().take_while(|&b| b == b'#').count();
         let after_hashes = &rest[hashes..];
@@ -68,7 +68,6 @@ fn parse_rust_string_literal(raw: &str) -> Result<String, String> {
         return Ok(inner.to_owned());
     }
 
-    // Standard string literal: "..."
     let inner = raw
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
@@ -115,6 +114,38 @@ fn emit_opt_u8(v: Option<u8>) -> String {
         Some(x) => format!("Some({x}_u8)"),
         None => String::from("None"),
     }
+}
+
+fn emit_opt_i16(v: Option<i16>) -> String {
+    match v {
+        Some(x) => format!("Some({x}_i16)"),
+        None => String::from("None"),
+    }
+}
+
+fn emit_opt_bool(v: Option<bool>) -> &'static str {
+    match v {
+        Some(true) => "Some(true)",
+        Some(false) => "Some(false)",
+        None => "None",
+    }
+}
+
+fn emit_opt_f32_arr4(v: Option<[f32; 4]>) -> String {
+    match v {
+        Some([a, b, c, d]) => format!("Some([{a:?}_f32, {b:?}_f32, {c:?}_f32, {d:?}_f32])"),
+        None => String::from("None"),
+    }
+}
+
+fn emit_opt_f32_arr4_opts(v: [Option<f32>; 4]) -> String {
+    format!(
+        "[{}, {}, {}, {}]",
+        emit_opt_f32(v[0]),
+        emit_opt_f32(v[1]),
+        emit_opt_f32(v[2]),
+        emit_opt_f32(v[3]),
+    )
 }
 
 fn emit_color(c: IssColor) -> String {
@@ -178,6 +209,14 @@ fn emit_opt_overflow(o: Option<Overflow>) -> &'static str {
         Some(Overflow::Visible) => "Some(::iss::__private_core::Overflow::Visible)",
         Some(Overflow::Hidden) => "Some(::iss::__private_core::Overflow::Hidden)",
         Some(Overflow::Auto) => "Some(::iss::__private_core::Overflow::Auto)",
+    }
+}
+
+fn emit_opt_position(p: Option<Position>) -> &'static str {
+    match p {
+        None => "None",
+        Some(Position::Relative) => "Some(::iss::__private_core::Position::Relative)",
+        Some(Position::Absolute) => "Some(::iss::__private_core::Position::Absolute)",
     }
 }
 
@@ -252,11 +291,136 @@ fn emit_state(st: &StateStyle) -> String {
         emit_opt_color(st.text_color),
         emit_opt_color(st.border_color),
         emit_opt_f32(st.border_width),
-        emit_opt_f32(st.border_radius),
+        emit_opt_f32_arr4(st.border_radius),
         emit_opt_f32(st.ring_width),
         emit_opt_color(st.ring_color),
         emit_opt_shadow(st.shadow),
         emit_opt_f32(st.opacity),
+    )
+}
+
+fn emit_opt_patch(p: &Option<StylePatch>) -> String {
+    let Some(s) = p else {
+        return String::from("None");
+    };
+    if s.is_empty() {
+        return String::from("None");
+    }
+    format!(
+        "Some(::iss::__private_core::StylePatch {{ \
+            pad_top: {}, \
+            pad_right: {}, \
+            pad_bottom: {}, \
+            pad_left: {}, \
+            margin_top: {}, \
+            margin_right: {}, \
+            margin_bottom: {}, \
+            margin_left: {}, \
+            margin_x_auto: {}, \
+            gap_x: {}, \
+            gap_y: {}, \
+            width: {}, \
+            height: {}, \
+            min_width: {}, \
+            max_width: {}, \
+            min_height: {}, \
+            max_height: {}, \
+            display_flex: {}, \
+            flex_direction: {}, \
+            display_grid: {}, \
+            grid_cols: {}, \
+            align_items: {}, \
+            justify_content: {}, \
+            flex_grow: {}, \
+            flex_shrink_zero: {}, \
+            overflow_x: {}, \
+            overflow_y: {}, \
+            position: {}, \
+            pos_top: {}, \
+            pos_right: {}, \
+            pos_bottom: {}, \
+            pos_left: {}, \
+            z_index: {}, \
+            bg: {}, \
+            opacity: {}, \
+            border_top: {}, \
+            border_right: {}, \
+            border_bottom: {}, \
+            border_left: {}, \
+            border_color: {}, \
+            border_radius: {}, \
+            ring_width: {}, \
+            ring_color: {}, \
+            divide_x: {}, \
+            divide_y: {}, \
+            divide_color: {}, \
+            font_size: {}, \
+            paired_line_height: {}, \
+            line_height: {}, \
+            font_weight: {}, \
+            font_family: {}, \
+            text_color: {}, \
+            text_align: {}, \
+            whitespace_nowrap: {}, \
+            truncate: {}, \
+            shadow: {} \
+        }})",
+        emit_opt_f32(s.pad_top),
+        emit_opt_f32(s.pad_right),
+        emit_opt_f32(s.pad_bottom),
+        emit_opt_f32(s.pad_left),
+        emit_opt_f32(s.margin_top),
+        emit_opt_f32(s.margin_right),
+        emit_opt_f32(s.margin_bottom),
+        emit_opt_f32(s.margin_left),
+        emit_opt_bool(s.margin_x_auto),
+        emit_opt_f32(s.gap_x),
+        emit_opt_f32(s.gap_y),
+        emit_opt_length(s.width),
+        emit_opt_length(s.height),
+        emit_opt_length(s.min_width),
+        emit_opt_length(s.max_width),
+        emit_opt_length(s.min_height),
+        emit_opt_length(s.max_height),
+        emit_opt_bool(s.display_flex),
+        emit_opt_flex_dir(s.flex_direction),
+        emit_opt_bool(s.display_grid),
+        emit_opt_u8(s.grid_cols),
+        emit_opt_align(s.align_items),
+        emit_opt_justify(s.justify_content),
+        emit_opt_bool(s.flex_grow),
+        emit_opt_bool(s.flex_shrink_zero),
+        emit_opt_overflow(s.overflow_x),
+        emit_opt_overflow(s.overflow_y),
+        emit_opt_position(s.position),
+        emit_opt_f32(s.pos_top),
+        emit_opt_f32(s.pos_right),
+        emit_opt_f32(s.pos_bottom),
+        emit_opt_f32(s.pos_left),
+        emit_opt_i16(s.z_index),
+        emit_opt_color(s.bg),
+        emit_opt_f32(s.opacity),
+        emit_opt_f32(s.border_top),
+        emit_opt_f32(s.border_right),
+        emit_opt_f32(s.border_bottom),
+        emit_opt_f32(s.border_left),
+        emit_opt_color(s.border_color),
+        emit_opt_f32_arr4_opts(s.border_radius),
+        emit_opt_f32(s.ring_width),
+        emit_opt_color(s.ring_color),
+        emit_opt_f32(s.divide_x),
+        emit_opt_f32(s.divide_y),
+        emit_opt_color(s.divide_color),
+        emit_opt_f32(s.font_size),
+        emit_opt_f32(s.paired_line_height),
+        emit_opt_line_height(s.line_height),
+        emit_opt_font_weight(s.font_weight),
+        emit_opt_font_family(s.font_family),
+        emit_opt_color(s.text_color),
+        emit_opt_text_align(s.text_align),
+        emit_opt_bool(s.whitespace_nowrap),
+        emit_opt_bool(s.truncate),
+        emit_opt_shadow(s.shadow),
     )
 }
 
@@ -290,9 +454,18 @@ fn emit_style(s: &IssStyle) -> String {
             flex_shrink_zero: {}, \
             overflow_x: {}, \
             overflow_y: {}, \
+            position: {}, \
+            pos_top: {}, \
+            pos_right: {}, \
+            pos_bottom: {}, \
+            pos_left: {}, \
+            z_index: {}, \
             bg: {}, \
             opacity: {}, \
-            border_width: {}, \
+            border_top: {}, \
+            border_right: {}, \
+            border_bottom: {}, \
+            border_left: {}, \
             border_color: {}, \
             border_radius: {}, \
             ring_width: {}, \
@@ -313,7 +486,16 @@ fn emit_style(s: &IssStyle) -> String {
             hover: {}, \
             active: {}, \
             focus: {}, \
-            disabled: {} \
+            disabled: {}, \
+            sm: {}, \
+            md: {}, \
+            lg: {}, \
+            xl: {}, \
+            dark: {}, \
+            dark_hover: {}, \
+            dark_active: {}, \
+            dark_focus: {}, \
+            dark_disabled: {} \
         }}",
         emit_opt_f32(s.pad_top),
         emit_opt_f32(s.pad_right),
@@ -342,11 +524,20 @@ fn emit_style(s: &IssStyle) -> String {
         s.flex_shrink_zero,
         emit_opt_overflow(s.overflow_x),
         emit_opt_overflow(s.overflow_y),
+        emit_opt_position(s.position),
+        emit_opt_f32(s.pos_top),
+        emit_opt_f32(s.pos_right),
+        emit_opt_f32(s.pos_bottom),
+        emit_opt_f32(s.pos_left),
+        emit_opt_i16(s.z_index),
         emit_opt_color(s.bg),
         emit_opt_f32(s.opacity),
-        emit_opt_f32(s.border_width),
+        emit_opt_f32(s.border_top),
+        emit_opt_f32(s.border_right),
+        emit_opt_f32(s.border_bottom),
+        emit_opt_f32(s.border_left),
         emit_opt_color(s.border_color),
-        emit_opt_f32(s.border_radius),
+        emit_opt_f32_arr4(s.border_radius),
         emit_opt_f32(s.ring_width),
         emit_opt_color(s.ring_color),
         emit_opt_f32(s.divide_x),
@@ -366,5 +557,14 @@ fn emit_style(s: &IssStyle) -> String {
         emit_state(&s.active),
         emit_state(&s.focus),
         emit_state(&s.disabled),
+        emit_opt_patch(&s.sm),
+        emit_opt_patch(&s.md),
+        emit_opt_patch(&s.lg),
+        emit_opt_patch(&s.xl),
+        emit_opt_patch(&s.dark),
+        emit_state(&s.dark_hover),
+        emit_state(&s.dark_active),
+        emit_state(&s.dark_focus),
+        emit_state(&s.dark_disabled),
     )
 }

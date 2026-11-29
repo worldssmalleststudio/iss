@@ -2,7 +2,7 @@
 
 use crate::style::{
     AlignItems, FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, JustifyContent,
-    LineHeight, Overflow, ShadowPreset, TextAlign, DEFAULT_BORDER_COLOR,
+    LineHeight, Overflow, Position, ShadowPreset, TextAlign, DEFAULT_BORDER_COLOR,
 };
 
 fn fmt_num(v: f32) -> String {
@@ -46,6 +46,29 @@ impl IssStyle {
     /// Emits exact standard CSS declarations matching Tailwind CSS v4 specifications.
     pub fn to_inline_css(&self) -> String {
         let mut decls: Vec<String> = Vec::new();
+
+        // Positioning & Stacking
+        if let Some(pos) = self.position {
+            decls.push(match pos {
+                Position::Relative => String::from("position: relative"),
+                Position::Absolute => String::from("position: absolute"),
+            });
+        }
+        if let Some(t) = self.pos_top {
+            decls.push(format!("top: {}", fmt_px(t)));
+        }
+        if let Some(r) = self.pos_right {
+            decls.push(format!("right: {}", fmt_px(r)));
+        }
+        if let Some(b) = self.pos_bottom {
+            decls.push(format!("bottom: {}", fmt_px(b)));
+        }
+        if let Some(l) = self.pos_left {
+            decls.push(format!("left: {}", fmt_px(l)));
+        }
+        if let Some(z) = self.z_index {
+            decls.push(format!("z-index: {z}"));
+        }
 
         // Display: Grid or Flexbox
         if self.display_grid || self.grid_cols.is_some() {
@@ -204,9 +227,17 @@ impl IssStyle {
             decls.push(format!("opacity: {}", fmt_num(op)));
         }
 
-        // Borders & Radius
-        if let Some(bw) = self.border_width {
-            decls.push(format!("border-width: {}", fmt_px(bw)));
+        // Borders (uniform or per-side)
+        if self.has_any_border_width_set() {
+            let [bt, br, bb, bl] = self.resolved_border_widths();
+            if let Some(bw) = self.uniform_border_width() {
+                decls.push(format!("border-width: {}", fmt_px(bw)));
+            } else {
+                decls.push(format!("border-top-width: {}", fmt_px(bt)));
+                decls.push(format!("border-right-width: {}", fmt_px(br)));
+                decls.push(format!("border-bottom-width: {}", fmt_px(bb)));
+                decls.push(format!("border-left-width: {}", fmt_px(bl)));
+            }
             decls.push(String::from("border-style: solid"));
             let bc = self.border_color.unwrap_or(DEFAULT_BORDER_COLOR);
             decls.push(format!("border-color: {}", bc.to_css()));
@@ -214,8 +245,16 @@ impl IssStyle {
             decls.push(format!("border-color: {}", bc.to_css()));
         }
 
-        if let Some(r) = self.border_radius {
-            decls.push(format!("border-radius: {}", fmt_px(r)));
+        // Per-Corner Border Radius
+        if let Some([tl, tr, br, bl]) = self.border_radius {
+            if (tl - tr).abs() < 1e-4 && (tr - br).abs() < 1e-4 && (br - bl).abs() < 1e-4 {
+                decls.push(format!("border-radius: {}", fmt_px(tl)));
+            } else {
+                decls.push(format!("border-top-left-radius: {}", fmt_px(tl)));
+                decls.push(format!("border-top-right-radius: {}", fmt_px(tr)));
+                decls.push(format!("border-bottom-right-radius: {}", fmt_px(br)));
+                decls.push(format!("border-bottom-left-radius: {}", fmt_px(bl)));
+            }
         }
 
         // Typography
@@ -296,12 +335,18 @@ impl IssStyle {
         if vertical_stack {
             Some((
                 w,
-                format!("width: 100%; height: {}; background-color: {c}; flex-shrink: 0;", fmt_px(w)),
+                format!(
+                    "width: 100%; height: {}; background-color: {c}; flex-shrink: 0;",
+                    fmt_px(w)
+                ),
             ))
         } else {
             Some((
                 w,
-                format!("width: {}; align-self: stretch; background-color: {c}; flex-shrink: 0;", fmt_px(w)),
+                format!(
+                    "width: {}; align-self: stretch; background-color: {c}; flex-shrink: 0;",
+                    fmt_px(w)
+                ),
             ))
         }
     }

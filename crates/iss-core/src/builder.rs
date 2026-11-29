@@ -1,18 +1,18 @@
-//! Typed Rust builder surface directly over the single [`IssStyle`] / [`StateStyle`] IR.
+//! Typed Rust builder surface directly over the single [`IssStyle`] / [`StylePatch`] / [`StateStyle`] IR.
 //!
 //! Produces the exact same `IssStyle` values as `parse_classes(...)` and `tw!(...)`,
 //! guaranteeing 100% behavioral and visual equivalence with full rust-analyzer autocomplete
 //! and zero runtime string parsing.
 
 use crate::color::IssColor;
-use crate::parser::apply_glass_preset;
+use crate::parser::{apply_glass_preset, apply_glass_preset_patch};
 use crate::style::{
     AlignItems, FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, JustifyContent,
-    LineHeight, Overflow, ShadowPreset, StateStyle, TextAlign,
+    LineHeight, Overflow, Position, ShadowPreset, StateStyle, StylePatch, TextAlign,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
-/// (e.g. `.p(4)` -> `16px`, `.px(2.5)` -> `10px`).
+/// (e.g. `.p(4)` -> `16px`, `.px(2.5)` -> `10px`, `.top(-1)` -> `-4px`).
 pub trait TwUnit: Copy {
     fn to_px(self) -> f32;
 }
@@ -99,11 +99,185 @@ impl Px for f64 {
     }
 }
 
+/// Generates per-corner border radius builder methods (`rounded_t_*`, `rounded_b_*`, etc.)
+/// for a given setter helper `self.set_corners(tl, tr, br, bl)`.
+macro_rules! impl_corner_radius_group {
+    (
+        $prefix:ident,
+        $none:ident, $xs:ident, $sm:ident, $md:ident, $lg:ident,
+        $xl:ident, $r2xl:ident, $r3xl:ident, $full:ident, $px:ident,
+        $tl:expr, $tr:expr, $br:expr, $bl:expr
+    ) => {
+        #[inline]
+        pub const fn $prefix(mut self) -> Self {
+            self.apply_corner_mask(6.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub const fn $none(mut self) -> Self {
+            self.apply_corner_mask(0.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub const fn $xs(mut self) -> Self {
+            self.apply_corner_mask(2.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub const fn $sm(mut self) -> Self {
+            self.apply_corner_mask(4.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub const fn $md(mut self) -> Self {
+            self.apply_corner_mask(6.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub const fn $lg(mut self) -> Self {
+            self.apply_corner_mask(8.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub const fn $xl(mut self) -> Self {
+            self.apply_corner_mask(12.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub const fn $r2xl(mut self) -> Self {
+            self.apply_corner_mask(16.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub const fn $r3xl(mut self) -> Self {
+            self.apply_corner_mask(24.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub const fn $full(mut self) -> Self {
+            self.apply_corner_mask(9999.0, $tl, $tr, $br, $bl);
+            self
+        }
+        #[inline]
+        pub fn $px(mut self, px: impl Px) -> Self {
+            self.apply_corner_mask(px.to_px_raw(), $tl, $tr, $br, $bl);
+            self
+        }
+    };
+}
+
+macro_rules! impl_all_rounded_builders {
+    () => {
+        impl_corner_radius_group!(
+            rounded,
+            rounded_none, rounded_xs, rounded_sm, rounded_md, rounded_lg,
+            rounded_xl, rounded_2xl, rounded_3xl, rounded_full, rounded_px,
+            true, true, true, true
+        );
+        impl_corner_radius_group!(
+            rounded_t,
+            rounded_t_none, rounded_t_xs, rounded_t_sm, rounded_t_md, rounded_t_lg,
+            rounded_t_xl, rounded_t_2xl, rounded_t_3xl, rounded_t_full, rounded_t_px,
+            true, true, false, false
+        );
+        impl_corner_radius_group!(
+            rounded_r,
+            rounded_r_none, rounded_r_xs, rounded_r_sm, rounded_r_md, rounded_r_lg,
+            rounded_r_xl, rounded_r_2xl, rounded_r_3xl, rounded_r_full, rounded_r_px,
+            false, true, true, false
+        );
+        impl_corner_radius_group!(
+            rounded_b,
+            rounded_b_none, rounded_b_xs, rounded_b_sm, rounded_b_md, rounded_b_lg,
+            rounded_b_xl, rounded_b_2xl, rounded_b_3xl, rounded_b_full, rounded_b_px,
+            false, false, true, true
+        );
+        impl_corner_radius_group!(
+            rounded_l,
+            rounded_l_none, rounded_l_xs, rounded_l_sm, rounded_l_md, rounded_l_lg,
+            rounded_l_xl, rounded_l_2xl, rounded_l_3xl, rounded_l_full, rounded_l_px,
+            true, false, false, true
+        );
+        impl_corner_radius_group!(
+            rounded_tl,
+            rounded_tl_none, rounded_tl_xs, rounded_tl_sm, rounded_tl_md, rounded_tl_lg,
+            rounded_tl_xl, rounded_tl_2xl, rounded_tl_3xl, rounded_tl_full, rounded_tl_px,
+            true, false, false, false
+        );
+        impl_corner_radius_group!(
+            rounded_tr,
+            rounded_tr_none, rounded_tr_xs, rounded_tr_sm, rounded_tr_md, rounded_tr_lg,
+            rounded_tr_xl, rounded_tr_2xl, rounded_tr_3xl, rounded_tr_full, rounded_tr_px,
+            false, true, false, false
+        );
+        impl_corner_radius_group!(
+            rounded_br,
+            rounded_br_none, rounded_br_xs, rounded_br_sm, rounded_br_md, rounded_br_lg,
+            rounded_br_xl, rounded_br_2xl, rounded_br_3xl, rounded_br_full, rounded_br_px,
+            false, false, true, false
+        );
+        impl_corner_radius_group!(
+            rounded_bl,
+            rounded_bl_none, rounded_bl_xs, rounded_bl_sm, rounded_bl_md, rounded_bl_lg,
+            rounded_bl_xl, rounded_bl_2xl, rounded_bl_3xl, rounded_bl_full, rounded_bl_px,
+            false, false, false, true
+        );
+    };
+}
+
+macro_rules! impl_border_side_group {
+    ($base:ident, $b0:ident, $b2:ident, $b4:ident, $b8:ident, $bw:ident, $t:expr, $r:expr, $b:expr, $l:expr) => {
+        #[inline]
+        pub const fn $base(mut self) -> Self {
+            self.apply_border_side_mask(1.0, $t, $r, $b, $l);
+            self
+        }
+        #[inline]
+        pub const fn $b0(mut self) -> Self {
+            self.apply_border_side_mask(0.0, $t, $r, $b, $l);
+            self
+        }
+        #[inline]
+        pub const fn $b2(mut self) -> Self {
+            self.apply_border_side_mask(2.0, $t, $r, $b, $l);
+            self
+        }
+        #[inline]
+        pub const fn $b4(mut self) -> Self {
+            self.apply_border_side_mask(4.0, $t, $r, $b, $l);
+            self
+        }
+        #[inline]
+        pub const fn $b8(mut self) -> Self {
+            self.apply_border_side_mask(8.0, $t, $r, $b, $l);
+            self
+        }
+        #[inline]
+        pub fn $bw(mut self, px: impl Px) -> Self {
+            self.apply_border_side_mask(px.to_px_raw(), $t, $r, $b, $l);
+            self
+        }
+    };
+}
+
 impl StateStyle {
     /// Creates an empty interactive state override.
     #[inline]
     pub const fn new() -> Self {
         Self::EMPTY
+    }
+
+    #[inline]
+    const fn apply_corner_mask(&mut self, r: f32, tl: bool, tr: bool, br: bool, bl: bool) {
+        let mut cur = match self.border_radius {
+            Some(c) => c,
+            None => [0.0; 4],
+        };
+        if tl { cur[0] = r; }
+        if tr { cur[1] = r; }
+        if br { cur[2] = r; }
+        if bl { cur[3] = r; }
+        self.border_radius = Some(cur);
     }
 
     #[inline]
@@ -165,71 +339,7 @@ impl StateStyle {
         self
     }
 
-    #[inline]
-    pub const fn rounded_none(mut self) -> Self {
-        self.border_radius = Some(0.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_xs(mut self) -> Self {
-        self.border_radius = Some(2.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_sm(mut self) -> Self {
-        self.border_radius = Some(4.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded(mut self) -> Self {
-        self.border_radius = Some(6.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_md(mut self) -> Self {
-        self.border_radius = Some(6.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_lg(mut self) -> Self {
-        self.border_radius = Some(8.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_xl(mut self) -> Self {
-        self.border_radius = Some(12.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_2xl(mut self) -> Self {
-        self.border_radius = Some(16.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_3xl(mut self) -> Self {
-        self.border_radius = Some(24.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_full(mut self) -> Self {
-        self.border_radius = Some(9999.0);
-        self
-    }
-
-    #[inline]
-    pub fn rounded_px(mut self, px: impl Px) -> Self {
-        self.border_radius = Some(px.to_px_raw());
-        self
-    }
+    impl_all_rounded_builders!();
 
     #[inline]
     pub const fn shadow_none(mut self) -> Self {
@@ -323,6 +433,1246 @@ impl StateStyle {
     }
 }
 
+/// Shared fluent builders for both [`IssStyle`] and [`StylePatch`] so `.sm(|s| ...)`,
+/// `.md(|s| ...)`, `.lg(|s| ...)`, `.xl(|s| ...)`, and `.dark(|s| ...)` expose the exact same API.
+macro_rules! impl_common_style_builders {
+    (
+        $ty:ty,
+        bool_true = $bt:expr,
+        bool_false = $bf:expr,
+        glass_fn = $glass_fn:path
+    ) => {
+        impl $ty {
+            #[inline]
+            const fn apply_border_side_mask(&mut self, w: f32, t: bool, r: bool, b: bool, l: bool) {
+                if t { self.border_top = Some(w); }
+                if r { self.border_right = Some(w); }
+                if b { self.border_bottom = Some(w); }
+                if l { self.border_left = Some(w); }
+            }
+
+            // --- Spacing: Padding ---
+
+            #[inline]
+            pub fn p(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.pad_top = Some(px);
+                self.pad_right = Some(px);
+                self.pad_bottom = Some(px);
+                self.pad_left = Some(px);
+                self
+            }
+
+            #[inline]
+            pub fn p_px(mut self, px: impl Px) -> Self {
+                let v = px.to_px_raw();
+                self.pad_top = Some(v);
+                self.pad_right = Some(v);
+                self.pad_bottom = Some(v);
+                self.pad_left = Some(v);
+                self
+            }
+
+            #[inline]
+            pub fn px(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.pad_left = Some(px);
+                self.pad_right = Some(px);
+                self
+            }
+
+            #[inline]
+            pub fn px_px(mut self, px: impl Px) -> Self {
+                let v = px.to_px_raw();
+                self.pad_left = Some(v);
+                self.pad_right = Some(v);
+                self
+            }
+
+            #[inline]
+            pub fn py(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.pad_top = Some(px);
+                self.pad_bottom = Some(px);
+                self
+            }
+
+            #[inline]
+            pub fn py_px(mut self, px: impl Px) -> Self {
+                let v = px.to_px_raw();
+                self.pad_top = Some(v);
+                self.pad_bottom = Some(v);
+                self
+            }
+
+            #[inline]
+            pub fn pt(mut self, units: impl TwUnit) -> Self {
+                self.pad_top = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn pt_px(mut self, px: impl Px) -> Self {
+                self.pad_top = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub fn pr(mut self, units: impl TwUnit) -> Self {
+                self.pad_right = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn pr_px(mut self, px: impl Px) -> Self {
+                self.pad_right = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub fn pb(mut self, units: impl TwUnit) -> Self {
+                self.pad_bottom = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn pb_px(mut self, px: impl Px) -> Self {
+                self.pad_bottom = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub fn pl(mut self, units: impl TwUnit) -> Self {
+                self.pad_left = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn pl_px(mut self, px: impl Px) -> Self {
+                self.pad_left = Some(px.to_px_raw());
+                self
+            }
+
+            // --- Spacing: Margin ---
+
+            #[inline]
+            pub fn m(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.margin_top = Some(px);
+                self.margin_right = Some(px);
+                self.margin_bottom = Some(px);
+                self.margin_left = Some(px);
+                self.margin_x_auto = $bf;
+                self
+            }
+
+            #[inline]
+            pub fn m_px(mut self, px: impl Px) -> Self {
+                let v = px.to_px_raw();
+                self.margin_top = Some(v);
+                self.margin_right = Some(v);
+                self.margin_bottom = Some(v);
+                self.margin_left = Some(v);
+                self.margin_x_auto = $bf;
+                self
+            }
+
+            #[inline]
+            pub fn mx(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.margin_left = Some(px);
+                self.margin_right = Some(px);
+                self.margin_x_auto = $bf;
+                self
+            }
+
+            #[inline]
+            pub fn mx_px(mut self, px: impl Px) -> Self {
+                let v = px.to_px_raw();
+                self.margin_left = Some(v);
+                self.margin_right = Some(v);
+                self.margin_x_auto = $bf;
+                self
+            }
+
+            #[inline]
+            pub const fn mx_auto(mut self) -> Self {
+                self.margin_x_auto = $bt;
+                self.margin_left = None;
+                self.margin_right = None;
+                self
+            }
+
+            #[inline]
+            pub fn my(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.margin_top = Some(px);
+                self.margin_bottom = Some(px);
+                self
+            }
+
+            #[inline]
+            pub fn my_px(mut self, px: impl Px) -> Self {
+                let v = px.to_px_raw();
+                self.margin_top = Some(v);
+                self.margin_bottom = Some(v);
+                self
+            }
+
+            #[inline]
+            pub fn mt(mut self, units: impl TwUnit) -> Self {
+                self.margin_top = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn mt_px(mut self, px: impl Px) -> Self {
+                self.margin_top = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub fn mr(mut self, units: impl TwUnit) -> Self {
+                self.margin_right = Some(units.to_px());
+                self.margin_x_auto = $bf;
+                self
+            }
+
+            #[inline]
+            pub fn mr_px(mut self, px: impl Px) -> Self {
+                self.margin_right = Some(px.to_px_raw());
+                self.margin_x_auto = $bf;
+                self
+            }
+
+            #[inline]
+            pub fn mb(mut self, units: impl TwUnit) -> Self {
+                self.margin_bottom = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn mb_px(mut self, px: impl Px) -> Self {
+                self.margin_bottom = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub fn ml(mut self, units: impl TwUnit) -> Self {
+                self.margin_left = Some(units.to_px());
+                self.margin_x_auto = $bf;
+                self
+            }
+
+            #[inline]
+            pub fn ml_px(mut self, px: impl Px) -> Self {
+                self.margin_left = Some(px.to_px_raw());
+                self.margin_x_auto = $bf;
+                self
+            }
+
+            // --- Spacing: Gap ---
+
+            #[inline]
+            pub fn gap(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.gap_x = Some(px);
+                self.gap_y = Some(px);
+                self
+            }
+
+            #[inline]
+            pub fn gap_px(mut self, px: impl Px) -> Self {
+                let v = px.to_px_raw();
+                self.gap_x = Some(v);
+                self.gap_y = Some(v);
+                self
+            }
+
+            #[inline]
+            pub fn gap_x(mut self, units: impl TwUnit) -> Self {
+                self.gap_x = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn gap_x_px(mut self, px: impl Px) -> Self {
+                self.gap_x = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub fn gap_y(mut self, units: impl TwUnit) -> Self {
+                self.gap_y = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn gap_y_px(mut self, px: impl Px) -> Self {
+                self.gap_y = Some(px.to_px_raw());
+                self
+            }
+
+            // --- Sizing ---
+
+            #[inline]
+            pub fn w(mut self, units: impl TwUnit) -> Self {
+                self.width = Some(IssLength::Px(units.to_px()));
+                self
+            }
+
+            #[inline]
+            pub fn w_px(mut self, px: impl Px) -> Self {
+                self.width = Some(IssLength::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn w_full(mut self) -> Self {
+                self.width = Some(IssLength::Full);
+                self
+            }
+
+            #[inline]
+            pub const fn w_auto(mut self) -> Self {
+                self.width = Some(IssLength::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn w_frac(mut self, num: u16, den: u16) -> Self {
+                self.width = Some(IssLength::Fraction(num, den));
+                self
+            }
+
+            #[inline]
+            pub const fn w_half(self) -> Self {
+                self.w_frac(1, 2)
+            }
+
+            #[inline]
+            pub const fn w_third(self) -> Self {
+                self.w_frac(1, 3)
+            }
+
+            #[inline]
+            pub const fn w_two_thirds(self) -> Self {
+                self.w_frac(2, 3)
+            }
+
+            #[inline]
+            pub const fn w_quarter(self) -> Self {
+                self.w_frac(1, 4)
+            }
+
+            #[inline]
+            pub const fn w_three_quarters(self) -> Self {
+                self.w_frac(3, 4)
+            }
+
+            #[inline]
+            pub fn h(mut self, units: impl TwUnit) -> Self {
+                self.height = Some(IssLength::Px(units.to_px()));
+                self
+            }
+
+            #[inline]
+            pub fn h_px(mut self, px: impl Px) -> Self {
+                self.height = Some(IssLength::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn h_full(mut self) -> Self {
+                self.height = Some(IssLength::Full);
+                self
+            }
+
+            #[inline]
+            pub const fn h_auto(mut self) -> Self {
+                self.height = Some(IssLength::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn h_frac(mut self, num: u16, den: u16) -> Self {
+                self.height = Some(IssLength::Fraction(num, den));
+                self
+            }
+
+            #[inline]
+            pub fn size(mut self, units: impl TwUnit) -> Self {
+                let len = IssLength::Px(units.to_px());
+                self.width = Some(len);
+                self.height = Some(len);
+                self
+            }
+
+            #[inline]
+            pub fn size_px(mut self, px: impl Px) -> Self {
+                let len = IssLength::Px(px.to_px_raw());
+                self.width = Some(len);
+                self.height = Some(len);
+                self
+            }
+
+            #[inline]
+            pub fn min_w(mut self, units: impl TwUnit) -> Self {
+                self.min_width = Some(IssLength::Px(units.to_px()));
+                self
+            }
+
+            #[inline]
+            pub fn min_w_px(mut self, px: impl Px) -> Self {
+                self.min_width = Some(IssLength::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn min_w_full(mut self) -> Self {
+                self.min_width = Some(IssLength::Full);
+                self
+            }
+
+            #[inline]
+            pub fn max_w(mut self, units: impl TwUnit) -> Self {
+                self.max_width = Some(IssLength::Px(units.to_px()));
+                self
+            }
+
+            #[inline]
+            pub fn max_w_px(mut self, px: impl Px) -> Self {
+                self.max_width = Some(IssLength::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn max_w_full(mut self) -> Self {
+                self.max_width = Some(IssLength::Full);
+                self
+            }
+
+            #[inline]
+            pub const fn max_w_none(mut self) -> Self {
+                self.max_width = Some(IssLength::Auto);
+                self
+            }
+
+            #[inline]
+            pub fn min_h(mut self, units: impl TwUnit) -> Self {
+                self.min_height = Some(IssLength::Px(units.to_px()));
+                self
+            }
+
+            #[inline]
+            pub fn min_h_px(mut self, px: impl Px) -> Self {
+                self.min_height = Some(IssLength::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn min_h_full(mut self) -> Self {
+                self.min_height = Some(IssLength::Full);
+                self
+            }
+
+            #[inline]
+            pub fn max_h(mut self, units: impl TwUnit) -> Self {
+                self.max_height = Some(IssLength::Px(units.to_px()));
+                self
+            }
+
+            #[inline]
+            pub fn max_h_px(mut self, px: impl Px) -> Self {
+                self.max_height = Some(IssLength::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn max_h_full(mut self) -> Self {
+                self.max_height = Some(IssLength::Full);
+                self
+            }
+
+            #[inline]
+            pub const fn max_h_none(mut self) -> Self {
+                self.max_height = Some(IssLength::Auto);
+                self
+            }
+
+            // --- Flexbox & Alignment ---
+
+            #[inline]
+            pub const fn flex(mut self) -> Self {
+                self.display_flex = $bt;
+                self
+            }
+
+            #[inline]
+            pub const fn flex_row(mut self) -> Self {
+                self.display_flex = $bt;
+                self.flex_direction = Some(FlexDirection::Row);
+                self
+            }
+
+            #[inline]
+            pub const fn flex_col(mut self) -> Self {
+                self.display_flex = $bt;
+                self.flex_direction = Some(FlexDirection::Col);
+                self
+            }
+
+            #[inline]
+            pub const fn items_start(mut self) -> Self {
+                self.align_items = Some(AlignItems::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn items_center(mut self) -> Self {
+                self.align_items = Some(AlignItems::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn items_end(mut self) -> Self {
+                self.align_items = Some(AlignItems::End);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_start(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_center(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_end(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::End);
+                self
+            }
+
+            #[inline]
+            pub const fn justify_between(mut self) -> Self {
+                self.justify_content = Some(JustifyContent::Between);
+                self
+            }
+
+            #[inline]
+            pub const fn grow(mut self) -> Self {
+                self.flex_grow = $bt;
+                self
+            }
+
+            #[inline]
+            pub const fn flex_1(mut self) -> Self {
+                self.flex_grow = $bt;
+                self
+            }
+
+            #[inline]
+            pub const fn shrink_0(mut self) -> Self {
+                self.flex_shrink_zero = $bt;
+                self
+            }
+
+            // --- Grid ---
+
+            #[inline]
+            pub const fn grid(mut self) -> Self {
+                self.display_grid = $bt;
+                self
+            }
+
+            #[inline]
+            pub const fn grid_cols(mut self, cols: u8) -> Self {
+                self.display_grid = $bt;
+                self.grid_cols = Some(cols);
+                self
+            }
+
+            // --- Overflow & Clipping ---
+
+            #[inline]
+            pub const fn overflow_hidden(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Hidden);
+                self.overflow_y = Some(Overflow::Hidden);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_visible(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Visible);
+                self.overflow_y = Some(Overflow::Visible);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_auto(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Auto);
+                self.overflow_y = Some(Overflow::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_x_auto(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_y_auto(mut self) -> Self {
+                self.overflow_y = Some(Overflow::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_x_hidden(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Hidden);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_y_hidden(mut self) -> Self {
+                self.overflow_y = Some(Overflow::Hidden);
+                self
+            }
+
+            // --- Positioning & Stacking ---
+
+            #[inline]
+            pub const fn relative(mut self) -> Self {
+                self.position = Some(Position::Relative);
+                self
+            }
+
+            #[inline]
+            pub const fn absolute(mut self) -> Self {
+                self.position = Some(Position::Absolute);
+                self
+            }
+
+            #[inline]
+            pub const fn inset_0(mut self) -> Self {
+                self.pos_top = Some(0.0);
+                self.pos_right = Some(0.0);
+                self.pos_bottom = Some(0.0);
+                self.pos_left = Some(0.0);
+                self
+            }
+
+            #[inline]
+            pub fn inset(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.pos_top = Some(px);
+                self.pos_right = Some(px);
+                self.pos_bottom = Some(px);
+                self.pos_left = Some(px);
+                self
+            }
+
+            #[inline]
+            pub fn inset_px(mut self, px: impl Px) -> Self {
+                let v = px.to_px_raw();
+                self.pos_top = Some(v);
+                self.pos_right = Some(v);
+                self.pos_bottom = Some(v);
+                self.pos_left = Some(v);
+                self
+            }
+
+            #[inline]
+            pub const fn inset_x_0(mut self) -> Self {
+                self.pos_left = Some(0.0);
+                self.pos_right = Some(0.0);
+                self
+            }
+
+            #[inline]
+            pub fn inset_x(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.pos_left = Some(px);
+                self.pos_right = Some(px);
+                self
+            }
+
+            #[inline]
+            pub const fn inset_y_0(mut self) -> Self {
+                self.pos_top = Some(0.0);
+                self.pos_bottom = Some(0.0);
+                self
+            }
+
+            #[inline]
+            pub fn inset_y(mut self, units: impl TwUnit) -> Self {
+                let px = units.to_px();
+                self.pos_top = Some(px);
+                self.pos_bottom = Some(px);
+                self
+            }
+
+            #[inline]
+            pub fn top(mut self, units: impl TwUnit) -> Self {
+                self.pos_top = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn top_px(mut self, px: impl Px) -> Self {
+                self.pos_top = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub fn right(mut self, units: impl TwUnit) -> Self {
+                self.pos_right = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn right_px(mut self, px: impl Px) -> Self {
+                self.pos_right = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub fn bottom(mut self, units: impl TwUnit) -> Self {
+                self.pos_bottom = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn bottom_px(mut self, px: impl Px) -> Self {
+                self.pos_bottom = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub fn left(mut self, units: impl TwUnit) -> Self {
+                self.pos_left = Some(units.to_px());
+                self
+            }
+
+            #[inline]
+            pub fn left_px(mut self, px: impl Px) -> Self {
+                self.pos_left = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub const fn z(mut self, z: i16) -> Self {
+                self.z_index = Some(z);
+                self
+            }
+
+            #[inline]
+            pub const fn z_0(mut self) -> Self {
+                self.z_index = Some(0);
+                self
+            }
+
+            #[inline]
+            pub const fn z_10(mut self) -> Self {
+                self.z_index = Some(10);
+                self
+            }
+
+            #[inline]
+            pub const fn z_20(mut self) -> Self {
+                self.z_index = Some(20);
+                self
+            }
+
+            #[inline]
+            pub const fn z_30(mut self) -> Self {
+                self.z_index = Some(30);
+                self
+            }
+
+            #[inline]
+            pub const fn z_40(mut self) -> Self {
+                self.z_index = Some(40);
+                self
+            }
+
+            #[inline]
+            pub const fn z_50(mut self) -> Self {
+                self.z_index = Some(50);
+                self
+            }
+
+            // --- Backgrounds, Colors & Opacity ---
+
+            #[inline]
+            pub const fn bg(mut self, color: IssColor) -> Self {
+                self.bg = Some(color);
+                self
+            }
+
+            /// Sets opacity using Tailwind's `0..=100` integer percentage scale (e.g. `.opacity(50)`).
+            #[inline]
+            pub fn opacity(mut self, pct: u8) -> Self {
+                self.opacity = Some((f32::from(pct.min(100))) / 100.0);
+                self
+            }
+
+            #[inline]
+            pub fn opacity_f32(mut self, alpha: f32) -> Self {
+                self.opacity = Some(alpha.clamp(0.0, 1.0));
+                self
+            }
+
+            // --- Borders (Uniform & Per-Side) & Per-Corner Radius ---
+
+            impl_border_side_group!(border, border_0, border_2, border_4, border_8, border_w, true, true, true, true);
+            impl_border_side_group!(border_t, border_t_0, border_t_2, border_t_4, border_t_8, border_t_w, true, false, false, false);
+            impl_border_side_group!(border_r, border_r_0, border_r_2, border_r_4, border_r_8, border_r_w, false, true, false, false);
+            impl_border_side_group!(border_b, border_b_0, border_b_2, border_b_4, border_b_8, border_b_w, false, false, true, false);
+            impl_border_side_group!(border_l, border_l_0, border_l_2, border_l_4, border_l_8, border_l_w, false, false, false, true);
+            impl_border_side_group!(border_x, border_x_0, border_x_2, border_x_4, border_x_8, border_x_w, false, true, false, true);
+            impl_border_side_group!(border_y, border_y_0, border_y_2, border_y_4, border_y_8, border_y_w, true, false, true, false);
+
+            #[inline]
+            pub const fn border_color(mut self, color: IssColor) -> Self {
+                self.border_color = Some(color);
+                self
+            }
+
+            impl_all_rounded_builders!();
+
+            // --- Rings & Dividers ---
+
+            #[inline]
+            pub const fn ring(mut self) -> Self {
+                self.ring_width = Some(1.0);
+                self
+            }
+
+            #[inline]
+            pub const fn ring_0(mut self) -> Self {
+                self.ring_width = Some(0.0);
+                self
+            }
+
+            #[inline]
+            pub const fn ring_1(mut self) -> Self {
+                self.ring_width = Some(1.0);
+                self
+            }
+
+            #[inline]
+            pub const fn ring_2(mut self) -> Self {
+                self.ring_width = Some(2.0);
+                self
+            }
+
+            #[inline]
+            pub const fn ring_4(mut self) -> Self {
+                self.ring_width = Some(4.0);
+                self
+            }
+
+            #[inline]
+            pub fn ring_w(mut self, px: impl Px) -> Self {
+                self.ring_width = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub const fn ring_color(mut self, color: IssColor) -> Self {
+                self.ring_color = Some(color);
+                self
+            }
+
+            #[inline]
+            pub const fn divide_y(mut self) -> Self {
+                self.divide_y = Some(1.0);
+                self
+            }
+
+            #[inline]
+            pub const fn divide_y_0(mut self) -> Self {
+                self.divide_y = Some(0.0);
+                self
+            }
+
+            #[inline]
+            pub const fn divide_y_2(mut self) -> Self {
+                self.divide_y = Some(2.0);
+                self
+            }
+
+            #[inline]
+            pub const fn divide_y_4(mut self) -> Self {
+                self.divide_y = Some(4.0);
+                self
+            }
+
+            #[inline]
+            pub fn divide_y_w(mut self, px: impl Px) -> Self {
+                self.divide_y = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub const fn divide_x(mut self) -> Self {
+                self.divide_x = Some(1.0);
+                self
+            }
+
+            #[inline]
+            pub const fn divide_x_0(mut self) -> Self {
+                self.divide_x = Some(0.0);
+                self
+            }
+
+            #[inline]
+            pub const fn divide_x_2(mut self) -> Self {
+                self.divide_x = Some(2.0);
+                self
+            }
+
+            #[inline]
+            pub const fn divide_x_4(mut self) -> Self {
+                self.divide_x = Some(4.0);
+                self
+            }
+
+            #[inline]
+            pub fn divide_x_w(mut self, px: impl Px) -> Self {
+                self.divide_x = Some(px.to_px_raw());
+                self
+            }
+
+            #[inline]
+            pub const fn divide_color(mut self, color: IssColor) -> Self {
+                self.divide_color = Some(color);
+                self
+            }
+
+            // --- Typography ---
+
+            #[inline]
+            pub const fn text_xs(mut self) -> Self {
+                self.font_size = Some(12.0);
+                self.paired_line_height = Some(16.0);
+                self
+            }
+
+            #[inline]
+            pub const fn text_sm(mut self) -> Self {
+                self.font_size = Some(14.0);
+                self.paired_line_height = Some(20.0);
+                self
+            }
+
+            #[inline]
+            pub const fn text_base(mut self) -> Self {
+                self.font_size = Some(16.0);
+                self.paired_line_height = Some(24.0);
+                self
+            }
+
+            #[inline]
+            pub const fn text_lg(mut self) -> Self {
+                self.font_size = Some(18.0);
+                self.paired_line_height = Some(28.0);
+                self
+            }
+
+            #[inline]
+            pub const fn text_xl(mut self) -> Self {
+                self.font_size = Some(20.0);
+                self.paired_line_height = Some(28.0);
+                self
+            }
+
+            #[inline]
+            pub const fn text_2xl(mut self) -> Self {
+                self.font_size = Some(24.0);
+                self.paired_line_height = Some(32.0);
+                self
+            }
+
+            #[inline]
+            pub const fn text_3xl(mut self) -> Self {
+                self.font_size = Some(30.0);
+                self.paired_line_height = Some(36.0);
+                self
+            }
+
+            #[inline]
+            pub fn text_px(mut self, px: impl Px) -> Self {
+                self.font_size = Some(px.to_px_raw());
+                self.paired_line_height = None;
+                self
+            }
+
+            #[inline]
+            pub const fn leading_none(mut self) -> Self {
+                self.line_height = Some(LineHeight::Relative(1.0));
+                self
+            }
+
+            #[inline]
+            pub const fn leading_tight(mut self) -> Self {
+                self.line_height = Some(LineHeight::Relative(1.25));
+                self
+            }
+
+            #[inline]
+            pub const fn leading_snug(mut self) -> Self {
+                self.line_height = Some(LineHeight::Relative(1.375));
+                self
+            }
+
+            #[inline]
+            pub const fn leading_normal(mut self) -> Self {
+                self.line_height = Some(LineHeight::Relative(1.5));
+                self
+            }
+
+            #[inline]
+            pub const fn leading_relaxed(mut self) -> Self {
+                self.line_height = Some(LineHeight::Relative(1.625));
+                self
+            }
+
+            #[inline]
+            pub const fn leading_loose(mut self) -> Self {
+                self.line_height = Some(LineHeight::Relative(2.0));
+                self
+            }
+
+            #[inline]
+            pub fn leading(mut self, units: impl TwUnit) -> Self {
+                self.line_height = Some(LineHeight::Absolute(units.to_px()));
+                self
+            }
+
+            #[inline]
+            pub fn leading_px(mut self, px: impl Px) -> Self {
+                self.line_height = Some(LineHeight::Absolute(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn leading_rel(mut self, factor: f32) -> Self {
+                self.line_height = Some(LineHeight::Relative(factor));
+                self
+            }
+
+            #[inline]
+            pub const fn text_color(mut self, color: IssColor) -> Self {
+                self.text_color = Some(color);
+                self
+            }
+
+            #[inline]
+            pub const fn color(self, color: IssColor) -> Self {
+                self.text_color(color)
+            }
+
+            #[inline]
+            pub const fn font_normal(mut self) -> Self {
+                self.font_weight = Some(FontWeight::Normal);
+                self
+            }
+
+            #[inline]
+            pub const fn font_medium(mut self) -> Self {
+                self.font_weight = Some(FontWeight::Medium);
+                self
+            }
+
+            #[inline]
+            pub const fn font_semibold(mut self) -> Self {
+                self.font_weight = Some(FontWeight::Semibold);
+                self
+            }
+
+            #[inline]
+            pub const fn font_bold(mut self) -> Self {
+                self.font_weight = Some(FontWeight::Bold);
+                self
+            }
+
+            #[inline]
+            pub const fn font_sans(mut self) -> Self {
+                self.font_family = Some(FontFamily::Sans);
+                self
+            }
+
+            #[inline]
+            pub const fn font_mono(mut self) -> Self {
+                self.font_family = Some(FontFamily::Mono);
+                self
+            }
+
+            #[inline]
+            pub const fn text_left(mut self) -> Self {
+                self.text_align = Some(TextAlign::Left);
+                self
+            }
+
+            #[inline]
+            pub const fn text_center(mut self) -> Self {
+                self.text_align = Some(TextAlign::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn text_right(mut self) -> Self {
+                self.text_align = Some(TextAlign::Right);
+                self
+            }
+
+            #[inline]
+            pub const fn whitespace_nowrap(mut self) -> Self {
+                self.whitespace_nowrap = $bt;
+                self
+            }
+
+            #[inline]
+            pub const fn truncate(mut self) -> Self {
+                self.truncate = $bt;
+                self.whitespace_nowrap = $bt;
+                self
+            }
+
+            // --- Shadows ---
+
+            #[inline]
+            pub const fn shadow_none(mut self) -> Self {
+                self.shadow = Some(ShadowPreset::None);
+                self
+            }
+
+            #[inline]
+            pub const fn shadow_xs(mut self) -> Self {
+                self.shadow = Some(ShadowPreset::Xs);
+                self
+            }
+
+            #[inline]
+            pub const fn shadow_sm(mut self) -> Self {
+                self.shadow = Some(ShadowPreset::Sm);
+                self
+            }
+
+            #[inline]
+            pub const fn shadow_md(mut self) -> Self {
+                self.shadow = Some(ShadowPreset::Md);
+                self
+            }
+
+            #[inline]
+            pub const fn shadow_lg(mut self) -> Self {
+                self.shadow = Some(ShadowPreset::Lg);
+                self
+            }
+
+            #[inline]
+            pub const fn shadow_xl(mut self) -> Self {
+                self.shadow = Some(ShadowPreset::Xl);
+                self
+            }
+
+            // --- ISS Desktop Glass Extensions ---
+
+            #[inline]
+            pub fn glass_sheet_dark(mut self) -> Self {
+                let _ = $glass_fn(&mut self, "glass-sheet-dark");
+                self
+            }
+
+            #[inline]
+            pub fn glass_sheet_light(mut self) -> Self {
+                let _ = $glass_fn(&mut self, "glass-sheet-light");
+                self
+            }
+
+            #[inline]
+            pub fn glass_sidebar(mut self) -> Self {
+                let _ = $glass_fn(&mut self, "glass-sidebar");
+                self
+            }
+
+            #[inline]
+            pub fn glass_pane_dark(mut self) -> Self {
+                let _ = $glass_fn(&mut self, "glass-pane-dark");
+                self
+            }
+
+            #[inline]
+            pub fn glass_pane_light(mut self) -> Self {
+                let _ = $glass_fn(&mut self, "glass-pane-light");
+                self
+            }
+
+            #[inline]
+            pub fn glass_card_dark(mut self) -> Self {
+                let _ = $glass_fn(&mut self, "glass-card-dark");
+                self
+            }
+
+            #[inline]
+            pub fn glass_card_light(mut self) -> Self {
+                let _ = $glass_fn(&mut self, "glass-card-light");
+                self
+            }
+
+            #[inline]
+            pub fn glass_input_dark(mut self) -> Self {
+                let _ = $glass_fn(&mut self, "glass-input-dark");
+                self
+            }
+
+            #[inline]
+            pub fn glass_input_light(mut self) -> Self {
+                let _ = $glass_fn(&mut self, "glass-input-light");
+                self
+            }
+        }
+    };
+}
+
+impl_common_style_builders!(
+    IssStyle,
+    bool_true = true,
+    bool_false = false,
+    glass_fn = apply_glass_preset
+);
+
+impl_common_style_builders!(
+    StylePatch,
+    bool_true = Some(true),
+    bool_false = Some(false),
+    glass_fn = apply_glass_preset_patch
+);
+
+impl StylePatch {
+    /// Creates an empty [`StylePatch`] override layer.
+    #[inline]
+    pub const fn new() -> Self {
+        Self::EMPTY
+    }
+
+    #[inline]
+    const fn apply_corner_mask(&mut self, r: f32, tl: bool, tr: bool, br: bool, bl: bool) {
+        if tl { self.border_radius[0] = Some(r); }
+        if tr { self.border_radius[1] = Some(r); }
+        if br { self.border_radius[2] = Some(r); }
+        if bl { self.border_radius[3] = Some(r); }
+    }
+}
+
 impl IssStyle {
     /// Creates an empty [`IssStyle`] ready for typed fluent composition.
     #[inline]
@@ -330,1066 +1680,17 @@ impl IssStyle {
         Self::EMPTY
     }
 
-    // --- Spacing: Padding ---
-
     #[inline]
-    pub fn p(mut self, units: impl TwUnit) -> Self {
-        let px = units.to_px();
-        self.pad_top = Some(px);
-        self.pad_right = Some(px);
-        self.pad_bottom = Some(px);
-        self.pad_left = Some(px);
-        self
-    }
-
-    #[inline]
-    pub fn p_px(mut self, px: impl Px) -> Self {
-        let v = px.to_px_raw();
-        self.pad_top = Some(v);
-        self.pad_right = Some(v);
-        self.pad_bottom = Some(v);
-        self.pad_left = Some(v);
-        self
-    }
-
-    #[inline]
-    pub fn px(mut self, units: impl TwUnit) -> Self {
-        let px = units.to_px();
-        self.pad_left = Some(px);
-        self.pad_right = Some(px);
-        self
-    }
-
-    #[inline]
-    pub fn px_px(mut self, px: impl Px) -> Self {
-        let v = px.to_px_raw();
-        self.pad_left = Some(v);
-        self.pad_right = Some(v);
-        self
-    }
-
-    #[inline]
-    pub fn py(mut self, units: impl TwUnit) -> Self {
-        let px = units.to_px();
-        self.pad_top = Some(px);
-        self.pad_bottom = Some(px);
-        self
-    }
-
-    #[inline]
-    pub fn py_px(mut self, px: impl Px) -> Self {
-        let v = px.to_px_raw();
-        self.pad_top = Some(v);
-        self.pad_bottom = Some(v);
-        self
-    }
-
-    #[inline]
-    pub fn pt(mut self, units: impl TwUnit) -> Self {
-        self.pad_top = Some(units.to_px());
-        self
-    }
-
-    #[inline]
-    pub fn pt_px(mut self, px: impl Px) -> Self {
-        self.pad_top = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub fn pr(mut self, units: impl TwUnit) -> Self {
-        self.pad_right = Some(units.to_px());
-        self
-    }
-
-    #[inline]
-    pub fn pr_px(mut self, px: impl Px) -> Self {
-        self.pad_right = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub fn pb(mut self, units: impl TwUnit) -> Self {
-        self.pad_bottom = Some(units.to_px());
-        self
-    }
-
-    #[inline]
-    pub fn pb_px(mut self, px: impl Px) -> Self {
-        self.pad_bottom = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub fn pl(mut self, units: impl TwUnit) -> Self {
-        self.pad_left = Some(units.to_px());
-        self
-    }
-
-    #[inline]
-    pub fn pl_px(mut self, px: impl Px) -> Self {
-        self.pad_left = Some(px.to_px_raw());
-        self
-    }
-
-    // --- Spacing: Margin ---
-
-    #[inline]
-    pub fn m(mut self, units: impl TwUnit) -> Self {
-        let px = units.to_px();
-        self.margin_top = Some(px);
-        self.margin_right = Some(px);
-        self.margin_bottom = Some(px);
-        self.margin_left = Some(px);
-        self.margin_x_auto = false;
-        self
-    }
-
-    #[inline]
-    pub fn m_px(mut self, px: impl Px) -> Self {
-        let v = px.to_px_raw();
-        self.margin_top = Some(v);
-        self.margin_right = Some(v);
-        self.margin_bottom = Some(v);
-        self.margin_left = Some(v);
-        self.margin_x_auto = false;
-        self
-    }
-
-    #[inline]
-    pub fn mx(mut self, units: impl TwUnit) -> Self {
-        let px = units.to_px();
-        self.margin_left = Some(px);
-        self.margin_right = Some(px);
-        self.margin_x_auto = false;
-        self
-    }
-
-    #[inline]
-    pub fn mx_px(mut self, px: impl Px) -> Self {
-        let v = px.to_px_raw();
-        self.margin_left = Some(v);
-        self.margin_right = Some(v);
-        self.margin_x_auto = false;
-        self
-    }
-
-    #[inline]
-    pub const fn mx_auto(mut self) -> Self {
-        self.margin_x_auto = true;
-        self.margin_left = None;
-        self.margin_right = None;
-        self
-    }
-
-    #[inline]
-    pub fn my(mut self, units: impl TwUnit) -> Self {
-        let px = units.to_px();
-        self.margin_top = Some(px);
-        self.margin_bottom = Some(px);
-        self
-    }
-
-    #[inline]
-    pub fn my_px(mut self, px: impl Px) -> Self {
-        let v = px.to_px_raw();
-        self.margin_top = Some(v);
-        self.margin_bottom = Some(v);
-        self
-    }
-
-    #[inline]
-    pub fn mt(mut self, units: impl TwUnit) -> Self {
-        self.margin_top = Some(units.to_px());
-        self
-    }
-
-    #[inline]
-    pub fn mt_px(mut self, px: impl Px) -> Self {
-        self.margin_top = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub fn mr(mut self, units: impl TwUnit) -> Self {
-        self.margin_right = Some(units.to_px());
-        self.margin_x_auto = false;
-        self
-    }
-
-    #[inline]
-    pub fn mr_px(mut self, px: impl Px) -> Self {
-        self.margin_right = Some(px.to_px_raw());
-        self.margin_x_auto = false;
-        self
-    }
-
-    #[inline]
-    pub fn mb(mut self, units: impl TwUnit) -> Self {
-        self.margin_bottom = Some(units.to_px());
-        self
-    }
-
-    #[inline]
-    pub fn mb_px(mut self, px: impl Px) -> Self {
-        self.margin_bottom = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub fn ml(mut self, units: impl TwUnit) -> Self {
-        self.margin_left = Some(units.to_px());
-        self.margin_x_auto = false;
-        self
-    }
-
-    #[inline]
-    pub fn ml_px(mut self, px: impl Px) -> Self {
-        self.margin_left = Some(px.to_px_raw());
-        self.margin_x_auto = false;
-        self
-    }
-
-    // --- Spacing: Gap ---
-
-    #[inline]
-    pub fn gap(mut self, units: impl TwUnit) -> Self {
-        let px = units.to_px();
-        self.gap_x = Some(px);
-        self.gap_y = Some(px);
-        self
-    }
-
-    #[inline]
-    pub fn gap_px(mut self, px: impl Px) -> Self {
-        let v = px.to_px_raw();
-        self.gap_x = Some(v);
-        self.gap_y = Some(v);
-        self
-    }
-
-    #[inline]
-    pub fn gap_x(mut self, units: impl TwUnit) -> Self {
-        self.gap_x = Some(units.to_px());
-        self
-    }
-
-    #[inline]
-    pub fn gap_x_px(mut self, px: impl Px) -> Self {
-        self.gap_x = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub fn gap_y(mut self, units: impl TwUnit) -> Self {
-        self.gap_y = Some(units.to_px());
-        self
-    }
-
-    #[inline]
-    pub fn gap_y_px(mut self, px: impl Px) -> Self {
-        self.gap_y = Some(px.to_px_raw());
-        self
-    }
-
-    // --- Sizing ---
-
-    #[inline]
-    pub fn w(mut self, units: impl TwUnit) -> Self {
-        self.width = Some(IssLength::Px(units.to_px()));
-        self
-    }
-
-    #[inline]
-    pub fn w_px(mut self, px: impl Px) -> Self {
-        self.width = Some(IssLength::Px(px.to_px_raw()));
-        self
-    }
-
-    #[inline]
-    pub const fn w_full(mut self) -> Self {
-        self.width = Some(IssLength::Full);
-        self
-    }
-
-    #[inline]
-    pub const fn w_auto(mut self) -> Self {
-        self.width = Some(IssLength::Auto);
-        self
-    }
-
-    #[inline]
-    pub const fn w_frac(mut self, num: u16, den: u16) -> Self {
-        self.width = Some(IssLength::Fraction(num, den));
-        self
-    }
-
-    #[inline]
-    pub const fn w_half(self) -> Self {
-        self.w_frac(1, 2)
-    }
-
-    #[inline]
-    pub const fn w_third(self) -> Self {
-        self.w_frac(1, 3)
-    }
-
-    #[inline]
-    pub const fn w_two_thirds(self) -> Self {
-        self.w_frac(2, 3)
-    }
-
-    #[inline]
-    pub const fn w_quarter(self) -> Self {
-        self.w_frac(1, 4)
-    }
-
-    #[inline]
-    pub const fn w_three_quarters(self) -> Self {
-        self.w_frac(3, 4)
-    }
-
-    #[inline]
-    pub fn h(mut self, units: impl TwUnit) -> Self {
-        self.height = Some(IssLength::Px(units.to_px()));
-        self
-    }
-
-    #[inline]
-    pub fn h_px(mut self, px: impl Px) -> Self {
-        self.height = Some(IssLength::Px(px.to_px_raw()));
-        self
-    }
-
-    #[inline]
-    pub const fn h_full(mut self) -> Self {
-        self.height = Some(IssLength::Full);
-        self
-    }
-
-    #[inline]
-    pub const fn h_auto(mut self) -> Self {
-        self.height = Some(IssLength::Auto);
-        self
-    }
-
-    #[inline]
-    pub const fn h_frac(mut self, num: u16, den: u16) -> Self {
-        self.height = Some(IssLength::Fraction(num, den));
-        self
-    }
-
-    #[inline]
-    pub fn size(mut self, units: impl TwUnit) -> Self {
-        let len = IssLength::Px(units.to_px());
-        self.width = Some(len);
-        self.height = Some(len);
-        self
-    }
-
-    #[inline]
-    pub fn size_px(mut self, px: impl Px) -> Self {
-        let len = IssLength::Px(px.to_px_raw());
-        self.width = Some(len);
-        self.height = Some(len);
-        self
-    }
-
-    #[inline]
-    pub fn min_w(mut self, units: impl TwUnit) -> Self {
-        self.min_width = Some(IssLength::Px(units.to_px()));
-        self
-    }
-
-    #[inline]
-    pub fn min_w_px(mut self, px: impl Px) -> Self {
-        self.min_width = Some(IssLength::Px(px.to_px_raw()));
-        self
-    }
-
-    #[inline]
-    pub const fn min_w_full(mut self) -> Self {
-        self.min_width = Some(IssLength::Full);
-        self
-    }
-
-    #[inline]
-    pub fn max_w(mut self, units: impl TwUnit) -> Self {
-        self.max_width = Some(IssLength::Px(units.to_px()));
-        self
-    }
-
-    #[inline]
-    pub fn max_w_px(mut self, px: impl Px) -> Self {
-        self.max_width = Some(IssLength::Px(px.to_px_raw()));
-        self
-    }
-
-    #[inline]
-    pub const fn max_w_full(mut self) -> Self {
-        self.max_width = Some(IssLength::Full);
-        self
-    }
-
-    #[inline]
-    pub const fn max_w_none(mut self) -> Self {
-        self.max_width = Some(IssLength::Auto);
-        self
-    }
-
-    #[inline]
-    pub fn min_h(mut self, units: impl TwUnit) -> Self {
-        self.min_height = Some(IssLength::Px(units.to_px()));
-        self
-    }
-
-    #[inline]
-    pub fn min_h_px(mut self, px: impl Px) -> Self {
-        self.min_height = Some(IssLength::Px(px.to_px_raw()));
-        self
-    }
-
-    #[inline]
-    pub const fn min_h_full(mut self) -> Self {
-        self.min_height = Some(IssLength::Full);
-        self
-    }
-
-    #[inline]
-    pub fn max_h(mut self, units: impl TwUnit) -> Self {
-        self.max_height = Some(IssLength::Px(units.to_px()));
-        self
-    }
-
-    #[inline]
-    pub fn max_h_px(mut self, px: impl Px) -> Self {
-        self.max_height = Some(IssLength::Px(px.to_px_raw()));
-        self
-    }
-
-    #[inline]
-    pub const fn max_h_full(mut self) -> Self {
-        self.max_height = Some(IssLength::Full);
-        self
-    }
-
-    #[inline]
-    pub const fn max_h_none(mut self) -> Self {
-        self.max_height = Some(IssLength::Auto);
-        self
-    }
-
-    // --- Flexbox & Alignment ---
-
-    #[inline]
-    pub const fn flex(mut self) -> Self {
-        self.display_flex = true;
-        self
-    }
-
-    #[inline]
-    pub const fn flex_row(mut self) -> Self {
-        self.display_flex = true;
-        self.flex_direction = Some(FlexDirection::Row);
-        self
-    }
-
-    #[inline]
-    pub const fn flex_col(mut self) -> Self {
-        self.display_flex = true;
-        self.flex_direction = Some(FlexDirection::Col);
-        self
-    }
-
-    #[inline]
-    pub const fn items_start(mut self) -> Self {
-        self.align_items = Some(AlignItems::Start);
-        self
-    }
-
-    #[inline]
-    pub const fn items_center(mut self) -> Self {
-        self.align_items = Some(AlignItems::Center);
-        self
-    }
-
-    #[inline]
-    pub const fn items_end(mut self) -> Self {
-        self.align_items = Some(AlignItems::End);
-        self
-    }
-
-    #[inline]
-    pub const fn justify_start(mut self) -> Self {
-        self.justify_content = Some(JustifyContent::Start);
-        self
-    }
-
-    #[inline]
-    pub const fn justify_center(mut self) -> Self {
-        self.justify_content = Some(JustifyContent::Center);
-        self
-    }
-
-    #[inline]
-    pub const fn justify_end(mut self) -> Self {
-        self.justify_content = Some(JustifyContent::End);
-        self
-    }
-
-    #[inline]
-    pub const fn justify_between(mut self) -> Self {
-        self.justify_content = Some(JustifyContent::Between);
-        self
-    }
-
-    #[inline]
-    pub const fn grow(mut self) -> Self {
-        self.flex_grow = true;
-        self
-    }
-
-    #[inline]
-    pub const fn flex_1(mut self) -> Self {
-        self.flex_grow = true;
-        self
-    }
-
-    #[inline]
-    pub const fn shrink_0(mut self) -> Self {
-        self.flex_shrink_zero = true;
-        self
-    }
-
-    // --- Grid ---
-
-    #[inline]
-    pub const fn grid(mut self) -> Self {
-        self.display_grid = true;
-        self
-    }
-
-    #[inline]
-    pub const fn grid_cols(mut self, cols: u8) -> Self {
-        self.display_grid = true;
-        self.grid_cols = Some(cols);
-        self
-    }
-
-    // --- Overflow & Clipping ---
-
-    #[inline]
-    pub const fn overflow_hidden(mut self) -> Self {
-        self.overflow_x = Some(Overflow::Hidden);
-        self.overflow_y = Some(Overflow::Hidden);
-        self
-    }
-
-    #[inline]
-    pub const fn overflow_visible(mut self) -> Self {
-        self.overflow_x = Some(Overflow::Visible);
-        self.overflow_y = Some(Overflow::Visible);
-        self
-    }
-
-    #[inline]
-    pub const fn overflow_auto(mut self) -> Self {
-        self.overflow_x = Some(Overflow::Auto);
-        self.overflow_y = Some(Overflow::Auto);
-        self
-    }
-
-    #[inline]
-    pub const fn overflow_x_auto(mut self) -> Self {
-        self.overflow_x = Some(Overflow::Auto);
-        self
-    }
-
-    #[inline]
-    pub const fn overflow_y_auto(mut self) -> Self {
-        self.overflow_y = Some(Overflow::Auto);
-        self
-    }
-
-    #[inline]
-    pub const fn overflow_x_hidden(mut self) -> Self {
-        self.overflow_x = Some(Overflow::Hidden);
-        self
-    }
-
-    #[inline]
-    pub const fn overflow_y_hidden(mut self) -> Self {
-        self.overflow_y = Some(Overflow::Hidden);
-        self
-    }
-
-    // --- Backgrounds, Colors & Opacity ---
-
-    #[inline]
-    pub const fn bg(mut self, color: IssColor) -> Self {
-        self.bg = Some(color);
-        self
-    }
-
-    /// Sets opacity using Tailwind's `0..=100` integer percentage scale (e.g. `.opacity(50)`).
-    #[inline]
-    pub fn opacity(mut self, pct: u8) -> Self {
-        self.opacity = Some((f32::from(pct.min(100))) / 100.0);
-        self
-    }
-
-    #[inline]
-    pub fn opacity_f32(mut self, alpha: f32) -> Self {
-        self.opacity = Some(alpha.clamp(0.0, 1.0));
-        self
-    }
-
-    // --- Borders & Radius ---
-
-    #[inline]
-    pub const fn border(mut self) -> Self {
-        self.border_width = Some(1.0);
-        self
-    }
-
-    #[inline]
-    pub const fn border_0(mut self) -> Self {
-        self.border_width = Some(0.0);
-        self
-    }
-
-    #[inline]
-    pub const fn border_2(mut self) -> Self {
-        self.border_width = Some(2.0);
-        self
-    }
-
-    #[inline]
-    pub const fn border_4(mut self) -> Self {
-        self.border_width = Some(4.0);
-        self
-    }
-
-    #[inline]
-    pub const fn border_8(mut self) -> Self {
-        self.border_width = Some(8.0);
-        self
-    }
-
-    #[inline]
-    pub fn border_w(mut self, px: impl Px) -> Self {
-        self.border_width = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub const fn border_color(mut self, color: IssColor) -> Self {
-        self.border_color = Some(color);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_none(mut self) -> Self {
-        self.border_radius = Some(0.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_xs(mut self) -> Self {
-        self.border_radius = Some(2.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_sm(mut self) -> Self {
-        self.border_radius = Some(4.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded(mut self) -> Self {
-        self.border_radius = Some(6.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_md(mut self) -> Self {
-        self.border_radius = Some(6.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_lg(mut self) -> Self {
-        self.border_radius = Some(8.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_xl(mut self) -> Self {
-        self.border_radius = Some(12.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_2xl(mut self) -> Self {
-        self.border_radius = Some(16.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_3xl(mut self) -> Self {
-        self.border_radius = Some(24.0);
-        self
-    }
-
-    #[inline]
-    pub const fn rounded_full(mut self) -> Self {
-        self.border_radius = Some(9999.0);
-        self
-    }
-
-    #[inline]
-    pub fn rounded_px(mut self, px: impl Px) -> Self {
-        self.border_radius = Some(px.to_px_raw());
-        self
-    }
-
-    // --- Rings & Dividers ---
-
-    #[inline]
-    pub const fn ring(mut self) -> Self {
-        self.ring_width = Some(1.0);
-        self
-    }
-
-    #[inline]
-    pub const fn ring_0(mut self) -> Self {
-        self.ring_width = Some(0.0);
-        self
-    }
-
-    #[inline]
-    pub const fn ring_1(mut self) -> Self {
-        self.ring_width = Some(1.0);
-        self
-    }
-
-    #[inline]
-    pub const fn ring_2(mut self) -> Self {
-        self.ring_width = Some(2.0);
-        self
-    }
-
-    #[inline]
-    pub const fn ring_4(mut self) -> Self {
-        self.ring_width = Some(4.0);
-        self
-    }
-
-    #[inline]
-    pub fn ring_w(mut self, px: impl Px) -> Self {
-        self.ring_width = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub const fn ring_color(mut self, color: IssColor) -> Self {
-        self.ring_color = Some(color);
-        self
-    }
-
-    #[inline]
-    pub const fn divide_y(mut self) -> Self {
-        self.divide_y = Some(1.0);
-        self
-    }
-
-    #[inline]
-    pub const fn divide_y_0(mut self) -> Self {
-        self.divide_y = Some(0.0);
-        self
-    }
-
-    #[inline]
-    pub const fn divide_y_2(mut self) -> Self {
-        self.divide_y = Some(2.0);
-        self
-    }
-
-    #[inline]
-    pub const fn divide_y_4(mut self) -> Self {
-        self.divide_y = Some(4.0);
-        self
-    }
-
-    #[inline]
-    pub fn divide_y_w(mut self, px: impl Px) -> Self {
-        self.divide_y = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub const fn divide_x(mut self) -> Self {
-        self.divide_x = Some(1.0);
-        self
-    }
-
-    #[inline]
-    pub const fn divide_x_0(mut self) -> Self {
-        self.divide_x = Some(0.0);
-        self
-    }
-
-    #[inline]
-    pub const fn divide_x_2(mut self) -> Self {
-        self.divide_x = Some(2.0);
-        self
-    }
-
-    #[inline]
-    pub const fn divide_x_4(mut self) -> Self {
-        self.divide_x = Some(4.0);
-        self
-    }
-
-    #[inline]
-    pub fn divide_x_w(mut self, px: impl Px) -> Self {
-        self.divide_x = Some(px.to_px_raw());
-        self
-    }
-
-    #[inline]
-    pub const fn divide_color(mut self, color: IssColor) -> Self {
-        self.divide_color = Some(color);
-        self
-    }
-
-    // --- Typography ---
-
-    #[inline]
-    pub const fn text_xs(mut self) -> Self {
-        self.font_size = Some(12.0);
-        self.paired_line_height = Some(16.0);
-        self
-    }
-
-    #[inline]
-    pub const fn text_sm(mut self) -> Self {
-        self.font_size = Some(14.0);
-        self.paired_line_height = Some(20.0);
-        self
-    }
-
-    #[inline]
-    pub const fn text_base(mut self) -> Self {
-        self.font_size = Some(16.0);
-        self.paired_line_height = Some(24.0);
-        self
-    }
-
-    #[inline]
-    pub const fn text_lg(mut self) -> Self {
-        self.font_size = Some(18.0);
-        self.paired_line_height = Some(28.0);
-        self
-    }
-
-    #[inline]
-    pub const fn text_xl(mut self) -> Self {
-        self.font_size = Some(20.0);
-        self.paired_line_height = Some(28.0);
-        self
-    }
-
-    #[inline]
-    pub const fn text_2xl(mut self) -> Self {
-        self.font_size = Some(24.0);
-        self.paired_line_height = Some(32.0);
-        self
-    }
-
-    #[inline]
-    pub const fn text_3xl(mut self) -> Self {
-        self.font_size = Some(30.0);
-        self.paired_line_height = Some(36.0);
-        self
-    }
-
-    #[inline]
-    pub fn text_px(mut self, px: impl Px) -> Self {
-        self.font_size = Some(px.to_px_raw());
-        self.paired_line_height = None;
-        self
-    }
-
-    #[inline]
-    pub const fn leading_none(mut self) -> Self {
-        self.line_height = Some(LineHeight::Relative(1.0));
-        self
-    }
-
-    #[inline]
-    pub const fn leading_tight(mut self) -> Self {
-        self.line_height = Some(LineHeight::Relative(1.25));
-        self
-    }
-
-    #[inline]
-    pub const fn leading_snug(mut self) -> Self {
-        self.line_height = Some(LineHeight::Relative(1.375));
-        self
-    }
-
-    #[inline]
-    pub const fn leading_normal(mut self) -> Self {
-        self.line_height = Some(LineHeight::Relative(1.5));
-        self
-    }
-
-    #[inline]
-    pub const fn leading_relaxed(mut self) -> Self {
-        self.line_height = Some(LineHeight::Relative(1.625));
-        self
-    }
-
-    #[inline]
-    pub const fn leading_loose(mut self) -> Self {
-        self.line_height = Some(LineHeight::Relative(2.0));
-        self
-    }
-
-    #[inline]
-    pub fn leading(mut self, units: impl TwUnit) -> Self {
-        self.line_height = Some(LineHeight::Absolute(units.to_px()));
-        self
-    }
-
-    #[inline]
-    pub fn leading_px(mut self, px: impl Px) -> Self {
-        self.line_height = Some(LineHeight::Absolute(px.to_px_raw()));
-        self
-    }
-
-    #[inline]
-    pub const fn leading_rel(mut self, factor: f32) -> Self {
-        self.line_height = Some(LineHeight::Relative(factor));
-        self
-    }
-
-    #[inline]
-    pub const fn text_color(mut self, color: IssColor) -> Self {
-        self.text_color = Some(color);
-        self
-    }
-
-    #[inline]
-    pub const fn color(self, color: IssColor) -> Self {
-        self.text_color(color)
-    }
-
-    #[inline]
-    pub const fn font_normal(mut self) -> Self {
-        self.font_weight = Some(FontWeight::Normal);
-        self
-    }
-
-    #[inline]
-    pub const fn font_medium(mut self) -> Self {
-        self.font_weight = Some(FontWeight::Medium);
-        self
-    }
-
-    #[inline]
-    pub const fn font_semibold(mut self) -> Self {
-        self.font_weight = Some(FontWeight::Semibold);
-        self
-    }
-
-    #[inline]
-    pub const fn font_bold(mut self) -> Self {
-        self.font_weight = Some(FontWeight::Bold);
-        self
-    }
-
-    #[inline]
-    pub const fn font_sans(mut self) -> Self {
-        self.font_family = Some(FontFamily::Sans);
-        self
-    }
-
-    #[inline]
-    pub const fn font_mono(mut self) -> Self {
-        self.font_family = Some(FontFamily::Mono);
-        self
-    }
-
-    #[inline]
-    pub const fn text_left(mut self) -> Self {
-        self.text_align = Some(TextAlign::Left);
-        self
-    }
-
-    #[inline]
-    pub const fn text_center(mut self) -> Self {
-        self.text_align = Some(TextAlign::Center);
-        self
-    }
-
-    #[inline]
-    pub const fn text_right(mut self) -> Self {
-        self.text_align = Some(TextAlign::Right);
-        self
-    }
-
-    #[inline]
-    pub const fn whitespace_nowrap(mut self) -> Self {
-        self.whitespace_nowrap = true;
-        self
-    }
-
-    #[inline]
-    pub const fn truncate(mut self) -> Self {
-        self.truncate = true;
-        self.whitespace_nowrap = true;
-        self
-    }
-
-    // --- Shadows ---
-
-    #[inline]
-    pub const fn shadow_none(mut self) -> Self {
-        self.shadow = Some(ShadowPreset::None);
-        self
-    }
-
-    #[inline]
-    pub const fn shadow_xs(mut self) -> Self {
-        self.shadow = Some(ShadowPreset::Xs);
-        self
-    }
-
-    #[inline]
-    pub const fn shadow_sm(mut self) -> Self {
-        self.shadow = Some(ShadowPreset::Sm);
-        self
-    }
-
-    #[inline]
-    pub const fn shadow_md(mut self) -> Self {
-        self.shadow = Some(ShadowPreset::Md);
-        self
-    }
-
-    #[inline]
-    pub const fn shadow_lg(mut self) -> Self {
-        self.shadow = Some(ShadowPreset::Lg);
-        self
-    }
-
-    #[inline]
-    pub const fn shadow_xl(mut self) -> Self {
-        self.shadow = Some(ShadowPreset::Xl);
-        self
+    const fn apply_corner_mask(&mut self, r: f32, tl: bool, tr: bool, br: bool, bl: bool) {
+        let mut cur = match self.border_radius {
+            Some(c) => c,
+            None => [0.0; 4],
+        };
+        if tl { cur[0] = r; }
+        if tr { cur[1] = r; }
+        if br { cur[2] = r; }
+        if bl { cur[3] = r; }
+        self.border_radius = Some(cur);
     }
 
     // --- Interactive States ---
@@ -1418,68 +1719,66 @@ impl IssStyle {
         self
     }
 
-    // --- ISS Desktop Glass Extensions (opt-in, `wgpu` linear-sRGB calibrated) ---
+    // --- Responsive Breakpoints (`sm:`, `md:`, `lg:`, `xl:`) ---
 
-    /// ISS Desktop Extension: dark smoked outer window glass sheet (`rgba(8, 10, 18, 0.56)`).
     #[inline]
-    pub fn glass_sheet_dark(mut self) -> Self {
-        let _ = apply_glass_preset(&mut self, "glass-sheet-dark");
+    pub fn sm(mut self, f: impl FnOnce(StylePatch) -> StylePatch) -> Self {
+        let next = f(self.sm.unwrap_or(StylePatch::EMPTY));
+        self.sm = if next.is_empty() { None } else { Some(next) };
         self
     }
 
-    /// ISS Desktop Extension: light crystal outer window glass sheet (`rgba(255, 255, 255, 0.025)`).
     #[inline]
-    pub fn glass_sheet_light(mut self) -> Self {
-        let _ = apply_glass_preset(&mut self, "glass-sheet-light");
+    pub fn md(mut self, f: impl FnOnce(StylePatch) -> StylePatch) -> Self {
+        let next = f(self.md.unwrap_or(StylePatch::EMPTY));
+        self.md = if next.is_empty() { None } else { Some(next) };
         self
     }
 
-    /// ISS Desktop Extension: neutral smoked dark-glass sidebar rail (`rgba(4, 6, 14, 0.34)`, `16px` radius).
     #[inline]
-    pub fn glass_sidebar(mut self) -> Self {
-        let _ = apply_glass_preset(&mut self, "glass-sidebar");
+    pub fn lg(mut self, f: impl FnOnce(StylePatch) -> StylePatch) -> Self {
+        let next = f(self.lg.unwrap_or(StylePatch::EMPTY));
+        self.lg = if next.is_empty() { None } else { Some(next) };
         self
     }
 
-    /// ISS Desktop Extension: dark raised concentric glass pane (`rgba(220, 228, 255, 0.032)`, `16px` radius).
     #[inline]
-    pub fn glass_pane_dark(mut self) -> Self {
-        let _ = apply_glass_preset(&mut self, "glass-pane-dark");
+    pub fn xl(mut self, f: impl FnOnce(StylePatch) -> StylePatch) -> Self {
+        let next = f(self.xl.unwrap_or(StylePatch::EMPTY));
+        self.xl = if next.is_empty() { None } else { Some(next) };
         self
     }
 
-    /// ISS Desktop Extension: light raised concentric glass pane (`rgba(255, 255, 255, 0.115)`, `16px` radius).
+    // --- Dark Mode (`dark:` & `dark:hover/active/focus/disabled:*`) ---
+
     #[inline]
-    pub fn glass_pane_light(mut self) -> Self {
-        let _ = apply_glass_preset(&mut self, "glass-pane-light");
+    pub fn dark(mut self, f: impl FnOnce(StylePatch) -> StylePatch) -> Self {
+        let next = f(self.dark.unwrap_or(StylePatch::EMPTY));
+        self.dark = if next.is_empty() { None } else { Some(next) };
         self
     }
 
-    /// ISS Desktop Extension: dark nested frosted glass card (`rgba(220, 228, 255, 0.038)` + `1px` specular hairline).
     #[inline]
-    pub fn glass_card_dark(mut self) -> Self {
-        let _ = apply_glass_preset(&mut self, "glass-card-dark");
+    pub fn dark_hover(mut self, f: impl FnOnce(StateStyle) -> StateStyle) -> Self {
+        self.dark_hover = f(self.dark_hover);
         self
     }
 
-    /// ISS Desktop Extension: light nested frosted glass card (`rgba(255, 255, 255, 0.14)` + `1px` subtle hairline).
     #[inline]
-    pub fn glass_card_light(mut self) -> Self {
-        let _ = apply_glass_preset(&mut self, "glass-card-light");
+    pub fn dark_active(mut self, f: impl FnOnce(StateStyle) -> StateStyle) -> Self {
+        self.dark_active = f(self.dark_active);
         self
     }
 
-    /// ISS Desktop Extension: dark recessed smoked-glass input with calibrated hover/focus/disabled states.
     #[inline]
-    pub fn glass_input_dark(mut self) -> Self {
-        let _ = apply_glass_preset(&mut self, "glass-input-dark");
+    pub fn dark_focus(mut self, f: impl FnOnce(StateStyle) -> StateStyle) -> Self {
+        self.dark_focus = f(self.dark_focus);
         self
     }
 
-    /// ISS Desktop Extension: light recessed frosted-white glass input with calibrated hover/focus/disabled states.
     #[inline]
-    pub fn glass_input_light(mut self) -> Self {
-        let _ = apply_glass_preset(&mut self, "glass-input-light");
+    pub fn dark_disabled(mut self, f: impl FnOnce(StateStyle) -> StateStyle) -> Self {
+        self.dark_disabled = f(self.dark_disabled);
         self
     }
 }

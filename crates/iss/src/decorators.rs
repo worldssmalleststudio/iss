@@ -1,5 +1,12 @@
-//! Low-level zero-overhead Iced widget wrappers for CSS-exact clipping (`overflow-hidden`)
-//! and zero-layout-shift outer rings (`ring`, `ring-1`, `ring-2`, `ring-<color>`).
+//! Low-level zero-overhead Iced widget wrappers for:
+//! - True rounded `overflow-hidden` clipping ([`IssRoundedClip`] + [`IssSurface`])
+//! - Per-side borders (`border-t/r/b/l`) with zero layout shift
+//! - CSS-exact rectangular clipping ([`IssClip`])
+//! - Outer rings (`ring`, `ring-1`, `ring-2`, `ring-<color>`) ([`IssRing`])
+//! - Integer-snapped alignment ([`IssAlignSnap`])
+//! - Relative/Absolute overlay stacking (`relative`, `absolute`, `inset-0`, `top/right/bottom/left-*`, `z-*`) ([`IssStack`], [`IssPositioned`])
+
+use std::cell::RefCell;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
@@ -8,7 +15,754 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::border::{Border, Radius};
-use iced::{event, mouse, Background, Color, Element, Event, Length, Rectangle, Shadow, Size, Vector};
+use iced::{
+    event, mouse, Background, Color, Element, Event, Length, Padding, Point, Rectangle, Shadow,
+    Size, Vector,
+};
+
+/// Active rounded clipping ancestor pushed onto the synchronous render-thread stack
+/// during [`IssSurface::draw`] / [`IssRoundedClip::draw`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RoundedClipRect {
+    pub bounds: Rectangle,
+    pub radius: [f32; 4],
+}
+
+thread_local! {
+    static ROUNDED_CLIP_STACK: RefCell<Vec<RoundedClipRect>> = const { RefCell::new(Vec::new()) };
+}
+
+struct RoundedClipGuard;
+
+impl RoundedClipGuard {
+    fn push(rect: RoundedClipRect) -> Self {
+        ROUNDED_CLIP_STACK.with(|stack| stack.borrow_mut().push(rect));
+        Self
+    }
+}
+
+impl Drop for RoundedClipGuard {
+    fn drop(&mut self) {
+        ROUNDED_CLIP_STACK.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+/// Converts `[top_left, top_right, bottom_right, bottom_left]` into an Iced [`Radius`].
+#[inline]
+pub(crate) fn corners_to_radius(r: [f32; 4]) -> Radius {
+    Radius {
+        top_left: r[0],
+        top_right: r[1],
+        bottom_right: r[2],
+        bottom_left: r[3],
+    }
+}
+
+/// Clamps a child quad's corner radii against all enclosing `overflow-hidden` rounded ancestors
+/// so flush edge children cannot poke square corners outside a parent's rounded arc.
+fn clamp_radii_to_clip_stack(bounds: Rectangle, base: [f32; 4]) -> [f32; 4] {
+    ROUNDED_CLIP_STACK.with(|stack| {
+        let stack = stack.borrow();
+        if stack.is_empty() {
+            return base;
+        }
+        let mut out = base;
+        for clip in stack.iter() {
+            let [ctl, ctr, cbr, cbl] = clip.radius;
+            let clip_r = clip.bounds.x + clip.bounds.width;
+            let clip_b = clip.bounds.y + clip.bounds.height;
+            let box_r = bounds.x + bounds.width;
+            let box_b = bounds.y + bounds.height;
+
+            // Only clamp a corner when the child actually ends within the clip's corner region
+            let fits_l = bounds.x >= clip.bounds.x - 0.5;
+            let fits_t = bounds.y >= clip.bounds.y - 0.5;
+            let fits_r = box_r <= clip_r + 0.5;
+            let fits_b = box_b <= clip_b + 0.5;
+
+            let dx_l = (bounds.x - clip.bounds.x).max(0.0);
+            let dy_t = (bounds.y - clip.bounds.y).max(0.0);
+            let dx_r = (clip_r - box_r).max(0.0);
+            let dy_b = (clip_b - box_b).max(0.0);
+
+            if ctl > 0.0 && fits_l && fits_t && dx_l < ctl && dy_t < ctl {
+                let inset = dx_l.max(dy_t);
+                out[0] = out[0].max((ctl - inset).max(0.0));
+            }
+            if ctr > 0.0 && fits_r && fits_t && dx_r < ctr && dy_t < ctr {
+                let inset = dx_r.max(dy_t);
+                out[1] = out[1].max((ctr - inset).max(0.0));
+            }
+            if cbr > 0.0 && fits_r && fits_b && dx_r < cbr && dy_b < cbr {
+                let inset = dx_r.max(dy_b);
+                out[2] = out[2].max((cbr - inset).max(0.0));
+            }
+            if cbl > 0.0 && fits_l && fits_b && dx_l < cbl && dy_b < cbl {
+                let inset = dx_l.max(dy_b);
+                out[3] = out[3].max((cbl - inset).max(0.0));
+            }
+        }
+        out
+    })
+}
+
+/// Core ISS styled container widget supporting:
+/// - Uniform and per-side borders (`border-t/r/b/l`) with zero layout shift
+/// - Per-corner border radii (`[top_left, top_right, bottom_right, bottom_left]`)
+/// - True rounded `overflow-hidden` corner clipping for flush children
+/// - Inherited `text_color` and CSS `box-shadow`
+pub(crate) struct IssSurface<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+    padding: Padding,
+    width: Length,
+    height: Length,
+    max_width: f32,
+    max_height: f32,
+    background: Option<Color>,
+    border_widths: [f32; 4],
+    border_color: Color,
+    border_radius: [f32; 4],
+    shadow: Shadow,
+    text_color: Option<Color>,
+    clip_rect: bool,
+    clip_rounded: bool,
+}
+
+impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        content: Element<'a, Message, Theme, Renderer>,
+        padding: Padding,
+        width: Length,
+        height: Length,
+        max_width: f32,
+        max_height: f32,
+        background: Option<Color>,
+        border_widths: [f32; 4],
+        border_color: Color,
+        border_radius: [f32; 4],
+        shadow: Shadow,
+        text_color: Option<Color>,
+        clip_rect: bool,
+        clip_rounded: bool,
+    ) -> Self {
+        Self {
+            content,
+            padding,
+            width,
+            height,
+            max_width,
+            max_height,
+            background,
+            border_widths,
+            border_color,
+            border_radius,
+            shadow,
+            text_color,
+            clip_rect,
+            clip_rounded,
+        }
+    }
+
+    fn uniform_border_width(&self) -> Option<f32> {
+        let [t, r, b, l] = self.border_widths;
+        if (t - r).abs() < 1e-4 && (r - b).abs() < 1e-4 && (b - l).abs() < 1e-4 {
+            Some(t)
+        } else {
+            None
+        }
+    }
+
+    fn draw_per_side_borders(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        eff_radius: [f32; 4],
+        viewport: &Rectangle,
+    ) where
+        Renderer: iced::advanced::Renderer,
+    {
+        if self.border_color.a <= 0.0 {
+            return;
+        }
+        let [bt, br, bb, bl] = self.border_widths;
+        let [tl, tr, br_r, bl_r] = eff_radius;
+
+        let draw_edge = |renderer: &mut Renderer, rect: Rectangle, is_rounded: bool, bw: f32| {
+            if rect.width <= 0.0 || rect.height <= 0.0 {
+                return;
+            }
+            if is_rounded {
+                if let Some(clip) = rect.intersection(viewport) {
+                    renderer.with_layer(clip, |renderer| {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds,
+                                border: Border {
+                                    color: self.border_color,
+                                    width: bw,
+                                    radius: corners_to_radius(eff_radius),
+                                },
+                                shadow: Shadow::default(),
+                            },
+                            Background::Color(Color::TRANSPARENT),
+                        );
+                    });
+                }
+            } else {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: rect,
+                        border: Border::default(),
+                        shadow: Shadow::default(),
+                    },
+                    Background::Color(self.border_color),
+                );
+            }
+        };
+
+        if bt > 0.0 {
+            let rect = Rectangle {
+                x: bounds.x,
+                y: bounds.y,
+                width: bounds.width,
+                height: bt,
+            };
+            draw_edge(renderer, rect, tl > 0.0 || tr > 0.0, bt);
+        }
+        if bb > 0.0 {
+            let rect = Rectangle {
+                x: bounds.x,
+                y: bounds.y + bounds.height - bb,
+                width: bounds.width,
+                height: bb,
+            };
+            draw_edge(renderer, rect, bl_r > 0.0 || br_r > 0.0, bb);
+        }
+        if bl > 0.0 {
+            let y = if tl > 0.0 { bounds.y } else { bounds.y + bt };
+            let h = if tl > 0.0 || bl_r > 0.0 {
+                bounds.height
+            } else {
+                (bounds.height - bt - bb).max(0.0)
+            };
+            let rect = Rectangle {
+                x: bounds.x,
+                y,
+                width: bl,
+                height: h,
+            };
+            draw_edge(renderer, rect, tl > 0.0 || bl_r > 0.0, bl);
+        }
+        if br > 0.0 {
+            let y = if tr > 0.0 { bounds.y } else { bounds.y + bt };
+            let h = if tr > 0.0 || br_r > 0.0 {
+                bounds.height
+            } else {
+                (bounds.height - bt - bb).max(0.0)
+            };
+            let rect = Rectangle {
+                x: bounds.x + bounds.width - br,
+                y,
+                width: br,
+                height: h,
+            };
+            draw_edge(renderer, rect, tr > 0.0 || br_r > 0.0, br);
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssSurface<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn tag(&self) -> tree::Tag {
+        self.content.as_widget().tag()
+    }
+
+    fn state(&self) -> tree::State {
+        self.content.as_widget().state()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        self.content.as_widget().children()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        self.content.as_widget().diff(tree);
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size {
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let limits = limits
+            .max_width(self.max_width)
+            .max_height(self.max_height)
+            .width(self.width)
+            .height(self.height);
+        let pad_h = self.padding.left + self.padding.right;
+        let pad_v = self.padding.top + self.padding.bottom;
+        let inner_limits = limits.shrink(Size::new(pad_h, pad_v));
+        let content_node = self
+            .content
+            .as_widget()
+            .layout(tree, renderer, &inner_limits)
+            .move_to(Point::new(self.padding.left, self.padding.top));
+        let intrinsic = Size::new(
+            content_node.size().width + pad_h,
+            content_node.size().height + pad_v,
+        );
+        let size = limits.resolve(self.width, self.height, intrinsic);
+        layout::Node::with_children(size, vec![content_node])
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content.as_widget().operate(
+            tree,
+            layout.children().next().unwrap(),
+            renderer,
+            operation,
+        );
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        let child_viewport = if self.clip_rect {
+            layout
+                .bounds()
+                .intersection(viewport)
+                .unwrap_or_else(|| Rectangle::with_size(Size::ZERO))
+        } else {
+            *viewport
+        };
+        self.content.as_widget_mut().on_event(
+            tree,
+            event,
+            layout.children().next().unwrap(),
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            &child_viewport,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        if !bounds.width.is_finite()
+            || !bounds.height.is_finite()
+            || bounds.width <= 0.0
+            || bounds.height <= 0.0
+        {
+            return;
+        }
+        let eff_radius = clamp_radii_to_clip_stack(bounds, self.border_radius);
+        let uniform_bw = self.uniform_border_width();
+        let has_shadow = self.shadow.color.a > 0.0;
+        let child_style = renderer::Style {
+            text_color: self.text_color.unwrap_or(style.text_color),
+        };
+        let child_layout = layout.children().next().unwrap();
+
+        if !self.clip_rounded {
+            if let Some(bw) = uniform_bw {
+                if self.background.is_some() || (bw > 0.0 && self.border_color.a > 0.0) || has_shadow
+                {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: Border {
+                                color: self.border_color,
+                                width: bw,
+                                radius: corners_to_radius(eff_radius),
+                            },
+                            shadow: self.shadow,
+                        },
+                        self.background
+                            .map(Background::Color)
+                            .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                    );
+                }
+
+                if self.clip_rect {
+                    if let Some(clip_bounds) = bounds.intersection(viewport) {
+                        renderer.with_layer(clip_bounds, |renderer| {
+                            self.content.as_widget().draw(
+                                tree,
+                                renderer,
+                                theme,
+                                &child_style,
+                                child_layout,
+                                cursor,
+                                &clip_bounds,
+                            );
+                        });
+                    }
+                } else {
+                    self.content.as_widget().draw(
+                        tree,
+                        renderer,
+                        theme,
+                        &child_style,
+                        child_layout,
+                        cursor,
+                        viewport,
+                    );
+                }
+                return;
+            }
+        }
+
+        // Rounded overflow-hidden or per-side border path:
+        // 1. Paint background + shadow first
+        if self.background.is_some() || has_shadow {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds,
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: corners_to_radius(eff_radius),
+                    },
+                    shadow: self.shadow,
+                },
+                self.background
+                    .map(Background::Color)
+                    .unwrap_or(Background::Color(Color::TRANSPARENT)),
+            );
+        }
+
+        // 2. Paint children (with inner rounded-clip propagation when `clip_rounded`)
+        let [bt, br, bb, bl] = self.border_widths;
+        if self.clip_rounded {
+            let inner_bounds = Rectangle {
+                x: bounds.x + bl,
+                y: bounds.y + bt,
+                width: (bounds.width - bl - br).max(0.0),
+                height: (bounds.height - bt - bb).max(0.0),
+            };
+            let inner_radius = [
+                (eff_radius[0] - bt.max(bl)).max(0.0),
+                (eff_radius[1] - bt.max(br)).max(0.0),
+                (eff_radius[2] - bb.max(br)).max(0.0),
+                (eff_radius[3] - bb.max(bl)).max(0.0),
+            ];
+            if let Some(clip_bounds) = inner_bounds.intersection(viewport) {
+                let _guard = RoundedClipGuard::push(RoundedClipRect {
+                    bounds: inner_bounds,
+                    radius: inner_radius,
+                });
+                renderer.with_layer(clip_bounds, |renderer| {
+                    self.content.as_widget().draw(
+                        tree,
+                        renderer,
+                        theme,
+                        &child_style,
+                        child_layout,
+                        cursor,
+                        &clip_bounds,
+                    );
+                });
+            }
+        } else if self.clip_rect {
+            if let Some(clip_bounds) = bounds.intersection(viewport) {
+                renderer.with_layer(clip_bounds, |renderer| {
+                    self.content.as_widget().draw(
+                        tree,
+                        renderer,
+                        theme,
+                        &child_style,
+                        child_layout,
+                        cursor,
+                        &clip_bounds,
+                    );
+                });
+            }
+        } else {
+            self.content.as_widget().draw(
+                tree,
+                renderer,
+                theme,
+                &child_style,
+                child_layout,
+                cursor,
+                viewport,
+            );
+        }
+
+        // 3. Paint crisp outer border on top so clipped children can never overdraw the border arc
+        if let Some(bw) = uniform_bw {
+            if bw > 0.0 && self.border_color.a > 0.0 {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        border: Border {
+                            color: self.border_color,
+                            width: bw,
+                            radius: corners_to_radius(eff_radius),
+                        },
+                        shadow: Shadow::default(),
+                    },
+                    Background::Color(Color::TRANSPARENT),
+                );
+            }
+        } else {
+            self.draw_per_side_borders(renderer, bounds, eff_radius, viewport);
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let child_viewport = if self.clip_rect {
+            layout
+                .bounds()
+                .intersection(viewport)
+                .unwrap_or_else(|| Rectangle::with_size(Size::ZERO))
+        } else {
+            *viewport
+        };
+        self.content.as_widget().mouse_interaction(
+            tree,
+            layout.children().next().unwrap(),
+            cursor,
+            &child_viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.content.as_widget_mut().overlay(
+            tree,
+            layout.children().next().unwrap(),
+            renderer,
+            translation,
+        )
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssSurface<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(surface: IssSurface<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(surface)
+    }
+}
+
+/// Standalone rounded clipping wrapper for arbitrary Iced subtrees (`overflow-hidden` + corner radii).
+///
+/// Propagates concentric inner corner radii `[top_left, top_right, bottom_right, bottom_left]`
+/// to flush ISS children during drawing while clipping to `bounds`.
+pub struct IssRoundedClip<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+    radius: [f32; 4],
+}
+
+impl<'a, Message, Theme, Renderer> IssRoundedClip<'a, Message, Theme, Renderer> {
+    pub fn new(content: impl Into<Element<'a, Message, Theme, Renderer>>, radius: [f32; 4]) -> Self {
+        Self {
+            content: content.into(),
+            radius,
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssRoundedClip<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn tag(&self) -> tree::Tag {
+        self.content.as_widget().tag()
+    }
+
+    fn state(&self) -> tree::State {
+        self.content.as_widget().state()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        self.content.as_widget().children()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        self.content.as_widget().diff(tree);
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content.as_widget().layout(tree, renderer, limits)
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget()
+            .operate(tree, layout, renderer, operation);
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        let clip_bounds = layout
+            .bounds()
+            .intersection(viewport)
+            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+        self.content.as_widget_mut().on_event(
+            tree,
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            &clip_bounds,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        if let Some(clip_bounds) = bounds.intersection(viewport) {
+            let _guard = RoundedClipGuard::push(RoundedClipRect {
+                bounds,
+                radius: self.radius,
+            });
+            renderer.with_layer(clip_bounds, |renderer| {
+                self.content.as_widget().draw(
+                    tree,
+                    renderer,
+                    theme,
+                    style,
+                    layout,
+                    cursor,
+                    &clip_bounds,
+                );
+            });
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let clip_bounds = layout
+            .bounds()
+            .intersection(viewport)
+            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+        self.content
+            .as_widget()
+            .mouse_interaction(tree, layout, cursor, &clip_bounds, renderer)
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.content
+            .as_widget_mut()
+            .overlay(tree, layout, renderer, translation)
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssRoundedClip<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(clip: IssRoundedClip<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(clip)
+    }
+}
 
 /// Clips its child cleanly to its own bounds using `renderer.with_layer(...)` while allowing
 /// fixed/shrink children to lay out at their natural CSS size before clipping (matching CSS `overflow: hidden`).
@@ -220,12 +974,12 @@ where
 }
 
 /// Draws a Tailwind CSS v4 outer ring (`box-shadow: 0 0 0 <w>px <color>`) strictly outside
-/// the child's border box with concentric corner radius and **zero layout shift**.
+/// the child's border box with concentric per-corner radii and **zero layout shift**.
 pub(crate) struct IssRing<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
     ring_width: f32,
     ring_color: Color,
-    inner_radius: f32,
+    inner_radius: [f32; 4],
 }
 
 impl<'a, Message, Theme, Renderer> IssRing<'a, Message, Theme, Renderer> {
@@ -233,7 +987,7 @@ impl<'a, Message, Theme, Renderer> IssRing<'a, Message, Theme, Renderer> {
         content: Element<'a, Message, Theme, Renderer>,
         ring_width: f32,
         ring_color: Color,
-        inner_radius: f32,
+        inner_radius: [f32; 4],
     ) -> Self {
         Self {
             content,
@@ -324,12 +1078,14 @@ where
             let bounds = layout.bounds();
             let expanded = bounds.expand(self.ring_width);
             let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
-            let effective_inner_r = self.inner_radius.min(max_r);
-            let outer_r = if effective_inner_r > 0.0 {
-                effective_inner_r + self.ring_width
-            } else {
-                0.0
-            };
+            let outer_r = self.inner_radius.map(|r| {
+                let eff = r.min(max_r);
+                if eff > 0.0 {
+                    eff + self.ring_width
+                } else {
+                    0.0
+                }
+            });
 
             renderer.fill_quad(
                 renderer::Quad {
@@ -337,7 +1093,7 @@ where
                     border: Border {
                         color: self.ring_color,
                         width: self.ring_width,
-                        radius: Radius::new(outer_r),
+                        radius: corners_to_radius(outer_r),
                     },
                     shadow: Shadow::default(),
                 },
@@ -473,7 +1229,7 @@ where
             _ => 0.0,
         };
 
-        child_node = child_node.move_to(iced::Point::new(dx.max(0.0), dy.max(0.0)));
+        child_node = child_node.move_to(Point::new(dx.max(0.0), dy.max(0.0)));
         layout::Node::with_children(Size::new(width, height), vec![child_node])
     }
 
@@ -578,5 +1334,472 @@ where
 {
     fn from(snap: IssAlignSnap<'a, Message, Theme, Renderer>) -> Self {
         Element::new(snap)
+    }
+}
+
+/// Internal tree state tag for [`IssPositioned`] layers inside [`IssStack`].
+#[derive(Debug, Clone, Copy)]
+struct PositionedState {
+    z_index: i16,
+}
+
+/// Positions an `absolute` overlay layer inside an [`IssStack`] using CSS `top`, `right`,
+/// `bottom`, `left`, `inset-0`, and `z-*` semantics (including negative offsets for overhanging badges).
+pub(crate) struct IssPositioned<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+    top: Option<f32>,
+    right: Option<f32>,
+    bottom: Option<f32>,
+    left: Option<f32>,
+    z_index: i16,
+}
+
+impl<'a, Message, Theme, Renderer> IssPositioned<'a, Message, Theme, Renderer> {
+    pub(crate) fn new(
+        content: Element<'a, Message, Theme, Renderer>,
+        top: Option<f32>,
+        right: Option<f32>,
+        bottom: Option<f32>,
+        left: Option<f32>,
+        z_index: Option<i16>,
+    ) -> Self {
+        Self {
+            content,
+            top,
+            right,
+            bottom,
+            left,
+            z_index: z_index.unwrap_or(0),
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssPositioned<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<PositionedState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(PositionedState {
+            z_index: self.z_index,
+        })
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.state.downcast_mut::<PositionedState>().z_index = self.z_index;
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let stack_size = limits.max();
+        let child_hint = self.content.as_widget().size();
+
+        let (min_w, max_w) = match (self.left, self.right) {
+            (Some(l), Some(r)) => {
+                let avail = (stack_size.width - l - r).max(0.0);
+                if matches!(child_hint.width, Length::Fixed(_)) {
+                    (0.0, avail)
+                } else {
+                    (avail, avail)
+                }
+            }
+            _ => (0.0, stack_size.width.max(0.0)),
+        };
+
+        let (min_h, max_h) = match (self.top, self.bottom) {
+            (Some(t), Some(b)) => {
+                let avail = (stack_size.height - t - b).max(0.0);
+                if matches!(child_hint.height, Length::Fixed(_)) {
+                    (0.0, avail)
+                } else {
+                    (avail, avail)
+                }
+            }
+            _ => (0.0, stack_size.height.max(0.0)),
+        };
+
+        let child_limits = layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h));
+        let mut child_node =
+            self.content
+                .as_widget()
+                .layout(&mut tree.children[0], renderer, &child_limits);
+        let child_size = child_node.size();
+
+        let x = match (self.left, self.right) {
+            (Some(l), _) => l,
+            (None, Some(r)) => stack_size.width - r - child_size.width,
+            (None, None) => 0.0,
+        };
+        let y = match (self.top, self.bottom) {
+            (Some(t), _) => t,
+            (None, Some(b)) => stack_size.height - b - child_size.height,
+            (None, None) => 0.0,
+        };
+
+        child_node = child_node.move_to(Point::new(x.round(), y.round()));
+        layout::Node::with_children(stack_size, vec![child_node])
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content.as_widget().operate(
+            &mut tree.children[0],
+            layout.children().next().unwrap(),
+            renderer,
+            operation,
+        );
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        self.content.as_widget_mut().on_event(
+            &mut tree.children[0],
+            event,
+            layout.children().next().unwrap(),
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout.children().next().unwrap(),
+            renderer,
+            translation,
+        )
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssPositioned<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(pos: IssPositioned<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(pos)
+    }
+}
+
+/// Overlay stack container (`relative`) that lays out non-positioned flow children inside
+/// `base_padding`, positions `absolute` ([`IssPositioned`]) children against the full padding box,
+/// and renders layers in stable `z-*` order.
+pub(crate) struct IssStack<'a, Message, Theme, Renderer> {
+    children: Vec<Element<'a, Message, Theme, Renderer>>,
+    base_padding: Padding,
+    width: Length,
+    height: Length,
+}
+
+impl<'a, Message, Theme, Renderer> IssStack<'a, Message, Theme, Renderer> {
+    pub(crate) fn new(
+        children: Vec<Element<'a, Message, Theme, Renderer>>,
+        base_padding: Padding,
+        width: Length,
+        height: Length,
+    ) -> Self {
+        Self {
+            children,
+            base_padding,
+            width,
+            height,
+        }
+    }
+
+    fn z_sorted_indices(&self, tree: &Tree) -> Vec<usize>
+    where
+        Renderer: iced::advanced::Renderer,
+    {
+        let pos_tag = tree::Tag::of::<PositionedState>();
+        let mut order: Vec<(i16, usize)> = self
+            .children
+            .iter()
+            .enumerate()
+            .map(|(i, child)| {
+                let z = if child.as_widget().tag() == pos_tag {
+                    tree.children[i]
+                        .state
+                        .downcast_ref::<PositionedState>()
+                        .z_index
+                } else {
+                    0
+                };
+                (z, i)
+            })
+            .collect();
+        order.sort_by_key(|&(z, idx)| (z, idx));
+        order.into_iter().map(|(_, idx)| idx).collect()
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssStack<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn children(&self) -> Vec<Tree> {
+        self.children.iter().map(Tree::new).collect()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&self.children);
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(self.width, self.height)
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let pos_tag = tree::Tag::of::<PositionedState>();
+        let pad_h = self.base_padding.left + self.base_padding.right;
+        let pad_v = self.base_padding.top + self.base_padding.bottom;
+        let base_limits = limits.shrink(Size::new(pad_h, pad_v));
+
+        let mut nodes: Vec<Option<layout::Node>> = (0..self.children.len()).map(|_| None).collect();
+        let mut intrinsic_w: f32 = 0.0;
+        let mut intrinsic_h: f32 = 0.0;
+
+        // Pass 1: non-positioned base flow layers determine intrinsic stack size
+        for (i, child) in self.children.iter().enumerate() {
+            if child.as_widget().tag() != pos_tag {
+                let node = child
+                    .as_widget()
+                    .layout(&mut tree.children[i], renderer, &base_limits)
+                    .move_to(Point::new(self.base_padding.left, self.base_padding.top));
+                intrinsic_w = intrinsic_w.max(node.size().width + pad_h);
+                intrinsic_h = intrinsic_h.max(node.size().height + pad_v);
+                nodes[i] = Some(node);
+            }
+        }
+
+        let stack_size = limits.resolve(
+            self.width,
+            self.height,
+            Size::new(intrinsic_w, intrinsic_h),
+        );
+
+        // Pass 2: absolute overlay layers position against the full padding box (`stack_size`)
+        let overlay_limits = layout::Limits::new(stack_size, stack_size);
+        for (i, child) in self.children.iter().enumerate() {
+            if nodes[i].is_none() {
+                let node =
+                    child
+                        .as_widget()
+                        .layout(&mut tree.children[i], renderer, &overlay_limits);
+                nodes[i] = Some(node);
+            }
+        }
+
+        layout::Node::with_children(
+            stack_size,
+            nodes.into_iter().map(Option::unwrap).collect(),
+        )
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        for ((child, child_tree), child_layout) in self
+            .children
+            .iter()
+            .zip(&mut tree.children)
+            .zip(layout.children())
+        {
+            child
+                .as_widget()
+                .operate(child_tree, child_layout, renderer, operation);
+        }
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let order = self.z_sorted_indices(tree);
+        for i in order.into_iter().rev() {
+            let status = self.children[i].as_widget_mut().on_event(
+                &mut tree.children[i],
+                event.clone(),
+                layouts[i],
+                cursor,
+                renderer,
+                clipboard,
+                shell,
+                viewport,
+            );
+            if status == event::Status::Captured {
+                return status;
+            }
+        }
+        event::Status::Ignored
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let order = self.z_sorted_indices(tree);
+        for i in order {
+            self.children[i].as_widget().draw(
+                &tree.children[i],
+                renderer,
+                theme,
+                style,
+                layouts[i],
+                cursor,
+                viewport,
+            );
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let order = self.z_sorted_indices(tree);
+        for i in order.into_iter().rev() {
+            let interaction = self.children[i].as_widget().mouse_interaction(
+                &tree.children[i],
+                layouts[i],
+                cursor,
+                viewport,
+                renderer,
+            );
+            if interaction != mouse::Interaction::None {
+                return interaction;
+            }
+        }
+        mouse::Interaction::None
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        overlay::from_children(&mut self.children, tree, layout, renderer, translation)
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssStack<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(stack: IssStack<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(stack)
     }
 }

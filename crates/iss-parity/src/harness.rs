@@ -57,6 +57,15 @@ pub struct RgbaImage {
     pub data: Vec<u8>,
 }
 
+impl RgbaImage {
+    /// Returns `[r, g, b, a]` at pixel `(x, y)`.
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        assert!(x < self.width && y < self.height, "pixel ({x}, {y}) out of bounds");
+        let i = ((y * self.width + x) * 4) as usize;
+        [self.data[i], self.data[i + 1], self.data[i + 2], self.data[i + 3]]
+    }
+}
+
 /// Metrics comparing HTML reference vs Iced render.
 #[derive(Debug, Clone)]
 pub struct ParityMetrics {
@@ -98,17 +107,25 @@ impl Drop for TempDirGuard {
     }
 }
 
-/// Renders a fixture's Iced widget tree offscreen via `iced_tiny_skia` at `480×320`.
+/// Renders a fixture's Iced widget tree offscreen via `iced_tiny_skia` at the fixture's dimensions.
 pub fn render_iced(fixture: &ParityFixture) -> RgbaImage {
-    render_iced_element(fixture.root.to_iced())
+    let elem = fixture.root.to_iced_with(fixture.width as f32, fixture.is_dark);
+    render_iced_element_sized(elem, fixture.width, fixture.height)
 }
 
-/// Renders an arbitrary [`crate::fixtures::ParityElement`] offscreen via `iced_tiny_skia` at `480×320`.
+/// Renders an arbitrary [`crate::fixtures::ParityElement`] offscreen via `iced_tiny_skia` at `480x320`.
 pub fn render_iced_element(element: crate::fixtures::ParityElement) -> RgbaImage {
+    render_iced_element_sized(element, VIEWPORT_WIDTH, VIEWPORT_HEIGHT)
+}
+
+/// Renders an arbitrary [`crate::fixtures::ParityElement`] offscreen via `iced_tiny_skia` at `width x height`.
+pub fn render_iced_element_sized(
+    element: crate::fixtures::ParityElement,
+    width: u32,
+    height: u32,
+) -> RgbaImage {
     ensure_pinned_fonts_loaded();
 
-    let width = VIEWPORT_WIDTH;
-    let height = VIEWPORT_HEIGHT;
     let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
     let mut renderer = iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0));
 
@@ -166,13 +183,12 @@ pub fn render_iced_element(element: crate::fixtures::ParityElement) -> RgbaImage
     }
 }
 
-/// Renders a fixture's HTML document via headless `/usr/bin/helium-browser` at `480×320`.
+/// Renders a fixture's HTML document via headless `/usr/bin/helium-browser` at the fixture's dimensions.
 pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
     let temp = TempDirGuard::new(fixture.id);
     let profile_dir = temp.path().join("profile");
     fs::create_dir_all(&profile_dir).expect("create helium profile dir");
 
-    // Materialize the exact same pinned font bytes next to fixture.html for `@font-face`
     fs::write(temp.path().join("Inter-Regular.otf"), INTER_REGULAR_BYTES)
         .expect("write Inter-Regular.otf");
     fs::write(temp.path().join("Inter-Medium.otf"), INTER_MEDIUM_BYTES)
@@ -188,7 +204,10 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
 
     let html_path = temp.path().join("fixture.html");
     let png_path = temp.path().join("html.png");
-    fs::write(&html_path, fixture.root.to_html_document()).expect("write fixture HTML");
+    let html_doc = fixture
+        .root
+        .to_html_document_sized(fixture.width, fixture.height, fixture.is_dark);
+    fs::write(&html_path, html_doc).expect("write fixture HTML");
 
     let browser = std::env::var("ISS_HEADLESS_BROWSER")
         .unwrap_or_else(|_| String::from("/usr/bin/helium-browser"));
@@ -201,7 +220,7 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
         .arg("--hide-scrollbars")
         .arg("--virtual-time-budget=1000")
         .arg("--force-device-scale-factor=1")
-        .arg(format!("--window-size={VIEWPORT_WIDTH},{VIEWPORT_HEIGHT}"))
+        .arg(format!("--window-size={},{}", fixture.width, fixture.height))
         .arg(format!("--user-data-dir={}", profile_dir.display()))
         .arg(format!("--screenshot={}", png_path.display()))
         .arg(&file_url)
@@ -219,7 +238,7 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
     let img = read_png_rgba(&png_path);
     assert_eq!(
         (img.width, img.height),
-        (VIEWPORT_WIDTH, VIEWPORT_HEIGHT),
+        (fixture.width, fixture.height),
         "HTML screenshot dimensions mismatch for {}",
         fixture.id
     );
@@ -282,9 +301,7 @@ pub fn write_png_rgba(path: &Path, img: &RgbaImage) {
     writer.write_image_data(&img.data).expect("write PNG data");
 }
 
-/// Compares HTML and Iced renders pixel-by-pixel (with per-channel tolerance `channel_tol`
-/// to account for minor anti-aliasing/rasterizer rounding while strictly enforcing exact layout,
-/// spacing, colors, borders, radii, and alignment).
+/// Compares HTML and Iced renders pixel-by-pixel (with per-channel tolerance `channel_tol`).
 pub fn compare_images(
     fixture: &ParityFixture,
     html: &RgbaImage,
@@ -318,7 +335,6 @@ pub fn compare_images(
         }
         if px_max <= channel_tol {
             tol_matches += 1;
-            // Subtle dim copy of Iced pixel where matching
             diff_data.extend_from_slice(&[
                 iced.data[base] / 3,
                 iced.data[base + 1] / 3,
@@ -326,7 +342,6 @@ pub fn compare_images(
                 255,
             ]);
         } else {
-            // Vivid magenta highlight where mismatched
             let mag = (u16::from(px_max) * 3).min(255) as u8;
             diff_data.extend_from_slice(&[255, 255_u8.saturating_sub(mag), 255, 255]);
         }
@@ -371,26 +386,21 @@ pub fn compose_side_by_side(html: &RgbaImage, iced: &RgbaImage, diff: &RgbaImage
         let src_row = (y * w * 4) as usize;
         let row_bytes = (w * 4) as usize;
 
-        // Left: HTML
         out[dst_row..dst_row + row_bytes].copy_from_slice(&html.data[src_row..src_row + row_bytes]);
 
-        // Divider 1 (yellow accent #F5E027)
         for dx in 0..div {
             let p = dst_row + ((w + dx) * 4) as usize;
             out[p..p + 4].copy_from_slice(&[0xF5, 0xE0, 0x27, 0xFF]);
         }
 
-        // Middle: Iced
         let mid_off = dst_row + ((w + div) * 4) as usize;
         out[mid_off..mid_off + row_bytes].copy_from_slice(&iced.data[src_row..src_row + row_bytes]);
 
-        // Divider 2
         for dx in 0..div {
             let p = dst_row + ((w * 2 + div + dx) * 4) as usize;
             out[p..p + 4].copy_from_slice(&[0xF5, 0xE0, 0x27, 0xFF]);
         }
 
-        // Right: Diff
         let right_off = dst_row + ((w * 2 + div * 2) * 4) as usize;
         out[right_off..right_off + row_bytes]
             .copy_from_slice(&diff.data[src_row..src_row + row_bytes]);
@@ -403,19 +413,68 @@ pub fn compose_side_by_side(html: &RgbaImage, iced: &RgbaImage, diff: &RgbaImage
     }
 }
 
-/// Runs a single parity fixture end-to-end, optionally writing side-by-side PNG to `out_dir`.
-pub fn run_fixture(fixture: &ParityFixture, out_dir: Option<&Path>) -> ParityMetrics {
-    let html = render_html(fixture);
-    let iced = render_iced(fixture);
-    // Strict ±8 per-channel tolerance (out of 255) covers gamma/AA rounding on rounded corners & shadows
-    let (metrics, diff) = compare_images(fixture, &html, &iced, 8);
+/// Vertically stacks two side-by-side comparison PNGs (used for combined `page_13_responsive.png`).
+pub fn stack_images_vertical(top: &RgbaImage, bottom: &RgbaImage) -> RgbaImage {
+    let div: u32 = 4;
+    let w = top.width.max(bottom.width);
+    let h = top.height + div + bottom.height;
+    let mut out = vec![0u8; (w * h * 4) as usize];
 
-    if let Some(dir) = out_dir {
-        let side_by_side = compose_side_by_side(&html, &iced, &diff);
-        write_png_rgba(&dir.join(format!("{}.png", fixture.id)), &side_by_side);
+    // Fill background with canvas #09090B
+    for px in out.chunks_exact_mut(4) {
+        px.copy_from_slice(&[0x09, 0x09, 0x0B, 0xFF]);
     }
 
+    // Center top image horizontally
+    let top_x = (w - top.width) / 2;
+    for y in 0..top.height {
+        let dst = ((y * w + top_x) * 4) as usize;
+        let src = (y * top.width * 4) as usize;
+        let len = (top.width * 4) as usize;
+        out[dst..dst + len].copy_from_slice(&top.data[src..src + len]);
+    }
+
+    // Yellow horizontal divider
+    for dy in 0..div {
+        let row_start = ((top.height + dy) * w * 4) as usize;
+        for x in 0..w {
+            let p = row_start + (x * 4) as usize;
+            out[p..p + 4].copy_from_slice(&[0xF5, 0xE0, 0x27, 0xFF]);
+        }
+    }
+
+    // Center bottom image horizontally
+    let bot_x = (w - bottom.width) / 2;
+    for y in 0..bottom.height {
+        let dst = (((top.height + div + y) * w + bot_x) * 4) as usize;
+        let src = (y * bottom.width * 4) as usize;
+        let len = (bottom.width * 4) as usize;
+        out[dst..dst + len].copy_from_slice(&bottom.data[src..src + len]);
+    }
+
+    RgbaImage {
+        width: w,
+        height: h,
+        data: out,
+    }
+}
+
+/// Runs a single parity fixture end-to-end, optionally writing side-by-side PNG to `out_dir`.
+pub fn run_fixture(fixture: &ParityFixture, out_dir: Option<&Path>) -> ParityMetrics {
+    let (metrics, side_by_side) = run_fixture_with_image(fixture);
+    if let Some(dir) = out_dir {
+        write_png_rgba(&dir.join(format!("{}.png", fixture.id)), &side_by_side);
+    }
     metrics
+}
+
+/// Runs a single parity fixture and returns both its metrics and side-by-side PNG image.
+pub fn run_fixture_with_image(fixture: &ParityFixture) -> (ParityMetrics, RgbaImage) {
+    let html = render_html(fixture);
+    let iced = render_iced(fixture);
+    let (metrics, diff) = compare_images(fixture, &html, &iced, 8);
+    let side_by_side = compose_side_by_side(&html, &iced, &diff);
+    (metrics, side_by_side)
 }
 
 /// Formats a GitHub-flavored Markdown summary table for all parity metrics.
@@ -423,22 +482,24 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let mut md = String::new();
     md.push_str("# ISS 1:1 HTML-vs-Iced Pixel Parity Report\n\n");
     md.push_str(&format!(
-        "- **Viewport:** `{}x{}` (`1x` device scale factor)\n",
+        "- **Viewport:** `{}x{}` (`1x` device scale factor; Page 13 verified at both `360x320` and `720x320`)\n",
         VIEWPORT_WIDTH, VIEWPORT_HEIGHT
     ));
     md.push_str("- **HTML Reference:** Headless Chromium (`/usr/bin/helium-browser --headless=new`)\n");
     md.push_str("- **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.13`)\n");
     md.push_str("- **Pinned Fonts:** Exact identical SIL OFL `Inter` (`400/500/600/700`) + `Liberation Mono` (`400/700`) bytes loaded into both HTML `@font-face` and `iced_tiny_skia` `font_system`\n");
     md.push_str("- **Pixel Tolerance:** `<= 8/255` per RGB channel (strict geometric + color fidelity)\n\n");
-    md.push_str("| Fixture | Tailwind Docs Page | Match % (<=8 tol) | Exact Match % | RGB MAE | Threshold | Status |\n");
-    md.push_str("| :--- | :--- | ---: | ---: | ---: | ---: | :---: |\n");
+    md.push_str("| Fixture | Tailwind Docs Page | Viewport | Match % (<=8 tol) | Exact Match % | RGB MAE | Threshold | Status |\n");
+    md.push_str("| :--- | :--- | :---: | ---: | ---: | ---: | ---: | :---: |\n");
 
     for m in results {
         let status = if m.passed { "PASS" } else { "FAIL" };
         md.push_str(&format!(
-            "| `{}` | {} | **{:.2}%** | {:.2}% | {:.3} | >= {:.1}% | {} |\n",
+            "| `{}` | {} | `{}x{}` | **{:.2}%** | {:.2}% | {:.3} | >= {:.1}% | {} |\n",
             m.fixture_id,
             m.title,
+            m.width,
+            m.height,
             m.tol_match_pct,
             m.exact_match_pct,
             m.mae_rgb,
@@ -451,7 +512,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} pages.\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-15).\n",
         results.len()
     ));
 

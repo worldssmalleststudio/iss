@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "ISS (Iced Style Sheet) — One canonical Tailwind CSS v4 styling engine for Iced 0.13"
+description = "ISS (Iced Style Sheet): One canonical Tailwind CSS v4 styling engine for Iced 0.13"
 
 [features]
 default = ["wgpu", "tiny-skia"]

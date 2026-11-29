@@ -1,4 +1,4 @@
-//! `iss-core` — Zero-dependency Tailwind CSS v4 utility parser, typed Rust builders,
+//! `iss-core`: Zero-dependency Tailwind CSS v4 utility parser, typed Rust builders,
 //! official color palette, and CSS emitter over ONE unified [`IssStyle`] IR.
 
 pub mod builder;
@@ -12,9 +12,9 @@ pub use builder::{Px, TwUnit};
 pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
-    AlignItems, FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, JustifyContent,
-    LineHeight, Overflow, ShadowPreset, StateStyle, TextAlign, DEFAULT_BORDER_COLOR,
-    DEFAULT_RING_COLOR,
+    AlignItems, Breakpoint, FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, IssTheme,
+    JustifyContent, LineHeight, Overflow, Position, ResolvedStyle, ShadowPreset, StateStyle,
+    StylePatch, TextAlign, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
 };
 
 #[cfg(test)]
@@ -91,10 +91,13 @@ mod tests {
         for (cls, sz, lh) in cases {
             let s = parse_classes(cls).unwrap();
             assert_eq!(s.font_size, Some(sz), "{cls}");
-            assert_eq!(s.resolved_line_height(), Some(LineHeight::Absolute(lh)), "{cls}");
+            assert_eq!(
+                s.resolved_line_height(),
+                Some(LineHeight::Absolute(lh)),
+                "{cls}"
+            );
         }
 
-        // Explicit leading overrides paired line-height regardless of order
         let a = parse_classes("text-sm leading-tight").unwrap();
         let b = parse_classes("leading-tight text-sm").unwrap();
         assert_eq!(a.resolved_line_height(), Some(LineHeight::Relative(1.25)));
@@ -114,6 +117,129 @@ mod tests {
     }
 
     #[test]
+    fn parses_per_corner_radii_and_per_side_borders() {
+        let r = parse_classes("rounded-t-2xl rounded-br-lg rounded-bl-[10px]").unwrap();
+        assert_eq!(r.border_radius, Some([16.0, 16.0, 8.0, 10.0]));
+        let css = r.to_inline_css();
+        assert!(css.contains("border-top-left-radius: 16px"));
+        assert!(css.contains("border-top-right-radius: 16px"));
+        assert!(css.contains("border-bottom-right-radius: 8px"));
+        assert!(css.contains("border-bottom-left-radius: 10px"));
+
+        let typed_r = IssStyle::new()
+            .rounded_t_2xl()
+            .rounded_br_lg()
+            .rounded_bl_px(10);
+        assert_eq!(r, typed_r);
+
+        let b = parse_classes("border border-b-0 border-l-2 border-amber-400").unwrap();
+        assert_eq!(b.resolved_border_widths(), [1.0, 1.0, 0.0, 2.0]);
+        assert_eq!(b.uniform_border_width(), None);
+        let bcss = b.to_inline_css();
+        assert!(bcss.contains("border-top-width: 1px"));
+        assert!(bcss.contains("border-right-width: 1px"));
+        assert!(bcss.contains("border-bottom-width: 0px"));
+        assert!(bcss.contains("border-left-width: 2px"));
+
+        let typed_b = IssStyle::new()
+            .border()
+            .border_b_0()
+            .border_l_2()
+            .border_color(palette::AMBER_400);
+        assert_eq!(b, typed_b);
+    }
+
+    #[test]
+    fn parses_and_resolves_responsive_breakpoints_and_dark_mode() {
+        let s = parse_classes(
+            "w-full p-3 flex-col bg-white text-zinc-900 border-zinc-200 \
+             sm:flex-row sm:p-4 md:w-[280px] md:p-5 lg:w-[320px] xl:p-6 \
+             dark:bg-zinc-900 dark:text-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-800",
+        )
+        .unwrap();
+
+        let typed = IssStyle::new()
+            .w_full()
+            .p(3)
+            .flex_col()
+            .bg(palette::WHITE)
+            .text_color(palette::ZINC_900)
+            .border_color(palette::ZINC_200)
+            .sm(|p| p.flex_row().p(4))
+            .md(|p| p.w_px(280).p(5))
+            .lg(|p| p.w_px(320))
+            .xl(|p| p.p(6))
+            .dark(|p| {
+                p.bg(palette::ZINC_900)
+                    .text_color(palette::ZINC_100)
+                    .border_color(palette::ZINC_800)
+            })
+            .dark_hover(|h| h.bg(palette::ZINC_800));
+        assert_eq!(s, typed);
+
+        let narrow = s.resolve_for_width(360.0);
+        assert_eq!(narrow.width, Some(IssLength::Full));
+        assert_eq!(narrow.pad_top, Some(12.0));
+        assert_eq!(narrow.flex_direction, Some(FlexDirection::Col));
+
+        let sm = s.resolve_for_width(640.0);
+        assert_eq!(sm.width, Some(IssLength::Full));
+        assert_eq!(sm.pad_top, Some(16.0));
+        assert_eq!(sm.flex_direction, Some(FlexDirection::Row));
+
+        let md = s.resolve_for_width(768.0);
+        assert_eq!(md.width, Some(IssLength::Px(280.0)));
+        assert_eq!(md.pad_top, Some(20.0));
+        assert_eq!(md.flex_direction, Some(FlexDirection::Row));
+
+        let lg = s.resolve_for_width(1024.0);
+        assert_eq!(lg.width, Some(IssLength::Px(320.0)));
+        assert_eq!(lg.pad_top, Some(20.0));
+
+        let xl_dark = s.resolve(1280.0, true);
+        assert_eq!(xl_dark.width, Some(IssLength::Px(320.0)));
+        assert_eq!(xl_dark.pad_top, Some(24.0));
+        assert_eq!(xl_dark.bg, Some(palette::ZINC_900));
+        assert_eq!(xl_dark.text_color, Some(palette::ZINC_100));
+        assert_eq!(xl_dark.border_color, Some(palette::ZINC_800));
+        assert_eq!(xl_dark.hover.bg, Some(palette::ZINC_800));
+
+        let light = IssTheme::LIGHT.resolve(s);
+        assert_eq!(light.bg, Some(palette::WHITE));
+        let dark = IssTheme::DARK.resolve(s);
+        assert_eq!(dark.bg, Some(palette::ZINC_900));
+    }
+
+    #[test]
+    fn parses_positioning_offsets_and_z_index() {
+        let s = parse_classes("absolute -top-1.5 -right-1 bottom-4 left-[6px] z-20").unwrap();
+        assert_eq!(s.position, Some(Position::Absolute));
+        assert_eq!(s.pos_top, Some(-6.0));
+        assert_eq!(s.pos_right, Some(-4.0));
+        assert_eq!(s.pos_bottom, Some(16.0));
+        assert_eq!(s.pos_left, Some(6.0));
+        assert_eq!(s.z_index, Some(20));
+
+        let typed = IssStyle::new()
+            .absolute()
+            .top(-1.5)
+            .right(-1)
+            .bottom(4)
+            .left_px(6)
+            .z_20();
+        assert_eq!(s, typed);
+
+        let inset = parse_classes("relative inset-0 z-[15]").unwrap();
+        assert_eq!(inset.position, Some(Position::Relative));
+        assert_eq!(inset.pos_top, Some(0.0));
+        assert_eq!(inset.pos_right, Some(0.0));
+        assert_eq!(inset.pos_bottom, Some(0.0));
+        assert_eq!(inset.pos_left, Some(0.0));
+        assert_eq!(inset.z_index, Some(15));
+        assert_eq!(inset, IssStyle::new().relative().inset_0().z(15));
+    }
+
+    #[test]
     fn parses_overflow_grid_ring_and_divide() {
         let ov = parse_classes("overflow-hidden").unwrap();
         assert_eq!(ov.overflow_x, Some(Overflow::Hidden));
@@ -128,9 +254,14 @@ mod tests {
         let gr = parse_classes("grid grid-cols-3 gap-x-4 gap-y-2").unwrap();
         assert!(gr.display_grid);
         assert_eq!(gr.grid_cols, Some(3));
-        assert!(gr.to_inline_css().contains("grid-template-columns: repeat(3, minmax(0, 1fr))"));
+        assert!(gr
+            .to_inline_css()
+            .contains("grid-template-columns: repeat(3, minmax(0, 1fr))"));
 
-        let rd = parse_classes("ring-2 ring-amber-400 divide-y divide-zinc-800 focus:ring-2 focus:ring-[#F5E027]").unwrap();
+        let rd = parse_classes(
+            "ring-2 ring-amber-400 divide-y divide-zinc-800 focus:ring-2 focus:ring-[#F5E027]",
+        )
+        .unwrap();
         assert_eq!(rd.ring_width, Some(2.0));
         assert_eq!(rd.ring_color, Some(palette::AMBER_400));
         assert_eq!(rd.divide_y, Some(1.0));
@@ -141,10 +272,8 @@ mod tests {
 
     #[test]
     fn wgpu_linear_srgb_alpha_calibration_and_glass_presets() {
-        // Endpoints stay exact
         assert!((IssColor::srgb_alpha_to_wgpu_linear(0.0) - 0.0).abs() < 1e-6);
         assert!((IssColor::srgb_alpha_to_wgpu_linear(1.0) - 1.0).abs() < 1e-6);
-        // Perceptual mid-tones compress cleanly to avoid wgpu milky blowout
         let lin_50 = IssColor::srgb_alpha_to_wgpu_linear(0.5);
         assert!((lin_50 - 0.21404).abs() < 0.002, "expected ~0.214, got {lin_50}");
         let lin_20 = IssColor::rgba(255, 255, 255, 51).to_wgpu_linear_alpha();
@@ -153,7 +282,6 @@ mod tests {
         let calibrated = IssColor::rgba(255, 255, 255, 51).to_wgpu_linear();
         assert_eq!(calibrated.a, 8);
 
-        // Verify all 9 desktop glass presets match identically between tw string & typed builders
         assert_eq!(parse_classes("glass-sheet-dark").unwrap(), IssStyle::new().glass_sheet_dark());
         assert_eq!(parse_classes("glass-sheet-light").unwrap(), IssStyle::new().glass_sheet_light());
         assert_eq!(parse_classes("glass-sidebar").unwrap(), IssStyle::new().glass_sidebar());
@@ -197,8 +325,8 @@ mod tests {
              active:bg-zinc-700 focus:border-[#F5E027] disabled:opacity-50",
         )
         .unwrap();
-        assert_eq!(s.border_width, Some(1.5));
-        assert_eq!(s.border_radius, Some(10.0));
+        assert_eq!(s.uniform_border_width(), Some(1.5));
+        assert_eq!(s.border_radius, Some([10.0; 4]));
         assert_eq!(s.font_size, Some(13.5));
         assert_eq!(s.font_weight, Some(FontWeight::Semibold));
         assert_eq!(s.text_align, Some(TextAlign::Center));
@@ -215,10 +343,12 @@ mod tests {
         let from_tw = parse_classes(
             "p-4 px-6 pt-2 pb-[18px] m-3 mx-auto gap-4 gap-x-[6px] w-1/2 h-[44px] min-w-16 max-w-[448px] \
              flex-row items-center justify-between flex-1 shrink-0 overflow-hidden bg-zinc-900/50 opacity-75 \
-             border-[1.5px] border-zinc-700 rounded-xl ring-2 ring-amber-400 divide-y divide-zinc-800 \
-             text-sm leading-snug font-mono font-semibold text-white text-center truncate shadow-lg \
+             border-[1.5px] border-b-0 border-zinc-700 rounded-xl rounded-b-none ring-2 ring-amber-400 \
+             divide-y divide-zinc-800 text-sm leading-snug font-mono font-semibold text-white text-center \
+             truncate shadow-lg relative top-2 right-4 z-10 \
              hover:bg-zinc-800 hover:border-yellow-400 active:bg-zinc-700 focus:border-[#F5E027] \
-             focus:ring-2 focus:ring-yellow-400 disabled:opacity-50",
+             focus:ring-2 focus:ring-yellow-400 disabled:opacity-50 \
+             sm:p-5 md:w-[280px] dark:bg-zinc-950 dark:text-zinc-100",
         )
         .unwrap();
 
@@ -244,8 +374,10 @@ mod tests {
             .bg(palette::ZINC_900.alpha(50))
             .opacity(75)
             .border_w(1.5)
+            .border_b_0()
             .border_color(palette::ZINC_700)
             .rounded_xl()
+            .rounded_b_none()
             .ring_2()
             .ring_color(palette::AMBER_400)
             .divide_y()
@@ -258,6 +390,10 @@ mod tests {
             .text_center()
             .truncate()
             .shadow_lg()
+            .relative()
+            .top(2)
+            .right(4)
+            .z_10()
             .hover(|s| s.bg(palette::ZINC_800).border_color(palette::YELLOW_400))
             .active(|s| s.bg(palette::ZINC_700))
             .focus(|s| {
@@ -265,7 +401,10 @@ mod tests {
                     .ring_2()
                     .ring_color(palette::YELLOW_400)
             })
-            .disabled(|s| s.opacity(50));
+            .disabled(|s| s.opacity(50))
+            .sm(|s| s.p(5))
+            .md(|s| s.w_px(280))
+            .dark(|s| s.bg(palette::ZINC_950).text_color(palette::ZINC_100));
 
         assert_eq!(from_tw, from_typed);
         assert_eq!(from_tw.to_inline_css(), from_typed.to_inline_css());
@@ -280,7 +419,10 @@ mod tests {
 
     #[test]
     fn emits_exact_inline_css() {
-        let s = parse_classes("flex-row items-center justify-between gap-3 p-4 bg-[#F5E027] rounded-xl").unwrap();
+        let s = parse_classes(
+            "flex-row items-center justify-between gap-3 p-4 bg-[#F5E027] rounded-xl",
+        )
+        .unwrap();
         let css = s.to_inline_css();
         assert!(css.contains("display: flex"));
         assert!(css.contains("flex-direction: row"));

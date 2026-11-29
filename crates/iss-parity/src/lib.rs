@@ -1,4 +1,4 @@
-//! `iss-parity` — 1:1 HTML (headless Chromium) vs Iced (`iced_tiny_skia`) pixel parity harness.
+//! `iss-parity`: 1:1 HTML (headless Chromium) vs Iced (`iced_tiny_skia`) pixel parity harness.
 
 pub mod fixtures;
 pub mod harness;
@@ -11,9 +11,13 @@ mod tests {
         all_fixtures, page_01_spacing, page_02_sizing, page_03_flexbox,
         page_04_backgrounds_colors, page_05_borders_radius, page_06_card_component,
         page_07_margins, page_08_typography, page_09_overflow, page_10_grid_dividers,
-        page_11_app_shell, ParityFixture,
+        page_11_app_shell, page_12_corners_sides, page_13_responsive_narrow,
+        page_13_responsive_wide, page_14_dark_mode, page_15_overlays, ParityFixture,
     };
-    use crate::harness::{format_parity_markdown, run_fixture};
+    use crate::harness::{
+        format_parity_markdown, run_fixture, run_fixture_with_image, stack_images_vertical,
+        write_png_rgba,
+    };
 
     fn optional_out_dir() -> Option<PathBuf> {
         std::env::var("ISS_PARITY_OUT_DIR").ok().map(PathBuf::from)
@@ -93,7 +97,265 @@ mod tests {
 
     #[test]
     fn parity_page_11_app_shell() {
-        assert_fixture_parity(page_11_app_shell());
+        let out_dir = optional_out_dir();
+        let metrics = run_fixture(&page_11_app_shell(), out_dir.as_deref());
+        println!(
+            "[PARITY] {}: tol_match={:.2}% exact={:.2}% mae={:.3} (min={:.1}%)",
+            metrics.fixture_id,
+            metrics.tol_match_pct,
+            metrics.exact_match_pct,
+            metrics.mae_rgb,
+            metrics.min_required_pct
+        );
+        assert!(metrics.passed);
+        assert!(
+            metrics.tol_match_pct > 97.94,
+            "page_11_app_shell parity ({:.2}%) must climb above Milestone 2 baseline 97.94%",
+            metrics.tol_match_pct
+        );
+    }
+
+    #[test]
+    fn page_11_middle_pane_rounded_overflow_has_zero_corner_poke_pixels() {
+        let fixture = page_11_app_shell();
+        let iced_img = crate::harness::render_iced(&fixture);
+
+        // Outer canvas `#09090B` = (9, 9, 11)
+        let canvas = [9u8, 9, 11];
+        // Middle list pane bounds in 480x320:
+        // p-3 (12) + sidebar w-24 (96) + gap-2.5 (10) = x: 118..230, y: 12..308
+        let top_left_x = 118u32;
+        let top_right_x = 230u32;
+        let top_y = 12u32;
+
+        let check_points = [
+            ("top_left + (1, 1)", top_left_x + 1, top_y + 1),
+            ("top_right - (2, -1)", top_right_x - 2, top_y + 1),
+            ("top_left + (0, 0)", top_left_x, top_y),
+            ("top_right - (1, 0)", top_right_x - 1, top_y),
+            ("top_left + (2, 1)", top_left_x + 2, top_y + 1),
+            ("top_right - (3, -1)", top_right_x - 3, top_y + 1),
+        ];
+
+        for (label, x, y) in check_points {
+            let px = iced_img.pixel(x, y);
+            assert_eq!(
+                [px[0], px[1], px[2]],
+                canvas,
+                "Rounded corner poke detected at {label} ({x}, {y}): got RGB {:?}, expected outer canvas {:?}",
+                [px[0], px[1], px[2]],
+                canvas
+            );
+        }
+    }
+
+    #[test]
+    fn parity_page_12_corners_sides() {
+        assert_fixture_parity(page_12_corners_sides());
+    }
+
+    #[test]
+    fn parity_page_13_responsive() {
+        let out_dir = optional_out_dir();
+        let (m_narrow, img_narrow) = run_fixture_with_image(&page_13_responsive_narrow());
+        let (m_wide, img_wide) = run_fixture_with_image(&page_13_responsive_wide());
+
+        println!(
+            "[PARITY] page_13_responsive (360px): tol_match={:.2}% exact={:.2}% mae={:.3}",
+            m_narrow.tol_match_pct, m_narrow.exact_match_pct, m_narrow.mae_rgb
+        );
+        println!(
+            "[PARITY] page_13_responsive (720px): tol_match={:.2}% exact={:.2}% mae={:.3}",
+            m_wide.tol_match_pct, m_wide.exact_match_pct, m_wide.mae_rgb
+        );
+
+        if let Some(dir) = out_dir.as_deref() {
+            let combined = stack_images_vertical(&img_narrow, &img_wide);
+            write_png_rgba(&dir.join("page_13_responsive.png"), &combined);
+        }
+
+        assert!(
+            m_narrow.passed,
+            "Parity failed for page_13_responsive (360px): got {:.2}% < {:.1}%",
+            m_narrow.tol_match_pct, m_narrow.min_required_pct
+        );
+        assert!(
+            m_wide.passed,
+            "Parity failed for page_13_responsive (720px): got {:.2}% < {:.1}%",
+            m_wide.tol_match_pct, m_wide.min_required_pct
+        );
+    }
+
+    #[test]
+    fn parity_page_14_dark_mode() {
+        assert_fixture_parity(page_14_dark_mode());
+    }
+
+    #[test]
+    fn parity_page_15_overlays() {
+        assert_fixture_parity(page_15_overlays());
+    }
+
+    #[test]
+    fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_on_page_14_dark_mode() {
+        use iced::widget::Space;
+        use iss::typed::*;
+
+        let fixture = page_14_dark_mode();
+        let tw_img = crate::harness::render_iced(&fixture);
+
+        let build_typed_card = |is_dark: bool| -> crate::fixtures::ParityElement {
+            let theme = IssTheme::from_dark(is_dark);
+
+            let wrap_s = theme.resolve(
+                style()
+                    .flex_1()
+                    .h_full()
+                    .p(4)
+                    .justify_center()
+                    .bg(palette::ZINC_100)
+                    .dark(|d| d.bg(palette::ZINC_950)),
+            );
+            let card_s = theme.resolve(
+                style()
+                    .w_full()
+                    .p(4)
+                    .gap(3)
+                    .bg(palette::WHITE)
+                    .border()
+                    .border_color(palette::ZINC_200)
+                    .rounded_2xl()
+                    .shadow_md()
+                    .dark(|d| d.bg(palette::ZINC_900).border_color(palette::ZINC_800)),
+            );
+            let icon_s = theme.resolve(
+                style()
+                    .size(7)
+                    .bg(palette::ZINC_900)
+                    .rounded_lg()
+                    .dark(|d| d.bg(IssColor::hex(0xF5E027))),
+            );
+            let title_s = theme.resolve(
+                style()
+                    .text_sm()
+                    .font_bold()
+                    .text_color(palette::ZINC_900)
+                    .dark(|d| d.text_color(palette::ZINC_100)),
+            );
+            let badge_box_s = theme.resolve(
+                style()
+                    .px(2)
+                    .py(0.5)
+                    .bg(palette::EMERALD_100)
+                    .border()
+                    .border_color(palette::EMERALD_300)
+                    .rounded_full()
+                    .dark(|d| {
+                        d.bg(palette::EMERALD_500.alpha(20))
+                            .border_color(palette::EMERALD_500.alpha(40))
+                    }),
+            );
+            let badge_txt_s = theme.resolve(
+                style()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(palette::EMERALD_700)
+                    .dark(|d| d.text_color(palette::EMERALD_400)),
+            );
+            let desc_s = theme.resolve(
+                style()
+                    .w_full()
+                    .text_xs()
+                    .text_color(palette::ZINC_600)
+                    .dark(|d| d.text_color(palette::ZINC_400)),
+            );
+            let stat_box_s = theme.resolve(
+                style()
+                    .w_full()
+                    .p(2.5)
+                    .gap(1)
+                    .bg(palette::ZINC_100)
+                    .border()
+                    .border_color(palette::ZINC_200)
+                    .rounded_xl()
+                    .dark(|d| d.bg(palette::ZINC_800).border_color(palette::ZINC_700)),
+            );
+            let stat_lbl_s = theme.resolve(
+                style()
+                    .text_xs()
+                    .text_color(palette::ZINC_500)
+                    .dark(|d| d.text_color(palette::ZINC_400)),
+            );
+            let stat_val_s = theme.resolve(
+                style()
+                    .text_xs()
+                    .font_mono()
+                    .font_bold()
+                    .text_color(palette::ZINC_900)
+                    .dark(|d| d.text_color(IssColor::hex(0xF5E027))),
+            );
+            let btn_s = theme.resolve(
+                style()
+                    .w_full()
+                    .px(3)
+                    .py(2)
+                    .justify_center()
+                    .bg(palette::ZINC_900)
+                    .rounded_lg()
+                    .dark(|d| d.bg(IssColor::hex(0xF5E027))),
+            );
+            let btn_txt_s = theme.resolve(
+                style()
+                    .text_xs()
+                    .font_bold()
+                    .text_color(palette::WHITE)
+                    .dark(|d| d.text_color(IssColor::hex(0x141416))),
+            );
+
+            col_tw(
+                [col_tw(
+                    [
+                        row_tw(
+                            [
+                                row_tw(
+                                    [
+                                        box_tw(Space::new(0, 0), icon_s),
+                                        text_tw("Vault Key", title_s).into(),
+                                    ],
+                                    style().items_center().gap(2),
+                                ),
+                                box_tw(text_tw("SYNC", badge_txt_s), badge_box_s),
+                            ],
+                            style().w_full().items_center().justify_between().gap(2),
+                        ),
+                        text_tw("One component, zero duplicate closures.", desc_s).into(),
+                        col_tw(
+                            [
+                                text_tw("Cipher", stat_lbl_s).into(),
+                                text_tw("XChaCha20", stat_val_s).into(),
+                            ],
+                            stat_box_s,
+                        ),
+                        button_tw(text_tw("Continue", btn_txt_s), btn_s)
+                            .on_press(())
+                            .into(),
+                    ],
+                    card_s,
+                )],
+                wrap_s,
+            )
+        };
+
+        let typed_tree = row_tw(
+            [build_typed_card(false), build_typed_card(true)],
+            style().w_full().h_full().bg(palette::ZINC_950),
+        );
+
+        let typed_img = crate::harness::render_iced_element(typed_tree);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() surface on page_14_dark_mode"
+        );
     }
 
     #[test]
@@ -667,10 +929,28 @@ mod tests {
             return;
         }
         let out_dir = optional_out_dir();
-        let results: Vec<_> = all_fixtures()
-            .into_iter()
-            .map(|f| run_fixture(&f, out_dir.as_deref()))
-            .collect();
+        let mut results = Vec::new();
+        let mut img_13_narrow = None;
+        let mut img_13_wide = None;
+
+        for f in all_fixtures() {
+            let (m, img) = run_fixture_with_image(&f);
+            if let Some(dir) = out_dir.as_deref() {
+                if f.id == "page_13_responsive_narrow" {
+                    img_13_narrow = Some(img);
+                } else if f.id == "page_13_responsive_wide" {
+                    img_13_wide = Some(img);
+                } else {
+                    write_png_rgba(&dir.join(format!("{}.png", f.id)), &img);
+                }
+            }
+            results.push(m);
+        }
+
+        if let (Some(dir), Some(n), Some(w)) = (out_dir.as_deref(), img_13_narrow, img_13_wide) {
+            let combined = stack_images_vertical(&n, &w);
+            write_png_rgba(&dir.join("page_13_responsive.png"), &combined);
+        }
 
         for m in &results {
             assert!(
