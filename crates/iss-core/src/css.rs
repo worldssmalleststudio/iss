@@ -1,17 +1,21 @@
 //! Exact Tailwind CSS v4 inline CSS emitter for 1:1 HTML parity fixtures.
 
 use crate::style::{
-    AlignItems, FlexDirection, FontWeight, IssLength, IssStyle, JustifyContent, TextAlign,
+    AlignItems, FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, JustifyContent,
+    LineHeight, Overflow, ShadowPreset, TextAlign, DEFAULT_BORDER_COLOR,
 };
 
-fn fmt_px(v: f32) -> String {
+fn fmt_num(v: f32) -> String {
     if (v - v.round()).abs() < 1e-4 {
-        format!("{}px", v.round() as i32)
+        format!("{}", v.round() as i32)
     } else {
-        let s = format!("{v:.3}");
-        let trimmed = s.trim_end_matches('0').trim_end_matches('.');
-        format!("{trimmed}px")
+        let s = format!("{v:.4}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
     }
+}
+
+fn fmt_px(v: f32) -> String {
+    format!("{}px", fmt_num(v))
 }
 
 fn fmt_length(len: IssLength) -> String {
@@ -30,15 +34,31 @@ fn fmt_length(len: IssLength) -> String {
     }
 }
 
+fn fmt_overflow(o: Overflow) -> &'static str {
+    match o {
+        Overflow::Visible => "visible",
+        Overflow::Hidden => "hidden",
+        Overflow::Auto => "auto",
+    }
+}
+
 impl IssStyle {
     /// Emits exact standard CSS declarations matching Tailwind CSS v4 specifications.
     pub fn to_inline_css(&self) -> String {
         let mut decls: Vec<String> = Vec::new();
 
-        // Flexbox & Alignment
-        if self.display_flex || self.flex_direction.is_some() {
+        // Display: Grid or Flexbox
+        if self.display_grid || self.grid_cols.is_some() {
+            decls.push(String::from("display: grid"));
+            if let Some(cols) = self.grid_cols {
+                decls.push(format!(
+                    "grid-template-columns: repeat({cols}, minmax(0, 1fr))"
+                ));
+            }
+        } else if self.display_flex || self.flex_direction.is_some() {
             decls.push(String::from("display: flex"));
         }
+
         if let Some(dir) = self.flex_direction {
             decls.push(match dir {
                 FlexDirection::Row => String::from("flex-direction: row"),
@@ -77,6 +97,33 @@ impl IssStyle {
             } else {
                 decls.push(format!(
                     "padding: {} {} {} {}",
+                    fmt_px(t),
+                    fmt_px(r),
+                    fmt_px(b),
+                    fmt_px(l)
+                ));
+            }
+        }
+
+        // Spacing: Margin
+        if self.margin_x_auto {
+            if let Some(t) = self.margin_top {
+                decls.push(format!("margin-top: {}", fmt_px(t)));
+            }
+            if let Some(b) = self.margin_bottom {
+                decls.push(format!("margin-bottom: {}", fmt_px(b)));
+            }
+            decls.push(String::from("margin-left: auto"));
+            decls.push(String::from("margin-right: auto"));
+        } else if self.has_margin() {
+            let [t, r, b, l] = self.resolved_margin();
+            if t == r && r == b && b == l {
+                decls.push(format!("margin: {}", fmt_px(t)));
+            } else if t == b && l == r {
+                decls.push(format!("margin: {} {}", fmt_px(t), fmt_px(r)));
+            } else {
+                decls.push(format!(
+                    "margin: {} {} {} {}",
                     fmt_px(t),
                     fmt_px(r),
                     fmt_px(b),
@@ -134,21 +181,34 @@ impl IssStyle {
             ));
         }
 
+        // Overflow
+        match (self.overflow_x, self.overflow_y) {
+            (Some(ox), Some(oy)) if ox == oy => {
+                decls.push(format!("overflow: {}", fmt_overflow(ox)));
+            }
+            (ox, oy) => {
+                if let Some(x) = ox {
+                    decls.push(format!("overflow-x: {}", fmt_overflow(x)));
+                }
+                if let Some(y) = oy {
+                    decls.push(format!("overflow-y: {}", fmt_overflow(y)));
+                }
+            }
+        }
+
         // Background & Opacity
         if let Some(bg) = self.bg {
             decls.push(format!("background-color: {}", bg.to_css()));
         }
         if let Some(op) = self.opacity {
-            decls.push(format!("opacity: {op}"));
+            decls.push(format!("opacity: {}", fmt_num(op)));
         }
 
         // Borders & Radius
         if let Some(bw) = self.border_width {
             decls.push(format!("border-width: {}", fmt_px(bw)));
             decls.push(String::from("border-style: solid"));
-            let bc = self
-                .border_color
-                .unwrap_or(crate::color::IssColor::rgba(229, 231, 235, 255));
+            let bc = self.border_color.unwrap_or(DEFAULT_BORDER_COLOR);
             decls.push(format!("border-color: {}", bc.to_css()));
         } else if let Some(bc) = self.border_color {
             decls.push(format!("border-color: {}", bc.to_css()));
@@ -162,12 +222,24 @@ impl IssStyle {
         if let Some(sz) = self.font_size {
             decls.push(format!("font-size: {}", fmt_px(sz)));
         }
+        if let Some(lh) = self.resolved_line_height() {
+            match lh {
+                LineHeight::Relative(r) => decls.push(format!("line-height: {}", fmt_num(r))),
+                LineHeight::Absolute(px) => decls.push(format!("line-height: {}", fmt_px(px))),
+            }
+        }
         if let Some(fw) = self.font_weight {
             decls.push(match fw {
                 FontWeight::Normal => String::from("font-weight: 400"),
                 FontWeight::Medium => String::from("font-weight: 500"),
                 FontWeight::Semibold => String::from("font-weight: 600"),
                 FontWeight::Bold => String::from("font-weight: 700"),
+            });
+        }
+        if let Some(ff) = self.font_family {
+            decls.push(match ff {
+                FontFamily::Sans => String::from("font-family: 'Inter', sans-serif"),
+                FontFamily::Mono => String::from("font-family: 'Liberation Mono', monospace"),
             });
         }
         if let Some(tc) = self.text_color {
@@ -180,12 +252,57 @@ impl IssStyle {
                 TextAlign::Right => String::from("text-align: right"),
             });
         }
+        if self.truncate {
+            decls.push(String::from("overflow: hidden"));
+            decls.push(String::from("text-overflow: ellipsis"));
+            decls.push(String::from("white-space: nowrap"));
+        } else if self.whitespace_nowrap {
+            decls.push(String::from("white-space: nowrap"));
+        }
 
-        // Shadow
+        // Ring + Shadow combined into CSS `box-shadow`
+        let mut shadows: Vec<String> = Vec::new();
+        if let Some(rw) = self.ring_width {
+            if rw > 0.0 {
+                let rc = self.resolved_ring_color(None);
+                shadows.push(format!("0 0 0 {} {}", fmt_px(rw), rc.to_css()));
+            }
+        }
         if let Some(sh) = self.shadow {
-            decls.push(format!("box-shadow: {}", sh.to_css()));
+            if sh != ShadowPreset::None {
+                shadows.push(sh.to_css().to_owned());
+            } else if shadows.is_empty() {
+                shadows.push(String::from("none"));
+            }
+        }
+        if !shadows.is_empty() {
+            decls.push(format!("box-shadow: {}", shadows.join(", ")));
         }
 
         decls.join("; ")
+    }
+
+    /// Returns inline CSS border rule applied between children for `divide-y` or `divide-x`.
+    pub fn divide_separator_css(&self, vertical_stack: bool) -> Option<(f32, String)> {
+        let w = if vertical_stack {
+            self.divide_y?
+        } else {
+            self.divide_x?
+        };
+        if w <= 0.0 {
+            return None;
+        }
+        let c = self.resolved_divide_color().to_css();
+        if vertical_stack {
+            Some((
+                w,
+                format!("width: 100%; height: {}; background-color: {c}; flex-shrink: 0;", fmt_px(w)),
+            ))
+        } else {
+            Some((
+                w,
+                format!("width: {}; align-self: stretch; background-color: {c}; flex-shrink: 0;", fmt_px(w)),
+            ))
+        }
     }
 }

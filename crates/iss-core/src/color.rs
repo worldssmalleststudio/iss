@@ -48,6 +48,39 @@ impl IssColor {
         Self { a, ..self }
     }
 
+    /// Converts a perceptual sRGB alpha (`0.0..=1.0`) into its `wgpu` linear-sRGB
+    /// equivalent using the IEC 61966-2-1 sRGB EOTF.
+    ///
+    /// In `iced_wgpu`'s linear-space swapchain, uncalibrated alpha values for light/frosted
+    /// glass surfaces blend ~3× brighter ("milky blowout") than the same alpha in sRGB
+    /// compositors. Applying `srgb_alpha_to_wgpu_linear` calibrates translucent surfaces
+    /// to match perceptual sRGB opacity.
+    #[inline]
+    pub fn srgb_alpha_to_wgpu_linear(a_srgb: f32) -> f32 {
+        let a = a_srgb.clamp(0.0, 1.0);
+        if a <= 0.04045 {
+            a / 12.92
+        } else {
+            ((a + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    /// Returns this color's alpha converted from perceptual sRGB (`0..=255`) into
+    /// `wgpu` linear-sRGB alpha (`0.0..=1.0`).
+    #[inline]
+    pub fn to_wgpu_linear_alpha(self) -> f32 {
+        Self::srgb_alpha_to_wgpu_linear(f32::from(self.a) / 255.0)
+    }
+
+    /// Returns a copy of this color with its alpha calibrated for `wgpu` linear-sRGB blending.
+    #[inline]
+    pub fn to_wgpu_linear(self) -> Self {
+        let a = (self.to_wgpu_linear_alpha() * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        Self { a, ..self }
+    }
+
     /// Formats as exact CSS color (`#rrggbb` when opaque, `rgba(r, g, b, a)` otherwise).
     pub fn to_css(self) -> String {
         if self.a == 255 {

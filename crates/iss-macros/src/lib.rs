@@ -3,8 +3,8 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AlignItems, FlexDirection, FontWeight, IssColor, IssLength, IssStyle,
-    JustifyContent, ShadowPreset, StateStyle, TextAlign,
+    parse_classes, AlignItems, FlexDirection, FontFamily, FontWeight, IssColor, IssLength,
+    IssStyle, JustifyContent, LineHeight, Overflow, ShadowPreset, StateStyle, TextAlign,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -110,6 +110,13 @@ fn emit_opt_f32(v: Option<f32>) -> String {
     }
 }
 
+fn emit_opt_u8(v: Option<u8>) -> String {
+    match v {
+        Some(x) => format!("Some({x}_u8)"),
+        None => String::from("None"),
+    }
+}
+
 fn emit_color(c: IssColor) -> String {
     format!(
         "::iss::__private_core::IssColor {{ r: {}, g: {}, b: {}, a: {} }}",
@@ -165,6 +172,27 @@ fn emit_opt_justify(j: Option<JustifyContent>) -> &'static str {
     }
 }
 
+fn emit_opt_overflow(o: Option<Overflow>) -> &'static str {
+    match o {
+        None => "None",
+        Some(Overflow::Visible) => "Some(::iss::__private_core::Overflow::Visible)",
+        Some(Overflow::Hidden) => "Some(::iss::__private_core::Overflow::Hidden)",
+        Some(Overflow::Auto) => "Some(::iss::__private_core::Overflow::Auto)",
+    }
+}
+
+fn emit_opt_line_height(lh: Option<LineHeight>) -> String {
+    match lh {
+        None => String::from("None"),
+        Some(LineHeight::Relative(r)) => {
+            format!("Some(::iss::__private_core::LineHeight::Relative({r:?}_f32))")
+        }
+        Some(LineHeight::Absolute(px)) => {
+            format!("Some(::iss::__private_core::LineHeight::Absolute({px:?}_f32))")
+        }
+    }
+}
+
 fn emit_opt_font_weight(w: Option<FontWeight>) -> &'static str {
     match w {
         None => "None",
@@ -172,6 +200,14 @@ fn emit_opt_font_weight(w: Option<FontWeight>) -> &'static str {
         Some(FontWeight::Medium) => "Some(::iss::__private_core::FontWeight::Medium)",
         Some(FontWeight::Semibold) => "Some(::iss::__private_core::FontWeight::Semibold)",
         Some(FontWeight::Bold) => "Some(::iss::__private_core::FontWeight::Bold)",
+    }
+}
+
+fn emit_opt_font_family(f: Option<FontFamily>) -> &'static str {
+    match f {
+        None => "None",
+        Some(FontFamily::Sans) => "Some(::iss::__private_core::FontFamily::Sans)",
+        Some(FontFamily::Mono) => "Some(::iss::__private_core::FontFamily::Mono)",
     }
 }
 
@@ -207,6 +243,8 @@ fn emit_state(st: &StateStyle) -> String {
             border_color: {}, \
             border_width: {}, \
             border_radius: {}, \
+            ring_width: {}, \
+            ring_color: {}, \
             shadow: {}, \
             opacity: {} \
         }}",
@@ -215,6 +253,8 @@ fn emit_state(st: &StateStyle) -> String {
         emit_opt_color(st.border_color),
         emit_opt_f32(st.border_width),
         emit_opt_f32(st.border_radius),
+        emit_opt_f32(st.ring_width),
+        emit_opt_color(st.ring_color),
         emit_opt_shadow(st.shadow),
         emit_opt_f32(st.opacity),
     )
@@ -227,6 +267,11 @@ fn emit_style(s: &IssStyle) -> String {
             pad_right: {}, \
             pad_bottom: {}, \
             pad_left: {}, \
+            margin_top: {}, \
+            margin_right: {}, \
+            margin_bottom: {}, \
+            margin_left: {}, \
+            margin_x_auto: {}, \
             gap_x: {}, \
             gap_y: {}, \
             width: {}, \
@@ -237,19 +282,33 @@ fn emit_style(s: &IssStyle) -> String {
             max_height: {}, \
             display_flex: {}, \
             flex_direction: {}, \
+            display_grid: {}, \
+            grid_cols: {}, \
             align_items: {}, \
             justify_content: {}, \
             flex_grow: {}, \
             flex_shrink_zero: {}, \
+            overflow_x: {}, \
+            overflow_y: {}, \
             bg: {}, \
             opacity: {}, \
             border_width: {}, \
             border_color: {}, \
             border_radius: {}, \
+            ring_width: {}, \
+            ring_color: {}, \
+            divide_x: {}, \
+            divide_y: {}, \
+            divide_color: {}, \
             font_size: {}, \
+            paired_line_height: {}, \
+            line_height: {}, \
             font_weight: {}, \
+            font_family: {}, \
             text_color: {}, \
             text_align: {}, \
+            whitespace_nowrap: {}, \
+            truncate: {}, \
             shadow: {}, \
             hover: {}, \
             active: {}, \
@@ -260,6 +319,11 @@ fn emit_style(s: &IssStyle) -> String {
         emit_opt_f32(s.pad_right),
         emit_opt_f32(s.pad_bottom),
         emit_opt_f32(s.pad_left),
+        emit_opt_f32(s.margin_top),
+        emit_opt_f32(s.margin_right),
+        emit_opt_f32(s.margin_bottom),
+        emit_opt_f32(s.margin_left),
+        s.margin_x_auto,
         emit_opt_f32(s.gap_x),
         emit_opt_f32(s.gap_y),
         emit_opt_length(s.width),
@@ -270,19 +334,33 @@ fn emit_style(s: &IssStyle) -> String {
         emit_opt_length(s.max_height),
         s.display_flex,
         emit_opt_flex_dir(s.flex_direction),
+        s.display_grid,
+        emit_opt_u8(s.grid_cols),
         emit_opt_align(s.align_items),
         emit_opt_justify(s.justify_content),
         s.flex_grow,
         s.flex_shrink_zero,
+        emit_opt_overflow(s.overflow_x),
+        emit_opt_overflow(s.overflow_y),
         emit_opt_color(s.bg),
         emit_opt_f32(s.opacity),
         emit_opt_f32(s.border_width),
         emit_opt_color(s.border_color),
         emit_opt_f32(s.border_radius),
+        emit_opt_f32(s.ring_width),
+        emit_opt_color(s.ring_color),
+        emit_opt_f32(s.divide_x),
+        emit_opt_f32(s.divide_y),
+        emit_opt_color(s.divide_color),
         emit_opt_f32(s.font_size),
+        emit_opt_f32(s.paired_line_height),
+        emit_opt_line_height(s.line_height),
         emit_opt_font_weight(s.font_weight),
+        emit_opt_font_family(s.font_family),
         emit_opt_color(s.text_color),
         emit_opt_text_align(s.text_align),
+        s.whitespace_nowrap,
+        s.truncate,
         emit_opt_shadow(s.shadow),
         emit_state(&s.hover),
         emit_state(&s.active),

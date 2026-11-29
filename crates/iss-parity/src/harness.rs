@@ -1,10 +1,16 @@
 //! Offscreen rendering (`iced_tiny_skia` + headless `/usr/bin/helium-browser`) and pixel comparison.
+//!
+//! Both HTML (`@font-face`) and `iced_tiny_skia` (`iced_graphics::text::font_system()`) load the
+//! **exact same embedded font bytes** (SIL OFL `Inter` weights 400/500/600/700 + `Liberation Mono`
+//! 400/700) so glyph metrics match 1:1.
 
+use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Once;
 
 use iced::advanced::renderer;
 use iced::{mouse, Font, Pixels, Rectangle, Size, Theme};
@@ -15,6 +21,33 @@ use iss::to_iced_color;
 use crate::fixtures::{ParityFixture, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static FONTS_INIT: Once = Once::new();
+
+// Exact pinned SIL OFL 1.1 static font bytes shared 1:1 between HTML and `iced_tiny_skia`.
+pub const INTER_REGULAR_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
+pub const INTER_MEDIUM_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.otf");
+pub const INTER_SEMIBOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
+pub const INTER_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.otf");
+pub const MONO_REGULAR_BYTES: &[u8] = include_bytes!("../assets/fonts/LiberationMono-Regular.ttf");
+pub const MONO_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/LiberationMono-Bold.ttf");
+
+/// Loads the exact pinned `Inter` and `Liberation Mono` font bytes into `iced_graphics`'s
+/// global `FontSystem` once per process and pins default sans/mono families.
+pub fn ensure_pinned_fonts_loaded() {
+    FONTS_INIT.call_once(|| {
+        let mut fs = iced_graphics::text::font_system()
+            .write()
+            .expect("lock iced_graphics font_system");
+        fs.load_font(Cow::Borrowed(INTER_REGULAR_BYTES));
+        fs.load_font(Cow::Borrowed(INTER_MEDIUM_BYTES));
+        fs.load_font(Cow::Borrowed(INTER_SEMIBOLD_BYTES));
+        fs.load_font(Cow::Borrowed(INTER_BOLD_BYTES));
+        fs.load_font(Cow::Borrowed(MONO_REGULAR_BYTES));
+        fs.load_font(Cow::Borrowed(MONO_BOLD_BYTES));
+        fs.raw().db_mut().set_sans_serif_family("Inter");
+        fs.raw().db_mut().set_monospace_family("Liberation Mono");
+    });
+}
 
 /// Decoded RGBA8 image buffer.
 #[derive(Debug, Clone)]
@@ -72,10 +105,12 @@ pub fn render_iced(fixture: &ParityFixture) -> RgbaImage {
 
 /// Renders an arbitrary [`crate::fixtures::ParityElement`] offscreen via `iced_tiny_skia` at `480×320`.
 pub fn render_iced_element(element: crate::fixtures::ParityElement) -> RgbaImage {
+    ensure_pinned_fonts_loaded();
+
     let width = VIEWPORT_WIDTH;
     let height = VIEWPORT_HEIGHT;
     let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
-    let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+    let mut renderer = iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0));
 
     let mut ui = UserInterface::build(
         element,
@@ -136,6 +171,20 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
     let temp = TempDirGuard::new(fixture.id);
     let profile_dir = temp.path().join("profile");
     fs::create_dir_all(&profile_dir).expect("create helium profile dir");
+
+    // Materialize the exact same pinned font bytes next to fixture.html for `@font-face`
+    fs::write(temp.path().join("Inter-Regular.otf"), INTER_REGULAR_BYTES)
+        .expect("write Inter-Regular.otf");
+    fs::write(temp.path().join("Inter-Medium.otf"), INTER_MEDIUM_BYTES)
+        .expect("write Inter-Medium.otf");
+    fs::write(temp.path().join("Inter-SemiBold.otf"), INTER_SEMIBOLD_BYTES)
+        .expect("write Inter-SemiBold.otf");
+    fs::write(temp.path().join("Inter-Bold.otf"), INTER_BOLD_BYTES)
+        .expect("write Inter-Bold.otf");
+    fs::write(temp.path().join("LiberationMono-Regular.ttf"), MONO_REGULAR_BYTES)
+        .expect("write LiberationMono-Regular.ttf");
+    fs::write(temp.path().join("LiberationMono-Bold.ttf"), MONO_BOLD_BYTES)
+        .expect("write LiberationMono-Bold.ttf");
 
     let html_path = temp.path().join("fixture.html");
     let png_path = temp.path().join("html.png");
@@ -379,6 +428,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     ));
     md.push_str("- **HTML Reference:** Headless Chromium (`/usr/bin/helium-browser --headless=new`)\n");
     md.push_str("- **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.13`)\n");
+    md.push_str("- **Pinned Fonts:** Exact identical SIL OFL `Inter` (`400/500/600/700`) + `Liberation Mono` (`400/700`) bytes loaded into both HTML `@font-face` and `iced_tiny_skia` `font_system`\n");
     md.push_str("- **Pixel Tolerance:** `<= 8/255` per RGB channel (strict geometric + color fidelity)\n\n");
     md.push_str("| Fixture | Tailwind Docs Page | Match % (<=8 tol) | Exact Match % | RGB MAE | Threshold | Status |\n");
     md.push_str("| :--- | :--- | ---: | ---: | ---: | ---: | :---: |\n");
