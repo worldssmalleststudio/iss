@@ -1,8 +1,7 @@
-//! ISS (Iced Style Sheet) — One canonical Tailwind CSS v4 styling engine for Iced 0.13.
+//! ISS (Iced Style Sheet) — One unified [`IssStyle`] IR for Iced 0.13 with two ergonomic,
+//! zero-duplication entrypoints:
 //!
-//! # Examples
-//!
-//! Compile-time checked styles via [`tw!`]:
+//! 1. **Tailwind surface** (compile-time [`tw!`] + dynamic `.tw("...")`):
 //! ```
 //! use iss::{tw, IssStyle};
 //!
@@ -10,7 +9,22 @@
 //! assert_eq!(CARD.pad_top, Some(16.0));
 //! ```
 //!
-//! Invalid classes fail to compile with an exact diagnostic:
+//! 2. **Typed Rust builder surface** (`iss::typed::*` / `iss::short::*`, full rust-analyzer
+//! autocomplete & zero strings):
+//! ```
+//! use iss::typed::*;
+//! use iss::tw;
+//!
+//! let typed = IssStyle::new()
+//!     .p(4)
+//!     .bg(palette::ZINC_900)
+//!     .rounded_xl()
+//!     .hover(|s| s.bg(palette::ZINC_800));
+//!
+//! assert_eq!(typed, tw!("p-4 bg-zinc-900 rounded-xl hover:bg-zinc-800"));
+//! ```
+//!
+//! Invalid classes in [`tw!`] fail to compile with an exact diagnostic:
 //! ```compile_fail
 //! use iss::tw;
 //! let _ = tw!("p-4 bg-banana-500");
@@ -29,10 +43,47 @@ use iced::{Background, Color, Element, Length, Padding, Shadow, Vector};
 #[doc(hidden)]
 pub use iss_core as __private_core;
 pub use iss_core::{
-    parse_classes, AlignItems, FlexDirection, FontWeight, IssColor, IssLength, IssStyle,
-    JustifyContent, ParseError, ShadowPreset, StateStyle, TextAlign,
+    palette, parse_classes, AlignItems, FlexDirection, FontWeight, IssColor, IssLength, IssStyle,
+    JustifyContent, ParseError, Px, ShadowPreset, StateStyle, TextAlign, TwUnit,
 };
 pub use iss_macros::tw;
+
+/// Clean prelude for the typed Rust builder surface (`use iss::typed::*;`).
+///
+/// Unused surfaces tree-shake cleanly to 0 bytes with `lto = "thin"`.
+pub mod typed {
+    pub use crate::{
+        box_tw, button_tw, col_tw, input_tw, palette, row_tw, text_tw, IntoIss, IssColor,
+        IssLength, IssStyle, Px, ShadowPreset, StateStyle, TwExt, TwUnit,
+    };
+
+    /// Starts a new typed [`IssStyle`] builder (`IssStyle::new()`).
+    #[inline]
+    pub const fn style() -> IssStyle {
+        IssStyle::new()
+    }
+}
+
+/// Concise shorthand prelude (`use iss::short::*;`) exposing `s()`, `hex(...)`, `palette`,
+/// `tw!`, and widget constructors over the single [`IssStyle`] IR.
+pub mod short {
+    pub use crate::{
+        box_tw, button_tw, col_tw, input_tw, palette, row_tw, text_tw, tw, IntoIss, IssColor,
+        IssStyle, Px, StateStyle, TwExt, TwUnit,
+    };
+
+    /// Shorthand for `IssStyle::new()`.
+    #[inline]
+    pub const fn s() -> IssStyle {
+        IssStyle::new()
+    }
+
+    /// Shorthand for `IssColor::hex(0xRRGGBB)`.
+    #[inline]
+    pub const fn hex(rgb: u32) -> IssColor {
+        IssColor::hex(rgb)
+    }
+}
 
 use crate::sized::IssSized;
 
@@ -726,11 +777,41 @@ mod tests {
     );
 
     #[test]
-    fn compile_time_tw_matches_runtime_parser() {
+    fn compile_time_tw_matches_runtime_parser_and_typed_builder() {
         let runtime = "p-4 bg-zinc-900 border border-zinc-700 rounded-xl shadow-md \
             hover:bg-zinc-800 active:bg-zinc-700 focus:border-[#F5E027] disabled:opacity-50"
             .into_iss();
+        let typed = IssStyle::new()
+            .p(4)
+            .bg(palette::ZINC_900)
+            .border()
+            .border_color(palette::ZINC_700)
+            .rounded_xl()
+            .shadow_md()
+            .hover(|s| s.bg(palette::ZINC_800))
+            .active(|s| s.bg(palette::ZINC_700))
+            .focus(|s| s.border_color(IssColor::hex(0xF5E027)))
+            .disabled(|s| s.opacity(50));
+
         assert_eq!(COMPILE_TIME_CARD, runtime);
+        assert_eq!(COMPILE_TIME_CARD, typed);
+    }
+
+    #[test]
+    fn typed_and_short_preludes_pass_into_tw_ergonomically() {
+        let typed_card: Element<'_, (), iced::Theme, iced::Renderer> = {
+            use crate::typed::*;
+            let s = style()
+                .p(4)
+                .bg(palette::ZINC_900)
+                .rounded_xl()
+                .hover(|h| h.bg(palette::ZINC_800));
+            iced::widget::text("Typed surface").tw(s)
+        };
+        let _short_box: Element<'_, (), iced::Theme, iced::Renderer> = {
+            use crate::short::*;
+            typed_card.tw(s().p(2).bg(hex(0x141416)).border().border_color(palette::ZINC_800))
+        };
     }
 
     #[test]

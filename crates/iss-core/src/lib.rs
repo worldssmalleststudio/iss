@@ -1,10 +1,14 @@
-//! `iss-core` — Zero-dependency Tailwind CSS v4 utility parser, color palette, and CSS emitter.
+//! `iss-core` — Zero-dependency Tailwind CSS v4 utility parser, typed Rust builders,
+//! official color palette, and CSS emitter over ONE unified [`IssStyle`] IR.
 
+pub mod builder;
 pub mod color;
 pub mod css;
+pub mod palette;
 pub mod parser;
 pub mod style;
 
+pub use builder::{Px, TwUnit};
 pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
@@ -56,9 +60,9 @@ mod tests {
     #[test]
     fn parses_full_palette_opacity_and_arbitrary_hex() {
         let s = parse_classes("bg-zinc-900/50 text-[#141416] border-[#27272A] opacity-75").unwrap();
-        assert_eq!(s.bg, Some(IssColor::rgba(0x18, 0x18, 0x1b, 128)));
-        assert_eq!(s.text_color, Some(IssColor::rgba(0x14, 0x14, 0x16, 255)));
-        assert_eq!(s.border_color, Some(IssColor::rgba(0x27, 0x27, 0x2a, 255)));
+        assert_eq!(s.bg, Some(palette::ZINC_900.alpha(50)));
+        assert_eq!(s.text_color, Some(IssColor::hex(0x141416)));
+        assert_eq!(s.border_color, Some(IssColor::hex(0x27272a)));
         assert_eq!(s.opacity, Some(0.75));
 
         let families = [
@@ -91,11 +95,57 @@ mod tests {
         assert_eq!(s.font_weight, Some(FontWeight::Semibold));
         assert_eq!(s.text_align, Some(TextAlign::Center));
         assert_eq!(s.shadow, Some(ShadowPreset::Lg));
-        assert_eq!(s.hover.bg, Some(IssColor::from_hex_u32(0x27272a)));
-        assert_eq!(s.hover.border_color, Some(IssColor::from_hex_u32(0xfacc15)));
-        assert_eq!(s.active.bg, Some(IssColor::from_hex_u32(0x3f3f46)));
-        assert_eq!(s.focus.border_color, Some(IssColor::from_hex_u32(0xf5e027)));
+        assert_eq!(s.hover.bg, Some(palette::ZINC_800));
+        assert_eq!(s.hover.border_color, Some(palette::YELLOW_400));
+        assert_eq!(s.active.bg, Some(palette::ZINC_700));
+        assert_eq!(s.focus.border_color, Some(IssColor::hex(0xf5e027)));
         assert_eq!(s.disabled.opacity, Some(0.5));
+    }
+
+    #[test]
+    fn typed_builder_matches_tailwind_parser_identically() {
+        let from_tw = parse_classes(
+            "p-4 px-6 pt-2 pb-[18px] gap-4 gap-x-[6px] w-1/2 h-[44px] min-w-16 max-w-[448px] \
+             flex-row items-center justify-between flex-1 shrink-0 bg-zinc-900/50 opacity-75 \
+             border-[1.5px] border-zinc-700 rounded-xl text-[13.5px] font-semibold text-white \
+             text-center shadow-lg hover:bg-zinc-800 hover:border-yellow-400 \
+             active:bg-zinc-700 focus:border-[#F5E027] disabled:opacity-50",
+        )
+        .unwrap();
+
+        let from_typed = IssStyle::new()
+            .p(4)
+            .px(6)
+            .pt(2)
+            .pb_px(18)
+            .gap(4)
+            .gap_x_px(6)
+            .w_half()
+            .h_px(44)
+            .min_w(16)
+            .max_w_px(448)
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .flex_1()
+            .shrink_0()
+            .bg(palette::ZINC_900.alpha(50))
+            .opacity(75)
+            .border_w(1.5)
+            .border_color(palette::ZINC_700)
+            .rounded_xl()
+            .text_px(13.5)
+            .font_semibold()
+            .text_color(palette::WHITE)
+            .text_center()
+            .shadow_lg()
+            .hover(|s| s.bg(palette::ZINC_800).border_color(palette::YELLOW_400))
+            .active(|s| s.bg(palette::ZINC_700))
+            .focus(|s| s.border_color(IssColor::hex(0xF5E027)))
+            .disabled(|s| s.opacity(50));
+
+        assert_eq!(from_tw, from_typed);
+        assert_eq!(from_tw.to_inline_css(), from_typed.to_inline_css());
     }
 
     #[test]

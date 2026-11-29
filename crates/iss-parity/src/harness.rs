@@ -67,11 +67,15 @@ impl Drop for TempDirGuard {
 
 /// Renders a fixture's Iced widget tree offscreen via `iced_tiny_skia` at `480×320`.
 pub fn render_iced(fixture: &ParityFixture) -> RgbaImage {
+    render_iced_element(fixture.root.to_iced())
+}
+
+/// Renders an arbitrary [`crate::fixtures::ParityElement`] offscreen via `iced_tiny_skia` at `480×320`.
+pub fn render_iced_element(element: crate::fixtures::ParityElement) -> RgbaImage {
     let width = VIEWPORT_WIDTH;
     let height = VIEWPORT_HEIGHT;
     let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
     let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
-    let element = fixture.root.to_iced();
 
     let mut ui = UserInterface::build(
         element,
