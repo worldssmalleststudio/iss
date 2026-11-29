@@ -28,10 +28,14 @@
 | `page_17_columns` | Page 17: Columns (`columns-3 gap-3` masonry + `columns-[140px] gap-2` responsive auto-count) | `480x320` | **99.32%** | 99.10% | 0.173 | >= 98.5% | PASS |
 | `page_18_column_breaks` | Page 18: Column Breaks (`break-after-column`, `break-before-column`, `break-inside-avoid-column`) | `480x320` | **99.14%** | 83.83% | 0.363 | >= 98.5% | PASS |
 | `page_19_box_decoration` | Page 19: Box Decoration Break (`box-decoration-clone` vs `box-decoration-slice`) | `480x320` | **97.73%** | 89.92% | 0.944 | >= 97.5% | PASS |
+| `page_20_box_display_visibility` | Page 20: Box Sizing, Display & Visibility (`box-border`, `box-content`, `block`, `inline-block`, `hidden`, `invisible`) | `480x320` | **99.38%** | 92.95% | 0.166 | >= 99.0% | PASS |
+| `page_21_float_clear_isolation` | Page 21: Float, Clear & Isolation (`float-left`, `float-right`, `clear-both`, `isolate`, `isolation-auto`) | `480x320` | **98.71%** | 87.93% | 0.350 | >= 98.5% | PASS |
+| `page_22_object_fit_position` | Page 22: Object Fit & Object Position (`object-contain/cover/fill/none/scale-down`, `object-top-left/center/bottom-right`) | `480x320` | **99.54%** | 98.40% | 0.114 | >= 98.5% | PASS |
+| `page_23_overflow_position_z` | Page 23: Overflow, Fractional Position & Negative Z (`overflow-visible/clip/x-hidden`, `top-1/2 left-1/2`, `-z-10`) | `480x320` | **98.68%** | 96.90% | 0.326 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `99.02%` (tolerance match) / `94.20%` (exact 0-diff match) / `0.383` RGB MAE across all 20 fixture runs (Pages 1-19).
+**Overall Mean Parity:** `99.03%` (tolerance match) / `94.17%` (exact 0-diff match) / `0.359` RGB MAE across all 24 fixture runs (Pages 1-23).
 
-## Tailwind CSS v4 Layout Docs Sidebar Progress
+## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
 - [x] `aspect-ratio` (`page_16_aspect_ratio`) - **99.34%** (DONE)
 - [x] `columns` (`page_17_columns`) - **99.32%** (DONE)
@@ -39,16 +43,16 @@
 - [x] `break-before` (`page_18_column_breaks`) - **99.14%** (DONE)
 - [x] `break-inside` (`page_18_column_breaks`) - **99.14%** (DONE)
 - [x] `box-decoration-break` (`page_19_box_decoration`) - **97.73%** (DONE)
-- [ ] `box-sizing`
-- [ ] `display`
-- [ ] `float`
-- [ ] `clear`
-- [ ] `isolation`
-- [ ] `object-fit`
-- [ ] `object-position`
-- [x] `overflow` (`page_09_overflow`) - **99.69%** (DONE)
-- [ ] `overscroll-behavior`
-- [x] `position` (`page_15_overlays`) - **98.15%** (DONE)
-- [x] `top / right / bottom / left` (`page_15_overlays`) - **98.15%** (DONE)
-- [ ] `visibility`
-- [x] `z-index` (`page_15_overlays`) - **98.15%** (DONE)
+- [x] `box-sizing` (`page_20_box_display_visibility`) - **99.38%** (DONE)
+- [x] `display` (`page_20_box_display_visibility`) - **99.38%** (DONE)
+- [x] `float` (`page_21_float_clear_isolation`) - **98.71%** (DONE)
+- [x] `clear` (`page_21_float_clear_isolation`) - **98.71%** (DONE)
+- [x] `isolation` (`page_21_float_clear_isolation`) - **98.71%** (DONE)
+- [x] `object-fit` (`page_22_object_fit_position`) - **99.54%** (DONE)
+- [x] `object-position` (`page_22_object_fit_position`) - **99.54%** (DONE)
+- [x] `overflow` (`page_09_overflow` + `page_23_overflow_position_z`) - **99.69%** / **98.68%** (DONE)
+- [x] `overscroll-behavior` (`page_23_overflow_position_z`) - **98.68%** (DONE)
+- [x] `position` (`page_15_overlays` + `page_23_overflow_position_z`) - **98.15%** / **98.68%** (DONE)
+- [x] `top / right / bottom / left` (`page_15_overlays` + `page_23_overflow_position_z`) - **98.15%** / **98.68%** (DONE)
+- [x] `visibility` (`page_20_box_display_visibility`) - **99.38%** (DONE)
+- [x] `z-index` (`page_15_overlays` + `page_23_overflow_position_z`) - **98.15%** / **98.68%** (DONE)

@@ -512,11 +512,11 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-19).\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-23).\n",
         results.len()
     ));
 
-    // Append Tailwind CSS v4 Layout sidebar progress checklist
+    // Append Tailwind CSS v4 Layout sidebar progress checklist (19/19 DONE)
     let score_for = |id: &str| -> String {
         results
             .iter()
@@ -524,7 +524,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
             .map(|r| format!("{:.2}%", r.tol_match_pct))
             .unwrap_or_else(|| String::from("N/A"))
     };
-    md.push_str("\n## Tailwind CSS v4 Layout Docs Sidebar Progress\n\n");
+    md.push_str("\n## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)\n\n");
     md.push_str(&format!(
         "- [x] `aspect-ratio` (`page_16_aspect_ratio`) - **{}** (DONE)\n",
         score_for("page_16_aspect_ratio")
@@ -549,30 +549,61 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         "- [x] `box-decoration-break` (`page_19_box_decoration`) - **{}** (DONE)\n",
         score_for("page_19_box_decoration")
     ));
-    md.push_str("- [ ] `box-sizing`\n");
-    md.push_str("- [ ] `display`\n");
-    md.push_str("- [ ] `float`\n");
-    md.push_str("- [ ] `clear`\n");
-    md.push_str("- [ ] `isolation`\n");
-    md.push_str("- [ ] `object-fit`\n");
-    md.push_str("- [ ] `object-position`\n");
     md.push_str(&format!(
-        "- [x] `overflow` (`page_09_overflow`) - **{}** (DONE)\n",
-        score_for("page_09_overflow")
-    ));
-    md.push_str("- [ ] `overscroll-behavior`\n");
-    md.push_str(&format!(
-        "- [x] `position` (`page_15_overlays`) - **{}** (DONE)\n",
-        score_for("page_15_overlays")
+        "- [x] `box-sizing` (`page_20_box_display_visibility`) - **{}** (DONE)\n",
+        score_for("page_20_box_display_visibility")
     ));
     md.push_str(&format!(
-        "- [x] `top / right / bottom / left` (`page_15_overlays`) - **{}** (DONE)\n",
-        score_for("page_15_overlays")
+        "- [x] `display` (`page_20_box_display_visibility`) - **{}** (DONE)\n",
+        score_for("page_20_box_display_visibility")
     ));
-    md.push_str("- [ ] `visibility`\n");
     md.push_str(&format!(
-        "- [x] `z-index` (`page_15_overlays`) - **{}** (DONE)\n",
-        score_for("page_15_overlays")
+        "- [x] `float` (`page_21_float_clear_isolation`) - **{}** (DONE)\n",
+        score_for("page_21_float_clear_isolation")
+    ));
+    md.push_str(&format!(
+        "- [x] `clear` (`page_21_float_clear_isolation`) - **{}** (DONE)\n",
+        score_for("page_21_float_clear_isolation")
+    ));
+    md.push_str(&format!(
+        "- [x] `isolation` (`page_21_float_clear_isolation`) - **{}** (DONE)\n",
+        score_for("page_21_float_clear_isolation")
+    ));
+    md.push_str(&format!(
+        "- [x] `object-fit` (`page_22_object_fit_position`) - **{}** (DONE)\n",
+        score_for("page_22_object_fit_position")
+    ));
+    md.push_str(&format!(
+        "- [x] `object-position` (`page_22_object_fit_position`) - **{}** (DONE)\n",
+        score_for("page_22_object_fit_position")
+    ));
+    md.push_str(&format!(
+        "- [x] `overflow` (`page_09_overflow` + `page_23_overflow_position_z`) - **{}** / **{}** (DONE)\n",
+        score_for("page_09_overflow"),
+        score_for("page_23_overflow_position_z")
+    ));
+    md.push_str(&format!(
+        "- [x] `overscroll-behavior` (`page_23_overflow_position_z`) - **{}** (DONE)\n",
+        score_for("page_23_overflow_position_z")
+    ));
+    md.push_str(&format!(
+        "- [x] `position` (`page_15_overlays` + `page_23_overflow_position_z`) - **{}** / **{}** (DONE)\n",
+        score_for("page_15_overlays"),
+        score_for("page_23_overflow_position_z")
+    ));
+    md.push_str(&format!(
+        "- [x] `top / right / bottom / left` (`page_15_overlays` + `page_23_overflow_position_z`) - **{}** / **{}** (DONE)\n",
+        score_for("page_15_overlays"),
+        score_for("page_23_overflow_position_z")
+    ));
+    md.push_str(&format!(
+        "- [x] `visibility` (`page_20_box_display_visibility`) - **{}** (DONE)\n",
+        score_for("page_20_box_display_visibility")
+    ));
+    md.push_str(&format!(
+        "- [x] `z-index` (`page_15_overlays` + `page_23_overflow_position_z`) - **{}** / **{}** (DONE)\n",
+        score_for("page_15_overlays"),
+        score_for("page_23_overflow_position_z")
     ));
 
     md

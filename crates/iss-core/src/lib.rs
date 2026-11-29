@@ -12,10 +12,11 @@ pub use builder::{Px, TwUnit};
 pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
-    AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Breakpoint, Columns,
-    FlexDirection, FontFamily, FontWeight, IssLength, IssStyle, IssTheme, JustifyContent,
-    LineHeight, Overflow, Position, ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TextAlign,
-    DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
+    AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint,
+    Clear, Columns, Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssLength,
+    IssOffset, IssStyle, IssTheme, JustifyContent, LineHeight, ObjectFit, ObjectPosition, Overflow,
+    OverscrollBehavior, Position, ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TextAlign,
+    Visibility, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
 };
 
 #[cfg(test)]
@@ -215,11 +216,11 @@ mod tests {
     fn parses_positioning_offsets_and_z_index() {
         let s = parse_classes("absolute -top-1.5 -right-1 bottom-4 left-[6px] z-20").unwrap();
         assert_eq!(s.position, Some(Position::Absolute));
-        assert_eq!(s.pos_top, Some(-6.0));
-        assert_eq!(s.pos_right, Some(-4.0));
-        assert_eq!(s.pos_bottom, Some(16.0));
-        assert_eq!(s.pos_left, Some(6.0));
-        assert_eq!(s.z_index, Some(20));
+        assert_eq!(s.pos_top, Some(IssOffset::Px(-6.0)));
+        assert_eq!(s.pos_right, Some(IssOffset::Px(-4.0)));
+        assert_eq!(s.pos_bottom, Some(IssOffset::Px(16.0)));
+        assert_eq!(s.pos_left, Some(IssOffset::Px(6.0)));
+        assert_eq!(s.z_index, Some(ZIndex::Value(20)));
 
         let typed = IssStyle::new()
             .absolute()
@@ -232,11 +233,11 @@ mod tests {
 
         let inset = parse_classes("relative inset-0 z-[15]").unwrap();
         assert_eq!(inset.position, Some(Position::Relative));
-        assert_eq!(inset.pos_top, Some(0.0));
-        assert_eq!(inset.pos_right, Some(0.0));
-        assert_eq!(inset.pos_bottom, Some(0.0));
-        assert_eq!(inset.pos_left, Some(0.0));
-        assert_eq!(inset.z_index, Some(15));
+        assert_eq!(inset.pos_top, Some(IssOffset::Px(0.0)));
+        assert_eq!(inset.pos_right, Some(IssOffset::Px(0.0)));
+        assert_eq!(inset.pos_bottom, Some(IssOffset::Px(0.0)));
+        assert_eq!(inset.pos_left, Some(IssOffset::Px(0.0)));
+        assert_eq!(inset.z_index, Some(ZIndex::Value(15)));
         assert_eq!(inset, IssStyle::new().relative().inset_0().z(15));
     }
 
@@ -547,5 +548,119 @@ mod tests {
         let resolved = resp.resolve_for_width(800.0);
         assert_eq!(resolved.columns, Some(Columns::Count(3)));
         assert_eq!(resolved.aspect_ratio, Some(AspectRatio::Ratio(16.0, 9.0)));
+    }
+
+    #[test]
+    fn parses_milestone5_layout_complete_utilities_and_matches_typed_builders() {
+        // 1. box-sizing, display, visibility
+        assert_eq!(parse_classes("box-border").unwrap(), IssStyle::new().box_border());
+        assert_eq!(parse_classes("box-content").unwrap(), IssStyle::new().box_content());
+        assert_eq!(parse_classes("box-content").unwrap().to_inline_css(), "box-sizing: content-box");
+
+        assert_eq!(parse_classes("block").unwrap(), IssStyle::new().block());
+        assert_eq!(parse_classes("inline-block").unwrap(), IssStyle::new().inline_block());
+        assert_eq!(parse_classes("inline").unwrap(), IssStyle::new().inline());
+        assert_eq!(parse_classes("flex").unwrap(), IssStyle::new().flex());
+        assert_eq!(parse_classes("inline-flex").unwrap(), IssStyle::new().inline_flex());
+        assert_eq!(parse_classes("grid").unwrap(), IssStyle::new().grid());
+        assert_eq!(parse_classes("inline-grid").unwrap(), IssStyle::new().inline_grid());
+        assert_eq!(parse_classes("contents").unwrap(), IssStyle::new().contents());
+        assert_eq!(parse_classes("hidden").unwrap(), IssStyle::new().hidden());
+        assert!(parse_classes("hidden").unwrap().is_hidden());
+        assert_eq!(parse_classes("hidden").unwrap().to_inline_css(), "display: none");
+
+        assert_eq!(parse_classes("visible").unwrap(), IssStyle::new().visible());
+        assert_eq!(parse_classes("invisible").unwrap(), IssStyle::new().invisible());
+        assert_eq!(parse_classes("collapse").unwrap(), IssStyle::new().collapse());
+        assert_eq!(parse_classes("invisible").unwrap().to_inline_css(), "visibility: hidden");
+
+        // 2. float, clear, isolation
+        assert_eq!(parse_classes("float-left").unwrap(), IssStyle::new().float_left());
+        assert_eq!(parse_classes("float-right").unwrap(), IssStyle::new().float_right());
+        assert_eq!(parse_classes("float-start").unwrap(), IssStyle::new().float_start());
+        assert_eq!(parse_classes("float-end").unwrap(), IssStyle::new().float_end());
+        assert_eq!(parse_classes("float-none").unwrap(), IssStyle::new().float_none());
+
+        assert_eq!(parse_classes("clear-left").unwrap(), IssStyle::new().clear_left());
+        assert_eq!(parse_classes("clear-right").unwrap(), IssStyle::new().clear_right());
+        assert_eq!(parse_classes("clear-both").unwrap(), IssStyle::new().clear_both());
+        assert_eq!(parse_classes("clear-start").unwrap(), IssStyle::new().clear_start());
+        assert_eq!(parse_classes("clear-end").unwrap(), IssStyle::new().clear_end());
+        assert_eq!(parse_classes("clear-none").unwrap(), IssStyle::new().clear_none());
+
+        assert_eq!(parse_classes("isolate").unwrap(), IssStyle::new().isolate());
+        assert_eq!(parse_classes("isolation-auto").unwrap(), IssStyle::new().isolation_auto());
+
+        // 3. object-fit & object-position (including legacy aliases)
+        assert_eq!(parse_classes("object-contain").unwrap(), IssStyle::new().object_contain());
+        assert_eq!(parse_classes("object-cover").unwrap(), IssStyle::new().object_cover());
+        assert_eq!(parse_classes("object-fill").unwrap(), IssStyle::new().object_fill());
+        assert_eq!(parse_classes("object-none").unwrap(), IssStyle::new().object_none());
+        assert_eq!(parse_classes("object-scale-down").unwrap(), IssStyle::new().object_scale_down());
+
+        assert_eq!(parse_classes("object-center").unwrap(), IssStyle::new().object_center());
+        assert_eq!(parse_classes("object-top").unwrap(), IssStyle::new().object_top());
+        assert_eq!(parse_classes("object-bottom").unwrap(), IssStyle::new().object_bottom());
+        assert_eq!(parse_classes("object-left").unwrap(), IssStyle::new().object_left());
+        assert_eq!(parse_classes("object-right").unwrap(), IssStyle::new().object_right());
+        assert_eq!(parse_classes("object-top-left").unwrap(), IssStyle::new().object_top_left());
+        assert_eq!(parse_classes("object-left-top").unwrap(), IssStyle::new().object_top_left());
+        assert_eq!(parse_classes("object-top-right").unwrap(), IssStyle::new().object_top_right());
+        assert_eq!(parse_classes("object-right-top").unwrap(), IssStyle::new().object_top_right());
+        assert_eq!(parse_classes("object-bottom-left").unwrap(), IssStyle::new().object_bottom_left());
+        assert_eq!(parse_classes("object-left-bottom").unwrap(), IssStyle::new().object_bottom_left());
+        assert_eq!(parse_classes("object-bottom-right").unwrap(), IssStyle::new().object_bottom_right());
+        assert_eq!(parse_classes("object-right-bottom").unwrap(), IssStyle::new().object_bottom_right());
+
+        // 4. overflow, overscroll-behavior, position, fractional offsets, negative z-index
+        assert_eq!(parse_classes("overflow-clip").unwrap(), IssStyle::new().overflow_clip());
+        assert_eq!(parse_classes("overflow-scroll").unwrap(), IssStyle::new().overflow_scroll());
+        assert_eq!(
+            parse_classes("overflow-x-clip overflow-y-visible").unwrap(),
+            IssStyle::new().overflow_x_clip().overflow_y_visible()
+        );
+        assert_eq!(
+            parse_classes("overflow-x-scroll overflow-y-hidden").unwrap(),
+            IssStyle::new().overflow_x_scroll().overflow_y_hidden()
+        );
+        assert_eq!(
+            parse_classes("overscroll-contain").unwrap(),
+            IssStyle::new().overscroll_contain()
+        );
+        assert_eq!(
+            parse_classes("overscroll-x-none overscroll-y-auto").unwrap(),
+            IssStyle::new().overscroll_x_none().overscroll_y_auto()
+        );
+
+        assert_eq!(parse_classes("static").unwrap(), IssStyle::new().pos_static());
+        assert_eq!(parse_classes("fixed").unwrap(), IssStyle::new().fixed());
+        assert_eq!(parse_classes("sticky").unwrap(), IssStyle::new().sticky());
+
+        let frac = parse_classes("absolute top-1/2 left-1/3 right-3/4 -bottom-1/4 -z-10").unwrap();
+        let typed_frac = IssStyle::new()
+            .absolute()
+            .top_half()
+            .left_frac(1, 3)
+            .right_frac(3, 4)
+            .bottom_frac(-1, 4)
+            .neg_z_10();
+        assert_eq!(frac, typed_frac);
+        let fcss = frac.to_inline_css();
+        assert!(fcss.contains("top: 50%"));
+        assert!(fcss.contains("right: 75%"));
+        assert!(fcss.contains("bottom: -25%"));
+        assert!(fcss.contains("z-index: -10"));
+
+        assert_eq!(parse_classes("inset-auto z-auto").unwrap(), IssStyle::new().inset_auto().z_auto());
+        assert_eq!(parse_classes("inset-1/2 z-[99]").unwrap(), IssStyle::new().inset_half().z(99));
+        assert_eq!(parse_classes("start-4 end-2").unwrap(), IssStyle::new().start(4).end(2));
+
+        // 5. Responsive & dark resolution preserves all Milestone 5 fields
+        let resp = parse_classes("hidden sm:block md:box-content lg:isolate dark:invisible").unwrap();
+        let r = resp.resolve(1024.0, true);
+        assert_eq!(r.display, Some(Display::Block));
+        assert_eq!(r.box_sizing, Some(BoxSizing::Content));
+        assert_eq!(r.isolation, Some(Isolation::Isolate));
+        assert_eq!(r.visibility, Some(Visibility::Hidden));
     }
 }

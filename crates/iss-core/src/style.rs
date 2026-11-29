@@ -73,19 +73,169 @@ pub enum TextAlign {
     Right,
 }
 
-/// Overflow behavior (`overflow-visible`, `overflow-hidden`, `overflow-auto`, `overflow-x/y-auto`).
+/// Overflow behavior (`overflow-visible`, `overflow-hidden`, `overflow-clip`, `overflow-auto`, `overflow-scroll`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Overflow {
     Visible,
     Hidden,
+    Clip,
+    Auto,
+    Scroll,
+}
+
+/// Overscroll behavior (`overscroll-auto`, `overscroll-contain`, `overscroll-none`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverscrollBehavior {
+    Auto,
+    Contain,
+    None,
+}
+
+/// CSS box-sizing model (`box-border`, `box-content`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxSizing {
+    Border,
+    Content,
+}
+
+/// CSS display mode (`block`, `inline-block`, `inline`, `flex`, `inline-flex`, `grid`, `inline-grid`, `contents`, `hidden`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Display {
+    Block,
+    InlineBlock,
+    Inline,
+    Flex,
+    InlineFlex,
+    Grid,
+    InlineGrid,
+    Contents,
+    None,
+}
+
+/// CSS visibility mode (`visible`, `invisible`, `collapse`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    Visible,
+    Hidden,
+    Collapse,
+}
+
+/// CSS float placement (`float-right`, `float-left`, `float-start`, `float-end`, `float-none`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Float {
+    None,
+    Left,
+    Right,
+    Start,
+    End,
+}
+
+/// CSS clear behavior (`clear-left`, `clear-right`, `clear-both`, `clear-start`, `clear-end`, `clear-none`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clear {
+    None,
+    Left,
+    Right,
+    Both,
+    Start,
+    End,
+}
+
+/// CSS stacking-context isolation (`isolate`, `isolation-auto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Isolation {
+    Auto,
+    Isolate,
+}
+
+/// CSS replaced-element object-fit mode (`object-contain`, `object-cover`, `object-fill`, `object-none`, `object-scale-down`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectFit {
+    Contain,
+    Cover,
+    Fill,
+    None,
+    ScaleDown,
+}
+
+/// CSS replaced-element object-position alignment (`object-center`, `object-top-left`, etc.).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectPosition {
+    Center,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl ObjectPosition {
+    /// Returns normalized `(align_x, align_y)` factors in `{0.0, 0.5, 1.0}`.
+    #[inline]
+    pub const fn alignment(self) -> (f32, f32) {
+        match self {
+            Self::TopLeft => (0.0, 0.0),
+            Self::Top => (0.5, 0.0),
+            Self::TopRight => (1.0, 0.0),
+            Self::Left => (0.0, 0.5),
+            Self::Center => (0.5, 0.5),
+            Self::Right => (1.0, 0.5),
+            Self::BottomLeft => (0.0, 1.0),
+            Self::Bottom => (0.5, 1.0),
+            Self::BottomRight => (1.0, 1.0),
+        }
+    }
+}
+
+/// CSS positioning mode (`static`, `relative`, `absolute`, `fixed`, `sticky`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Position {
+    Static,
+    Relative,
+    Absolute,
+    Fixed,
+    Sticky,
+}
+
+/// CSS positioning inset/offset value (`top-4`, `-top-1/2`, `inset-auto`, `left-[6px]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IssOffset {
+    /// Fixed signed pixel offset (`top-4` -> `16.0`, `-top-1.5` -> `-6.0`).
+    Px(f32),
+    /// Signed fractional percentage offset (`top-1/2` -> `(1, 2)`, `-top-1/2` -> `(-1, 2)`).
+    Fraction(i16, u16),
+    /// `top-auto` / `inset-auto`.
     Auto,
 }
 
-/// CSS positioning mode (`relative`, `absolute`).
+impl IssOffset {
+    /// Resolves this offset against a containing box axis length in pixels.
+    #[inline]
+    pub fn resolve(self, axis_len: f32) -> Option<f32> {
+        match self {
+            Self::Px(px) => Some(px),
+            Self::Fraction(n, d) if d > 0 && axis_len.is_finite() => {
+                Some(axis_len * (f32::from(n) / f32::from(d)))
+            }
+            Self::Fraction(_, _) | Self::Auto => None,
+        }
+    }
+
+    /// Returns whether this offset is a definite non-`auto` anchor.
+    #[inline]
+    pub const fn is_definite(self) -> bool {
+        !matches!(self, Self::Auto)
+    }
+}
+
+/// CSS z-index stacking order (`z-auto`, `z-0`..`z-50`, `-z-10`, `z-[99]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Position {
-    Relative,
-    Absolute,
+pub enum ZIndex {
+    Auto,
+    Value(i16),
 }
 
 /// Aspect ratio constraint (`aspect-square`, `aspect-video`, `aspect-auto`, `aspect-<w>/<h>`, `aspect-[<value>]`).
@@ -395,6 +545,16 @@ pub struct StylePatch {
     pub break_inside: Option<BreakInside>,
     pub box_decoration_break: Option<BoxDecorationBreak>,
 
+    // Box Model, Display, Visibility, Float/Clear, Isolation & Replaced Media
+    pub box_sizing: Option<BoxSizing>,
+    pub display: Option<Display>,
+    pub visibility: Option<Visibility>,
+    pub float: Option<Float>,
+    pub clear: Option<Clear>,
+    pub isolation: Option<Isolation>,
+    pub object_fit: Option<ObjectFit>,
+    pub object_position: Option<ObjectPosition>,
+
     // Flexbox, Grid & Alignment
     pub display_flex: Option<bool>,
     pub flex_direction: Option<FlexDirection>,
@@ -405,17 +565,19 @@ pub struct StylePatch {
     pub flex_grow: Option<bool>,
     pub flex_shrink_zero: Option<bool>,
 
-    // Overflow & Clipping
+    // Overflow, Clipping & Overscroll
     pub overflow_x: Option<Overflow>,
     pub overflow_y: Option<Overflow>,
+    pub overscroll_x: Option<OverscrollBehavior>,
+    pub overscroll_y: Option<OverscrollBehavior>,
 
     // Positioning & Stacking
     pub position: Option<Position>,
-    pub pos_top: Option<f32>,
-    pub pos_right: Option<f32>,
-    pub pos_bottom: Option<f32>,
-    pub pos_left: Option<f32>,
-    pub z_index: Option<i16>,
+    pub pos_top: Option<IssOffset>,
+    pub pos_right: Option<IssOffset>,
+    pub pos_bottom: Option<IssOffset>,
+    pub pos_left: Option<IssOffset>,
+    pub z_index: Option<ZIndex>,
 
     // Backgrounds, Colors & Opacity
     pub bg: Option<IssColor>,
@@ -475,6 +637,14 @@ impl StylePatch {
         break_after: None,
         break_inside: None,
         box_decoration_break: None,
+        box_sizing: None,
+        display: None,
+        visibility: None,
+        float: None,
+        clear: None,
+        isolation: None,
+        object_fit: None,
+        object_position: None,
         display_flex: None,
         flex_direction: None,
         display_grid: None,
@@ -485,6 +655,8 @@ impl StylePatch {
         flex_shrink_zero: None,
         overflow_x: None,
         overflow_y: None,
+        overscroll_x: None,
+        overscroll_y: None,
         position: None,
         pos_top: None,
         pos_right: None,
@@ -540,6 +712,14 @@ impl StylePatch {
             && self.break_after.is_none()
             && self.break_inside.is_none()
             && self.box_decoration_break.is_none()
+            && self.box_sizing.is_none()
+            && self.display.is_none()
+            && self.visibility.is_none()
+            && self.float.is_none()
+            && self.clear.is_none()
+            && self.isolation.is_none()
+            && self.object_fit.is_none()
+            && self.object_position.is_none()
             && self.display_flex.is_none()
             && self.flex_direction.is_none()
             && self.display_grid.is_none()
@@ -550,6 +730,8 @@ impl StylePatch {
             && self.flex_shrink_zero.is_none()
             && self.overflow_x.is_none()
             && self.overflow_y.is_none()
+            && self.overscroll_x.is_none()
+            && self.overscroll_y.is_none()
             && self.position.is_none()
             && self.pos_top.is_none()
             && self.pos_right.is_none()
@@ -628,6 +810,16 @@ pub struct IssStyle {
     pub break_inside: Option<BreakInside>,
     pub box_decoration_break: Option<BoxDecorationBreak>,
 
+    // Box Model, Display, Visibility, Float/Clear, Isolation & Replaced Media
+    pub box_sizing: Option<BoxSizing>,
+    pub display: Option<Display>,
+    pub visibility: Option<Visibility>,
+    pub float: Option<Float>,
+    pub clear: Option<Clear>,
+    pub isolation: Option<Isolation>,
+    pub object_fit: Option<ObjectFit>,
+    pub object_position: Option<ObjectPosition>,
+
     // Flexbox, Grid & Alignment
     pub display_flex: bool,
     pub flex_direction: Option<FlexDirection>,
@@ -638,17 +830,19 @@ pub struct IssStyle {
     pub flex_grow: bool,
     pub flex_shrink_zero: bool,
 
-    // Overflow & Clipping
+    // Overflow, Clipping & Overscroll
     pub overflow_x: Option<Overflow>,
     pub overflow_y: Option<Overflow>,
+    pub overscroll_x: Option<OverscrollBehavior>,
+    pub overscroll_y: Option<OverscrollBehavior>,
 
     // Positioning & Stacking
     pub position: Option<Position>,
-    pub pos_top: Option<f32>,
-    pub pos_right: Option<f32>,
-    pub pos_bottom: Option<f32>,
-    pub pos_left: Option<f32>,
-    pub z_index: Option<i16>,
+    pub pos_top: Option<IssOffset>,
+    pub pos_right: Option<IssOffset>,
+    pub pos_bottom: Option<IssOffset>,
+    pub pos_left: Option<IssOffset>,
+    pub z_index: Option<ZIndex>,
 
     // Backgrounds, Colors & Opacity
     pub bg: Option<IssColor>,
@@ -727,6 +921,14 @@ impl IssStyle {
         break_after: None,
         break_inside: None,
         box_decoration_break: None,
+        box_sizing: None,
+        display: None,
+        visibility: None,
+        float: None,
+        clear: None,
+        isolation: None,
+        object_fit: None,
+        object_position: None,
         display_flex: false,
         flex_direction: None,
         display_grid: false,
@@ -737,6 +939,8 @@ impl IssStyle {
         flex_shrink_zero: false,
         overflow_x: None,
         overflow_y: None,
+        overscroll_x: None,
+        overscroll_y: None,
         position: None,
         pos_top: None,
         pos_right: None,
@@ -869,17 +1073,22 @@ impl IssStyle {
             .or_else(|| self.paired_line_height.map(LineHeight::Absolute))
     }
 
-    /// Returns whether either overflow axis requests scrolling (`overflow-auto`, `overflow-x/y-auto`).
+    /// Returns whether either overflow axis requests scrolling (`overflow-auto`, `overflow-scroll`, `overflow-x/y-auto/scroll`).
     pub const fn is_scrollable(&self) -> bool {
-        matches!(self.overflow_x, Some(Overflow::Auto))
-            || matches!(self.overflow_y, Some(Overflow::Auto))
+        matches!(self.overflow_x, Some(Overflow::Auto | Overflow::Scroll))
+            || matches!(self.overflow_y, Some(Overflow::Auto | Overflow::Scroll))
     }
 
-    /// Returns whether clipping is requested (`overflow-hidden`, `overflow-x/y-hidden`, or `truncate`).
+    /// Returns whether clipping is requested (`overflow-hidden`, `overflow-clip`, `overflow-x/y-hidden/clip`, or `truncate`).
     pub const fn is_clipped(&self) -> bool {
-        matches!(self.overflow_x, Some(Overflow::Hidden))
-            || matches!(self.overflow_y, Some(Overflow::Hidden))
+        matches!(self.overflow_x, Some(Overflow::Hidden | Overflow::Clip))
+            || matches!(self.overflow_y, Some(Overflow::Hidden | Overflow::Clip))
             || self.truncate
+    }
+
+    /// Returns whether `display: none` (`hidden`) is active.
+    pub const fn is_hidden(&self) -> bool {
+        matches!(self.display, Some(Display::None))
     }
 
     /// Returns whether this style carries any responsive or dark-mode variant overrides.
@@ -973,6 +1182,30 @@ impl IssStyle {
         if let Some(v) = patch.box_decoration_break {
             self.box_decoration_break = Some(v);
         }
+        if let Some(v) = patch.box_sizing {
+            self.box_sizing = Some(v);
+        }
+        if let Some(v) = patch.display {
+            self.display = Some(v);
+        }
+        if let Some(v) = patch.visibility {
+            self.visibility = Some(v);
+        }
+        if let Some(v) = patch.float {
+            self.float = Some(v);
+        }
+        if let Some(v) = patch.clear {
+            self.clear = Some(v);
+        }
+        if let Some(v) = patch.isolation {
+            self.isolation = Some(v);
+        }
+        if let Some(v) = patch.object_fit {
+            self.object_fit = Some(v);
+        }
+        if let Some(v) = patch.object_position {
+            self.object_position = Some(v);
+        }
 
         if let Some(v) = patch.display_flex {
             self.display_flex = v;
@@ -1004,6 +1237,12 @@ impl IssStyle {
         }
         if let Some(v) = patch.overflow_y {
             self.overflow_y = Some(v);
+        }
+        if let Some(v) = patch.overscroll_x {
+            self.overscroll_x = Some(v);
+        }
+        if let Some(v) = patch.overscroll_y {
+            self.overscroll_y = Some(v);
         }
 
         if let Some(v) = patch.position {

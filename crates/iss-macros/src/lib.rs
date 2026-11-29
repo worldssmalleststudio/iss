@@ -3,9 +3,11 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Columns,
-    FlexDirection, FontFamily, FontWeight, IssColor, IssLength, IssStyle, JustifyContent,
-    LineHeight, Overflow, Position, ShadowPreset, StateStyle, StylePatch, TextAlign,
+    parse_classes, AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
+    Clear, Columns, Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssColor,
+    IssLength, IssOffset, IssStyle, JustifyContent, LineHeight, ObjectFit, ObjectPosition,
+    Overflow, OverscrollBehavior, Position, ShadowPreset, StateStyle, StylePatch, TextAlign,
+    Visibility, ZIndex,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -116,10 +118,26 @@ fn emit_opt_u8(v: Option<u8>) -> String {
     }
 }
 
-fn emit_opt_i16(v: Option<i16>) -> String {
+fn emit_opt_z_index(v: Option<ZIndex>) -> String {
     match v {
-        Some(x) => format!("Some({x}_i16)"),
         None => String::from("None"),
+        Some(ZIndex::Auto) => String::from("Some(::iss::__private_core::ZIndex::Auto)"),
+        Some(ZIndex::Value(x)) => {
+            format!("Some(::iss::__private_core::ZIndex::Value({x}_i16))")
+        }
+    }
+}
+
+fn emit_opt_offset(o: Option<IssOffset>) -> String {
+    match o {
+        None => String::from("None"),
+        Some(IssOffset::Px(px)) => {
+            format!("Some(::iss::__private_core::IssOffset::Px({px:?}_f32))")
+        }
+        Some(IssOffset::Fraction(n, d)) => {
+            format!("Some(::iss::__private_core::IssOffset::Fraction({n}_i16, {d}_u16))")
+        }
+        Some(IssOffset::Auto) => String::from("Some(::iss::__private_core::IssOffset::Auto)"),
     }
 }
 
@@ -208,15 +226,128 @@ fn emit_opt_overflow(o: Option<Overflow>) -> &'static str {
         None => "None",
         Some(Overflow::Visible) => "Some(::iss::__private_core::Overflow::Visible)",
         Some(Overflow::Hidden) => "Some(::iss::__private_core::Overflow::Hidden)",
+        Some(Overflow::Clip) => "Some(::iss::__private_core::Overflow::Clip)",
         Some(Overflow::Auto) => "Some(::iss::__private_core::Overflow::Auto)",
+        Some(Overflow::Scroll) => "Some(::iss::__private_core::Overflow::Scroll)",
+    }
+}
+
+fn emit_opt_overscroll(o: Option<OverscrollBehavior>) -> &'static str {
+    match o {
+        None => "None",
+        Some(OverscrollBehavior::Auto) => {
+            "Some(::iss::__private_core::OverscrollBehavior::Auto)"
+        }
+        Some(OverscrollBehavior::Contain) => {
+            "Some(::iss::__private_core::OverscrollBehavior::Contain)"
+        }
+        Some(OverscrollBehavior::None) => {
+            "Some(::iss::__private_core::OverscrollBehavior::None)"
+        }
+    }
+}
+
+fn emit_opt_box_sizing(b: Option<BoxSizing>) -> &'static str {
+    match b {
+        None => "None",
+        Some(BoxSizing::Border) => "Some(::iss::__private_core::BoxSizing::Border)",
+        Some(BoxSizing::Content) => "Some(::iss::__private_core::BoxSizing::Content)",
+    }
+}
+
+fn emit_opt_display(d: Option<Display>) -> &'static str {
+    match d {
+        None => "None",
+        Some(Display::Block) => "Some(::iss::__private_core::Display::Block)",
+        Some(Display::InlineBlock) => "Some(::iss::__private_core::Display::InlineBlock)",
+        Some(Display::Inline) => "Some(::iss::__private_core::Display::Inline)",
+        Some(Display::Flex) => "Some(::iss::__private_core::Display::Flex)",
+        Some(Display::InlineFlex) => "Some(::iss::__private_core::Display::InlineFlex)",
+        Some(Display::Grid) => "Some(::iss::__private_core::Display::Grid)",
+        Some(Display::InlineGrid) => "Some(::iss::__private_core::Display::InlineGrid)",
+        Some(Display::Contents) => "Some(::iss::__private_core::Display::Contents)",
+        Some(Display::None) => "Some(::iss::__private_core::Display::None)",
+    }
+}
+
+fn emit_opt_visibility(v: Option<Visibility>) -> &'static str {
+    match v {
+        None => "None",
+        Some(Visibility::Visible) => "Some(::iss::__private_core::Visibility::Visible)",
+        Some(Visibility::Hidden) => "Some(::iss::__private_core::Visibility::Hidden)",
+        Some(Visibility::Collapse) => "Some(::iss::__private_core::Visibility::Collapse)",
+    }
+}
+
+fn emit_opt_float(f: Option<Float>) -> &'static str {
+    match f {
+        None => "None",
+        Some(Float::None) => "Some(::iss::__private_core::Float::None)",
+        Some(Float::Left) => "Some(::iss::__private_core::Float::Left)",
+        Some(Float::Right) => "Some(::iss::__private_core::Float::Right)",
+        Some(Float::Start) => "Some(::iss::__private_core::Float::Start)",
+        Some(Float::End) => "Some(::iss::__private_core::Float::End)",
+    }
+}
+
+fn emit_opt_clear(c: Option<Clear>) -> &'static str {
+    match c {
+        None => "None",
+        Some(Clear::None) => "Some(::iss::__private_core::Clear::None)",
+        Some(Clear::Left) => "Some(::iss::__private_core::Clear::Left)",
+        Some(Clear::Right) => "Some(::iss::__private_core::Clear::Right)",
+        Some(Clear::Both) => "Some(::iss::__private_core::Clear::Both)",
+        Some(Clear::Start) => "Some(::iss::__private_core::Clear::Start)",
+        Some(Clear::End) => "Some(::iss::__private_core::Clear::End)",
+    }
+}
+
+fn emit_opt_isolation(i: Option<Isolation>) -> &'static str {
+    match i {
+        None => "None",
+        Some(Isolation::Auto) => "Some(::iss::__private_core::Isolation::Auto)",
+        Some(Isolation::Isolate) => "Some(::iss::__private_core::Isolation::Isolate)",
+    }
+}
+
+fn emit_opt_object_fit(f: Option<ObjectFit>) -> &'static str {
+    match f {
+        None => "None",
+        Some(ObjectFit::Contain) => "Some(::iss::__private_core::ObjectFit::Contain)",
+        Some(ObjectFit::Cover) => "Some(::iss::__private_core::ObjectFit::Cover)",
+        Some(ObjectFit::Fill) => "Some(::iss::__private_core::ObjectFit::Fill)",
+        Some(ObjectFit::None) => "Some(::iss::__private_core::ObjectFit::None)",
+        Some(ObjectFit::ScaleDown) => "Some(::iss::__private_core::ObjectFit::ScaleDown)",
+    }
+}
+
+fn emit_opt_object_position(p: Option<ObjectPosition>) -> &'static str {
+    match p {
+        None => "None",
+        Some(ObjectPosition::Center) => "Some(::iss::__private_core::ObjectPosition::Center)",
+        Some(ObjectPosition::Top) => "Some(::iss::__private_core::ObjectPosition::Top)",
+        Some(ObjectPosition::Bottom) => "Some(::iss::__private_core::ObjectPosition::Bottom)",
+        Some(ObjectPosition::Left) => "Some(::iss::__private_core::ObjectPosition::Left)",
+        Some(ObjectPosition::Right) => "Some(::iss::__private_core::ObjectPosition::Right)",
+        Some(ObjectPosition::TopLeft) => "Some(::iss::__private_core::ObjectPosition::TopLeft)",
+        Some(ObjectPosition::TopRight) => "Some(::iss::__private_core::ObjectPosition::TopRight)",
+        Some(ObjectPosition::BottomLeft) => {
+            "Some(::iss::__private_core::ObjectPosition::BottomLeft)"
+        }
+        Some(ObjectPosition::BottomRight) => {
+            "Some(::iss::__private_core::ObjectPosition::BottomRight)"
+        }
     }
 }
 
 fn emit_opt_position(p: Option<Position>) -> &'static str {
     match p {
         None => "None",
+        Some(Position::Static) => "Some(::iss::__private_core::Position::Static)",
         Some(Position::Relative) => "Some(::iss::__private_core::Position::Relative)",
         Some(Position::Absolute) => "Some(::iss::__private_core::Position::Absolute)",
+        Some(Position::Fixed) => "Some(::iss::__private_core::Position::Fixed)",
+        Some(Position::Sticky) => "Some(::iss::__private_core::Position::Sticky)",
     }
 }
 
@@ -390,6 +521,14 @@ fn emit_opt_patch(p: &Option<StylePatch>) -> String {
             break_after: {}, \
             break_inside: {}, \
             box_decoration_break: {}, \
+            box_sizing: {}, \
+            display: {}, \
+            visibility: {}, \
+            float: {}, \
+            clear: {}, \
+            isolation: {}, \
+            object_fit: {}, \
+            object_position: {}, \
             display_flex: {}, \
             flex_direction: {}, \
             display_grid: {}, \
@@ -400,6 +539,8 @@ fn emit_opt_patch(p: &Option<StylePatch>) -> String {
             flex_shrink_zero: {}, \
             overflow_x: {}, \
             overflow_y: {}, \
+            overscroll_x: {}, \
+            overscroll_y: {}, \
             position: {}, \
             pos_top: {}, \
             pos_right: {}, \
@@ -453,6 +594,14 @@ fn emit_opt_patch(p: &Option<StylePatch>) -> String {
         emit_opt_break_edge(s.break_after),
         emit_opt_break_inside(s.break_inside),
         emit_opt_box_decoration_break(s.box_decoration_break),
+        emit_opt_box_sizing(s.box_sizing),
+        emit_opt_display(s.display),
+        emit_opt_visibility(s.visibility),
+        emit_opt_float(s.float),
+        emit_opt_clear(s.clear),
+        emit_opt_isolation(s.isolation),
+        emit_opt_object_fit(s.object_fit),
+        emit_opt_object_position(s.object_position),
         emit_opt_bool(s.display_flex),
         emit_opt_flex_dir(s.flex_direction),
         emit_opt_bool(s.display_grid),
@@ -463,12 +612,14 @@ fn emit_opt_patch(p: &Option<StylePatch>) -> String {
         emit_opt_bool(s.flex_shrink_zero),
         emit_opt_overflow(s.overflow_x),
         emit_opt_overflow(s.overflow_y),
+        emit_opt_overscroll(s.overscroll_x),
+        emit_opt_overscroll(s.overscroll_y),
         emit_opt_position(s.position),
-        emit_opt_f32(s.pos_top),
-        emit_opt_f32(s.pos_right),
-        emit_opt_f32(s.pos_bottom),
-        emit_opt_f32(s.pos_left),
-        emit_opt_i16(s.z_index),
+        emit_opt_offset(s.pos_top),
+        emit_opt_offset(s.pos_right),
+        emit_opt_offset(s.pos_bottom),
+        emit_opt_offset(s.pos_left),
+        emit_opt_z_index(s.z_index),
         emit_opt_color(s.bg),
         emit_opt_f32(s.opacity),
         emit_opt_f32(s.border_top),
@@ -521,6 +672,14 @@ fn emit_style(s: &IssStyle) -> String {
             break_after: {}, \
             break_inside: {}, \
             box_decoration_break: {}, \
+            box_sizing: {}, \
+            display: {}, \
+            visibility: {}, \
+            float: {}, \
+            clear: {}, \
+            isolation: {}, \
+            object_fit: {}, \
+            object_position: {}, \
             display_flex: {}, \
             flex_direction: {}, \
             display_grid: {}, \
@@ -531,6 +690,8 @@ fn emit_style(s: &IssStyle) -> String {
             flex_shrink_zero: {}, \
             overflow_x: {}, \
             overflow_y: {}, \
+            overscroll_x: {}, \
+            overscroll_y: {}, \
             position: {}, \
             pos_top: {}, \
             pos_right: {}, \
@@ -597,6 +758,14 @@ fn emit_style(s: &IssStyle) -> String {
         emit_opt_break_edge(s.break_after),
         emit_opt_break_inside(s.break_inside),
         emit_opt_box_decoration_break(s.box_decoration_break),
+        emit_opt_box_sizing(s.box_sizing),
+        emit_opt_display(s.display),
+        emit_opt_visibility(s.visibility),
+        emit_opt_float(s.float),
+        emit_opt_clear(s.clear),
+        emit_opt_isolation(s.isolation),
+        emit_opt_object_fit(s.object_fit),
+        emit_opt_object_position(s.object_position),
         s.display_flex,
         emit_opt_flex_dir(s.flex_direction),
         s.display_grid,
@@ -607,12 +776,14 @@ fn emit_style(s: &IssStyle) -> String {
         s.flex_shrink_zero,
         emit_opt_overflow(s.overflow_x),
         emit_opt_overflow(s.overflow_y),
+        emit_opt_overscroll(s.overscroll_x),
+        emit_opt_overscroll(s.overscroll_y),
         emit_opt_position(s.position),
-        emit_opt_f32(s.pos_top),
-        emit_opt_f32(s.pos_right),
-        emit_opt_f32(s.pos_bottom),
-        emit_opt_f32(s.pos_left),
-        emit_opt_i16(s.z_index),
+        emit_opt_offset(s.pos_top),
+        emit_opt_offset(s.pos_right),
+        emit_opt_offset(s.pos_bottom),
+        emit_opt_offset(s.pos_left),
+        emit_opt_z_index(s.z_index),
         emit_opt_color(s.bg),
         emit_opt_f32(s.opacity),
         emit_opt_f32(s.border_top),

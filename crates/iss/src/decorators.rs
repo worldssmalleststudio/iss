@@ -6,7 +6,7 @@
 //! - Integer-snapped alignment ([`IssAlignSnap`])
 //! - Relative/Absolute overlay stacking (`relative`, `absolute`, `inset-0`, `top/right/bottom/left-*`, `z-*`) ([`IssStack`], [`IssPositioned`])
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
@@ -19,6 +19,84 @@ use iced::{
     event, mouse, Background, Color, Element, Event, Length, Padding, Point, Rectangle, Shadow,
     Size, Vector,
 };
+use iss_core::{IssOffset, ZIndex};
+
+// Active z-index paint pass for CSS stacking contexts (`isolation: isolate` vs `isolation: auto`).
+thread_local! {
+    static ACTIVE_Z_PASS: Cell<Option<i16>> = const { Cell::new(None) };
+}
+
+#[inline]
+fn current_z_pass() -> Option<i16> {
+    ACTIVE_Z_PASS.with(Cell::get)
+}
+
+struct ZPassGuard {
+    prev: Option<i16>,
+}
+
+impl ZPassGuard {
+    #[inline]
+    fn set(next: Option<i16>) -> Self {
+        let prev = ACTIVE_Z_PASS.with(|cell| {
+            let old = cell.get();
+            cell.set(next);
+            old
+        });
+        Self { prev }
+    }
+}
+
+impl Drop for ZPassGuard {
+    fn drop(&mut self) {
+        ACTIVE_Z_PASS.with(|cell| cell.set(self.prev));
+    }
+}
+
+/// Tree metadata for stacking context containers (`IssStack` and `IssIsolate`).
+#[derive(Debug, Clone, Copy)]
+struct StackState {
+    isolated: bool,
+}
+
+fn collect_escaping_z_layers(tree: &Tree, out: &mut Vec<i16>) {
+    let pos_tag = tree::Tag::of::<PositionedState>();
+    let stack_tag = tree::Tag::of::<StackState>();
+    if tree.tag == pos_tag {
+        let st = *tree.state.downcast_ref::<PositionedState>();
+        if st.z_explicit {
+            out.push(st.z_index);
+            return;
+        }
+    } else if tree.tag == stack_tag {
+        let st = *tree.state.downcast_ref::<StackState>();
+        if st.isolated {
+            return;
+        }
+    }
+    for child in &tree.children {
+        collect_escaping_z_layers(child, out);
+    }
+}
+
+fn subtree_has_escaping_z(tree: &Tree, target_z: i16) -> bool {
+    let pos_tag = tree::Tag::of::<PositionedState>();
+    let stack_tag = tree::Tag::of::<StackState>();
+    if tree.tag == pos_tag {
+        let st = *tree.state.downcast_ref::<PositionedState>();
+        if st.z_explicit {
+            return st.z_index == target_z;
+        }
+    } else if tree.tag == stack_tag {
+        let st = *tree.state.downcast_ref::<StackState>();
+        if st.isolated {
+            return false;
+        }
+    }
+    tree.children
+        .iter()
+        .any(|child| subtree_has_escaping_z(child, target_z))
+}
 
 /// Active rounded clipping ancestor pushed onto the synchronous render-thread stack
 /// during [`IssSurface::draw`] / [`IssRoundedClip::draw`].
@@ -126,8 +204,11 @@ pub(crate) struct IssSurface<'a, Message, Theme, Renderer> {
     border_radius: [f32; 4],
     shadow: Shadow,
     text_color: Option<Color>,
-    clip_rect: bool,
+    clip_x: bool,
+    clip_y: bool,
     clip_rounded: bool,
+    allow_overflow_x: bool,
+    allow_overflow_y: bool,
 }
 
 impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
@@ -145,8 +226,11 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
         border_radius: [f32; 4],
         shadow: Shadow,
         text_color: Option<Color>,
-        clip_rect: bool,
+        clip_x: bool,
+        clip_y: bool,
         clip_rounded: bool,
+        allow_overflow_x: bool,
+        allow_overflow_y: bool,
     ) -> Self {
         Self {
             content,
@@ -161,9 +245,30 @@ impl<'a, Message, Theme, Renderer> IssSurface<'a, Message, Theme, Renderer> {
             border_radius,
             shadow,
             text_color,
-            clip_rect,
+            clip_x,
+            clip_y,
             clip_rounded,
+            allow_overflow_x,
+            allow_overflow_y,
         }
+    }
+
+    fn axis_clip_bounds(&self, bounds: Rectangle, viewport: &Rectangle) -> Option<Rectangle> {
+        let clip_rect = Rectangle {
+            x: if self.clip_x { bounds.x } else { viewport.x },
+            y: if self.clip_y { bounds.y } else { viewport.y },
+            width: if self.clip_x {
+                bounds.width
+            } else {
+                viewport.width
+            },
+            height: if self.clip_y {
+                bounds.height
+            } else {
+                viewport.height
+            },
+        };
+        clip_rect.intersection(viewport)
     }
 
     fn uniform_border_width(&self) -> Option<f32> {
@@ -315,7 +420,32 @@ where
             .height(self.height);
         let pad_h = self.padding.left + self.padding.right;
         let pad_v = self.padding.top + self.padding.bottom;
-        let inner_limits = limits.shrink(Size::new(pad_h, pad_v));
+        let base_inner = limits.shrink(Size::new(pad_h, pad_v));
+        let child_hint = self.content.as_widget().size();
+        let inner_min_w = if self.allow_overflow_x && !child_hint.width.is_fill() {
+            0.0
+        } else {
+            base_inner.min().width
+        };
+        let inner_min_h = if self.allow_overflow_y && !child_hint.height.is_fill() {
+            0.0
+        } else {
+            base_inner.min().height
+        };
+        let inner_max_w = if self.allow_overflow_x && !child_hint.width.is_fill() {
+            f32::INFINITY
+        } else {
+            base_inner.max().width
+        };
+        let inner_max_h = if self.allow_overflow_y && !child_hint.height.is_fill() {
+            f32::INFINITY
+        } else {
+            base_inner.max().height
+        };
+        let inner_limits = layout::Limits::new(
+            Size::new(inner_min_w, inner_min_h),
+            Size::new(inner_max_w, inner_max_h),
+        );
         let content_node = self
             .content
             .as_widget()
@@ -355,10 +485,8 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) -> event::Status {
-        let child_viewport = if self.clip_rect {
-            layout
-                .bounds()
-                .intersection(viewport)
+        let child_viewport = if self.clip_x || self.clip_y {
+            self.axis_clip_bounds(layout.bounds(), viewport)
                 .unwrap_or_else(|| Rectangle::with_size(Size::ZERO))
         } else {
             *viewport
@@ -393,15 +521,60 @@ where
         {
             return;
         }
-        let eff_radius = clamp_radii_to_clip_stack(bounds, self.border_radius);
-        let uniform_bw = self.uniform_border_width();
-        let has_shadow = self.shadow.color.a > 0.0;
         let child_style = renderer::Style {
             text_color: self.text_color.unwrap_or(style.text_color),
         };
         let child_layout = layout.children().next().unwrap();
 
-        if !self.clip_rounded {
+        // During a non-zero z-index paint pass from an enclosing stacking context, skip
+        // painting this surface's own background/border (already drawn at z == 0) and only
+        // forward into descendants that participate at `target_z`.
+        if let Some(target_z) = current_z_pass() {
+            if target_z != 0 {
+                if subtree_has_escaping_z(tree, target_z) {
+                    if self.clip_x || self.clip_y {
+                        if let Some(clip_bounds) = self.axis_clip_bounds(bounds, viewport) {
+                            renderer.with_layer(clip_bounds, |renderer| {
+                                self.content.as_widget().draw(
+                                    tree,
+                                    renderer,
+                                    theme,
+                                    &child_style,
+                                    child_layout,
+                                    cursor,
+                                    &clip_bounds,
+                                );
+                            });
+                        }
+                    } else {
+                        self.content.as_widget().draw(
+                            tree,
+                            renderer,
+                            theme,
+                            &child_style,
+                            child_layout,
+                            cursor,
+                            viewport,
+                        );
+                    }
+                }
+                return;
+            }
+        }
+
+        let eff_radius = clamp_radii_to_clip_stack(bounds, self.border_radius);
+        let uniform_bw = self.uniform_border_width();
+        let has_shadow = self.shadow.color.a > 0.0;
+
+        let [bt, br, bb, bl] = self.border_widths;
+        let inner_bounds = Rectangle {
+            x: bounds.x + bl,
+            y: bounds.y + bt,
+            width: (bounds.width - bl - br).max(0.0),
+            height: (bounds.height - bt - bb).max(0.0),
+        };
+
+        if !self.clip_rounded && !(self.clip_x || self.clip_y) {
             if let Some(bw) = uniform_bw {
                 if self.background.is_some() || (bw > 0.0 && self.border_color.a > 0.0) || has_shadow
                 {
@@ -421,36 +594,20 @@ where
                     );
                 }
 
-                if self.clip_rect {
-                    if let Some(clip_bounds) = bounds.intersection(viewport) {
-                        renderer.with_layer(clip_bounds, |renderer| {
-                            self.content.as_widget().draw(
-                                tree,
-                                renderer,
-                                theme,
-                                &child_style,
-                                child_layout,
-                                cursor,
-                                &clip_bounds,
-                            );
-                        });
-                    }
-                } else {
-                    self.content.as_widget().draw(
-                        tree,
-                        renderer,
-                        theme,
-                        &child_style,
-                        child_layout,
-                        cursor,
-                        viewport,
-                    );
-                }
+                self.content.as_widget().draw(
+                    tree,
+                    renderer,
+                    theme,
+                    &child_style,
+                    child_layout,
+                    cursor,
+                    viewport,
+                );
                 return;
             }
         }
 
-        // Rounded overflow-hidden or per-side border path:
+        // Rounded overflow-hidden, clipped, or per-side border path:
         // 1. Paint background + shadow first
         if self.background.is_some() || has_shadow {
             renderer.fill_quad(
@@ -470,14 +627,7 @@ where
         }
 
         // 2. Paint children (with inner rounded-clip propagation when `clip_rounded`)
-        let [bt, br, bb, bl] = self.border_widths;
         if self.clip_rounded {
-            let inner_bounds = Rectangle {
-                x: bounds.x + bl,
-                y: bounds.y + bt,
-                width: (bounds.width - bl - br).max(0.0),
-                height: (bounds.height - bt - bb).max(0.0),
-            };
             let inner_radius = [
                 (eff_radius[0] - bt.max(bl)).max(0.0),
                 (eff_radius[1] - bt.max(br)).max(0.0),
@@ -501,8 +651,8 @@ where
                     );
                 });
             }
-        } else if self.clip_rect {
-            if let Some(clip_bounds) = bounds.intersection(viewport) {
+        } else if self.clip_x || self.clip_y {
+            if let Some(clip_bounds) = self.axis_clip_bounds(inner_bounds, viewport) {
                 renderer.with_layer(clip_bounds, |renderer| {
                     self.content.as_widget().draw(
                         tree,
@@ -556,10 +706,8 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let child_viewport = if self.clip_rect {
-            layout
-                .bounds()
-                .intersection(viewport)
+        let child_viewport = if self.clip_x || self.clip_y {
+            self.axis_clip_bounds(layout.bounds(), viewport)
                 .unwrap_or_else(|| Rectangle::with_size(Size::ZERO))
         } else {
             *viewport
@@ -784,6 +932,24 @@ impl<'a, Message, Theme, Renderer> IssClip<'a, Message, Theme, Renderer> {
             clip_y,
         }
     }
+
+    fn axis_clip_bounds(&self, bounds: Rectangle, viewport: &Rectangle) -> Option<Rectangle> {
+        let clip_rect = Rectangle {
+            x: if self.clip_x { bounds.x } else { viewport.x },
+            y: if self.clip_y { bounds.y } else { viewport.y },
+            width: if self.clip_x {
+                bounds.width
+            } else {
+                viewport.width
+            },
+            height: if self.clip_y {
+                bounds.height
+            } else {
+                viewport.height
+            },
+        };
+        clip_rect.intersection(viewport)
+    }
 }
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -883,9 +1049,8 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) -> event::Status {
-        let clip_bounds = layout
-            .bounds()
-            .intersection(viewport)
+        let clip_bounds = self
+            .axis_clip_bounds(layout.bounds(), viewport)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
         self.content.as_widget_mut().on_event(
             tree,
@@ -909,7 +1074,7 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        if let Some(clip_bounds) = layout.bounds().intersection(viewport) {
+        if let Some(clip_bounds) = self.axis_clip_bounds(layout.bounds(), viewport) {
             renderer.with_layer(clip_bounds, |renderer| {
                 self.content.as_widget().draw(
                     tree,
@@ -932,9 +1097,8 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let clip_bounds = layout
-            .bounds()
-            .intersection(viewport)
+        let clip_bounds = self
+            .axis_clip_bounds(layout.bounds(), viewport)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
         self.content.as_widget().mouse_interaction(
             tree,
@@ -1341,35 +1505,47 @@ where
 #[derive(Debug, Clone, Copy)]
 struct PositionedState {
     z_index: i16,
+    z_explicit: bool,
+    is_relative: bool,
 }
 
-/// Positions an `absolute` overlay layer inside an [`IssStack`] using CSS `top`, `right`,
-/// `bottom`, `left`, `inset-0`, and `z-*` semantics (including negative offsets for overhanging badges).
+/// Positions an `absolute`, `fixed`, or `relative` layer using CSS `top`, `right`, `bottom`,
+/// `left`, `inset-*` (including fractional & negative offsets), and `z-*` semantics.
 pub(crate) struct IssPositioned<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
-    top: Option<f32>,
-    right: Option<f32>,
-    bottom: Option<f32>,
-    left: Option<f32>,
+    top: Option<IssOffset>,
+    right: Option<IssOffset>,
+    bottom: Option<IssOffset>,
+    left: Option<IssOffset>,
     z_index: i16,
+    z_explicit: bool,
+    is_relative: bool,
 }
 
 impl<'a, Message, Theme, Renderer> IssPositioned<'a, Message, Theme, Renderer> {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         content: Element<'a, Message, Theme, Renderer>,
-        top: Option<f32>,
-        right: Option<f32>,
-        bottom: Option<f32>,
-        left: Option<f32>,
-        z_index: Option<i16>,
+        top: Option<IssOffset>,
+        right: Option<IssOffset>,
+        bottom: Option<IssOffset>,
+        left: Option<IssOffset>,
+        z_index: Option<ZIndex>,
+        is_relative: bool,
     ) -> Self {
+        let (z_val, z_explicit) = match z_index {
+            Some(ZIndex::Value(v)) => (v, true),
+            Some(ZIndex::Auto) | None => (0, false),
+        };
         Self {
             content,
             top,
             right,
             bottom,
             left,
-            z_index: z_index.unwrap_or(0),
+            z_index: z_val,
+            z_explicit,
+            is_relative,
         }
     }
 }
@@ -1386,6 +1562,8 @@ where
     fn state(&self) -> tree::State {
         tree::State::new(PositionedState {
             z_index: self.z_index,
+            z_explicit: self.z_explicit,
+            is_relative: self.is_relative,
         })
     }
 
@@ -1394,12 +1572,20 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
-        tree.state.downcast_mut::<PositionedState>().z_index = self.z_index;
+        *tree.state.downcast_mut::<PositionedState>() = PositionedState {
+            z_index: self.z_index,
+            z_explicit: self.z_explicit,
+            is_relative: self.is_relative,
+        };
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Fill)
+        if self.is_relative {
+            self.content.as_widget().size()
+        } else {
+            Size::new(Length::Fill, Length::Fill)
+        }
     }
 
     fn layout(
@@ -1408,10 +1594,41 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        if self.is_relative {
+            let ref_size = limits.max();
+            let mut child_node =
+                self.content
+                    .as_widget()
+                    .layout(&mut tree.children[0], renderer, limits);
+            let child_size = child_node.size();
+            let dx = match (
+                self.left.and_then(|o| o.resolve(ref_size.width)),
+                self.right.and_then(|o| o.resolve(ref_size.width)),
+            ) {
+                (Some(l), _) => l,
+                (None, Some(r)) => -r,
+                (None, None) => 0.0,
+            };
+            let dy = match (
+                self.top.and_then(|o| o.resolve(ref_size.height)),
+                self.bottom.and_then(|o| o.resolve(ref_size.height)),
+            ) {
+                (Some(t), _) => t,
+                (None, Some(b)) => -b,
+                (None, None) => 0.0,
+            };
+            child_node = child_node.move_to(Point::new(dx.round(), dy.round()));
+            return layout::Node::with_children(child_size, vec![child_node]);
+        }
+
         let stack_size = limits.max();
         let child_hint = self.content.as_widget().size();
+        let left_px = self.left.and_then(|o| o.resolve(stack_size.width));
+        let right_px = self.right.and_then(|o| o.resolve(stack_size.width));
+        let top_px = self.top.and_then(|o| o.resolve(stack_size.height));
+        let bottom_px = self.bottom.and_then(|o| o.resolve(stack_size.height));
 
-        let (min_w, max_w) = match (self.left, self.right) {
+        let (min_w, max_w) = match (left_px, right_px) {
             (Some(l), Some(r)) => {
                 let avail = (stack_size.width - l - r).max(0.0);
                 if matches!(child_hint.width, Length::Fixed(_)) {
@@ -1423,7 +1640,7 @@ where
             _ => (0.0, stack_size.width.max(0.0)),
         };
 
-        let (min_h, max_h) = match (self.top, self.bottom) {
+        let (min_h, max_h) = match (top_px, bottom_px) {
             (Some(t), Some(b)) => {
                 let avail = (stack_size.height - t - b).max(0.0);
                 if matches!(child_hint.height, Length::Fixed(_)) {
@@ -1442,12 +1659,12 @@ where
                 .layout(&mut tree.children[0], renderer, &child_limits);
         let child_size = child_node.size();
 
-        let x = match (self.left, self.right) {
+        let x = match (left_px, right_px) {
             (Some(l), _) => l,
             (None, Some(r)) => stack_size.width - r - child_size.width,
             (None, None) => 0.0,
         };
-        let y = match (self.top, self.bottom) {
+        let y = match (top_px, bottom_px) {
             (Some(t), _) => t,
             (None, Some(b)) => stack_size.height - b - child_size.height,
             (None, None) => 0.0,
@@ -1505,6 +1722,24 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        if let Some(target_z) = current_z_pass() {
+            if self.z_explicit {
+                if self.z_index != target_z {
+                    return;
+                }
+                let _guard = ZPassGuard::set(None);
+                self.content.as_widget().draw(
+                    &tree.children[0],
+                    renderer,
+                    theme,
+                    style,
+                    layout.children().next().unwrap(),
+                    cursor,
+                    viewport,
+                );
+                return;
+            }
+        }
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -1561,14 +1796,177 @@ where
     }
 }
 
+/// Stacking-context isolation boundary wrapper (`isolate`) for non-stack containers.
+pub(crate) struct IssIsolate<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+}
+
+impl<'a, Message, Theme, Renderer> IssIsolate<'a, Message, Theme, Renderer> {
+    pub(crate) fn new(content: Element<'a, Message, Theme, Renderer>) -> Self {
+        Self { content }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssIsolate<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<StackState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(StackState { isolated: true })
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.state.downcast_mut::<StackState>().isolated = true;
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let child_node = self
+            .content
+            .as_widget()
+            .layout(&mut tree.children[0], renderer, limits);
+        let size = child_node.size();
+        layout::Node::with_children(size, vec![child_node])
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content.as_widget().operate(
+            &mut tree.children[0],
+            layout.children().next().unwrap(),
+            renderer,
+            operation,
+        );
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        self.content.as_widget_mut().on_event(
+            &mut tree.children[0],
+            event,
+            layout.children().next().unwrap(),
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        if let Some(target_z) = current_z_pass() {
+            if target_z != 0 {
+                return;
+            }
+        }
+        let _guard = ZPassGuard::set(None);
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout.children().next().unwrap(),
+            renderer,
+            translation,
+        )
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssIsolate<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(iso: IssIsolate<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(iso)
+    }
+}
+
 /// Overlay stack container (`relative`) that lays out non-positioned flow children inside
-/// `base_padding`, positions `absolute` ([`IssPositioned`]) children against the full padding box,
-/// and renders layers in stable `z-*` order.
+/// `base_padding`, positions `absolute`/`fixed` ([`IssPositioned`]) children against the full
+/// padding box, honors `isolate` vs `isolation-auto` stacking contexts, and renders layers in
+/// stable `z-*` order (including negative `-z-*`).
 pub(crate) struct IssStack<'a, Message, Theme, Renderer> {
     children: Vec<Element<'a, Message, Theme, Renderer>>,
     base_padding: Padding,
     width: Length,
     height: Length,
+    isolated: bool,
 }
 
 impl<'a, Message, Theme, Renderer> IssStack<'a, Message, Theme, Renderer> {
@@ -1577,33 +1975,34 @@ impl<'a, Message, Theme, Renderer> IssStack<'a, Message, Theme, Renderer> {
         base_padding: Padding,
         width: Length,
         height: Length,
+        isolated: bool,
     ) -> Self {
         Self {
             children,
             base_padding,
             width,
             height,
+            isolated,
         }
     }
 
-    fn z_sorted_indices(&self, tree: &Tree) -> Vec<usize>
-    where
-        Renderer: iced::advanced::Renderer,
-    {
-        let pos_tag = tree::Tag::of::<PositionedState>();
+    fn child_pos_state(child_tree: &Tree) -> Option<PositionedState> {
+        if child_tree.tag == tree::Tag::of::<PositionedState>() {
+            Some(*child_tree.state.downcast_ref::<PositionedState>())
+        } else {
+            None
+        }
+    }
+
+    fn z_sorted_indices(&self, tree: &Tree) -> Vec<usize> {
         let mut order: Vec<(i16, usize)> = self
             .children
             .iter()
             .enumerate()
-            .map(|(i, child)| {
-                let z = if child.as_widget().tag() == pos_tag {
-                    tree.children[i]
-                        .state
-                        .downcast_ref::<PositionedState>()
-                        .z_index
-                } else {
-                    0
-                };
+            .map(|(i, _)| {
+                let z = Self::child_pos_state(&tree.children[i])
+                    .map(|st| st.z_index)
+                    .unwrap_or(0);
                 (z, i)
             })
             .collect();
@@ -1617,11 +2016,22 @@ impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
 where
     Renderer: iced::advanced::Renderer,
 {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<StackState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(StackState {
+            isolated: self.isolated,
+        })
+    }
+
     fn children(&self) -> Vec<Tree> {
         self.children.iter().map(Tree::new).collect()
     }
 
     fn diff(&self, tree: &mut Tree) {
+        tree.state.downcast_mut::<StackState>().isolated = self.isolated;
         tree.diff_children(&self.children);
     }
 
@@ -1635,18 +2045,20 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let pos_tag = tree::Tag::of::<PositionedState>();
         let pad_h = self.base_padding.left + self.base_padding.right;
         let pad_v = self.base_padding.top + self.base_padding.bottom;
-        let base_limits = limits.shrink(Size::new(pad_h, pad_v));
+        let base_limits = limits.loose().shrink(Size::new(pad_h, pad_v));
 
         let mut nodes: Vec<Option<layout::Node>> = (0..self.children.len()).map(|_| None).collect();
         let mut intrinsic_w: f32 = 0.0;
         let mut intrinsic_h: f32 = 0.0;
 
-        // Pass 1: non-positioned base flow layers determine intrinsic stack size
+        // Pass 1: non-positioned and `relative` flow layers determine intrinsic stack size
         for (i, child) in self.children.iter().enumerate() {
-            if child.as_widget().tag() != pos_tag {
+            let is_out_of_flow = Self::child_pos_state(&tree.children[i])
+                .map(|st| !st.is_relative)
+                .unwrap_or(false);
+            if !is_out_of_flow {
                 let node = child
                     .as_widget()
                     .layout(&mut tree.children[i], renderer, &base_limits)
@@ -1663,7 +2075,7 @@ where
             Size::new(intrinsic_w, intrinsic_h),
         );
 
-        // Pass 2: absolute overlay layers position against the full padding box (`stack_size`)
+        // Pass 2: `absolute` and `fixed` overlay layers position against the full padding box
         let overlay_limits = layout::Limits::new(stack_size, stack_size);
         for (i, child) in self.children.iter().enumerate() {
             if nodes[i].is_none() {
@@ -1742,17 +2154,160 @@ where
         viewport: &Rectangle,
     ) {
         let layouts: Vec<Layout<'_>> = layout.children().collect();
-        let order = self.z_sorted_indices(tree);
-        for i in order {
-            self.children[i].as_widget().draw(
-                &tree.children[i],
-                renderer,
-                theme,
-                style,
-                layouts[i],
-                cursor,
-                viewport,
-            );
+
+        if let Some(outer_z) = current_z_pass() {
+            if !self.isolated {
+                // Non-isolated nested stack participates directly in the enclosing stacking context.
+                for i in 0..self.children.len() {
+                    let pos = Self::child_pos_state(&tree.children[i]);
+                    if outer_z == 0 {
+                        match pos {
+                            Some(st) if st.z_explicit => {
+                                if st.z_index == 0 {
+                                    let _guard = ZPassGuard::set(None);
+                                    self.children[i].as_widget().draw(
+                                        &tree.children[i],
+                                        renderer,
+                                        theme,
+                                        style,
+                                        layouts[i],
+                                        cursor,
+                                        viewport,
+                                    );
+                                }
+                            }
+                            _ => {
+                                self.children[i].as_widget().draw(
+                                    &tree.children[i],
+                                    renderer,
+                                    theme,
+                                    style,
+                                    layouts[i],
+                                    cursor,
+                                    viewport,
+                                );
+                            }
+                        }
+                    } else {
+                        match pos {
+                            Some(st) if st.z_explicit => {
+                                if st.z_index == outer_z {
+                                    let _guard = ZPassGuard::set(None);
+                                    self.children[i].as_widget().draw(
+                                        &tree.children[i],
+                                        renderer,
+                                        theme,
+                                        style,
+                                        layouts[i],
+                                        cursor,
+                                        viewport,
+                                    );
+                                }
+                            }
+                            _ => {
+                                if subtree_has_escaping_z(&tree.children[i], outer_z) {
+                                    self.children[i].as_widget().draw(
+                                        &tree.children[i],
+                                        renderer,
+                                        theme,
+                                        style,
+                                        layouts[i],
+                                        cursor,
+                                        viewport,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+            // Isolated stack paints atomically during outer_z == 0 and skips outer_z != 0.
+            if outer_z != 0 {
+                return;
+            }
+        }
+
+        // Stacking-context root: collect all distinct z-layers participating in this context.
+        let mut layers: Vec<i16> = vec![0];
+        for i in 0..self.children.len() {
+            collect_escaping_z_layers(&tree.children[i], &mut layers);
+        }
+        layers.sort_unstable();
+        layers.dedup();
+
+        let use_layers = layers.len() > 1;
+        for layer_z in layers {
+            let draw_layer = |renderer: &mut Renderer| {
+                let _pass = ZPassGuard::set(Some(layer_z));
+                for i in 0..self.children.len() {
+                    let pos = Self::child_pos_state(&tree.children[i]);
+                    if layer_z == 0 {
+                        match pos {
+                            Some(st) if st.z_explicit => {
+                                if st.z_index == 0 {
+                                    let _local = ZPassGuard::set(None);
+                                    self.children[i].as_widget().draw(
+                                        &tree.children[i],
+                                        renderer,
+                                        theme,
+                                        style,
+                                        layouts[i],
+                                        cursor,
+                                        viewport,
+                                    );
+                                }
+                            }
+                            _ => {
+                                self.children[i].as_widget().draw(
+                                    &tree.children[i],
+                                    renderer,
+                                    theme,
+                                    style,
+                                    layouts[i],
+                                    cursor,
+                                    viewport,
+                                );
+                            }
+                        }
+                    } else {
+                        match pos {
+                            Some(st) if st.z_explicit => {
+                                if st.z_index == layer_z {
+                                    let _local = ZPassGuard::set(None);
+                                    self.children[i].as_widget().draw(
+                                        &tree.children[i],
+                                        renderer,
+                                        theme,
+                                        style,
+                                        layouts[i],
+                                        cursor,
+                                        viewport,
+                                    );
+                                }
+                            }
+                            _ => {
+                                if subtree_has_escaping_z(&tree.children[i], layer_z) {
+                                    self.children[i].as_widget().draw(
+                                        &tree.children[i],
+                                        renderer,
+                                        theme,
+                                        style,
+                                        layouts[i],
+                                        cursor,
+                                        viewport,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            if use_layers {
+                renderer.with_layer(*viewport, draw_layer);
+            } else {
+                draw_layer(renderer);
+            }
         }
     }
 

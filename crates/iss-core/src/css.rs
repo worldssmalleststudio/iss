@@ -1,9 +1,10 @@
 //! Exact Tailwind CSS v4 inline CSS emitter for 1:1 HTML parity fixtures.
 
 use crate::style::{
-    AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Columns, FlexDirection,
-    FontFamily, FontWeight, IssLength, IssStyle, JustifyContent, LineHeight, Overflow, Position,
-    ShadowPreset, TextAlign, DEFAULT_BORDER_COLOR,
+    AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
+    Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssLength, IssOffset,
+    IssStyle, JustifyContent, LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior,
+    Position, ShadowPreset, TextAlign, Visibility, ZIndex, DEFAULT_BORDER_COLOR,
 };
 
 fn fmt_num(v: f32) -> String {
@@ -35,11 +36,36 @@ fn fmt_length(len: IssLength) -> String {
     }
 }
 
+fn fmt_offset(off: IssOffset) -> String {
+    match off {
+        IssOffset::Px(px) => fmt_px(px),
+        IssOffset::Auto => String::from("auto"),
+        IssOffset::Fraction(n, d) => {
+            let pct = (f64::from(n) / f64::from(d)) * 100.0;
+            if (pct - pct.round()).abs() < 1e-6 {
+                format!("{}%", pct.round() as i32)
+            } else {
+                format!("{pct:.6}%")
+            }
+        }
+    }
+}
+
 fn fmt_overflow(o: Overflow) -> &'static str {
     match o {
         Overflow::Visible => "visible",
         Overflow::Hidden => "hidden",
+        Overflow::Clip => "clip",
         Overflow::Auto => "auto",
+        Overflow::Scroll => "scroll",
+    }
+}
+
+fn fmt_overscroll(o: OverscrollBehavior) -> &'static str {
+    match o {
+        OverscrollBehavior::Auto => "auto",
+        OverscrollBehavior::Contain => "contain",
+        OverscrollBehavior::None => "none",
     }
 }
 
@@ -70,31 +96,118 @@ impl IssStyle {
     pub fn to_inline_css(&self) -> String {
         let mut decls: Vec<String> = Vec::new();
 
+        // Box Sizing, Visibility, Float, Clear, Isolation, Object Fit & Object Position
+        if let Some(bs) = self.box_sizing {
+            decls.push(match bs {
+                BoxSizing::Border => String::from("box-sizing: border-box"),
+                BoxSizing::Content => String::from("box-sizing: content-box"),
+            });
+        }
+        if let Some(vis) = self.visibility {
+            decls.push(match vis {
+                Visibility::Visible => String::from("visibility: visible"),
+                Visibility::Hidden => String::from("visibility: hidden"),
+                Visibility::Collapse => String::from("visibility: collapse"),
+            });
+        }
+        if let Some(fl) = self.float {
+            decls.push(match fl {
+                Float::None => String::from("float: none"),
+                Float::Left => String::from("float: left"),
+                Float::Right => String::from("float: right"),
+                Float::Start => String::from("float: inline-start"),
+                Float::End => String::from("float: inline-end"),
+            });
+        }
+        if let Some(cl) = self.clear {
+            decls.push(match cl {
+                Clear::None => String::from("clear: none"),
+                Clear::Left => String::from("clear: left"),
+                Clear::Right => String::from("clear: right"),
+                Clear::Both => String::from("clear: both"),
+                Clear::Start => String::from("clear: inline-start"),
+                Clear::End => String::from("clear: inline-end"),
+            });
+        }
+        if let Some(iso) = self.isolation {
+            decls.push(match iso {
+                Isolation::Auto => String::from("isolation: auto"),
+                Isolation::Isolate => String::from("isolation: isolate"),
+            });
+        }
+        if let Some(of) = self.object_fit {
+            decls.push(match of {
+                ObjectFit::Contain => String::from("object-fit: contain"),
+                ObjectFit::Cover => String::from("object-fit: cover"),
+                ObjectFit::Fill => String::from("object-fit: fill"),
+                ObjectFit::None => String::from("object-fit: none"),
+                ObjectFit::ScaleDown => String::from("object-fit: scale-down"),
+            });
+        }
+        if let Some(op) = self.object_position {
+            decls.push(match op {
+                ObjectPosition::Center => String::from("object-position: center"),
+                ObjectPosition::Top => String::from("object-position: top"),
+                ObjectPosition::Bottom => String::from("object-position: bottom"),
+                ObjectPosition::Left => String::from("object-position: left"),
+                ObjectPosition::Right => String::from("object-position: right"),
+                ObjectPosition::TopLeft => String::from("object-position: left top"),
+                ObjectPosition::TopRight => String::from("object-position: right top"),
+                ObjectPosition::BottomLeft => String::from("object-position: left bottom"),
+                ObjectPosition::BottomRight => String::from("object-position: right bottom"),
+            });
+        }
+
         // Positioning & Stacking
         if let Some(pos) = self.position {
             decls.push(match pos {
+                Position::Static => String::from("position: static"),
                 Position::Relative => String::from("position: relative"),
                 Position::Absolute => String::from("position: absolute"),
+                Position::Fixed => String::from("position: fixed"),
+                Position::Sticky => String::from("position: sticky"),
             });
         }
         if let Some(t) = self.pos_top {
-            decls.push(format!("top: {}", fmt_px(t)));
+            decls.push(format!("top: {}", fmt_offset(t)));
         }
         if let Some(r) = self.pos_right {
-            decls.push(format!("right: {}", fmt_px(r)));
+            decls.push(format!("right: {}", fmt_offset(r)));
         }
         if let Some(b) = self.pos_bottom {
-            decls.push(format!("bottom: {}", fmt_px(b)));
+            decls.push(format!("bottom: {}", fmt_offset(b)));
         }
         if let Some(l) = self.pos_left {
-            decls.push(format!("left: {}", fmt_px(l)));
+            decls.push(format!("left: {}", fmt_offset(l)));
         }
         if let Some(z) = self.z_index {
-            decls.push(format!("z-index: {z}"));
+            match z {
+                ZIndex::Auto => decls.push(String::from("z-index: auto")),
+                ZIndex::Value(v) => decls.push(format!("z-index: {v}")),
+            }
         }
 
-        // Display: Grid or Flexbox
-        if self.display_grid || self.grid_cols.is_some() {
+        // Display: explicit display utility, Grid, or Flexbox
+        if let Some(disp) = self.display {
+            decls.push(match disp {
+                Display::Block => String::from("display: block"),
+                Display::InlineBlock => String::from("display: inline-block"),
+                Display::Inline => String::from("display: inline"),
+                Display::Flex => String::from("display: flex"),
+                Display::InlineFlex => String::from("display: inline-flex"),
+                Display::Grid => String::from("display: grid"),
+                Display::InlineGrid => String::from("display: inline-grid"),
+                Display::Contents => String::from("display: contents"),
+                Display::None => String::from("display: none"),
+            });
+            if disp != Display::None {
+                if let Some(cols) = self.grid_cols {
+                    decls.push(format!(
+                        "grid-template-columns: repeat({cols}, minmax(0, 1fr))"
+                    ));
+                }
+            }
+        } else if self.display_grid || self.grid_cols.is_some() {
             decls.push(String::from("display: grid"));
             if let Some(cols) = self.grid_cols {
                 decls.push(format!(
@@ -280,6 +393,21 @@ impl IssStyle {
                 }
                 if let Some(y) = oy {
                     decls.push(format!("overflow-y: {}", fmt_overflow(y)));
+                }
+            }
+        }
+
+        // Overscroll Behavior
+        match (self.overscroll_x, self.overscroll_y) {
+            (Some(ox), Some(oy)) if ox == oy => {
+                decls.push(format!("overscroll-behavior: {}", fmt_overscroll(ox)));
+            }
+            (ox, oy) => {
+                if let Some(x) = ox {
+                    decls.push(format!("overscroll-behavior-x: {}", fmt_overscroll(x)));
+                }
+                if let Some(y) = oy {
+                    decls.push(format!("overscroll-behavior-y: {}", fmt_overscroll(y)));
                 }
             }
         }

@@ -33,6 +33,7 @@
 extern crate self as iss;
 
 mod decorators;
+mod layout_m5;
 mod layout_widgets;
 mod sized;
 
@@ -40,21 +41,23 @@ use iced::alignment;
 use iced::border::{Border, Radius};
 use iced::font::{Family, Font, Weight};
 use iced::widget::{
-    button, container, scrollable, text, text_input, Button, Column, Container, Row, Scrollable,
-    Space, Text, TextInput,
+    button, container, image as iced_widget_image, scrollable, text, text_input, Button, Column,
+    Container, Row, Scrollable, Space, Text, TextInput,
 };
-use iced::{Background, Color, Element, Length, Padding, Pixels, Shadow, Vector};
+use iced::{Background, Color, Element, Length, Padding, Pixels, Shadow, Size, Vector};
 
 pub use crate::decorators::IssRoundedClip;
+pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
 #[doc(hidden)]
 pub use iss_core as __private_core;
 pub use iss_core::{
-    palette, parse_classes, AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside,
-    Breakpoint, Columns, FlexDirection, FontFamily, FontWeight, IssColor, IssLength, IssStyle,
-    IssTheme, JustifyContent, LineHeight, Overflow, ParseError, Position, Px, ResolvedStyle,
-    ShadowPreset, StateStyle, StylePatch, TextAlign, TwUnit, DEFAULT_BORDER_COLOR,
-    DEFAULT_RING_COLOR,
+    palette, parse_classes, AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Breakpoint, Clear, Columns, Display, FlexDirection, Float, FontFamily, FontWeight,
+    Isolation, IssColor, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, LineHeight,
+    ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, ParseError, Position, Px,
+    ResolvedStyle, ShadowPreset, StateStyle, StylePatch, TextAlign, TwUnit, Visibility, ZIndex,
+    DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
 };
 pub use iss_macros::tw;
 
@@ -63,12 +66,14 @@ pub use iss_macros::tw;
 /// Unused surfaces tree-shake cleanly to 0 bytes with `lto = "thin"`.
 pub mod typed {
     pub use crate::{
-        box_tw, button_tw, col_tw, columns_tw, flex_tw, grid_tw, inline_box_tw, input_tw, palette,
-        row_tw, stack_tw, text_tw, tw_resolve, tw_responsive, tw_themed, AspectRatio,
-        BoxDecorationBreak, BreakEdge, BreakInside, Breakpoint, Columns, FontFamily, IntoIss,
-        IssAspectRatio, IssBoxDecoration, IssColor, IssColumns, IssLength, IssRoundedClip,
-        IssStyle, IssTheme, IssViewport, LineHeight, Overflow, Position, Px, ResolvedStyle,
-        ShadowPreset, StateStyle, StylePatch, TwExt, TwUnit,
+        box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
+        input_tw, palette, row_tw, stack_tw, text_tw, tw_resolve, tw_responsive, tw_themed,
+        AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear,
+        Columns, Display, Float, FontFamily, IntoIss, Isolation, IssAspectRatio, IssBoxDecoration,
+        IssColor, IssColumns, IssFloatFlow, IssHidden, IssImage, IssLength, IssOffset,
+        IssRoundedClip, IssScrollable, IssStyle, IssTheme, IssViewport, IssVisibility, LineHeight,
+        ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, Position, Px, ResolvedStyle,
+        ShadowPreset, StateStyle, StylePatch, TwExt, TwUnit, Visibility, ZIndex,
     };
 
     /// Starts a new typed [`IssStyle`] builder (`IssStyle::new()`).
@@ -82,11 +87,13 @@ pub mod typed {
 /// `tw!`, and widget constructors over the single [`IssStyle`] IR.
 pub mod short {
     pub use crate::{
-        box_tw, button_tw, col_tw, columns_tw, flex_tw, grid_tw, inline_box_tw, input_tw, palette,
-        row_tw, stack_tw, text_tw, tw, tw_resolve, tw_responsive, tw_themed, AspectRatio,
-        BoxDecorationBreak, BreakEdge, BreakInside, Columns, IntoIss, IssAspectRatio,
-        IssBoxDecoration, IssColor, IssColumns, IssStyle, IssTheme, IssViewport, Px, ResolvedStyle,
-        StateStyle, StylePatch, TwExt, TwUnit,
+        box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
+        input_tw, palette, row_tw, stack_tw, text_tw, tw, tw_resolve, tw_responsive, tw_themed,
+        AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
+        Display, Float, IntoIss, Isolation, IssAspectRatio, IssBoxDecoration, IssColor, IssColumns,
+        IssFloatFlow, IssHidden, IssImage, IssOffset, IssScrollable, IssStyle, IssTheme,
+        IssViewport, IssVisibility, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior,
+        Position, Px, ResolvedStyle, StateStyle, StylePatch, TwExt, TwUnit, Visibility, ZIndex,
     };
 
     /// Shorthand for `IssStyle::new()`.
@@ -103,8 +110,10 @@ pub mod short {
 }
 
 use crate::decorators::{
-    corners_to_radius, IssAlignSnap, IssClip, IssPositioned, IssRing, IssStack, IssSurface,
+    corners_to_radius, IssAlignSnap, IssClip, IssIsolate, IssPositioned, IssRing, IssStack,
+    IssSurface,
 };
+use crate::layout_m5::{is_hidden_element, IssFloatMeta};
 use crate::layout_widgets::IssBreakMeta;
 use crate::sized::IssSized;
 
@@ -342,19 +351,44 @@ fn effective_padding(style: &IssStyle) -> Padding {
     }
 }
 
+fn content_box_extra(style: &IssStyle) -> Size {
+    if style.box_sizing == Some(BoxSizing::Content) {
+        let [pt, pr, pb, pl] = style.resolved_padding();
+        let [bt, br, bb, bl] = style.resolved_border_widths();
+        Size::new(pl + pr + bl + br, pt + pb + bt + bb)
+    } else {
+        Size::ZERO
+    }
+}
+
+fn is_out_of_flow_position(pos: Option<Position>) -> bool {
+    matches!(pos, Some(Position::Absolute | Position::Fixed))
+}
+
 fn resolve_box_lengths(style: &IssStyle) -> (Length, Length, bool) {
+    let extra = content_box_extra(style);
     let needs_sized_wrapper = matches!(style.width, Some(IssLength::Fraction(_, _)))
         || matches!(style.height, Some(IssLength::Fraction(_, _)))
         || style.min_width.is_some()
         || style.min_height.is_some();
 
+    let abs_stretch_x = is_out_of_flow_position(style.position)
+        && style.pos_left.is_some_and(IssOffset::is_definite)
+        && style.pos_right.is_some_and(IssOffset::is_definite);
+    let abs_stretch_y = is_out_of_flow_position(style.position)
+        && style.pos_top.is_some_and(IssOffset::is_definite)
+        && style.pos_bottom.is_some_and(IssOffset::is_definite);
+
     let mut w = match style.width {
-        Some(IssLength::Px(px)) => Length::Fixed(px),
+        Some(IssLength::Px(px)) => Length::Fixed(px + extra.width),
         Some(IssLength::Full) | Some(IssLength::Fraction(_, _)) => Length::Fill,
         Some(IssLength::Auto) | None => {
-            if style.position == Some(Position::Absolute)
-                && style.pos_left.is_some()
-                && style.pos_right.is_some()
+            if abs_stretch_x
+                || (style.display == Some(Display::Block)
+                    && !matches!(
+                        style.float,
+                        Some(Float::Left | Float::Right | Float::Start | Float::End)
+                    ))
             {
                 Length::Fill
             } else {
@@ -364,13 +398,10 @@ fn resolve_box_lengths(style: &IssStyle) -> (Length, Length, bool) {
     };
 
     let mut h = match style.height {
-        Some(IssLength::Px(px)) => Length::Fixed(px),
+        Some(IssLength::Px(px)) => Length::Fixed(px + extra.height),
         Some(IssLength::Full) | Some(IssLength::Fraction(_, _)) => Length::Fill,
         Some(IssLength::Auto) | None => {
-            if style.position == Some(Position::Absolute)
-                && style.pos_top.is_some()
-                && style.pos_bottom.is_some()
-            {
+            if abs_stretch_y {
                 Length::Fill
             } else {
                 Length::Shrink
@@ -512,6 +543,11 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::Renderer + 'a,
 {
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
+
+    let extra = content_box_extra(&style);
     let (width, height, needs_sized) = resolve_box_lengths(&style);
     let bg = style.resolved_bg(None).map(to_iced_color);
     let border_widths = style.resolved_border_widths();
@@ -524,11 +560,11 @@ where
         .unwrap_or_default();
     let text_color = style.resolved_text_color(None).map(to_iced_color);
     let max_width = match style.max_width {
-        Some(IssLength::Px(mw)) => mw,
+        Some(IssLength::Px(mw)) => mw + extra.width,
         _ => f32::INFINITY,
     };
     let max_height = match style.max_height {
-        Some(IssLength::Px(mh)) => mh,
+        Some(IssLength::Px(mh)) => mh + extra.height,
         _ => f32::INFINITY,
     };
     let u_pad = if skip_user_padding {
@@ -539,18 +575,20 @@ where
     let b_pad = border_padding(&style);
 
     let surface: Element<'a, Message, Theme, Renderer> = if style.is_scrollable() {
-        let dir = match (style.overflow_x, style.overflow_y) {
-            (Some(Overflow::Auto), Some(Overflow::Auto)) => scrollable::Direction::Both {
+        let scroll_x = matches!(style.overflow_x, Some(Overflow::Auto | Overflow::Scroll));
+        let scroll_y = matches!(style.overflow_y, Some(Overflow::Auto | Overflow::Scroll));
+        let dir = match (scroll_x, scroll_y) {
+            (true, true) => scrollable::Direction::Both {
                 vertical: slim_scrollbar(),
                 horizontal: slim_scrollbar(),
             },
-            (Some(Overflow::Auto), _) => scrollable::Direction::Horizontal(slim_scrollbar()),
+            (true, false) => scrollable::Direction::Horizontal(slim_scrollbar()),
             _ => scrollable::Direction::Vertical(slim_scrollbar()),
         };
 
         let inner_w = if content.as_widget().size_hint().width.is_fill()
             || align_x_override.is_some()
-            || !matches!(style.overflow_x, Some(Overflow::Auto))
+            || !scroll_x
         {
             Length::Fill
         } else {
@@ -573,14 +611,27 @@ where
             padded_inner = padded_inner.align_y(ay);
         }
 
-        let scroller = Scrollable::new(padded_inner)
+        let scroller: Element<'a, Message, Theme, Renderer> = Scrollable::new(padded_inner)
             .direction(dir)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(|_theme: &Theme, status| slim_scrollable_style(status));
+            .style(|_theme: &Theme, status| slim_scrollable_style(status))
+            .into();
+
+        let guarded: Element<'a, Message, Theme, Renderer> = if matches!(
+            style.overscroll_x,
+            Some(OverscrollBehavior::Contain | OverscrollBehavior::None)
+        ) || matches!(
+            style.overscroll_y,
+            Some(OverscrollBehavior::Contain | OverscrollBehavior::None)
+        ) {
+            IssScrollable::new(scroller, style.overscroll_x, style.overscroll_y).into()
+        } else {
+            scroller
+        };
 
         IssSurface::new(
-            scroller.into(),
+            guarded,
             b_pad,
             width,
             height,
@@ -593,12 +644,28 @@ where
             shadow,
             text_color,
             true,
+            true,
             has_radius,
+            false,
+            false,
         )
         .into()
     } else if style.is_clipped() {
-        let clip_x = matches!(style.overflow_x, Some(Overflow::Hidden)) || style.truncate;
-        let clip_y = matches!(style.overflow_y, Some(Overflow::Hidden));
+        let mut clip_x =
+            matches!(style.overflow_x, Some(Overflow::Hidden | Overflow::Clip)) || style.truncate;
+        let mut clip_y = matches!(style.overflow_y, Some(Overflow::Hidden | Overflow::Clip));
+        // CSS Overflow Level 3: setting one axis to `hidden` promotes the unspecified/visible
+        // perpendicular axis to `auto` (clipping both axes), whereas `clip` stays single-axis.
+        if style.overflow_x == Some(Overflow::Hidden)
+            && matches!(style.overflow_y, None | Some(Overflow::Visible))
+        {
+            clip_y = true;
+        }
+        if style.overflow_y == Some(Overflow::Hidden)
+            && matches!(style.overflow_x, None | Some(Overflow::Visible))
+        {
+            clip_x = true;
+        }
 
         let hint = content.as_widget().size_hint();
         let inner_w = if hint.width.is_fill() || align_x_override.is_some() {
@@ -638,11 +705,16 @@ where
             border_radius,
             shadow,
             text_color,
-            true,
-            has_radius,
+            clip_x,
+            clip_y,
+            clip_x && clip_y && has_radius,
+            false,
+            false,
         )
         .into()
     } else {
+        let allow_overflow_x = matches!(style.overflow_x, Some(Overflow::Visible));
+        let allow_overflow_y = matches!(style.overflow_y, Some(Overflow::Visible));
         let aligned_content = if align_x_override.is_some() || align_y_override.is_some() {
             IssAlignSnap::new(content, align_x_override, align_y_override).into()
         } else {
@@ -668,18 +740,21 @@ where
             text_color,
             false,
             false,
+            false,
+            allow_overflow_x,
+            allow_overflow_y,
         )
         .into()
     };
 
     let mut elem = surface;
 
-    let abs_stretch_x = style.position == Some(Position::Absolute)
-        && style.pos_left.is_some()
-        && style.pos_right.is_some();
-    let abs_stretch_y = style.position == Some(Position::Absolute)
-        && style.pos_top.is_some()
-        && style.pos_bottom.is_some();
+    let abs_stretch_x = is_out_of_flow_position(style.position)
+        && style.pos_left.is_some_and(IssOffset::is_definite)
+        && style.pos_right.is_some_and(IssOffset::is_definite);
+    let abs_stretch_y = is_out_of_flow_position(style.position)
+        && style.pos_top.is_some_and(IssOffset::is_definite)
+        && style.pos_bottom.is_some_and(IssOffset::is_definite);
 
     if let Some(ratio) = style.aspect_ratio.and_then(AspectRatio::ratio) {
         elem = IssAspectRatio::new(
@@ -691,6 +766,7 @@ where
             style.max_width,
             style.min_height,
             style.max_height,
+            extra,
             style.flex_grow,
             abs_stretch_x,
             abs_stretch_y,
@@ -705,6 +781,7 @@ where
             style.max_width,
             style.min_height,
             style.max_height,
+            extra,
             style.flex_grow,
         )
         .into();
@@ -717,7 +794,21 @@ where
         }
     }
 
+    if let Some(vis) = style.visibility {
+        if vis != Visibility::Visible {
+            elem = IssVisibility::new(elem, vis).into();
+        }
+    }
+
     elem = apply_outer_margin(elem, &style);
+
+    if style.isolation == Some(Isolation::Isolate) && !skip_user_padding {
+        elem = IssIsolate::new(elem).into();
+    }
+
+    if style.float.is_some() || style.clear.is_some() {
+        elem = IssFloatMeta::new(elem, style.float, style.clear).into();
+    }
 
     let mb = style.margin_bottom.unwrap_or(0.0);
     if style.break_before.is_some()
@@ -735,7 +826,7 @@ where
         .into();
     }
 
-    if style.position == Some(Position::Absolute) {
+    if matches!(style.position, Some(Position::Absolute | Position::Fixed)) {
         elem = IssPositioned::new(
             elem,
             style.pos_top,
@@ -743,6 +834,24 @@ where
             style.pos_bottom,
             style.pos_left,
             style.z_index,
+            false,
+        )
+        .into();
+    } else if style.position == Some(Position::Relative)
+        && (style.pos_top.is_some()
+            || style.pos_right.is_some()
+            || style.pos_bottom.is_some()
+            || style.pos_left.is_some()
+            || style.z_index.is_some())
+    {
+        elem = IssPositioned::new(
+            elem,
+            style.pos_top,
+            style.pos_right,
+            style.pos_bottom,
+            style.pos_left,
+            style.z_index,
+            true,
         )
         .into();
     }
@@ -812,7 +921,13 @@ where
     Renderer: iced::advanced::Renderer + 'a,
 {
     let style = classes.into_iss();
-    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children.into_iter().collect();
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
+    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
+        .into_iter()
+        .filter(|c| !is_hidden_element(c))
+        .collect();
     let has_fill_child = children_vec
         .iter()
         .any(|c| c.as_widget().size_hint().width.is_fill());
@@ -860,13 +975,13 @@ where
 
     let (box_w, box_h, _) = resolve_box_lengths(&style);
     let outer_has_width = !matches!(box_w, Length::Shrink)
-        || (style.position == Some(Position::Absolute)
-            && style.pos_left.is_some()
-            && style.pos_right.is_some());
+        || (is_out_of_flow_position(style.position)
+            && style.pos_left.is_some_and(IssOffset::is_definite)
+            && style.pos_right.is_some_and(IssOffset::is_definite));
     let outer_has_height = !matches!(box_h, Length::Shrink)
-        || (style.position == Some(Position::Absolute)
-            && style.pos_top.is_some()
-            && style.pos_bottom.is_some());
+        || (is_out_of_flow_position(style.position)
+            && style.pos_top.is_some_and(IssOffset::is_definite)
+            && style.pos_bottom.is_some_and(IssOffset::is_definite));
 
     let inner_width = match justify {
         JustifyContent::Between if outer_has_width => Length::Fill,
@@ -917,7 +1032,13 @@ where
     Renderer: iced::advanced::Renderer + 'a,
 {
     let style = classes.into_iss();
-    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children.into_iter().collect();
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
+    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
+        .into_iter()
+        .filter(|c| !is_hidden_element(c))
+        .collect();
     let has_fill_child = children_vec
         .iter()
         .any(|c| c.as_widget().size_hint().height.is_fill());
@@ -965,13 +1086,13 @@ where
 
     let (box_w, box_h, _) = resolve_box_lengths(&style);
     let outer_has_width = !matches!(box_w, Length::Shrink)
-        || (style.position == Some(Position::Absolute)
-            && style.pos_left.is_some()
-            && style.pos_right.is_some());
+        || (is_out_of_flow_position(style.position)
+            && style.pos_left.is_some_and(IssOffset::is_definite)
+            && style.pos_right.is_some_and(IssOffset::is_definite));
     let outer_has_height = !matches!(box_h, Length::Shrink)
-        || (style.position == Some(Position::Absolute)
-            && style.pos_top.is_some()
-            && style.pos_bottom.is_some());
+        || (is_out_of_flow_position(style.position)
+            && style.pos_top.is_some_and(IssOffset::is_definite)
+            && style.pos_bottom.is_some_and(IssOffset::is_definite));
 
     let inner_width = if outer_has_width {
         Length::Fill
@@ -1048,7 +1169,13 @@ where
     Renderer: iced::advanced::Renderer + 'a,
 {
     let style = classes.into_iss();
-    let layers_vec: Vec<Element<'a, Message, Theme, Renderer>> = layers.into_iter().collect();
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
+    let layers_vec: Vec<Element<'a, Message, Theme, Renderer>> = layers
+        .into_iter()
+        .filter(|c| !is_hidden_element(c))
+        .collect();
     let (box_w, box_h, _) = resolve_box_lengths(&style);
     let inner_w = if !matches!(box_w, Length::Shrink) {
         Length::Fill
@@ -1061,8 +1188,80 @@ where
         Length::Shrink
     };
 
-    let stack = IssStack::new(layers_vec, user_padding(&style), inner_w, inner_h);
+    let isolated = style.isolation == Some(Isolation::Isolate)
+        || matches!(style.z_index, Some(ZIndex::Value(_)));
+    let stack = IssStack::new(layers_vec, user_padding(&style), inner_w, inner_h, isolated);
     wrap_in_styled_container(stack.into(), style, None, None, true)
+}
+
+/// Creates a Tailwind-styled CSS Float/Clear Block Formatting Context (`flow_tw`) supporting
+/// `float-left`, `float-right`, `float-start`, `float-end`, `float-none`, and
+/// `clear-left`, `clear-right`, `clear-both`, `clear-start`, `clear-end`, `clear-none`.
+pub fn flow_tw<'a, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let style = classes.into_iss();
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
+    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
+        .into_iter()
+        .filter(|c| !is_hidden_element(c))
+        .collect();
+    let (_, box_h, _) = resolve_box_lengths(&style);
+    let inner_h = if !matches!(box_h, Length::Shrink) {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+    let flow = IssFloatFlow::new(children_vec, Length::Fill, inner_h);
+    wrap_in_styled_container(flow.into(), style, None, None, false)
+}
+
+/// Creates a Tailwind-styled raster image widget (`image_tw`) supporting exact CSS
+/// `object-fit` (`object-contain`, `object-cover`, `object-fill`, `object-none`,
+/// `object-scale-down`) and `object-position` (`object-top-left`..`object-bottom-right`).
+pub fn image_tw<'a, Message, Theme, Renderer>(
+    handle: impl Into<iced_widget_image::Handle>,
+    classes: impl IntoIss,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
+{
+    let style = classes.into_iss();
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
+    let (box_w, box_h, _) = resolve_box_lengths(&style);
+    let has_ratio = matches!(style.aspect_ratio, Some(AspectRatio::Ratio(_, _)));
+    let inner_w = if !matches!(box_w, Length::Shrink) || has_ratio {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+    let inner_h = if !matches!(box_h, Length::Shrink) || has_ratio {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+
+    let fit = style.object_fit.unwrap_or(ObjectFit::Fill);
+    let pos = style.object_position.unwrap_or(ObjectPosition::Center);
+    let opacity = style.opacity.unwrap_or(1.0);
+    let img = IssImage::new(handle.into(), fit, pos, opacity, inner_w, inner_h);
+    wrap_in_styled_container(img.into(), style, None, None, false)
 }
 
 /// Creates a Tailwind-styled equal-column CSS Grid (`grid`, `grid-cols-1..6`, `gap-*`,
@@ -1079,6 +1278,9 @@ where
     Renderer: iced::advanced::Renderer + 'a,
 {
     let style = classes.into_iss();
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
     let cols = usize::from(style.grid_cols.unwrap_or(1).max(1));
     let gx = style.gap_x.unwrap_or(0.0);
     let gy = style.gap_y.unwrap_or(0.0);
@@ -1088,7 +1290,10 @@ where
         Some(AlignItems::Start) | None => alignment::Vertical::Top,
     };
 
-    let mut iter = children.into_iter().peekable();
+    let mut iter = children
+        .into_iter()
+        .filter(|c| !is_hidden_element(c))
+        .peekable();
     let mut rows: Vec<Element<'a, Message, Theme, Renderer>> = Vec::new();
 
     while iter.peek().is_some() {
@@ -1132,7 +1337,13 @@ where
     Renderer: iced::advanced::Renderer + 'a,
 {
     let style = classes.into_iss();
-    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children.into_iter().collect();
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
+    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
+        .into_iter()
+        .filter(|c| !is_hidden_element(c))
+        .collect();
     let cols_spec = style.columns.unwrap_or(Columns::Auto);
     let col_gap = style.gap_x.unwrap_or(16.0);
     let (_, box_h, _) = resolve_box_lengths(&style);
@@ -1162,6 +1373,9 @@ where
     Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
 {
     let style = classes.into_iss();
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
     let mode = style
         .box_decoration_break
         .unwrap_or(BoxDecorationBreak::Slice);
@@ -1218,7 +1432,7 @@ where
 
     elem = apply_outer_margin(elem, &style);
 
-    if style.position == Some(Position::Absolute) {
+    if matches!(style.position, Some(Position::Absolute | Position::Fixed)) {
         elem = IssPositioned::new(
             elem,
             style.pos_top,
@@ -1226,6 +1440,7 @@ where
             style.pos_bottom,
             style.pos_left,
             style.z_index,
+            false,
         )
         .into();
     }
@@ -1579,6 +1794,12 @@ mod tests {
          break-inside-avoid-column box-decoration-clone"
     );
 
+    const COMPILE_TIME_M5: IssStyle = tw!(
+        "box-content inline-block invisible float-left clear-both isolate \
+         object-cover object-top-left overflow-x-clip overscroll-contain \
+         fixed top-1/2 left-1/2 -z-10"
+    );
+
     #[test]
     fn compile_time_tw_matches_runtime_parser_and_typed_builder() {
         let runtime = "p-4 bg-zinc-900 border border-zinc-700 rounded-xl shadow-md \
@@ -1647,6 +1868,23 @@ mod tests {
             .break_inside_avoid_column()
             .box_decoration_clone();
         assert_eq!(COMPILE_TIME_M4, typed_m4);
+
+        let typed_m5 = IssStyle::new()
+            .box_content()
+            .inline_block()
+            .invisible()
+            .float_left()
+            .clear_both()
+            .isolate()
+            .object_cover()
+            .object_top_left()
+            .overflow_x_clip()
+            .overscroll_contain()
+            .fixed()
+            .top_half()
+            .left_half()
+            .neg_z_10();
+        assert_eq!(COMPILE_TIME_M5, typed_m5);
 
         let vp = IssViewport::dark(800.0);
         assert_eq!(vp.breakpoint(), Breakpoint::Md);

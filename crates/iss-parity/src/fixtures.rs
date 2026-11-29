@@ -5,11 +5,13 @@
 //! - an Iced widget tree (`iss::box_tw`, `iss::row_tw`, `iss::col_tw`, `iss::flex_tw`, `iss::grid_tw`, `iss::columns_tw`, `iss::inline_box_tw`, `iss::stack_tw`, `iss::text_tw`, `iss::button_tw`)
 //! - an HTML document using `iss_core::parse_classes(classes).unwrap().resolve(width, is_dark).to_inline_css()`
 
-use iced::widget::Space;
+use std::sync::OnceLock;
+
+use iced::widget::{image as iced_image, Space};
 use iced::{Element, Theme};
 use iss::{
-    box_tw, button_tw, col_tw, columns_tw, flex_tw, grid_tw, inline_box_tw, row_tw, stack_tw,
-    text_tw, IssColor,
+    box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
+    row_tw, stack_tw, text_tw, IssColor,
 };
 
 pub type ParityElement = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
@@ -63,6 +65,15 @@ pub enum ParityNode {
     Stack {
         classes: &'static str,
         children: Vec<ParityNode>,
+    },
+    /// CSS Float/Clear block formatting context (`flow_tw`).
+    Flow {
+        classes: &'static str,
+        children: Vec<ParityNode>,
+    },
+    /// Replaced-media raster image (`image_tw`) using the shared deterministic geometric test pattern.
+    TestImage {
+        classes: &'static str,
     },
     /// Styled text (`text_tw`).
     Text {
@@ -122,6 +133,14 @@ impl ParityNode {
 
     pub fn stack(classes: &'static str, children: Vec<ParityNode>) -> Self {
         Self::Stack { classes, children }
+    }
+
+    pub fn flow(classes: &'static str, children: Vec<ParityNode>) -> Self {
+        Self::Flow { classes, children }
+    }
+
+    pub fn test_image(classes: &'static str) -> Self {
+        Self::TestImage { classes }
     }
 
     pub fn text(content: &'static str, classes: &'static str) -> Self {
@@ -226,6 +245,22 @@ impl ParityNode {
                     .collect();
                 stack_tw(elems, style)
             }
+            Self::Flow { classes, children } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let elems: Vec<ParityElement> = children
+                    .iter()
+                    .map(|c| c.to_iced_with(viewport_width, is_dark))
+                    .collect();
+                flow_tw(elems, style)
+            }
+            Self::TestImage { classes } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                image_tw(test_pattern_handle(), style)
+            }
             Self::Text { content, classes } => {
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
@@ -259,17 +294,40 @@ impl ParityNode {
                 let mut css = String::from(
                     "display: flex; align-items: flex-start; justify-content: flex-start;",
                 );
-                let abs_stretch_x = style.position == Some(iss_core::Position::Absolute)
-                    && style.pos_left.is_some()
-                    && style.pos_right.is_some();
-                let abs_stretch_y = style.position == Some(iss_core::Position::Absolute)
-                    && style.pos_top.is_some()
-                    && style.pos_bottom.is_some();
+                let abs_stretch_x = matches!(
+                    style.position,
+                    Some(iss_core::Position::Absolute | iss_core::Position::Fixed)
+                ) && style
+                    .pos_left
+                    .is_some_and(iss_core::IssOffset::is_definite)
+                    && style
+                        .pos_right
+                        .is_some_and(iss_core::IssOffset::is_definite);
+                let abs_stretch_y = matches!(
+                    style.position,
+                    Some(iss_core::Position::Absolute | iss_core::Position::Fixed)
+                ) && style
+                    .pos_top
+                    .is_some_and(iss_core::IssOffset::is_definite)
+                    && style
+                        .pos_bottom
+                        .is_some_and(iss_core::IssOffset::is_definite);
                 let has_ratio = matches!(
                     style.aspect_ratio,
                     Some(iss_core::AspectRatio::Ratio(_, _))
                 );
-                let has_definite_w = style.width.is_some() || style.flex_grow || abs_stretch_x;
+                let is_block_fill = style.display == Some(iss_core::Display::Block)
+                    && !matches!(
+                        style.float,
+                        Some(
+                            iss_core::Float::Left
+                                | iss_core::Float::Right
+                                | iss_core::Float::Start
+                                | iss_core::Float::End
+                        )
+                    );
+                let has_definite_w =
+                    style.width.is_some() || style.flex_grow || abs_stretch_x || is_block_fill;
                 let has_definite_h = style.height.is_some() || abs_stretch_y;
                 if !has_definite_w && !(has_ratio && has_definite_h) {
                     css.push_str(" width: fit-content;");
@@ -461,6 +519,37 @@ impl ParityNode {
                     .collect();
                 format!(r#"<div style="{css}">{inner}</div>"#)
             }
+            Self::Flow { classes, children } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let mut css = String::from("display: flow-root;");
+                let inline = style.to_inline_css();
+                if !inline.is_empty() {
+                    css.push(' ');
+                    css.push_str(&inline);
+                    css.push(';');
+                }
+                let inner: String = children
+                    .iter()
+                    .map(|c| c.to_html_with(viewport_width, is_dark))
+                    .collect();
+                format!(r#"<div style="{css}">{inner}</div>"#)
+            }
+            Self::TestImage { classes } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let mut css = String::from("display: block;");
+                let inline = style.to_inline_css();
+                if !inline.is_empty() {
+                    css.push(' ');
+                    css.push_str(&inline);
+                    css.push(';');
+                }
+                let data_url = test_pattern_data_url();
+                format!(r#"<img src="{data_url}" style="{css}" />"#)
+            }
             Self::Text { content, classes } => {
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
@@ -628,7 +717,7 @@ impl ParityFixture {
     }
 }
 
-/// Returns all 19 Tailwind CSS v4 Docs parity fixtures (Pages 1-19, with Page 13 tested at both 360px and 720px).
+/// Returns all 23 Tailwind CSS v4 Docs parity fixtures (Pages 1-23, with Page 13 tested at both 360px and 720px).
 pub fn all_fixtures() -> Vec<ParityFixture> {
     vec![
         page_01_spacing(),
@@ -651,7 +740,127 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_17_columns(),
         page_18_column_breaks(),
         page_19_box_decoration(),
+        page_20_box_display_visibility(),
+        page_21_float_clear_isolation(),
+        page_22_object_fit_position(),
+        page_23_overflow_position_z(),
     ]
+}
+
+/// Deterministic `144x96` (3:2) pixel-sharp geometric test pattern shared identically between
+/// Chromium (`data:image/png;base64,...`) and `iced_tiny_skia` (`Handle::from_rgba`).
+pub const TEST_PATTERN_W: u32 = 144;
+pub const TEST_PATTERN_H: u32 = 96;
+
+fn generate_test_pattern_rgba() -> Vec<u8> {
+    let mut pixels = vec![0u8; (TEST_PATTERN_W * TEST_PATTERN_H * 4) as usize];
+    for y in 0..TEST_PATTERN_H {
+        for x in 0..TEST_PATTERN_W {
+            let mut rgb = match (x < TEST_PATTERN_W / 2, y < TEST_PATTERN_H / 2) {
+                (true, true) => {
+                    if x < 24 && y < 24 {
+                        [0x03, 0x69, 0xa1] // sky-700
+                    } else {
+                        [0x0e, 0xa5, 0xe9] // sky-500
+                    }
+                }
+                (false, true) => {
+                    if x >= TEST_PATTERN_W - 24 && y < 24 {
+                        [0xd9, 0x77, 0x06] // amber-600
+                    } else {
+                        [0xf5, 0xe0, 0x27] // #F5E027
+                    }
+                }
+                (true, false) => {
+                    if x < 24 && y >= TEST_PATTERN_H - 24 {
+                        [0x06, 0x5f, 0x46] // emerald-800
+                    } else {
+                        [0x10, 0xb9, 0x81] // emerald-500
+                    }
+                }
+                (false, false) => {
+                    if x >= TEST_PATTERN_W - 24 && y >= TEST_PATTERN_H - 24 {
+                        [0x9f, 0x12, 0x39] // rose-800
+                    } else {
+                        [0xf4, 0x3f, 0x5e] // rose-500
+                    }
+                }
+            };
+
+            // Crisp 8px white center crosshair
+            if (68..76).contains(&x) || (44..52).contains(&y) {
+                rgb = [0xff, 0xff, 0xff];
+            }
+            // Crisp 24x24 zinc-950 center anchor box
+            if (60..84).contains(&x) && (36..60).contains(&y) {
+                rgb = [0x09, 0x09, 0x0b];
+            }
+
+            let idx = ((y * TEST_PATTERN_W + x) * 4) as usize;
+            pixels[idx] = rgb[0];
+            pixels[idx + 1] = rgb[1];
+            pixels[idx + 2] = rgb[2];
+            pixels[idx + 3] = 255;
+        }
+    }
+    pixels
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 { u32::from(chunk[1]) } else { 0 };
+        let b2 = if chunk.len() > 2 { u32::from(chunk[2]) } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Shared Iced image handle for the deterministic geometric test pattern.
+pub fn test_pattern_handle() -> iced_image::Handle {
+    static HANDLE: OnceLock<iced_image::Handle> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| {
+            iced_image::Handle::from_rgba(
+                TEST_PATTERN_W,
+                TEST_PATTERN_H,
+                generate_test_pattern_rgba(),
+            )
+        })
+        .clone()
+}
+
+/// Shared PNG `data:image/png;base64,...` URL for the exact same deterministic test pattern.
+pub fn test_pattern_data_url() -> &'static str {
+    static DATA_URL: OnceLock<String> = OnceLock::new();
+    DATA_URL
+        .get_or_init(|| {
+            let rgba = generate_test_pattern_rgba();
+            let mut png_bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut png_bytes, TEST_PATTERN_W, TEST_PATTERN_H);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header().expect("encode test PNG header");
+                writer.write_image_data(&rgba).expect("encode test PNG data");
+            }
+            format!("data:image/png;base64,{}", encode_base64(&png_bytes))
+        })
+        .as_str()
 }
 
 /// Page 1: Spacing: nested boxes with `p-4`, `px-6 py-3`, `pt-2 pb-4 pl-6 pr-2`, `gap-4`.
@@ -1895,6 +2104,375 @@ pub fn page_18_column_breaks() -> ParityFixture {
                                 ParityNode::text("Intact Block", "text-xs font-semibold text-emerald-300"),
                                 ParityNode::empty_box("w-full h-10 bg-emerald-500/30 rounded-lg"),
                                 ParityNode::empty_box("w-full h-10 bg-violet-500/40 rounded-lg"),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 20: Box Sizing (`box-border` vs `box-content`), Display (`block`, `inline-block`, `hidden`),
+/// and Visibility (`visible`, `invisible`).
+pub fn page_20_box_display_visibility() -> ParityFixture {
+    ParityFixture::standard(
+        "page_20_box_display_visibility",
+        "Page 20: Box Sizing, Display & Visibility (`box-border`, `box-content`, `block`, `inline-block`, `hidden`, `invisible`)",
+        99.0,
+        ParityNode::col(
+            "w-full h-full p-3.5 gap-3 bg-zinc-950",
+            vec![
+                // Top row: `box-border` vs `box-content` with identical `w-24 h-16 p-3 border-4` + `block` vs `inline-block`
+                ParityNode::row(
+                    "w-full gap-3 items-start",
+                    vec![
+                        ParityNode::col(
+                            "p-3 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                            vec![
+                                ParityNode::text("box-border", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::box_with(
+                                    "box-border w-24 h-16 p-3 border-4 border-sky-400 bg-sky-500/25 rounded-lg",
+                                    ParityNode::empty_box("w-full h-full bg-sky-400 rounded-sm"),
+                                ),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "p-3 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                            vec![
+                                ParityNode::text("box-content", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::box_with(
+                                    "box-content w-24 h-16 p-3 border-4 border-[#F5E027] bg-amber-500/20 rounded-lg",
+                                    ParityNode::empty_box("w-full h-full bg-[#F5E027] rounded-sm"),
+                                ),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "flex-1 p-3 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                            vec![
+                                ParityNode::text("display", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::flow(
+                                    "w-full",
+                                    vec![
+                                        ParityNode::empty_box(
+                                            "block h-6 mb-2 bg-emerald-500 rounded-md",
+                                        ),
+                                        ParityNode::box_with(
+                                            "inline-block px-2.5 py-1 bg-violet-500 rounded-md",
+                                            ParityNode::text(
+                                                "inline-block",
+                                                "text-xs font-bold text-white",
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Bottom row: 3-box `hidden` (middle collapses) vs 3-box `invisible` (middle keeps slot)
+                ParityNode::row(
+                    "w-full gap-3",
+                    vec![
+                        ParityNode::col(
+                            "flex-1 p-3 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                            vec![
+                                ParityNode::text("hidden (collapses)", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::row(
+                                    "w-full gap-3",
+                                    vec![
+                                        ParityNode::empty_box("w-14 h-12 bg-sky-500 rounded-lg"),
+                                        ParityNode::empty_box("hidden w-14 h-12 bg-rose-500 rounded-lg"),
+                                        ParityNode::empty_box("w-14 h-12 bg-emerald-500 rounded-lg"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "flex-1 p-3 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                            vec![
+                                ParityNode::text("invisible (keeps slot)", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::row(
+                                    "w-full gap-3",
+                                    vec![
+                                        ParityNode::empty_box("w-14 h-12 bg-sky-500 rounded-lg"),
+                                        ParityNode::empty_box("invisible w-14 h-12 bg-rose-500 rounded-lg"),
+                                        ParityNode::empty_box("w-14 h-12 bg-emerald-500 rounded-lg"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 21: Float, Clear & Isolation (`float-left`, `float-right`, `clear-both`, `isolate` vs `isolation-auto`).
+pub fn page_21_float_clear_isolation() -> ParityFixture {
+    ParityFixture::standard(
+        "page_21_float_clear_isolation",
+        "Page 21: Float, Clear & Isolation (`float-left`, `float-right`, `clear-both`, `isolate`, `isolation-auto`)",
+        98.5,
+        ParityNode::col(
+            "w-full h-full p-3 gap-3 bg-zinc-950",
+            vec![
+                // Top section: float-left + float-right + adjacent block + clear-both footer bar
+                ParityNode::flow(
+                    "w-full p-3 bg-zinc-900 border border-zinc-800 rounded-2xl",
+                    vec![
+                        ParityNode::box_with(
+                            "float-left w-24 h-14 mr-3 mb-2 items-center justify-center bg-sky-500 rounded-xl",
+                            ParityNode::text("float-left", "text-xs font-bold text-white"),
+                        ),
+                        ParityNode::box_with(
+                            "float-right w-24 h-16 ml-3 mb-2 items-center justify-center bg-[#F5E027] rounded-xl",
+                            ParityNode::text("float-right", "text-xs font-bold text-[#141416]"),
+                        ),
+                        ParityNode::box_with(
+                            "block h-12 p-2.5 mb-2 bg-zinc-800 border border-zinc-700 rounded-xl overflow-hidden",
+                            ParityNode::text("Adjacent flow block", "text-xs font-semibold text-zinc-200"),
+                        ),
+                        ParityNode::box_with(
+                            "clear-both block w-full px-3 py-2 bg-emerald-500/20 border border-emerald-400/50 rounded-xl",
+                            ParityNode::text(
+                                "clear-both footer clears both floats",
+                                "text-xs font-semibold text-emerald-300",
+                            ),
+                        ),
+                    ],
+                ),
+                // Bottom section: `isolate` local stacking context vs `isolation-auto` escaping `z-50`
+                ParityNode::row(
+                    "w-full flex-1 gap-3",
+                    vec![
+                        ParityNode::col(
+                            "flex-1 h-full p-3 gap-2 bg-zinc-900 border border-zinc-800 rounded-2xl",
+                            vec![
+                                ParityNode::text("isolate (traps z-50)", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::stack(
+                                    "relative isolate w-full flex-1",
+                                    vec![
+                                        ParityNode::stack(
+                                            "relative isolate w-28 h-20 bg-zinc-800 border border-zinc-700 rounded-xl",
+                                            vec![ParityNode::box_with(
+                                                "absolute top-2.5 left-5 w-24 h-12 items-center justify-center bg-sky-500 rounded-lg z-50",
+                                                ParityNode::text("z-50", "text-xs font-bold text-white"),
+                                            )],
+                                        ),
+                                        ParityNode::box_with(
+                                            "absolute top-6 left-14 w-24 h-12 items-center justify-center bg-[#F5E027] border-2 border-zinc-950 rounded-lg z-10",
+                                            ParityNode::text("z-10", "text-xs font-bold text-[#141416]"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "flex-1 h-full p-3 gap-2 bg-zinc-900 border border-zinc-800 rounded-2xl",
+                            vec![
+                                ParityNode::text("isolation-auto (escapes)", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::stack(
+                                    "relative isolate w-full flex-1",
+                                    vec![
+                                        ParityNode::stack(
+                                            "relative isolation-auto w-28 h-20 bg-zinc-800 border border-zinc-700 rounded-xl",
+                                            vec![ParityNode::box_with(
+                                                "absolute top-2.5 left-5 w-24 h-12 items-center justify-center bg-sky-500 rounded-lg z-50",
+                                                ParityNode::text("z-50", "text-xs font-bold text-white"),
+                                            )],
+                                        ),
+                                        ParityNode::box_with(
+                                            "absolute top-6 left-14 w-24 h-12 items-center justify-center bg-[#F5E027] border-2 border-zinc-950 rounded-lg z-10",
+                                            ParityNode::text("z-10", "text-xs font-bold text-[#141416]"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 22: Object Fit & Object Position (`object-contain`, `object-cover`, `object-fill`,
+/// `object-none`, `object-scale-down`, `object-top-left`, `object-center`, `object-bottom-right`).
+pub fn page_22_object_fit_position() -> ParityFixture {
+    ParityFixture::standard(
+        "page_22_object_fit_position",
+        "Page 22: Object Fit & Object Position (`object-contain/cover/fill/none/scale-down`, `object-top-left/center/bottom-right`)",
+        98.5,
+        ParityNode::col(
+            "w-full h-full p-3 gap-3 bg-zinc-950",
+            vec![
+                // Top row: 5 `object-fit` modes with exact `72x72` frames over the shared `144x96` pattern
+                ParityNode::row(
+                    "w-full gap-6",
+                    vec![
+                        ParityNode::col(
+                            "w-[72px] gap-1.5 items-center",
+                            vec![
+                                ParityNode::test_image("w-[72px] h-[72px] bg-zinc-900 object-contain"),
+                                ParityNode::text("contain", "text-xs font-semibold text-zinc-400"),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-[72px] gap-1.5 items-center",
+                            vec![
+                                ParityNode::test_image("w-[72px] h-[72px] bg-zinc-900 object-cover"),
+                                ParityNode::text("cover", "text-xs font-semibold text-zinc-400"),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-[72px] gap-1.5 items-center",
+                            vec![
+                                ParityNode::test_image("w-[72px] h-[72px] bg-zinc-900 object-fill"),
+                                ParityNode::text("fill", "text-xs font-semibold text-zinc-400"),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-[72px] gap-1.5 items-center",
+                            vec![
+                                ParityNode::test_image("w-[72px] h-[72px] bg-zinc-900 object-none"),
+                                ParityNode::text("none", "text-xs font-semibold text-zinc-400"),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-[72px] gap-1.5 items-center",
+                            vec![
+                                ParityNode::test_image("w-[72px] h-[72px] bg-zinc-900 object-scale-down"),
+                                ParityNode::text("scale-down", "text-xs font-semibold text-zinc-400"),
+                            ],
+                        ),
+                    ],
+                ),
+                ParityNode::empty_box("w-full h-[2px] bg-zinc-800"),
+                // Bottom row: 3 `object-position` cropped `object-cover` tiles (`144x72` -> exact 1:1 vertical crop)
+                ParityNode::row(
+                    "w-full gap-3",
+                    vec![
+                        ParityNode::col(
+                            "w-[144px] gap-1.5 items-center",
+                            vec![
+                                ParityNode::test_image(
+                                    "w-[144px] h-[72px] bg-zinc-900 object-cover object-top-left",
+                                ),
+                                ParityNode::text("object-top-left", "text-xs font-semibold text-zinc-400"),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-[144px] gap-1.5 items-center",
+                            vec![
+                                ParityNode::test_image(
+                                    "w-[144px] h-[72px] bg-zinc-900 object-cover object-center",
+                                ),
+                                ParityNode::text("object-center", "text-xs font-semibold text-zinc-400"),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-[144px] gap-1.5 items-center",
+                            vec![
+                                ParityNode::test_image(
+                                    "w-[144px] h-[72px] bg-zinc-900 object-cover object-bottom-right",
+                                ),
+                                ParityNode::text("object-bottom-right", "text-xs font-semibold text-zinc-400"),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 23: Complete Overflow (`overflow-visible`, `overflow-clip`, `overflow-x-hidden`),
+/// Fractional Position & Inset (`top-1/2 left-1/2`, `inset-x-4 bottom-3`), and Negative `z-index` (`-z-10`).
+pub fn page_23_overflow_position_z() -> ParityFixture {
+    ParityFixture::standard(
+        "page_23_overflow_position_z",
+        "Page 23: Overflow, Fractional Position & Negative Z (`overflow-visible/clip/x-hidden`, `top-1/2 left-1/2`, `-z-10`)",
+        98.5,
+        ParityNode::col(
+            "w-full h-full p-3 gap-3 bg-zinc-950",
+            vec![
+                // Top row: `overflow-visible` vs `overflow-clip` vs `overflow-x-hidden`
+                ParityNode::row(
+                    "w-full gap-4 items-start",
+                    vec![
+                        ParityNode::col(
+                            "w-28 gap-1.5 mr-8",
+                            vec![
+                                ParityNode::text("overflow-visible", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::box_with(
+                                    "overflow-visible w-28 h-16 p-2 bg-zinc-900 border border-zinc-700 rounded-xl",
+                                    ParityNode::box_with(
+                                        "w-36 shrink-0 h-10 px-2 items-center bg-sky-500 rounded-lg",
+                                        ParityNode::text("overflows", "text-xs font-bold text-white"),
+                                    ),
+                                ),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-28 gap-1.5",
+                            vec![
+                                ParityNode::text("overflow-clip", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::box_with(
+                                    "overflow-clip w-28 h-16 p-2 bg-zinc-900 border border-zinc-700 rounded-xl",
+                                    ParityNode::empty_box("w-36 shrink-0 h-24 bg-[#F5E027] rounded-lg"),
+                                ),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-28 gap-1.5",
+                            vec![
+                                ParityNode::text("overflow-x-hidden", "text-xs font-semibold text-zinc-400"),
+                                ParityNode::box_with(
+                                    "overflow-x-hidden w-28 h-16 p-2 bg-zinc-900 border border-zinc-700 rounded-xl",
+                                    ParityNode::empty_box("w-36 shrink-0 h-10 bg-emerald-500 rounded-lg"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Bottom row: fractional `top-1/2 left-1/2` + `inset-x-4 bottom-3` AND negative `-z-10` behind `z-0`/`z-10`
+                ParityNode::row(
+                    "w-full flex-1 gap-3",
+                    vec![
+                        ParityNode::stack(
+                            "relative isolate flex-1 h-full bg-zinc-900 border border-zinc-800 rounded-2xl",
+                            vec![
+                                ParityNode::box_with(
+                                    "absolute top-3 left-3 px-2 py-0.5 bg-zinc-800 rounded-md",
+                                    ParityNode::text("top-1/2 left-1/2", "text-xs font-semibold text-zinc-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "absolute top-1/2 left-1/2 w-20 h-7 items-center justify-center bg-sky-500 rounded-lg z-10",
+                                    ParityNode::text("50%, 50%", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "absolute inset-x-4 bottom-3 h-7 items-center justify-center bg-[#F5E027] rounded-lg z-20",
+                                    ParityNode::text("inset-x-4 bottom-3", "text-xs font-bold text-[#141416]"),
+                                ),
+                            ],
+                        ),
+                        ParityNode::stack(
+                            "relative isolate flex-1 h-full bg-zinc-900 border border-zinc-800 rounded-2xl",
+                            vec![
+                                ParityNode::box_with(
+                                    "absolute top-4 left-4 w-24 h-14 p-2 bg-rose-500 rounded-xl -z-10",
+                                    ParityNode::text("-z-10", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "absolute top-10 left-12 w-24 h-14 p-2 bg-zinc-700 border border-zinc-500 rounded-xl z-0",
+                                    ParityNode::text("z-0", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "absolute top-16 left-20 w-24 h-14 p-2 bg-[#F5E027] rounded-xl z-10",
+                                    ParityNode::text("z-10", "text-xs font-bold text-[#141416]"),
+                                ),
                             ],
                         ),
                     ],

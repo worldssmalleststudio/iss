@@ -20,6 +20,7 @@ pub(crate) struct IssSized<'a, Message, Theme, Renderer> {
     max_width: Option<IssLength>,
     min_height: Option<IssLength>,
     max_height: Option<IssLength>,
+    content_extra: Size,
     flex_grow: bool,
 }
 
@@ -33,6 +34,7 @@ impl<'a, Message, Theme, Renderer> IssSized<'a, Message, Theme, Renderer> {
         max_width: Option<IssLength>,
         min_height: Option<IssLength>,
         max_height: Option<IssLength>,
+        content_extra: Size,
         flex_grow: bool,
     ) -> Self {
         Self {
@@ -43,16 +45,17 @@ impl<'a, Message, Theme, Renderer> IssSized<'a, Message, Theme, Renderer> {
             max_width,
             min_height,
             max_height,
+            content_extra,
             flex_grow,
         }
     }
 
-    fn resolve_axis(len: Option<IssLength>, parent_max: f32) -> Option<f32> {
+    fn resolve_axis(len: Option<IssLength>, parent_max: f32, extra: f32) -> Option<f32> {
         match len? {
-            IssLength::Px(px) => Some(px),
-            IssLength::Full if parent_max.is_finite() => Some(parent_max),
+            IssLength::Px(px) => Some(px + extra),
+            IssLength::Full if parent_max.is_finite() => Some(parent_max + extra),
             IssLength::Fraction(n, d) if parent_max.is_finite() && d > 0 => {
-                Some(parent_max * (f32::from(n) / f32::from(d)))
+                Some(parent_max * (f32::from(n) / f32::from(d)) + extra)
             }
             _ => None,
         }
@@ -103,26 +106,26 @@ where
         let mut min_h = limits.min().height;
         let mut max_h = parent_max.height;
 
-        if let Some(w) = Self::resolve_axis(self.width, parent_max.width) {
+        if let Some(w) = Self::resolve_axis(self.width, parent_max.width, self.content_extra.width) {
             min_w = w.clamp(min_w, max_w);
             max_w = min_w;
         }
-        if let Some(h) = Self::resolve_axis(self.height, parent_max.height) {
+        if let Some(h) = Self::resolve_axis(self.height, parent_max.height, self.content_extra.height) {
             min_h = h.clamp(min_h, max_h);
             max_h = min_h;
         }
 
-        if let Some(mw) = Self::resolve_axis(self.min_width, parent_max.width) {
+        if let Some(mw) = Self::resolve_axis(self.min_width, parent_max.width, self.content_extra.width) {
             min_w = min_w.max(mw).min(max_w);
         }
-        if let Some(mw) = Self::resolve_axis(self.max_width, parent_max.width) {
+        if let Some(mw) = Self::resolve_axis(self.max_width, parent_max.width, self.content_extra.width) {
             max_w = max_w.min(mw);
             min_w = min_w.min(max_w);
         }
-        if let Some(mh) = Self::resolve_axis(self.min_height, parent_max.height) {
+        if let Some(mh) = Self::resolve_axis(self.min_height, parent_max.height, self.content_extra.height) {
             min_h = min_h.max(mh).min(max_h);
         }
-        if let Some(mh) = Self::resolve_axis(self.max_height, parent_max.height) {
+        if let Some(mh) = Self::resolve_axis(self.max_height, parent_max.height, self.content_extra.height) {
             max_h = max_h.min(mh);
             min_h = min_h.min(max_h);
         }

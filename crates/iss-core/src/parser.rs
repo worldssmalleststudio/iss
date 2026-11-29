@@ -8,9 +8,10 @@ use std::fmt;
 
 use crate::color::{parse_color_token, IssColor};
 use crate::style::{
-    AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Columns, FlexDirection,
-    FontFamily, FontWeight, IssLength, IssStyle, JustifyContent, LineHeight, Overflow, Position,
-    ShadowPreset, StateStyle, StylePatch, TextAlign,
+    AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
+    Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssLength, IssOffset,
+    IssStyle, JustifyContent, LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior,
+    Position, ShadowPreset, StateStyle, StylePatch, TextAlign, Visibility, ZIndex,
 };
 
 /// Error returned when parsing a Tailwind utility class list fails.
@@ -71,18 +72,31 @@ trait StyleTarget {
     fn set_break_after(&mut self, b: BreakEdge);
     fn set_break_inside(&mut self, b: BreakInside);
     fn set_box_decoration_break(&mut self, b: BoxDecorationBreak);
-    fn set_display_flex(&mut self);
+    fn set_box_sizing(&mut self, b: BoxSizing);
+    fn set_display(&mut self, d: Display);
+    fn set_visibility(&mut self, v: Visibility);
+    fn set_float(&mut self, f: Float);
+    fn set_clear(&mut self, c: Clear);
+    fn set_isolation(&mut self, i: Isolation);
+    fn set_object_fit(&mut self, f: ObjectFit);
+    fn set_object_position(&mut self, p: ObjectPosition);
     fn set_flex_direction(&mut self, dir: FlexDirection);
-    fn set_display_grid(&mut self);
     fn set_grid_cols(&mut self, cols: u8);
     fn set_align_items(&mut self, a: AlignItems);
     fn set_justify_content(&mut self, j: JustifyContent);
     fn set_flex_grow(&mut self);
     fn set_flex_shrink_zero(&mut self);
     fn set_overflow(&mut self, x: Option<Overflow>, y: Option<Overflow>);
+    fn set_overscroll(&mut self, x: Option<OverscrollBehavior>, y: Option<OverscrollBehavior>);
     fn set_position(&mut self, p: Position);
-    fn set_pos(&mut self, top: Option<f32>, right: Option<f32>, bottom: Option<f32>, left: Option<f32>);
-    fn set_z_index(&mut self, z: i16);
+    fn set_pos(
+        &mut self,
+        top: Option<IssOffset>,
+        right: Option<IssOffset>,
+        bottom: Option<IssOffset>,
+        left: Option<IssOffset>,
+    );
+    fn set_z_index(&mut self, z: ZIndex);
     fn set_bg(&mut self, c: IssColor);
     fn set_opacity(&mut self, op: f32);
     fn set_border_widths(&mut self, top: Option<f32>, right: Option<f32>, bottom: Option<f32>, left: Option<f32>);
@@ -140,12 +154,22 @@ impl StyleTarget for IssStyle {
     fn set_break_after(&mut self, b: BreakEdge) { self.break_after = Some(b); }
     fn set_break_inside(&mut self, b: BreakInside) { self.break_inside = Some(b); }
     fn set_box_decoration_break(&mut self, b: BoxDecorationBreak) { self.box_decoration_break = Some(b); }
-    fn set_display_flex(&mut self) { self.display_flex = true; }
+    fn set_box_sizing(&mut self, b: BoxSizing) { self.box_sizing = Some(b); }
+    fn set_display(&mut self, d: Display) {
+        self.display = Some(d);
+        self.display_flex = matches!(d, Display::Flex | Display::InlineFlex);
+        self.display_grid = matches!(d, Display::Grid | Display::InlineGrid);
+    }
+    fn set_visibility(&mut self, v: Visibility) { self.visibility = Some(v); }
+    fn set_float(&mut self, f: Float) { self.float = Some(f); }
+    fn set_clear(&mut self, c: Clear) { self.clear = Some(c); }
+    fn set_isolation(&mut self, i: Isolation) { self.isolation = Some(i); }
+    fn set_object_fit(&mut self, f: ObjectFit) { self.object_fit = Some(f); }
+    fn set_object_position(&mut self, p: ObjectPosition) { self.object_position = Some(p); }
     fn set_flex_direction(&mut self, dir: FlexDirection) {
         self.display_flex = true;
         self.flex_direction = Some(dir);
     }
-    fn set_display_grid(&mut self) { self.display_grid = true; }
     fn set_grid_cols(&mut self, cols: u8) {
         self.display_grid = true;
         self.grid_cols = Some(cols);
@@ -158,14 +182,24 @@ impl StyleTarget for IssStyle {
         if let Some(v) = x { self.overflow_x = Some(v); }
         if let Some(v) = y { self.overflow_y = Some(v); }
     }
+    fn set_overscroll(&mut self, x: Option<OverscrollBehavior>, y: Option<OverscrollBehavior>) {
+        if let Some(v) = x { self.overscroll_x = Some(v); }
+        if let Some(v) = y { self.overscroll_y = Some(v); }
+    }
     fn set_position(&mut self, p: Position) { self.position = Some(p); }
-    fn set_pos(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
+    fn set_pos(
+        &mut self,
+        t: Option<IssOffset>,
+        r: Option<IssOffset>,
+        b: Option<IssOffset>,
+        l: Option<IssOffset>,
+    ) {
         if let Some(v) = t { self.pos_top = Some(v); }
         if let Some(v) = r { self.pos_right = Some(v); }
         if let Some(v) = b { self.pos_bottom = Some(v); }
         if let Some(v) = l { self.pos_left = Some(v); }
     }
-    fn set_z_index(&mut self, z: i16) { self.z_index = Some(z); }
+    fn set_z_index(&mut self, z: ZIndex) { self.z_index = Some(z); }
     fn set_bg(&mut self, c: IssColor) { self.bg = Some(c); }
     fn set_opacity(&mut self, op: f32) { self.opacity = Some(op); }
     fn set_border_widths(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
@@ -244,12 +278,22 @@ impl StyleTarget for StylePatch {
     fn set_break_after(&mut self, b: BreakEdge) { self.break_after = Some(b); }
     fn set_break_inside(&mut self, b: BreakInside) { self.break_inside = Some(b); }
     fn set_box_decoration_break(&mut self, b: BoxDecorationBreak) { self.box_decoration_break = Some(b); }
-    fn set_display_flex(&mut self) { self.display_flex = Some(true); }
+    fn set_box_sizing(&mut self, b: BoxSizing) { self.box_sizing = Some(b); }
+    fn set_display(&mut self, d: Display) {
+        self.display = Some(d);
+        self.display_flex = Some(matches!(d, Display::Flex | Display::InlineFlex));
+        self.display_grid = Some(matches!(d, Display::Grid | Display::InlineGrid));
+    }
+    fn set_visibility(&mut self, v: Visibility) { self.visibility = Some(v); }
+    fn set_float(&mut self, f: Float) { self.float = Some(f); }
+    fn set_clear(&mut self, c: Clear) { self.clear = Some(c); }
+    fn set_isolation(&mut self, i: Isolation) { self.isolation = Some(i); }
+    fn set_object_fit(&mut self, f: ObjectFit) { self.object_fit = Some(f); }
+    fn set_object_position(&mut self, p: ObjectPosition) { self.object_position = Some(p); }
     fn set_flex_direction(&mut self, dir: FlexDirection) {
         self.display_flex = Some(true);
         self.flex_direction = Some(dir);
     }
-    fn set_display_grid(&mut self) { self.display_grid = Some(true); }
     fn set_grid_cols(&mut self, cols: u8) {
         self.display_grid = Some(true);
         self.grid_cols = Some(cols);
@@ -262,14 +306,24 @@ impl StyleTarget for StylePatch {
         if let Some(v) = x { self.overflow_x = Some(v); }
         if let Some(v) = y { self.overflow_y = Some(v); }
     }
+    fn set_overscroll(&mut self, x: Option<OverscrollBehavior>, y: Option<OverscrollBehavior>) {
+        if let Some(v) = x { self.overscroll_x = Some(v); }
+        if let Some(v) = y { self.overscroll_y = Some(v); }
+    }
     fn set_position(&mut self, p: Position) { self.position = Some(p); }
-    fn set_pos(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
+    fn set_pos(
+        &mut self,
+        t: Option<IssOffset>,
+        r: Option<IssOffset>,
+        b: Option<IssOffset>,
+        l: Option<IssOffset>,
+    ) {
         if let Some(v) = t { self.pos_top = Some(v); }
         if let Some(v) = r { self.pos_right = Some(v); }
         if let Some(v) = b { self.pos_bottom = Some(v); }
         if let Some(v) = l { self.pos_left = Some(v); }
     }
-    fn set_z_index(&mut self, z: i16) { self.z_index = Some(z); }
+    fn set_z_index(&mut self, z: ZIndex) { self.z_index = Some(z); }
     fn set_bg(&mut self, c: IssColor) { self.bg = Some(c); }
     fn set_opacity(&mut self, op: f32) { self.opacity = Some(op); }
     fn set_border_widths(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
@@ -641,8 +695,32 @@ fn apply_base_token<T: StyleTarget>(
 
     // Exact standalone keywords first
     match token {
+        "box-border" => {
+            style.set_box_sizing(BoxSizing::Border);
+            return Ok(());
+        }
+        "box-content" => {
+            style.set_box_sizing(BoxSizing::Content);
+            return Ok(());
+        }
+        "block" => {
+            style.set_display(Display::Block);
+            return Ok(());
+        }
+        "inline-block" => {
+            style.set_display(Display::InlineBlock);
+            return Ok(());
+        }
+        "inline" => {
+            style.set_display(Display::Inline);
+            return Ok(());
+        }
         "flex" => {
-            style.set_display_flex();
+            style.set_display(Display::Flex);
+            return Ok(());
+        }
+        "inline-flex" => {
+            style.set_display(Display::InlineFlex);
             return Ok(());
         }
         "flex-row" => {
@@ -654,7 +732,139 @@ fn apply_base_token<T: StyleTarget>(
             return Ok(());
         }
         "grid" => {
-            style.set_display_grid();
+            style.set_display(Display::Grid);
+            return Ok(());
+        }
+        "inline-grid" => {
+            style.set_display(Display::InlineGrid);
+            return Ok(());
+        }
+        "contents" => {
+            style.set_display(Display::Contents);
+            return Ok(());
+        }
+        "hidden" => {
+            style.set_display(Display::None);
+            return Ok(());
+        }
+        "visible" => {
+            style.set_visibility(Visibility::Visible);
+            return Ok(());
+        }
+        "invisible" => {
+            style.set_visibility(Visibility::Hidden);
+            return Ok(());
+        }
+        "collapse" => {
+            style.set_visibility(Visibility::Collapse);
+            return Ok(());
+        }
+        "float-none" => {
+            style.set_float(Float::None);
+            return Ok(());
+        }
+        "float-left" => {
+            style.set_float(Float::Left);
+            return Ok(());
+        }
+        "float-right" => {
+            style.set_float(Float::Right);
+            return Ok(());
+        }
+        "float-start" => {
+            style.set_float(Float::Start);
+            return Ok(());
+        }
+        "float-end" => {
+            style.set_float(Float::End);
+            return Ok(());
+        }
+        "clear-none" => {
+            style.set_clear(Clear::None);
+            return Ok(());
+        }
+        "clear-left" => {
+            style.set_clear(Clear::Left);
+            return Ok(());
+        }
+        "clear-right" => {
+            style.set_clear(Clear::Right);
+            return Ok(());
+        }
+        "clear-both" => {
+            style.set_clear(Clear::Both);
+            return Ok(());
+        }
+        "clear-start" => {
+            style.set_clear(Clear::Start);
+            return Ok(());
+        }
+        "clear-end" => {
+            style.set_clear(Clear::End);
+            return Ok(());
+        }
+        "isolate" => {
+            style.set_isolation(Isolation::Isolate);
+            return Ok(());
+        }
+        "isolation-auto" => {
+            style.set_isolation(Isolation::Auto);
+            return Ok(());
+        }
+        "object-contain" => {
+            style.set_object_fit(ObjectFit::Contain);
+            return Ok(());
+        }
+        "object-cover" => {
+            style.set_object_fit(ObjectFit::Cover);
+            return Ok(());
+        }
+        "object-fill" => {
+            style.set_object_fit(ObjectFit::Fill);
+            return Ok(());
+        }
+        "object-none" => {
+            style.set_object_fit(ObjectFit::None);
+            return Ok(());
+        }
+        "object-scale-down" => {
+            style.set_object_fit(ObjectFit::ScaleDown);
+            return Ok(());
+        }
+        "object-center" => {
+            style.set_object_position(ObjectPosition::Center);
+            return Ok(());
+        }
+        "object-top" => {
+            style.set_object_position(ObjectPosition::Top);
+            return Ok(());
+        }
+        "object-bottom" => {
+            style.set_object_position(ObjectPosition::Bottom);
+            return Ok(());
+        }
+        "object-left" => {
+            style.set_object_position(ObjectPosition::Left);
+            return Ok(());
+        }
+        "object-right" => {
+            style.set_object_position(ObjectPosition::Right);
+            return Ok(());
+        }
+        "object-top-left" | "object-left-top" => {
+            style.set_object_position(ObjectPosition::TopLeft);
+            return Ok(());
+        }
+        "object-top-right" | "object-right-top" => {
+            style.set_object_position(ObjectPosition::TopRight);
+            return Ok(());
+        }
+        "object-bottom-left" | "object-left-bottom" => {
+            style.set_object_position(ObjectPosition::BottomLeft);
+            return Ok(());
+        }
+        "object-bottom-right" | "object-right-bottom" => {
+            style.set_object_position(ObjectPosition::BottomRight);
             return Ok(());
         }
         "items-start" => {
@@ -697,6 +907,10 @@ fn apply_base_token<T: StyleTarget>(
             style.set_margin_x_auto();
             return Ok(());
         }
+        "static" => {
+            style.set_position(Position::Static);
+            return Ok(());
+        }
         "relative" => {
             style.set_position(Position::Relative);
             return Ok(());
@@ -705,8 +919,20 @@ fn apply_base_token<T: StyleTarget>(
             style.set_position(Position::Absolute);
             return Ok(());
         }
+        "fixed" => {
+            style.set_position(Position::Fixed);
+            return Ok(());
+        }
+        "sticky" => {
+            style.set_position(Position::Sticky);
+            return Ok(());
+        }
         "overflow-hidden" => {
             style.set_overflow(Some(Overflow::Hidden), Some(Overflow::Hidden));
+            return Ok(());
+        }
+        "overflow-clip" => {
+            style.set_overflow(Some(Overflow::Clip), Some(Overflow::Clip));
             return Ok(());
         }
         "overflow-visible" => {
@@ -715,6 +941,10 @@ fn apply_base_token<T: StyleTarget>(
         }
         "overflow-auto" => {
             style.set_overflow(Some(Overflow::Auto), Some(Overflow::Auto));
+            return Ok(());
+        }
+        "overflow-scroll" => {
+            style.set_overflow(Some(Overflow::Scroll), Some(Overflow::Scroll));
             return Ok(());
         }
         "overflow-x-auto" => {
@@ -731,6 +961,69 @@ fn apply_base_token<T: StyleTarget>(
         }
         "overflow-y-hidden" => {
             style.set_overflow(None, Some(Overflow::Hidden));
+            return Ok(());
+        }
+        "overflow-x-clip" => {
+            style.set_overflow(Some(Overflow::Clip), None);
+            return Ok(());
+        }
+        "overflow-y-clip" => {
+            style.set_overflow(None, Some(Overflow::Clip));
+            return Ok(());
+        }
+        "overflow-x-visible" => {
+            style.set_overflow(Some(Overflow::Visible), None);
+            return Ok(());
+        }
+        "overflow-y-visible" => {
+            style.set_overflow(None, Some(Overflow::Visible));
+            return Ok(());
+        }
+        "overflow-x-scroll" => {
+            style.set_overflow(Some(Overflow::Scroll), None);
+            return Ok(());
+        }
+        "overflow-y-scroll" => {
+            style.set_overflow(None, Some(Overflow::Scroll));
+            return Ok(());
+        }
+        "overscroll-auto" => {
+            style.set_overscroll(Some(OverscrollBehavior::Auto), Some(OverscrollBehavior::Auto));
+            return Ok(());
+        }
+        "overscroll-contain" => {
+            style.set_overscroll(
+                Some(OverscrollBehavior::Contain),
+                Some(OverscrollBehavior::Contain),
+            );
+            return Ok(());
+        }
+        "overscroll-none" => {
+            style.set_overscroll(Some(OverscrollBehavior::None), Some(OverscrollBehavior::None));
+            return Ok(());
+        }
+        "overscroll-x-auto" => {
+            style.set_overscroll(Some(OverscrollBehavior::Auto), None);
+            return Ok(());
+        }
+        "overscroll-x-contain" => {
+            style.set_overscroll(Some(OverscrollBehavior::Contain), None);
+            return Ok(());
+        }
+        "overscroll-x-none" => {
+            style.set_overscroll(Some(OverscrollBehavior::None), None);
+            return Ok(());
+        }
+        "overscroll-y-auto" => {
+            style.set_overscroll(None, Some(OverscrollBehavior::Auto));
+            return Ok(());
+        }
+        "overscroll-y-contain" => {
+            style.set_overscroll(None, Some(OverscrollBehavior::Contain));
+            return Ok(());
+        }
+        "overscroll-y-none" => {
+            style.set_overscroll(None, Some(OverscrollBehavior::None));
             return Ok(());
         }
         "border" => {
@@ -982,12 +1275,20 @@ fn apply_base_token<T: StyleTarget>(
         style.set_pos(None, None, None, Some(v));
         return Ok(());
     }
-    if !neg_offset {
-        if let Some(rest) = token.strip_prefix("z-") {
-            let z = parse_z_index(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-            style.set_z_index(z);
-            return Ok(());
-        }
+    if let Some(rest) = pos_tok.strip_prefix("start-") {
+        let v = parse_signed_offset(rest, neg_offset).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_pos(None, None, None, Some(v));
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("end-") {
+        let v = parse_signed_offset(rest, neg_offset).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_pos(None, Some(v), None, None);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("z-") {
+        let z = parse_z_index(rest, neg_offset).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_z_index(z);
+        return Ok(());
     }
 
     // Padding: p-*, px-*, py-*, pt-*, pr-*, pb-*, pl-*
@@ -1301,13 +1602,27 @@ fn parse_rounded_token(token: &str) -> Option<[Option<f32>; 4]> {
     Some([Some(r), Some(r), Some(r), Some(r)])
 }
 
-/// Parses a signed positioning offset (`0`, `1.5`, `4`, `[10px]`, `[-6px]`) with optional negation.
-fn parse_signed_offset(token: &str, negated: bool) -> Option<f32> {
+/// Parses a signed positioning offset (`0`, `1.5`, `4`, `1/2`, `2/3`, `full`, `auto`, `[10px]`, `[-6px]`) with optional negation.
+fn parse_signed_offset(token: &str, negated: bool) -> Option<IssOffset> {
+    if !negated && token == "auto" {
+        return Some(IssOffset::Auto);
+    }
+    if token == "full" {
+        return Some(IssOffset::Fraction(if negated { -1 } else { 1 }, 1));
+    }
+    if let Some((n_str, d_str)) = token.split_once('/') {
+        let n: i16 = n_str.parse().ok()?;
+        let d: u16 = d_str.parse().ok()?;
+        if n > 0 && d > 0 {
+            return Some(IssOffset::Fraction(if negated { -n } else { n }, d));
+        }
+        return None;
+    }
     if let Some(px) = parse_signed_arbitrary_px(token) {
-        return Some(if negated { -px } else { px });
+        return Some(IssOffset::Px(if negated { -px } else { px }));
     }
     let px = parse_spacing_value(token)?;
-    Some(if negated { -px } else { px })
+    Some(IssOffset::Px(if negated { -px } else { px }))
 }
 
 fn parse_signed_arbitrary_px(token: &str) -> Option<f32> {
@@ -1321,19 +1636,24 @@ fn parse_signed_arbitrary_px(token: &str) -> Option<f32> {
     }
 }
 
-fn parse_z_index(token: &str) -> Option<i16> {
+fn parse_z_index(token: &str, negated: bool) -> Option<ZIndex> {
+    if !negated && token == "auto" {
+        return Some(ZIndex::Auto);
+    }
     if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        return inner.parse::<i16>().ok();
+        let v = inner.parse::<i16>().ok()?;
+        return Some(ZIndex::Value(if negated { -v } else { v }));
     }
-    match token {
-        "0" => Some(0),
-        "10" => Some(10),
-        "20" => Some(20),
-        "30" => Some(30),
-        "40" => Some(40),
-        "50" => Some(50),
-        _ => None,
-    }
+    let base: i16 = match token {
+        "0" => 0,
+        "10" => 10,
+        "20" => 20,
+        "30" => 30,
+        "40" => 40,
+        "50" => 50,
+        _ => return None,
+    };
+    Some(ZIndex::Value(if negated { -base } else { base }))
 }
 
 /// Parses a Tailwind spacing scale token or arbitrary `[Npx]` value into pixels (`1 = 4px`).

@@ -14,4 +14,4 @@ tiny-skia = ["iced/tiny-skia"]
 [dependencies]
 iss-core = { path = "../iss-core" }
 iss-macros = { path = "../iss-macros" }
-iced = { version = "0.13", default-features = false, features = ["advanced"] }
+iced = { version = "0.13", default-features = false, features = ["advanced", "image-without-codecs"] }

@@ -7,9 +7,10 @@
 use crate::color::IssColor;
 use crate::parser::{apply_glass_preset, apply_glass_preset_patch};
 use crate::style::{
-    AlignItems, AspectRatio, BoxDecorationBreak, BreakEdge, BreakInside, Columns, FlexDirection,
-    FontFamily, FontWeight, IssLength, IssStyle, JustifyContent, LineHeight, Overflow, Position,
-    ShadowPreset, StateStyle, StylePatch, TextAlign,
+    AlignItems, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
+    Display, FlexDirection, Float, FontFamily, FontWeight, Isolation, IssLength, IssOffset,
+    IssStyle, JustifyContent, LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior,
+    Position, ShadowPreset, StateStyle, StylePatch, TextAlign, Visibility, ZIndex,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -1161,11 +1162,293 @@ macro_rules! impl_common_style_builders {
                 self
             }
 
+            // --- Box Sizing ---
+
+            #[inline]
+            pub const fn box_border(mut self) -> Self {
+                self.box_sizing = Some(BoxSizing::Border);
+                self
+            }
+
+            #[inline]
+            pub const fn box_content(mut self) -> Self {
+                self.box_sizing = Some(BoxSizing::Content);
+                self
+            }
+
+            // --- Display ---
+
+            #[inline]
+            pub const fn block(mut self) -> Self {
+                self.display = Some(Display::Block);
+                self.display_flex = $bf;
+                self.display_grid = $bf;
+                self
+            }
+
+            #[inline]
+            pub const fn inline_block(mut self) -> Self {
+                self.display = Some(Display::InlineBlock);
+                self.display_flex = $bf;
+                self.display_grid = $bf;
+                self
+            }
+
+            #[inline]
+            pub const fn inline(mut self) -> Self {
+                self.display = Some(Display::Inline);
+                self.display_flex = $bf;
+                self.display_grid = $bf;
+                self
+            }
+
+            #[inline]
+            pub const fn inline_flex(mut self) -> Self {
+                self.display = Some(Display::InlineFlex);
+                self.display_flex = $bt;
+                self.display_grid = $bf;
+                self
+            }
+
+            #[inline]
+            pub const fn inline_grid(mut self) -> Self {
+                self.display = Some(Display::InlineGrid);
+                self.display_flex = $bf;
+                self.display_grid = $bt;
+                self
+            }
+
+            #[inline]
+            pub const fn contents(mut self) -> Self {
+                self.display = Some(Display::Contents);
+                self.display_flex = $bf;
+                self.display_grid = $bf;
+                self
+            }
+
+            #[inline]
+            pub const fn hidden(mut self) -> Self {
+                self.display = Some(Display::None);
+                self.display_flex = $bf;
+                self.display_grid = $bf;
+                self
+            }
+
+            // --- Visibility ---
+
+            #[inline]
+            pub const fn visible(mut self) -> Self {
+                self.visibility = Some(Visibility::Visible);
+                self
+            }
+
+            #[inline]
+            pub const fn invisible(mut self) -> Self {
+                self.visibility = Some(Visibility::Hidden);
+                self
+            }
+
+            #[inline]
+            pub const fn collapse(mut self) -> Self {
+                self.visibility = Some(Visibility::Collapse);
+                self
+            }
+
+            // --- Float & Clear ---
+
+            #[inline]
+            pub const fn float_none(mut self) -> Self {
+                self.float = Some(Float::None);
+                self
+            }
+
+            #[inline]
+            pub const fn float_left(mut self) -> Self {
+                self.float = Some(Float::Left);
+                self
+            }
+
+            #[inline]
+            pub const fn float_right(mut self) -> Self {
+                self.float = Some(Float::Right);
+                self
+            }
+
+            #[inline]
+            pub const fn float_start(mut self) -> Self {
+                self.float = Some(Float::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn float_end(mut self) -> Self {
+                self.float = Some(Float::End);
+                self
+            }
+
+            #[inline]
+            pub const fn clear_none(mut self) -> Self {
+                self.clear = Some(Clear::None);
+                self
+            }
+
+            #[inline]
+            pub const fn clear_left(mut self) -> Self {
+                self.clear = Some(Clear::Left);
+                self
+            }
+
+            #[inline]
+            pub const fn clear_right(mut self) -> Self {
+                self.clear = Some(Clear::Right);
+                self
+            }
+
+            #[inline]
+            pub const fn clear_both(mut self) -> Self {
+                self.clear = Some(Clear::Both);
+                self
+            }
+
+            #[inline]
+            pub const fn clear_start(mut self) -> Self {
+                self.clear = Some(Clear::Start);
+                self
+            }
+
+            #[inline]
+            pub const fn clear_end(mut self) -> Self {
+                self.clear = Some(Clear::End);
+                self
+            }
+
+            // --- Isolation ---
+
+            #[inline]
+            pub const fn isolate(mut self) -> Self {
+                self.isolation = Some(Isolation::Isolate);
+                self
+            }
+
+            #[inline]
+            pub const fn isolation_auto(mut self) -> Self {
+                self.isolation = Some(Isolation::Auto);
+                self
+            }
+
+            // --- Object Fit & Object Position ---
+
+            #[inline]
+            pub const fn object_contain(mut self) -> Self {
+                self.object_fit = Some(ObjectFit::Contain);
+                self
+            }
+
+            #[inline]
+            pub const fn object_cover(mut self) -> Self {
+                self.object_fit = Some(ObjectFit::Cover);
+                self
+            }
+
+            #[inline]
+            pub const fn object_fill(mut self) -> Self {
+                self.object_fit = Some(ObjectFit::Fill);
+                self
+            }
+
+            #[inline]
+            pub const fn object_none(mut self) -> Self {
+                self.object_fit = Some(ObjectFit::None);
+                self
+            }
+
+            #[inline]
+            pub const fn object_scale_down(mut self) -> Self {
+                self.object_fit = Some(ObjectFit::ScaleDown);
+                self
+            }
+
+            #[inline]
+            pub const fn object_center(mut self) -> Self {
+                self.object_position = Some(ObjectPosition::Center);
+                self
+            }
+
+            #[inline]
+            pub const fn object_top(mut self) -> Self {
+                self.object_position = Some(ObjectPosition::Top);
+                self
+            }
+
+            #[inline]
+            pub const fn object_bottom(mut self) -> Self {
+                self.object_position = Some(ObjectPosition::Bottom);
+                self
+            }
+
+            #[inline]
+            pub const fn object_left(mut self) -> Self {
+                self.object_position = Some(ObjectPosition::Left);
+                self
+            }
+
+            #[inline]
+            pub const fn object_right(mut self) -> Self {
+                self.object_position = Some(ObjectPosition::Right);
+                self
+            }
+
+            #[inline]
+            pub const fn object_top_left(mut self) -> Self {
+                self.object_position = Some(ObjectPosition::TopLeft);
+                self
+            }
+
+            #[inline]
+            pub const fn object_left_top(self) -> Self {
+                self.object_top_left()
+            }
+
+            #[inline]
+            pub const fn object_top_right(mut self) -> Self {
+                self.object_position = Some(ObjectPosition::TopRight);
+                self
+            }
+
+            #[inline]
+            pub const fn object_right_top(self) -> Self {
+                self.object_top_right()
+            }
+
+            #[inline]
+            pub const fn object_bottom_left(mut self) -> Self {
+                self.object_position = Some(ObjectPosition::BottomLeft);
+                self
+            }
+
+            #[inline]
+            pub const fn object_left_bottom(self) -> Self {
+                self.object_bottom_left()
+            }
+
+            #[inline]
+            pub const fn object_bottom_right(mut self) -> Self {
+                self.object_position = Some(ObjectPosition::BottomRight);
+                self
+            }
+
+            #[inline]
+            pub const fn object_right_bottom(self) -> Self {
+                self.object_bottom_right()
+            }
+
             // --- Flexbox & Alignment ---
 
             #[inline]
             pub const fn flex(mut self) -> Self {
+                self.display = Some(Display::Flex);
                 self.display_flex = $bt;
+                self.display_grid = $bf;
                 self
             }
 
@@ -1247,6 +1530,8 @@ macro_rules! impl_common_style_builders {
 
             #[inline]
             pub const fn grid(mut self) -> Self {
+                self.display = Some(Display::Grid);
+                self.display_flex = $bf;
                 self.display_grid = $bt;
                 self
             }
@@ -1258,12 +1543,19 @@ macro_rules! impl_common_style_builders {
                 self
             }
 
-            // --- Overflow & Clipping ---
+            // --- Overflow, Clipping & Overscroll ---
 
             #[inline]
             pub const fn overflow_hidden(mut self) -> Self {
                 self.overflow_x = Some(Overflow::Hidden);
                 self.overflow_y = Some(Overflow::Hidden);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_clip(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Clip);
+                self.overflow_y = Some(Overflow::Clip);
                 self
             }
 
@@ -1278,6 +1570,13 @@ macro_rules! impl_common_style_builders {
             pub const fn overflow_auto(mut self) -> Self {
                 self.overflow_x = Some(Overflow::Auto);
                 self.overflow_y = Some(Overflow::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_scroll(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Scroll);
+                self.overflow_y = Some(Overflow::Scroll);
                 self
             }
 
@@ -1305,7 +1604,106 @@ macro_rules! impl_common_style_builders {
                 self
             }
 
+            #[inline]
+            pub const fn overflow_x_clip(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Clip);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_y_clip(mut self) -> Self {
+                self.overflow_y = Some(Overflow::Clip);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_x_visible(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Visible);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_y_visible(mut self) -> Self {
+                self.overflow_y = Some(Overflow::Visible);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_x_scroll(mut self) -> Self {
+                self.overflow_x = Some(Overflow::Scroll);
+                self
+            }
+
+            #[inline]
+            pub const fn overflow_y_scroll(mut self) -> Self {
+                self.overflow_y = Some(Overflow::Scroll);
+                self
+            }
+
+            #[inline]
+            pub const fn overscroll_auto(mut self) -> Self {
+                self.overscroll_x = Some(OverscrollBehavior::Auto);
+                self.overscroll_y = Some(OverscrollBehavior::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn overscroll_contain(mut self) -> Self {
+                self.overscroll_x = Some(OverscrollBehavior::Contain);
+                self.overscroll_y = Some(OverscrollBehavior::Contain);
+                self
+            }
+
+            #[inline]
+            pub const fn overscroll_none(mut self) -> Self {
+                self.overscroll_x = Some(OverscrollBehavior::None);
+                self.overscroll_y = Some(OverscrollBehavior::None);
+                self
+            }
+
+            #[inline]
+            pub const fn overscroll_x_auto(mut self) -> Self {
+                self.overscroll_x = Some(OverscrollBehavior::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn overscroll_x_contain(mut self) -> Self {
+                self.overscroll_x = Some(OverscrollBehavior::Contain);
+                self
+            }
+
+            #[inline]
+            pub const fn overscroll_x_none(mut self) -> Self {
+                self.overscroll_x = Some(OverscrollBehavior::None);
+                self
+            }
+
+            #[inline]
+            pub const fn overscroll_y_auto(mut self) -> Self {
+                self.overscroll_y = Some(OverscrollBehavior::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn overscroll_y_contain(mut self) -> Self {
+                self.overscroll_y = Some(OverscrollBehavior::Contain);
+                self
+            }
+
+            #[inline]
+            pub const fn overscroll_y_none(mut self) -> Self {
+                self.overscroll_y = Some(OverscrollBehavior::None);
+                self
+            }
+
             // --- Positioning & Stacking ---
+
+            #[inline]
+            pub const fn pos_static(mut self) -> Self {
+                self.position = Some(Position::Static);
+                self
+            }
 
             #[inline]
             pub const fn relative(mut self) -> Self {
@@ -1320,17 +1718,38 @@ macro_rules! impl_common_style_builders {
             }
 
             #[inline]
+            pub const fn fixed(mut self) -> Self {
+                self.position = Some(Position::Fixed);
+                self
+            }
+
+            #[inline]
+            pub const fn sticky(mut self) -> Self {
+                self.position = Some(Position::Sticky);
+                self
+            }
+
+            #[inline]
             pub const fn inset_0(mut self) -> Self {
-                self.pos_top = Some(0.0);
-                self.pos_right = Some(0.0);
-                self.pos_bottom = Some(0.0);
-                self.pos_left = Some(0.0);
+                self.pos_top = Some(IssOffset::Px(0.0));
+                self.pos_right = Some(IssOffset::Px(0.0));
+                self.pos_bottom = Some(IssOffset::Px(0.0));
+                self.pos_left = Some(IssOffset::Px(0.0));
+                self
+            }
+
+            #[inline]
+            pub const fn inset_auto(mut self) -> Self {
+                self.pos_top = Some(IssOffset::Auto);
+                self.pos_right = Some(IssOffset::Auto);
+                self.pos_bottom = Some(IssOffset::Auto);
+                self.pos_left = Some(IssOffset::Auto);
                 self
             }
 
             #[inline]
             pub fn inset(mut self, units: impl TwUnit) -> Self {
-                let px = units.to_px();
+                let px = IssOffset::Px(units.to_px());
                 self.pos_top = Some(px);
                 self.pos_right = Some(px);
                 self.pos_bottom = Some(px);
@@ -1340,7 +1759,7 @@ macro_rules! impl_common_style_builders {
 
             #[inline]
             pub fn inset_px(mut self, px: impl Px) -> Self {
-                let v = px.to_px_raw();
+                let v = IssOffset::Px(px.to_px_raw());
                 self.pos_top = Some(v);
                 self.pos_right = Some(v);
                 self.pos_bottom = Some(v);
@@ -1349,122 +1768,319 @@ macro_rules! impl_common_style_builders {
             }
 
             #[inline]
+            pub const fn inset_frac(mut self, num: i16, den: u16) -> Self {
+                let f = IssOffset::Fraction(num, den);
+                self.pos_top = Some(f);
+                self.pos_right = Some(f);
+                self.pos_bottom = Some(f);
+                self.pos_left = Some(f);
+                self
+            }
+
+            #[inline]
+            pub const fn inset_half(self) -> Self {
+                self.inset_frac(1, 2)
+            }
+
+            #[inline]
             pub const fn inset_x_0(mut self) -> Self {
-                self.pos_left = Some(0.0);
-                self.pos_right = Some(0.0);
+                self.pos_left = Some(IssOffset::Px(0.0));
+                self.pos_right = Some(IssOffset::Px(0.0));
+                self
+            }
+
+            #[inline]
+            pub const fn inset_x_auto(mut self) -> Self {
+                self.pos_left = Some(IssOffset::Auto);
+                self.pos_right = Some(IssOffset::Auto);
                 self
             }
 
             #[inline]
             pub fn inset_x(mut self, units: impl TwUnit) -> Self {
-                let px = units.to_px();
+                let px = IssOffset::Px(units.to_px());
                 self.pos_left = Some(px);
                 self.pos_right = Some(px);
                 self
             }
 
             #[inline]
+            pub const fn inset_x_frac(mut self, num: i16, den: u16) -> Self {
+                let f = IssOffset::Fraction(num, den);
+                self.pos_left = Some(f);
+                self.pos_right = Some(f);
+                self
+            }
+
+            #[inline]
             pub const fn inset_y_0(mut self) -> Self {
-                self.pos_top = Some(0.0);
-                self.pos_bottom = Some(0.0);
+                self.pos_top = Some(IssOffset::Px(0.0));
+                self.pos_bottom = Some(IssOffset::Px(0.0));
+                self
+            }
+
+            #[inline]
+            pub const fn inset_y_auto(mut self) -> Self {
+                self.pos_top = Some(IssOffset::Auto);
+                self.pos_bottom = Some(IssOffset::Auto);
                 self
             }
 
             #[inline]
             pub fn inset_y(mut self, units: impl TwUnit) -> Self {
-                let px = units.to_px();
+                let px = IssOffset::Px(units.to_px());
                 self.pos_top = Some(px);
                 self.pos_bottom = Some(px);
                 self
             }
 
             #[inline]
+            pub const fn inset_y_frac(mut self, num: i16, den: u16) -> Self {
+                let f = IssOffset::Fraction(num, den);
+                self.pos_top = Some(f);
+                self.pos_bottom = Some(f);
+                self
+            }
+
+            #[inline]
             pub fn top(mut self, units: impl TwUnit) -> Self {
-                self.pos_top = Some(units.to_px());
+                self.pos_top = Some(IssOffset::Px(units.to_px()));
                 self
             }
 
             #[inline]
             pub fn top_px(mut self, px: impl Px) -> Self {
-                self.pos_top = Some(px.to_px_raw());
+                self.pos_top = Some(IssOffset::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn top_frac(mut self, num: i16, den: u16) -> Self {
+                self.pos_top = Some(IssOffset::Fraction(num, den));
+                self
+            }
+
+            #[inline]
+            pub const fn top_half(self) -> Self {
+                self.top_frac(1, 2)
+            }
+
+            #[inline]
+            pub const fn top_auto(mut self) -> Self {
+                self.pos_top = Some(IssOffset::Auto);
                 self
             }
 
             #[inline]
             pub fn right(mut self, units: impl TwUnit) -> Self {
-                self.pos_right = Some(units.to_px());
+                self.pos_right = Some(IssOffset::Px(units.to_px()));
                 self
             }
 
             #[inline]
             pub fn right_px(mut self, px: impl Px) -> Self {
-                self.pos_right = Some(px.to_px_raw());
+                self.pos_right = Some(IssOffset::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn right_frac(mut self, num: i16, den: u16) -> Self {
+                self.pos_right = Some(IssOffset::Fraction(num, den));
+                self
+            }
+
+            #[inline]
+            pub const fn right_half(self) -> Self {
+                self.right_frac(1, 2)
+            }
+
+            #[inline]
+            pub const fn right_auto(mut self) -> Self {
+                self.pos_right = Some(IssOffset::Auto);
                 self
             }
 
             #[inline]
             pub fn bottom(mut self, units: impl TwUnit) -> Self {
-                self.pos_bottom = Some(units.to_px());
+                self.pos_bottom = Some(IssOffset::Px(units.to_px()));
                 self
             }
 
             #[inline]
             pub fn bottom_px(mut self, px: impl Px) -> Self {
-                self.pos_bottom = Some(px.to_px_raw());
+                self.pos_bottom = Some(IssOffset::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn bottom_frac(mut self, num: i16, den: u16) -> Self {
+                self.pos_bottom = Some(IssOffset::Fraction(num, den));
+                self
+            }
+
+            #[inline]
+            pub const fn bottom_half(self) -> Self {
+                self.bottom_frac(1, 2)
+            }
+
+            #[inline]
+            pub const fn bottom_auto(mut self) -> Self {
+                self.pos_bottom = Some(IssOffset::Auto);
                 self
             }
 
             #[inline]
             pub fn left(mut self, units: impl TwUnit) -> Self {
-                self.pos_left = Some(units.to_px());
+                self.pos_left = Some(IssOffset::Px(units.to_px()));
                 self
             }
 
             #[inline]
             pub fn left_px(mut self, px: impl Px) -> Self {
-                self.pos_left = Some(px.to_px_raw());
+                self.pos_left = Some(IssOffset::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn left_frac(mut self, num: i16, den: u16) -> Self {
+                self.pos_left = Some(IssOffset::Fraction(num, den));
+                self
+            }
+
+            #[inline]
+            pub const fn left_half(self) -> Self {
+                self.left_frac(1, 2)
+            }
+
+            #[inline]
+            pub const fn left_auto(mut self) -> Self {
+                self.pos_left = Some(IssOffset::Auto);
+                self
+            }
+
+            #[inline]
+            pub fn start(mut self, units: impl TwUnit) -> Self {
+                self.pos_left = Some(IssOffset::Px(units.to_px()));
+                self
+            }
+
+            #[inline]
+            pub fn start_px(mut self, px: impl Px) -> Self {
+                self.pos_left = Some(IssOffset::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn start_frac(mut self, num: i16, den: u16) -> Self {
+                self.pos_left = Some(IssOffset::Fraction(num, den));
+                self
+            }
+
+            #[inline]
+            pub const fn start_auto(mut self) -> Self {
+                self.pos_left = Some(IssOffset::Auto);
+                self
+            }
+
+            #[inline]
+            pub fn end(mut self, units: impl TwUnit) -> Self {
+                self.pos_right = Some(IssOffset::Px(units.to_px()));
+                self
+            }
+
+            #[inline]
+            pub fn end_px(mut self, px: impl Px) -> Self {
+                self.pos_right = Some(IssOffset::Px(px.to_px_raw()));
+                self
+            }
+
+            #[inline]
+            pub const fn end_frac(mut self, num: i16, den: u16) -> Self {
+                self.pos_right = Some(IssOffset::Fraction(num, den));
+                self
+            }
+
+            #[inline]
+            pub const fn end_auto(mut self) -> Self {
+                self.pos_right = Some(IssOffset::Auto);
+                self
+            }
+
+            #[inline]
+            pub const fn z_auto(mut self) -> Self {
+                self.z_index = Some(ZIndex::Auto);
                 self
             }
 
             #[inline]
             pub const fn z(mut self, z: i16) -> Self {
-                self.z_index = Some(z);
+                self.z_index = Some(ZIndex::Value(z));
                 self
             }
 
             #[inline]
             pub const fn z_0(mut self) -> Self {
-                self.z_index = Some(0);
+                self.z_index = Some(ZIndex::Value(0));
                 self
             }
 
             #[inline]
             pub const fn z_10(mut self) -> Self {
-                self.z_index = Some(10);
+                self.z_index = Some(ZIndex::Value(10));
                 self
             }
 
             #[inline]
             pub const fn z_20(mut self) -> Self {
-                self.z_index = Some(20);
+                self.z_index = Some(ZIndex::Value(20));
                 self
             }
 
             #[inline]
             pub const fn z_30(mut self) -> Self {
-                self.z_index = Some(30);
+                self.z_index = Some(ZIndex::Value(30));
                 self
             }
 
             #[inline]
             pub const fn z_40(mut self) -> Self {
-                self.z_index = Some(40);
+                self.z_index = Some(ZIndex::Value(40));
                 self
             }
 
             #[inline]
             pub const fn z_50(mut self) -> Self {
-                self.z_index = Some(50);
+                self.z_index = Some(ZIndex::Value(50));
+                self
+            }
+
+            #[inline]
+            pub const fn neg_z_10(mut self) -> Self {
+                self.z_index = Some(ZIndex::Value(-10));
+                self
+            }
+
+            #[inline]
+            pub const fn neg_z_20(mut self) -> Self {
+                self.z_index = Some(ZIndex::Value(-20));
+                self
+            }
+
+            #[inline]
+            pub const fn neg_z_30(mut self) -> Self {
+                self.z_index = Some(ZIndex::Value(-30));
+                self
+            }
+
+            #[inline]
+            pub const fn neg_z_40(mut self) -> Self {
+                self.z_index = Some(ZIndex::Value(-40));
+                self
+            }
+
+            #[inline]
+            pub const fn neg_z_50(mut self) -> Self {
+                self.z_index = Some(ZIndex::Value(-50));
                 self
             }
 
