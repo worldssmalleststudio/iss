@@ -605,7 +605,6 @@ fn emit_cold_motion(m: &ColdMotionSvg) -> String {
         f.push(format!("stroke_color:{}", emit_color(m.stroke_color)));
     }
     if m.stroke_width != 0.0 { f.push(format!("stroke_width:{:?}", m.stroke_width)); }
-    if m.steps_count != 1 { f.push(format!("steps_count:{}", m.steps_count)); }
     if f.is_empty() {
         String::from("_i::ColdMotionSvg::EMPTY")
     } else {

@@ -6498,7 +6498,18 @@ fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         _ => {}
     }
 
-    // #144 arbitrary transition-[...]
+    // #144 arbitrary transition-[...] and Tailwind v4 shorthand transition-(--custom-prop)
+    if let Some(var_name) = token
+        .strip_prefix("transition-(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let t = var_name.trim();
+        if !t.starts_with("--") || t.len() <= 2 {
+            return Err(ParseError::unknown(raw_token));
+        }
+        sink.set_text_str(TextStrSlot::TransitionPropertyCustom, &format!("var({t})"));
+        return Ok(true);
+    }
     if let Some(inner) = token
         .strip_prefix("transition-[")
         .and_then(|s| s.strip_suffix(']'))
@@ -6516,8 +6527,16 @@ fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         return Ok(true);
     }
 
-    // #146 duration-<ms> and duration-[...]
+    // #146 duration-<ms>, duration-(--custom-prop), and duration-[...]
     if let Some(rest) = token.strip_prefix("duration-") {
+        if let Some(var_name) = rest.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+            let t = var_name.trim();
+            if !t.starts_with("--") || t.len() <= 2 {
+                return Err(ParseError::unknown(raw_token));
+            }
+            sink.set_text_str(TextStrSlot::DurationCustom, &format!("var({t})"));
+            return Ok(true);
+        }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let normalized = inner.replace('_', " ");
             let trimmed = normalized.trim();
@@ -6545,7 +6564,18 @@ fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         return Err(ParseError::unknown(raw_token));
     }
 
-    // #147 ease-[...]
+    // #147 ease-(--custom-prop) and ease-[...]
+    if let Some(var_name) = token
+        .strip_prefix("ease-(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let t = var_name.trim();
+        if !t.starts_with("--") || t.len() <= 2 {
+            return Err(ParseError::unknown(raw_token));
+        }
+        sink.set_text_str(TextStrSlot::EaseCustom, &format!("var({t})"));
+        return Ok(true);
+    }
     if let Some(inner) = token
         .strip_prefix("ease-[")
         .and_then(|s| s.strip_suffix(']'))
@@ -6575,8 +6605,16 @@ fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         return Ok(true);
     }
 
-    // #148 delay-<ms> and delay-[...]
+    // #148 delay-<ms>, delay-(--custom-prop), and delay-[...]
     if let Some(rest) = token.strip_prefix("delay-") {
+        if let Some(var_name) = rest.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+            let t = var_name.trim();
+            if !t.starts_with("--") || t.len() <= 2 {
+                return Err(ParseError::unknown(raw_token));
+            }
+            sink.set_text_str(TextStrSlot::DelayCustom, &format!("var({t})"));
+            return Ok(true);
+        }
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let normalized = inner.replace('_', " ");
             let trimmed = normalized.trim();
@@ -6602,7 +6640,18 @@ fn try_apply_motion_svg_a11y_token<T: StyleSink>(
         return Err(ParseError::unknown(raw_token));
     }
 
-    // #149 animate-[...]
+    // #149 animate-(--custom-prop) and animate-[...]
+    if let Some(var_name) = token
+        .strip_prefix("animate-(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let t = var_name.trim();
+        if !t.starts_with("--") || t.len() <= 2 {
+            return Err(ParseError::unknown(raw_token));
+        }
+        sink.set_text_str(TextStrSlot::AnimationCustom, &format!("var({t})"));
+        return Ok(true);
+    }
     if let Some(inner) = token
         .strip_prefix("animate-[")
         .and_then(|s| s.strip_suffix(']'))

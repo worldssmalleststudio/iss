@@ -2998,4 +2998,48 @@ mod tests {
             FeatureFlags::NONE
         );
     }
+
+    #[test]
+    fn milestone13_opt_transition_defaults_fast_paths_and_cold_isolation() {
+        // 1. Tailwind v4 default 150ms duration + cubic-bezier(0.4, 0, 0.2, 1) when only `transition` is specified
+        let from_def = tw!("opacity-0 transition");
+        let to_def = tw!("opacity-100 transition");
+        let mid_def = interpolate_styles(from_def, to_def, 75.0);
+        let expected_eio = eval_cubic_bezier(0.4, 0.0, 0.2, 1.0, 0.5);
+        assert!(
+            (mid_def.get_opacity().unwrap() - expected_eio).abs() < 1e-4,
+            "default transition must use 150ms + cubic-bezier(0.4, 0, 0.2, 1)"
+        );
+
+        // 2. Non-transition ColdMotionSvg fields on `to` (e.g. `fill-emerald-500`) must NOT shadow `from`'s transition
+        let from_svg = tw!("fill-sky-500 transition-colors duration-400 ease-linear");
+        let to_svg = tw!("fill-emerald-500");
+        let mid_svg = interpolate_styles(from_svg, to_svg, 200.0);
+        assert_ne!(mid_svg.get_svg_fill(), from_svg.into_iss().svg_fill());
+        assert_ne!(mid_svg.get_svg_fill(), to_svg.into_iss().svg_fill());
+
+        // 3. `duration-initial` and `transition-none` snap immediately
+        let from_init = tw!("opacity-0 transition duration-initial");
+        let to_init = tw!("opacity-100 transition duration-initial");
+        assert_eq!(interpolate_styles(from_init, to_init, 10.0).get_opacity(), Some(1.0));
+
+        let from_none = tw!("opacity-0 transition-none duration-500");
+        let to_none = tw!("opacity-100 transition-none duration-500");
+        assert_eq!(interpolate_styles(from_none, to_none, 250.0).get_opacity(), Some(1.0));
+
+        // 4. Linear 0-iteration fast paths in eval_cubic_bezier
+        for &t in &[0.0_f32, 0.125, 0.5, 0.875, 1.0] {
+            assert!((eval_cubic_bezier(0.0, 0.0, 1.0, 1.0, t) - t).abs() < 1e-6);
+            assert!((eval_cubic_bezier(0.25, 0.25, 0.75, 0.75, t) - t).abs() < 1e-6);
+        }
+
+        // 5. ColdTransforms must remain unallocated when interpolating non-transform styles
+        let from_col = tw!("bg-sky-500 opacity-50 transition duration-200");
+        let to_col = tw!("bg-emerald-500 opacity-100 transition duration-200");
+        let mid_col = interpolate_styles(from_col, to_col, 100.0);
+        assert!(
+            mid_col.as_style_ref().cold_transforms().is_none(),
+            "interpolating colors/opacity must not allocate ColdTransforms"
+        );
+    }
 }

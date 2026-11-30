@@ -5710,6 +5710,11 @@ pub fn page_48_svg_fill_stroke() -> ParityFixture {
         .fill_rule(SvgFillRule::EvenOdd)
         .circle(12.0, 12.0, 9.0)
         .line(7.0, 12.0, 17.0, 12.0);
+    // Real W3C SVG 2 elliptical arc path with compact flag grammar (`11`, `00`)
+    let moon_arc_path = SvgScene::new(24.0, 24.0)
+        .line_cap(SvgLineCap::Round)
+        .line_join(SvgLineJoin::Round)
+        .path("M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z");
 
     ParityFixture::standard(
         "page_48_svg_fill_stroke",
@@ -5772,7 +5777,7 @@ pub fn page_48_svg_fill_stroke() -> ParityFixture {
                             "w-full flex-1 gap-3 px-1 items-center justify-around text-cyan-400",
                             vec![
                                 ParityNode::svg(ring_path, "w-12 h-12 fill-current stroke-slate-900 stroke-1"),
-                                ParityNode::svg(circle_scene, "w-12 h-12 fill-transparent stroke-indigo-400 stroke-2"),
+                                ParityNode::svg(moon_arc_path, "w-12 h-12 fill-transparent stroke-indigo-400 stroke-2"),
                                 ParityNode::svg(rrect_scene, "w-12 h-12 fill-[#f59e0b] stroke-[#0f172a] stroke-2"),
                             ],
                         ),

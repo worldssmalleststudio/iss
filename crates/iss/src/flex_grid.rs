@@ -119,8 +119,11 @@ fn compute_distribution(
             }
         }
         DistributionMode::Around => {
-            let slot = free / (count as f32);
-            (slot * 0.5, slot)
+            // Match Chromium Blink `LayoutUnit` (1/64 px fixed-point): `FromFloatRound` on
+            // `free / count` followed by integer `/ 2` for the leading half-slot.
+            let between_lu = ((free / (count as f32)) * 64.0).round() as i64;
+            let lead_lu = between_lu / 2;
+            ((lead_lu as f32) / 64.0, (between_lu as f32) / 64.0)
         }
         DistributionMode::Evenly => {
             let slot = free / ((count + 1) as f32);

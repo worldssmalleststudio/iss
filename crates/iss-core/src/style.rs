@@ -6648,7 +6648,7 @@ pub enum ForcedColorAdjust {
     None = 2,
 }
 
-/// Compact out-of-line storage (`44 B`, single CPU cache line, hard budget `<= 64 B`) for
+/// Compact out-of-line storage (`40 B`, single CPU cache line, hard budget `<= 40 B`) for
 /// Section 11 Transitions & Animation (`#144..#149`), Section 14 SVG (`#181..#183`), and
 /// Section 15 Accessibility (`#184` + `sr-only` / `not-sr-only`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -6659,7 +6659,9 @@ pub struct ColdMotionSvg {
     pub duration_ms: f32,
     /// Transition delay in milliseconds (when `DELAY_MODE == 1`).
     pub delay_ms: f32,
-    /// Arbitrary cubic-bezier control points `[x1, y1, x2, y2]` (when `TIMING == CubicBezier`).
+    /// Arbitrary cubic-bezier control points `[x1, y1, x2, y2]` when `TIMING == CubicBezier`,
+    /// or `[steps_count as f32, 0, 0, 0]` when `TIMING == Steps` (mutually exclusive modes,
+    /// lossless integer representation for all `u16` in `1..=65535`).
     pub bezier: [f32; 4],
     /// SVG `fill` RGBA color (when `FILL_MODE == 4`).
     pub fill_color: IssColor,
@@ -6667,10 +6669,6 @@ pub struct ColdMotionSvg {
     pub stroke_color: IssColor,
     /// SVG `stroke-width` numeric value (when `HAS_STROKE_WIDTH` is set).
     pub stroke_width: f32,
-    /// Step count for `steps(n, pos)` easing (when `TIMING == Steps`).
-    pub steps_count: u16,
-    /// Explicit zero padding for deterministic layout (`44 B <= 64 B`).
-    pub _pad: u16,
 }
 
 impl Default for ColdMotionSvg {
@@ -6714,8 +6712,6 @@ impl ColdMotionSvg {
         fill_color: IssColor::TRANSPARENT,
         stroke_color: IssColor::TRANSPARENT,
         stroke_width: 0.0,
-        steps_count: 1,
-        _pad: 0,
     };
 
     #[inline]
@@ -6874,7 +6870,9 @@ impl ColdMotionSvg {
                 3 => StepPosition::JumpBoth,
                 _ => StepPosition::JumpEnd,
             };
-            Some((self.steps_count, pos))
+            let raw = self.bezier[0] as u16;
+            let count = if raw == 0 { 1 } else { raw };
+            Some((count, pos))
         } else {
             None
         }
@@ -6888,11 +6886,8 @@ impl ColdMotionSvg {
         };
         self.flags = (self.flags & !(Self::TIMING_MODE_MASK | Self::STEP_POS_MASK))
             | (code << Self::TIMING_MODE_SHIFT);
-        if !matches!(v, Some(TransitionTiming::CubicBezier)) {
+        if !matches!(v, Some(TransitionTiming::CubicBezier | TransitionTiming::Steps)) {
             self.bezier = [0.0; 4];
-        }
-        if !matches!(v, Some(TransitionTiming::Steps)) {
-            self.steps_count = 1;
         }
     }
 
@@ -6902,7 +6897,6 @@ impl ColdMotionSvg {
             | ((TransitionTiming::CubicBezier as u32) << Self::TIMING_MODE_SHIFT);
         self.bezier[0] = x1;
         self.bezier[1] = y1;
-        self.steps_count = 1;
     }
 
     #[inline]
@@ -6911,7 +6905,6 @@ impl ColdMotionSvg {
             | ((TransitionTiming::CubicBezier as u32) << Self::TIMING_MODE_SHIFT);
         self.bezier[2] = x2;
         self.bezier[3] = y2;
-        self.steps_count = 1;
     }
 
     #[inline]
@@ -6919,8 +6912,7 @@ impl ColdMotionSvg {
         self.flags = (self.flags & !(Self::TIMING_MODE_MASK | Self::STEP_POS_MASK))
             | ((TransitionTiming::Steps as u32) << Self::TIMING_MODE_SHIFT)
             | ((pos as u32) << Self::STEP_POS_SHIFT);
-        self.bezier = [0.0; 4];
-        self.steps_count = count.max(1);
+        self.bezier = [f32::from(count.max(1)), 0.0, 0.0, 0.0];
     }
 
     #[inline]
@@ -11866,6 +11858,6 @@ const _: () = assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);
 const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdTransforms>() <= 64);
-const _: () = assert!(core::mem::size_of::<ColdMotionSvg>() <= 64);
+const _: () = assert!(core::mem::size_of::<ColdMotionSvg>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

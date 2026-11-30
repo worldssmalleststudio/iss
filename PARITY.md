@@ -45,21 +45,21 @@
 | `page_34_bg_radial_conic_size_pos` | Page 34: Radial & Conic Gradients, Size, Position, Repeat & Origin | `480x320` | **99.29%** | 79.91% | 0.317 | >= 98.0% | PASS |
 | `page_35_border_styles_logical` | Page 35: Border Styles, Per-Side Colors, Logical Borders & Styled Dividers | `480x320` | **98.84%** | 97.26% | 0.413 | >= 98.5% | PASS |
 | `page_36_outlines` | Page 36: Outlines (Widths, Styles, Colors, Offsets & Zero Layout Shift) | `480x320` | **98.89%** | 96.86% | 0.303 | >= 98.5% | PASS |
-| `page_37_shadows_inset_rings` | Page 37: Box Shadows, Colored Shadows, Inset Shadows & Inset Rings | `480x320` | **99.07%** | 86.75% | 0.389 | >= 98.5% | PASS |
+| `page_37_shadows_inset_rings` | Page 37: Box Shadows, Colored Shadows, Inset Shadows & Inset Rings | `480x320` | **99.16%** | 86.82% | 0.333 | >= 98.5% | PASS |
 | `page_38_text_shadow_opacity` | Page 38: Text Shadows & Subtree Opacity Compositing | `480x320` | **98.53%** | 78.26% | 0.439 | >= 97.5% | PASS |
 | `page_39_blend_modes` | Page 39: Background Blend Modes & Mix Blend Modes (Isolate) | `480x320` | **99.31%** | 87.31% | 0.211 | >= 98.0% | PASS |
 | `page_40_masks` | Page 40: CSS Masking (Edge/Linear/Radial/Conic, Luminance, Clip, Size & Repeat) | `480x320` | **99.01%** | 69.77% | 0.512 | >= 98.0% | PASS |
 | `page_41_filters_color_matrix` | Page 41: Element Color Filters (Brightness, Contrast, Grayscale, Hue-Rotate, Invert, Saturate & Sepia) | `480x320` | **99.36%** | 77.11% | 0.267 | >= 98.5% | PASS |
-| `page_42_filters_blur_drop_shadow` | Page 42: Gaussian Blur & Shape-Following Drop Shadows (Colored + Silhouette) | `480x320` | **99.00%** | 83.46% | 0.602 | >= 98.5% | PASS |
+| `page_42_filters_blur_drop_shadow` | Page 42: Gaussian Blur & Shape-Following Drop Shadows (Colored + Silhouette) | `480x320` | **99.06%** | 83.74% | 0.584 | >= 98.5% | PASS |
 | `page_43_backdrop_filters_glass` | Page 43: Backdrop Filters & Frosted Glass (Blur, Matrix, Opacity & Saturated Glass) | `480x320` | **99.27%** | 51.76% | 0.475 | >= 98.0% | PASS |
 | `page_44_tables` | Page 44: Tables (Fixed/Auto Layout, Collapse/Separate Borders, Border Spacing & Captions) | `480x320` | **98.86%** | 93.97% | 0.376 | >= 98.5% | PASS |
 | `page_45_transforms_2d` | Page 45: 2D Transforms (Translate, Rotate, Scale, Skew, Origins & Composition) | `480x320` | **99.39%** | 97.57% | 0.121 | >= 98.5% | PASS |
 | `page_46_transforms_3d_zoom` | Page 46: 3D Perspective, Rotate-X/Y, Backface Culling & CSS Zoom | `480x320` | **98.75%** | 96.50% | 0.330 | >= 98.0% | PASS |
 | `page_47_animations_transitions` | Page 47: Keyframe Animations (Spin/Pulse/Ping/Bounce) & Cubic-Bezier Transitions | `480x320` | **98.90%** | 88.38% | 0.378 | >= 98.5% | PASS |
-| `page_48_svg_fill_stroke` | Page 48: SVG Fill, Stroke Color & Stroke Width | `480x320` | **98.56%** | 96.23% | 0.523 | >= 98.5% | PASS |
+| `page_48_svg_fill_stroke` | Page 48: SVG Fill, Stroke Color & Stroke Width | `480x320` | **99.01%** | 96.52% | 0.242 | >= 98.5% | PASS |
 | `page_49_accessibility_sr_only` | Page 49: Accessibility (sr-only, not-sr-only, sm:not-sr-only & forced-color-adjust) | `480x320` | **98.76%** | 96.52% | 0.277 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `98.92%` (tolerance match) / `91.87%` (exact 0-diff match) / `0.360` RGB MAE across all 50 fixture runs (Pages 1-49).
+**Overall Mean Parity:** `98.93%` (tolerance match) / `91.89%` (exact 0-diff match) / `0.353` RGB MAE across all 50 fixture runs (Pages 1-49).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -186,7 +186,7 @@
 
 ## Tailwind CSS v4 Effects Docs Sidebar Progress (14/14 DONE)
 
-- [x] `box-shadow` (`page_37_shadows_inset_rings`) - **99.07%** (DONE)
+- [x] `box-shadow` (`page_37_shadows_inset_rings`) - **99.16%** (DONE)
 - [x] `text-shadow` (`page_38_text_shadow_opacity`) - **98.53%** (DONE)
 - [x] `opacity` (`page_38_text_shadow_opacity`) - **98.53%** (DONE)
 - [x] `mix-blend-mode` (`page_39_blend_modes`) - **99.31%** (DONE)
@@ -203,11 +203,11 @@
 
 ## Tailwind CSS v4 Filters Docs Sidebar Progress (20/20 DONE)
 
-- [x] `filter` (`page_42_filters_blur_drop_shadow`) - **99.00%** (DONE)
-- [x] `blur` (`page_42_filters_blur_drop_shadow`) - **99.00%** (DONE)
+- [x] `filter` (`page_42_filters_blur_drop_shadow`) - **99.06%** (DONE)
+- [x] `blur` (`page_42_filters_blur_drop_shadow`) - **99.06%** (DONE)
 - [x] `brightness` (`page_41_filters_color_matrix`) - **99.36%** (DONE)
 - [x] `contrast` (`page_41_filters_color_matrix`) - **99.36%** (DONE)
-- [x] `drop-shadow` (`page_42_filters_blur_drop_shadow`) - **99.00%** (DONE)
+- [x] `drop-shadow` (`page_42_filters_blur_drop_shadow`) - **99.06%** (DONE)
 - [x] `grayscale` (`page_41_filters_color_matrix`) - **99.36%** (DONE)
 - [x] `hue-rotate` (`page_41_filters_color_matrix`) - **99.36%** (DONE)
 - [x] `invert` (`page_41_filters_color_matrix`) - **99.36%** (DONE)
@@ -256,9 +256,9 @@
 
 ## Tailwind CSS v4 SVG Docs Sidebar Progress (3/3 DONE)
 
-- [x] `fill` (`page_48_svg_fill_stroke`) - **98.56%** (DONE)
-- [x] `stroke` (`page_48_svg_fill_stroke`) - **98.56%** (DONE)
-- [x] `stroke-width` (`page_48_svg_fill_stroke`) - **98.56%** (DONE)
+- [x] `fill` (`page_48_svg_fill_stroke`) - **99.01%** (DONE)
+- [x] `stroke` (`page_48_svg_fill_stroke`) - **99.01%** (DONE)
+- [x] `stroke-width` (`page_48_svg_fill_stroke`) - **99.01%** (DONE)
 
 ## Tailwind CSS v4 Accessibility Docs Sidebar Progress (1/1 DONE + `sr-only`)
 

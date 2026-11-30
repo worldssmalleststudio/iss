@@ -59,7 +59,7 @@ mod tests {
             assert!(core::mem::size_of::<ColdEffects>() <= 128);
             assert!(core::mem::size_of::<ColdFilters>() <= 64);
             assert!(core::mem::size_of::<ColdTransforms>() <= 64);
-            assert!(core::mem::size_of::<ColdMotionSvg>() <= 64);
+            assert!(core::mem::size_of::<ColdMotionSvg>() <= 40);
             assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
             assert!(core::mem::size_of::<ColdTypography>() <= 96);
             assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
@@ -2187,5 +2187,111 @@ mod tests {
         assert!(parse_classes("delay-abc").is_err());
         assert!(parse_classes("fill-banana-500").is_err());
         assert!(parse_classes("stroke-banana-500").is_err());
+    }
+
+    #[test]
+    fn milestone13_opt_defaults_variants_mix_and_custom_props() {
+        // 1. Tailwind CSS v4 default 150ms duration + cubic-bezier(0.4, 0, 0.2, 1) implied by every active transition-*
+        for cls in [
+            "transition",
+            "transition-all",
+            "transition-colors",
+            "transition-opacity",
+            "transition-shadow",
+            "transition-transform",
+            "transition-[width,opacity]",
+        ] {
+            let css = parse_classes(cls).unwrap().to_inline_css();
+            assert!(
+                css.contains("transition-duration: 150ms"),
+                "{cls} must imply default 150ms duration, got: {css}"
+            );
+            assert!(
+                css.contains("transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)"),
+                "{cls} must imply default cubic-bezier(0.4, 0, 0.2, 1) timing, got: {css}"
+            );
+        }
+
+        // `transition-none` must NOT emit default duration/timing; `duration-initial`/`ease-initial` must override defaults
+        let t_none_css = parse_classes("transition-none").unwrap().to_inline_css();
+        assert_eq!(t_none_css, "transition-property: none");
+
+        let t_init_css = parse_classes("transition duration-initial ease-initial")
+            .unwrap()
+            .to_inline_css();
+        assert!(t_init_css.contains("transition-duration: initial"));
+        assert!(t_init_css.contains("transition-timing-function: initial"));
+        assert!(!t_init_css.contains("150ms"));
+        assert!(!t_init_css.contains("cubic-bezier(0.4, 0, 0.2, 1)"));
+
+        // 2. Duration/delay edge cases: 0, fractional seconds, negative delay, steps()
+        let timing_s = parse_classes(
+            "duration-0 delay-0 duration-[0.25s] delay-[150ms] ease-[steps(4,jump-end)]",
+        )
+        .unwrap();
+        assert_eq!(timing_s.get_transition_duration_ms(), Some(250.0));
+        assert_eq!(timing_s.get_transition_delay_ms(), Some(150.0));
+        assert_eq!(
+            timing_s.get_transition_steps(),
+            Some((4, StepPosition::JumpEnd))
+        );
+        let step_start = parse_classes("ease-[steps(4,start)]").unwrap();
+        assert_eq!(
+            step_start.get_transition_steps(),
+            Some((4, StepPosition::JumpStart))
+        );
+        let step_end = parse_classes("ease-[steps(4,end)]").unwrap();
+        assert_eq!(
+            step_end.get_transition_steps(),
+            Some((4, StepPosition::JumpEnd))
+        );
+        let neg_delay = parse_classes("delay-[-150ms]").unwrap();
+        assert_eq!(neg_delay.get_transition_delay_ms(), Some(-150.0));
+
+        // 3. Tailwind v4 CSS custom-property shorthands `(--my-var)`
+        let vars_s = parse_classes(
+            "transition-(--my-prop) duration-(--my-dur) ease-(--my-ease) delay-(--my-delay) animate-(--my-anim)",
+        )
+        .unwrap();
+        let vars_css = vars_s.to_inline_css();
+        assert!(vars_css.contains("transition-property: var(--my-prop)"));
+        assert!(vars_css.contains("transition-duration: var(--my-dur)"));
+        assert!(vars_css.contains("transition-timing-function: var(--my-ease)"));
+        assert!(vars_css.contains("transition-delay: var(--my-delay)"));
+        assert!(vars_css.contains("animation: var(--my-anim)"));
+
+        // 4. Variant reset & re-apply matrix (`animate-none dark:animate-spin`, `sr-only dark:not-sr-only`, `md:stroke-2`)
+        let reapply = parse_classes(
+            "animate-none dark:animate-spin sr-only dark:not-sr-only fill-none dark:fill-current \
+             stroke-none dark:stroke-current stroke-1 md:stroke-2",
+        )
+        .unwrap();
+        let base_r = reapply.resolve(480.0, false);
+        assert_eq!(base_r.get_animation(), Some(AnimationPreset::None));
+        assert!(!base_r.hot.features.contains(FeatureFlags::HAS_ANIMATION));
+        assert!(base_r.is_sr_only());
+        assert_eq!(base_r.get_svg_fill(), Some(SvgPaint::None));
+        assert_eq!(base_r.get_svg_stroke(), Some(SvgPaint::None));
+        assert_eq!(base_r.get_svg_stroke_width(), Some(1.0));
+
+        let md_dark = reapply.resolve(800.0, true);
+        assert_eq!(md_dark.get_animation(), Some(AnimationPreset::Spin));
+        assert!(md_dark.hot.features.contains(FeatureFlags::HAS_ANIMATION));
+        assert!(!md_dark.is_sr_only());
+        assert!(md_dark.is_not_sr_only());
+        assert_eq!(md_dark.get_svg_fill(), Some(SvgPaint::Current));
+        assert_eq!(md_dark.get_svg_stroke(), Some(SvgPaint::Current));
+        assert_eq!(md_dark.get_svg_stroke_width(), Some(2.0));
+
+        // 5. `mix()` clearing custom slots when overridden by concrete presets
+        let custom_then_preset = parse_classes("duration-(--my-dur) ease-(--my-ease) animate-(--my-anim)")
+            .unwrap()
+            .mix(parse_classes("duration-300 ease-out animate-pulse").unwrap());
+        assert_eq!(custom_then_preset.get_transition_duration_ms(), Some(300.0));
+        assert_eq!(custom_then_preset.as_style_ref().transition_duration_custom(), None);
+        assert_eq!(custom_then_preset.get_transition_timing(), Some(TransitionTiming::Out));
+        assert_eq!(custom_then_preset.as_style_ref().transition_timing_custom(), None);
+        assert_eq!(custom_then_preset.get_animation(), Some(AnimationPreset::Pulse));
+        assert_eq!(custom_then_preset.as_style_ref().animation_custom(), None);
     }
 }

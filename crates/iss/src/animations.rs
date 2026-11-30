@@ -59,6 +59,10 @@ pub fn eval_cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     if t >= 1.0 {
         return 1.0;
     }
+    // 0-iteration fast path for linear curves (e.g. cubic-bezier(0, 0, 1, 1) or diagonal control points).
+    if (x1 - y1).abs() < 1e-6 && (x2 - y2).abs() < 1e-6 {
+        return t;
+    }
     let t = f64::from(t);
     let x1 = f64::from(x1).clamp(0.0, 1.0);
     let y1 = f64::from(y1);
@@ -411,7 +415,8 @@ impl TransitionMask {
 
 /// Interpolates between `from` and `to` styles at `elapsed_ms` milliseconds according to CSS
 /// Transitions (`transition-property`, `transition-behavior`, `transition-duration`,
-/// `transition-timing-function`, and `transition-delay`).
+/// `transition-timing-function`, and `transition-delay`) and Tailwind CSS v4 defaults
+/// (`--default-transition-duration: 150ms`, `--default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)`).
 pub fn interpolate_styles<'a, 'b>(
     from: impl IntoIss<'a>,
     to: impl IntoIss<'b>,
@@ -420,29 +425,41 @@ pub fn interpolate_styles<'a, 'b>(
     let from_ref = from.into_iss();
     let to_ref = to.into_iss();
 
-    let motion = to_ref.cold_motion().or_else(|| from_ref.cold_motion());
-    let Some(m) = motion else {
-        return to_ref.into_owned();
-    };
-
-    let prop = m
-        .transition_property()
-        .unwrap_or(TransitionProperty::Default);
-    if prop == TransitionProperty::None {
+    let to_m = to_ref.cold_motion();
+    let from_m = from_ref.cold_motion();
+    if to_m.is_none() && from_m.is_none() {
         return to_ref.into_owned();
     }
 
-    let duration_ms = if let Some(ms) = m.duration_ms() {
+    // Resolve each transition parameter independently (`to` overrides `from` only when set),
+    // so non-transition ColdMotionSvg fields (e.g. SVG fill/stroke or sr-only) on `to`
+    // never shadow `from`'s transition configuration.
+    let prop_opt = to_m
+        .and_then(ColdMotionSvg::transition_property)
+        .or_else(|| from_m.and_then(ColdMotionSvg::transition_property));
+    if prop_opt == Some(TransitionProperty::None) {
+        return to_ref.into_owned();
+    }
+
+    let duration_ms = if let Some(ms) = to_m.and_then(ColdMotionSvg::duration_ms) {
         ms
-    } else if m.duration_initial() {
+    } else if to_m.is_some_and(ColdMotionSvg::duration_initial) {
         0.0
-    } else if m.transition_property().is_some() {
+    } else if let Some(ms) = from_m.and_then(ColdMotionSvg::duration_ms) {
+        ms
+    } else if from_m.is_some_and(ColdMotionSvg::duration_initial) {
+        0.0
+    } else if prop_opt.is_some() {
+        // Tailwind CSS v4 `--default-transition-duration: 150ms` implied by `transition*`.
         150.0
     } else {
         0.0
     };
 
-    let delay_ms = m.delay_ms().unwrap_or(0.0);
+    let delay_ms = to_m
+        .and_then(ColdMotionSvg::delay_ms)
+        .or_else(|| from_m.and_then(ColdMotionSvg::delay_ms))
+        .unwrap_or(0.0);
     if duration_ms <= 0.0 {
         return if elapsed_ms < delay_ms {
             from_ref.into_owned()
@@ -459,12 +476,45 @@ pub fn interpolate_styles<'a, 'b>(
         return to_ref.into_owned();
     }
 
-    let e = eval_timing(m.timing(), m.timing_bezier(), m.timing_steps(), raw_t);
+    let (timing_opt, bezier_opt, steps_opt, custom_timing) =
+        if let Some(tt) = to_m.and_then(ColdMotionSvg::timing) {
+            (
+                Some(tt),
+                to_m.and_then(ColdMotionSvg::timing_bezier),
+                to_m.and_then(ColdMotionSvg::timing_steps),
+                to_ref.transition_timing_custom(),
+            )
+        } else if let Some(tt) = from_m.and_then(ColdMotionSvg::timing) {
+            (
+                Some(tt),
+                from_m.and_then(ColdMotionSvg::timing_bezier),
+                from_m.and_then(ColdMotionSvg::timing_steps),
+                from_ref.transition_timing_custom(),
+            )
+        } else if prop_opt.is_some() {
+            // Tailwind CSS v4 `--default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)`
+            (Some(TransitionTiming::InOut), None, None, None)
+        } else {
+            // CSS initial `transition-timing-function: ease` when only `duration-*` is set
+            (Some(TransitionTiming::Initial), None, None, None)
+        };
+
+    let e = if timing_opt == Some(TransitionTiming::Custom) && custom_timing == Some("ease") {
+        eval_cubic_bezier(0.25, 0.1, 0.25, 1.0, raw_t)
+    } else {
+        eval_timing(timing_opt, bezier_opt, steps_opt, raw_t)
+    };
+
+    // Per CSS Transitions, initial `transition-property` is `all` when only `duration-*` is set.
+    let prop = prop_opt.unwrap_or(TransitionProperty::All);
     let custom_prop = to_ref
         .transition_property_custom()
         .or_else(|| from_ref.transition_property_custom());
     let mask = TransitionMask::from_property(prop, custom_prop);
-    let discrete = m.transition_behavior() == Some(TransitionBehavior::Discrete);
+    let discrete = to_m
+        .and_then(ColdMotionSvg::transition_behavior)
+        .or_else(|| from_m.and_then(ColdMotionSvg::transition_behavior))
+        == Some(TransitionBehavior::Discrete);
 
     let mut out = if discrete && e < 0.5 {
         from_ref.clone().into_owned()
@@ -486,19 +536,22 @@ pub fn interpolate_styles<'a, 'b>(
             out.hot.border_color = lerp_color(a, b, e);
             out.hot.flags.set_has_border_color(true);
         }
-        if let (Some(SvgPaint::Color(a)), Some(SvgPaint::Color(b))) =
-            (from_ref.svg_fill(), to_ref.svg_fill())
-        {
-            out.cold
-                .make_mut_motion()
-                .set_fill(Some(SvgPaint::Color(lerp_color(a, b, e))));
-        }
-        if let (Some(SvgPaint::Color(a)), Some(SvgPaint::Color(b))) =
-            (from_ref.svg_stroke(), to_ref.svg_stroke())
-        {
-            out.cold
-                .make_mut_motion()
-                .set_stroke(Some(SvgPaint::Color(lerp_color(a, b, e))));
+        let svg_fill_lerp = match (from_ref.svg_fill(), to_ref.svg_fill()) {
+            (Some(SvgPaint::Color(a)), Some(SvgPaint::Color(b))) => Some(lerp_color(a, b, e)),
+            _ => None,
+        };
+        let svg_stroke_lerp = match (from_ref.svg_stroke(), to_ref.svg_stroke()) {
+            (Some(SvgPaint::Color(a)), Some(SvgPaint::Color(b))) => Some(lerp_color(a, b, e)),
+            _ => None,
+        };
+        if svg_fill_lerp.is_some() || svg_stroke_lerp.is_some() {
+            let m = out.cold.make_mut_motion();
+            if let Some(c) = svg_fill_lerp {
+                m.set_fill(Some(SvgPaint::Color(c)));
+            }
+            if let Some(c) = svg_stroke_lerp {
+                m.set_stroke(Some(SvgPaint::Color(c)));
+            }
         }
     }
 
@@ -509,7 +562,7 @@ pub fn interpolate_styles<'a, 'b>(
         out.hot.opacity = OptF32::some(lerp_f32(a, b, e).clamp(0.0, 1.0));
     }
 
-    // Shadow alpha interpolation
+    // Shadow alpha interpolation (avoid touching ColdEffects unless both sides define shadow alpha)
     if mask.shadow {
         if let (Some(fe), Some(te)) = (from_ref.cold_effects(), to_ref.cold_effects()) {
             if let (Some(a), Some(b)) = (fe.shadow_alpha(), te.shadow_alpha()) {
@@ -519,75 +572,96 @@ pub fn interpolate_styles<'a, 'b>(
         }
     }
 
-    // Transforms: rotate, rotate-x/y/z, scale-x/y/z, skew-x/y, translate-x/y/z
-    if mask.transform {
-        let ft = from_ref.cold_transforms().copied().unwrap_or(ColdTransforms::EMPTY);
-        let tt = to_ref.cold_transforms().copied().unwrap_or(ColdTransforms::EMPTY);
+    // Transforms: skip cold slab completely when neither `from` nor `to` has transforms,
+    // and borrow `make_mut_transforms()` once instead of repeatedly per channel.
+    if mask.transform
+        && (from_ref.cold_transforms().is_some() || to_ref.cold_transforms().is_some())
+    {
+        let ft = from_ref.cold_transforms().unwrap_or(&ColdTransforms::EMPTY);
+        let tt = to_ref.cold_transforms().unwrap_or(&ColdTransforms::EMPTY);
 
-        if ft.rotate().is_some() || tt.rotate().is_some() {
-            let v = lerp_f32(ft.rotate().unwrap_or(0.0), tt.rotate().unwrap_or(0.0), e);
-            out.cold.make_mut_transforms().set_rotate(v);
-        }
-        if ft.rotate_x().is_some() || tt.rotate_x().is_some() {
-            let v = lerp_f32(ft.rotate_x().unwrap_or(0.0), tt.rotate_x().unwrap_or(0.0), e);
-            out.cold.make_mut_transforms().set_rotate_x(v);
-        }
-        if ft.rotate_y().is_some() || tt.rotate_y().is_some() {
-            let v = lerp_f32(ft.rotate_y().unwrap_or(0.0), tt.rotate_y().unwrap_or(0.0), e);
-            out.cold.make_mut_transforms().set_rotate_y(v);
-        }
-        if ft.rotate_z().is_some() || tt.rotate_z().is_some() {
-            let v = lerp_f32(ft.rotate_z().unwrap_or(0.0), tt.rotate_z().unwrap_or(0.0), e);
-            out.cold.make_mut_transforms().set_rotate_z(v);
-        }
-        if ft.scale_x().is_some() || tt.scale_x().is_some() {
-            let v = lerp_f32(ft.scale_x().unwrap_or(1.0), tt.scale_x().unwrap_or(1.0), e);
-            out.cold.make_mut_transforms().set_scale_x(v);
-        }
-        if ft.scale_y().is_some() || tt.scale_y().is_some() {
-            let v = lerp_f32(ft.scale_y().unwrap_or(1.0), tt.scale_y().unwrap_or(1.0), e);
-            out.cold.make_mut_transforms().set_scale_y(v);
-        }
-        if ft.scale_z().is_some() || tt.scale_z().is_some() {
-            let v = lerp_f32(ft.scale_z().unwrap_or(1.0), tt.scale_z().unwrap_or(1.0), e);
-            out.cold.make_mut_transforms().set_scale_z(v);
-        }
-        if ft.skew_x().is_some() || tt.skew_x().is_some() {
-            let v = lerp_f32(ft.skew_x().unwrap_or(0.0), tt.skew_x().unwrap_or(0.0), e);
-            out.cold.make_mut_transforms().set_skew_x(v);
-        }
-        if ft.skew_y().is_some() || tt.skew_y().is_some() {
-            let v = lerp_f32(ft.skew_y().unwrap_or(0.0), tt.skew_y().unwrap_or(0.0), e);
-            out.cold.make_mut_transforms().set_skew_y(v);
-        }
-        if let Some(tx) = lerp_opt_coord(ft.translate_x(), tt.translate_x(), e) {
-            out.cold.make_mut_transforms().set_translate_x(tx);
-        }
-        if let Some(ty) = lerp_opt_coord(ft.translate_y(), tt.translate_y(), e) {
-            out.cold.make_mut_transforms().set_translate_y(ty);
-        }
-        if ft.translate_z().is_some() || tt.translate_z().is_some() {
-            let v = lerp_f32(
-                ft.translate_z().unwrap_or(0.0),
-                tt.translate_z().unwrap_or(0.0),
-                e,
-            );
-            out.cold.make_mut_transforms().set_translate_z(v);
+        let has_any = ft.rotate().is_some()
+            || tt.rotate().is_some()
+            || ft.rotate_x().is_some()
+            || tt.rotate_x().is_some()
+            || ft.rotate_y().is_some()
+            || tt.rotate_y().is_some()
+            || ft.rotate_z().is_some()
+            || tt.rotate_z().is_some()
+            || ft.scale_x().is_some()
+            || tt.scale_x().is_some()
+            || ft.scale_y().is_some()
+            || tt.scale_y().is_some()
+            || ft.scale_z().is_some()
+            || tt.scale_z().is_some()
+            || ft.skew_x().is_some()
+            || tt.skew_x().is_some()
+            || ft.skew_y().is_some()
+            || tt.skew_y().is_some()
+            || ft.translate_x().is_some()
+            || tt.translate_x().is_some()
+            || ft.translate_y().is_some()
+            || tt.translate_y().is_some()
+            || ft.translate_z().is_some()
+            || tt.translate_z().is_some();
+
+        if has_any {
+            let tr = out.cold.make_mut_transforms();
+            if ft.rotate().is_some() || tt.rotate().is_some() {
+                tr.set_rotate(lerp_f32(ft.rotate().unwrap_or(0.0), tt.rotate().unwrap_or(0.0), e));
+            }
+            if ft.rotate_x().is_some() || tt.rotate_x().is_some() {
+                tr.set_rotate_x(lerp_f32(ft.rotate_x().unwrap_or(0.0), tt.rotate_x().unwrap_or(0.0), e));
+            }
+            if ft.rotate_y().is_some() || tt.rotate_y().is_some() {
+                tr.set_rotate_y(lerp_f32(ft.rotate_y().unwrap_or(0.0), tt.rotate_y().unwrap_or(0.0), e));
+            }
+            if ft.rotate_z().is_some() || tt.rotate_z().is_some() {
+                tr.set_rotate_z(lerp_f32(ft.rotate_z().unwrap_or(0.0), tt.rotate_z().unwrap_or(0.0), e));
+            }
+            if ft.scale_x().is_some() || tt.scale_x().is_some() {
+                tr.set_scale_x(lerp_f32(ft.scale_x().unwrap_or(1.0), tt.scale_x().unwrap_or(1.0), e));
+            }
+            if ft.scale_y().is_some() || tt.scale_y().is_some() {
+                tr.set_scale_y(lerp_f32(ft.scale_y().unwrap_or(1.0), tt.scale_y().unwrap_or(1.0), e));
+            }
+            if ft.scale_z().is_some() || tt.scale_z().is_some() {
+                tr.set_scale_z(lerp_f32(ft.scale_z().unwrap_or(1.0), tt.scale_z().unwrap_or(1.0), e));
+            }
+            if ft.skew_x().is_some() || tt.skew_x().is_some() {
+                tr.set_skew_x(lerp_f32(ft.skew_x().unwrap_or(0.0), tt.skew_x().unwrap_or(0.0), e));
+            }
+            if ft.skew_y().is_some() || tt.skew_y().is_some() {
+                tr.set_skew_y(lerp_f32(ft.skew_y().unwrap_or(0.0), tt.skew_y().unwrap_or(0.0), e));
+            }
+            if let Some(tx) = lerp_opt_coord(ft.translate_x(), tt.translate_x(), e) {
+                tr.set_translate_x(tx);
+            }
+            if let Some(ty) = lerp_opt_coord(ft.translate_y(), tt.translate_y(), e) {
+                tr.set_translate_y(ty);
+            }
+            if ft.translate_z().is_some() || tt.translate_z().is_some() {
+                tr.set_translate_z(lerp_f32(
+                    ft.translate_z().unwrap_or(0.0),
+                    tt.translate_z().unwrap_or(0.0),
+                    e,
+                ));
+            }
         }
     }
 
     // Numeric layout properties (`transition-all` or custom layout transition)
     if mask.layout {
-        let fp = from_ref.resolved_padding();
-        let tp = to_ref.resolved_padding();
         if from_ref.has_padding() || to_ref.has_padding() {
+            let fp = from_ref.resolved_padding();
+            let tp = to_ref.resolved_padding();
             for i in 0..4 {
                 out.hot.pad[i] = OptF32::some(lerp_f32(fp[i], tp[i], e));
             }
         }
-        let fm = from_ref.resolved_margin();
-        let tm = to_ref.resolved_margin();
         if from_ref.has_margin() || to_ref.has_margin() {
+            let fm = from_ref.resolved_margin();
+            let tm = to_ref.resolved_margin();
             for i in 0..4 {
                 out.hot.margin[i] = OptF32::some(lerp_f32(fm[i], tm[i], e));
             }

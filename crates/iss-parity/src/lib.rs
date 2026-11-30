@@ -661,6 +661,10 @@ mod tests {
             .fill_rule(SvgFillRule::EvenOdd)
             .circle(12.0, 12.0, 9.0)
             .line(7.0, 12.0, 17.0, 12.0);
+        let moon_arc_path = SvgScene::new(24.0, 24.0)
+            .line_cap(SvgLineCap::Round)
+            .line_join(SvgLineJoin::Round)
+            .path("M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z");
         let card = || {
             style()
                 .w_full()
@@ -800,7 +804,7 @@ mod tests {
                                         .stroke_1(),
                                 ),
                                 svg_tw(
-                                    circle_scene,
+                                    moon_arc_path,
                                     style()
                                         .w(12)
                                         .h(12)
