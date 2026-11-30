@@ -1022,6 +1022,28 @@ impl IssStyle {
                 ColdStorage::None => compute_features_hot_layout(&self.hot, None),
                 ColdStorage::Static(l) => compute_features_hot_layout(&self.hot, Some(l)),
                 ColdStorage::Owned(l) => compute_features_hot_layout(&self.hot, Some(l)),
+                ColdStorage::StaticGrid(g) => {
+                    let mut hf = compute_features_hot_layout(&self.hot, None);
+                    if g.grid_col_start.is_some()
+                        || g.grid_col_end.is_some()
+                        || g.grid_row_start.is_some()
+                        || g.grid_row_end.is_some()
+                    {
+                        hf = hf.union(FeatureFlags::HAS_FLEX_GRID_META);
+                    }
+                    hf
+                }
+                ColdStorage::OwnedGrid(g) => {
+                    let mut hf = compute_features_hot_layout(&self.hot, None);
+                    if g.grid_col_start.is_some()
+                        || g.grid_col_end.is_some()
+                        || g.grid_row_start.is_some()
+                        || g.grid_row_end.is_some()
+                    {
+                        hf = hf.union(FeatureFlags::HAS_FLEX_GRID_META);
+                    }
+                    hf
+                }
                 _ => compute_features_all(
                     &self.hot,
                     self.cold.as_ref(),

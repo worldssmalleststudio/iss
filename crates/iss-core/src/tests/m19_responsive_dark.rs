@@ -186,13 +186,16 @@ fn theme_modes_and_css_emission() {
     assert!(sys_rules.contains("@container (width < 320px)"));
 
     let cls_rules = s.to_css_rules_with_theme_mode(".c0", IssThemeMode::Class).join("\n");
-    assert!(cls_rules.contains(":where(.dark, .dark *):not(:where(.light, .light *))"));
+    assert!(cls_rules.contains(":where(.dark, .dark *):not(:where(.dark .light, .dark .light *))"));
 
     let data_rules = s
         .to_css_rules_with_theme_mode(".c0", IssThemeMode::DATA_THEME_DARK)
         .join("\n");
     assert!(data_rules.contains(r#":where([data-theme="dark"], [data-theme="dark"] *)"#));
-    assert!(data_rules.contains(r#":not(:where([data-theme="light"], [data-theme="light"] *))"#));
+    assert!(data_rules.contains(r#"[data-theme="dark"]"#));
+    assert!(data_rules.contains(
+        r#":not(:where([data-theme="dark"] [data-theme]:not([data-theme="dark"]), [data-theme="dark"] [data-theme]:not([data-theme="dark"]) *))"#
+    ));
 }
 
 #[test]
@@ -231,6 +234,15 @@ fn typed_builder_equals_parsed_classes_for_m19() {
             .flex_direction(),
         Some(FlexDirection::Row)
     );
+    // Mixing base `@container` onto a conditionally-disabled `md:@container-normal` style restores InlineSize!
+    let disabled_at_md = parse_classes("@container md:@container-normal")
+        .unwrap()
+        .resolve_for_width(800.0);
+    assert_eq!(disabled_at_md.container_type(), ContainerType::Normal);
+    let reenabled = disabled_at_md.mix(parse_classes("@container").unwrap());
+    assert_eq!(reenabled.container_type(), ContainerType::InlineSize);
+    assert!(reenabled.is_query_container());
+
     assert_eq!(
         parse_classes("@max-xs:hidden")
             .unwrap()
@@ -239,4 +251,81 @@ fn typed_builder_equals_parsed_classes_for_m19() {
             .display(),
         Some(Display::None)
     );
+}
+
+#[test]
+fn m19_opt_audit_boundaries_decimal_units_custom_data_attr_and_stacked_cascade() {
+    // 1. Exact boundary semantics: strict `<` for max-* vs `>=` for min-*
+    let bp = parse_classes(
+        "bg-zinc-900 sm:bg-sky-600 max-sm:bg-amber-500 min-[320px]:p-4 max-[320px]:p-2",
+    )
+    .unwrap();
+    let at_640 = bp.resolve_for_width(640.0);
+    assert_eq!(at_640.get_bg(), Some(palette::SKY_600));
+    let at_639_9 = bp.resolve_for_width(639.9);
+    assert_eq!(at_639_9.get_bg(), Some(palette::AMBER_500));
+    let at_320 = bp.resolve_for_width(320.0);
+    assert_eq!(at_320.resolved_padding(), [16.0; 4]);
+    let at_319_9 = bp.resolve_for_width(319.9);
+    assert_eq!(at_319_9.resolved_padding(), [8.0; 4]);
+
+    // 2. Decimal rem/em/px arbitrary viewport & container breakpoints
+    let dec = parse_classes(
+        "p-1 min-[22.5rem]:p-3 max-[37.5rem]:bg-amber-500 \
+         @min-[18.5rem]:gap-3 @max-[20.5em]:rounded-lg",
+    )
+    .unwrap();
+    // 22.5rem = 360px, 37.5rem = 600px, 18.5rem = 296px, 20.5em = 328px
+    let d_in = dec.resolve_with_selector_ctx(
+        &SelectorEvalContext::new()
+            .with_viewport_width(360.0)
+            .with_container_width(296.0),
+    );
+    assert_eq!(d_in.resolved_padding(), [12.0; 4]);
+    assert_eq!(d_in.get_bg(), Some(palette::AMBER_500));
+    assert_eq!(d_in.hot.gap[0].get(), Some(12.0));
+    assert_eq!(d_in.resolved_border_radius(), [8.0; 4]);
+
+    let d_out = dec.resolve_with_selector_ctx(
+        &SelectorEvalContext::new()
+            .with_viewport_width(600.0)
+            .with_container_width(328.0),
+    );
+    assert_eq!(d_out.get_bg(), None); // strict `< 600px`
+    assert_eq!(d_out.resolved_border_radius(), [0.0; 4]); // strict `< 328px`
+
+    // 3. Custom `IssThemeMode::DataAttribute { name: "mode", value: "night" }` CSS selector
+    let night_mode = IssThemeMode::data_attr("mode", "night");
+    let themed = parse_classes("bg-white dark:bg-slate-950").unwrap();
+    let rules = themed.to_css_rules_with_theme_mode(".n1", night_mode).join("\n");
+    assert!(rules.contains(r#"[data-mode="night"]"#));
+    assert!(rules.contains(r#":not([data-mode="night"])"#));
+    assert!(!rules.contains("prefers-color-scheme"));
+
+    // 4. Stacked dark + @container + hover + before + max-* cascade independence of authoring order
+    let stacked = parse_classes(
+        "bg-white text-zinc-900 @md:dark:bg-zinc-800 dark:@sm/sidebar:border-sky-400 \
+         max-md:dark:text-white dark:before:bg-amber-400 before:bg-sky-500 \
+         hover:@sm:bg-emerald-600",
+    )
+    .unwrap();
+    let ctx = SelectorEvalContext::new()
+        .with_viewport_width(600.0)
+        .with_dark(true)
+        .with_container_width(460.0)
+        .with_named_container("sidebar", 400.0);
+    let r = stacked.resolve_with_selector_ctx(&ctx);
+    assert_eq!(r.get_bg(), Some(palette::ZINC_800));
+    assert_eq!(r.get_border_color(), Some(palette::SKY_400));
+    assert_eq!(r.get_text_color(), Some(palette::WHITE));
+
+    // Pseudo-element cascade: `dark:before:bg-amber-400` MUST beat `before:bg-sky-500` even when authored first!
+    let before_dark = stacked
+        .resolve_pseudo_style(crate::style::PseudoElement::Before, &ctx)
+        .unwrap();
+    assert_eq!(before_dark.get_bg(), Some(palette::AMBER_400));
+
+    let ctx_hover = ctx.with_self_states(NodeStateFlags::HOVER);
+    let r_hover = stacked.resolve_with_selector_ctx(&ctx_hover);
+    assert_eq!(r_hover.get_bg(), Some(palette::EMERALD_600));
 }

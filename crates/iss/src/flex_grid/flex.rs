@@ -237,14 +237,19 @@ where
         for &i in &ordered {
             let m = metas[i];
             let child_size = self.children[i].as_widget().size();
+            let dyn_selector_child = is_selector_tree(&tree.children[i]);
             let (min_m_opt, max_m_opt, explicit_m, fixed_m) = if is_row {
                 (
                     m.min_width,
                     m.max_width,
                     m.has_explicit_width,
-                    match child_size.width {
-                        Length::Fixed(px) => Some(px),
-                        _ => None,
+                    if dyn_selector_child {
+                        None
+                    } else {
+                        match child_size.width {
+                            Length::Fixed(px) => Some(px),
+                            _ => None,
+                        }
                     },
                 )
             } else {
@@ -252,9 +257,13 @@ where
                     m.min_height,
                     m.max_height,
                     m.has_explicit_height,
-                    match child_size.height {
-                        Length::Fixed(px) => Some(px),
-                        _ => None,
+                    if dyn_selector_child {
+                        None
+                    } else {
+                        match child_size.height {
+                            Length::Fixed(px) => Some(px),
+                            _ => None,
+                        }
                     },
                 )
             };

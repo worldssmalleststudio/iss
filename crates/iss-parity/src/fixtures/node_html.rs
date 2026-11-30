@@ -1,7 +1,7 @@
 //! HTML document and inline CSS serialization for [`ParityNode`] reference Chromium rendering.
 
 use iss::{IssNodeState, NodeStateFlags, SvgFillRule, SvgLineCap, SvgLineJoin};
-use super::media_html::render_media_scoped_html;
+use super::media_html::{render_media_scoped_html, BUILTIN_KEYFRAMES_CSS, PINNED_FONTS_CSS};
 use super::node::{ACTIVE_THEME_MODE, EXTRA_CSS_RULES, EXTRA_KEYFRAMES, NODE_CLASS_SEQ};
 use super::{test_pattern_data_url, ParityNode, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 
@@ -1024,71 +1024,7 @@ impl ParityNode {
 <head>
 <meta charset="utf-8">
 <style>
-@font-face {{
-  font-family: 'Inter';
-  src: url('Inter-Regular.otf') format('opentype');
-  font-weight: 400;
-  font-style: normal;
-}}
-@font-face {{
-  font-family: 'Inter';
-  src: url('Inter-Medium.otf') format('opentype');
-  font-weight: 500;
-  font-style: normal;
-}}
-@font-face {{
-  font-family: 'Inter';
-  src: url('Inter-SemiBold.otf') format('opentype');
-  font-weight: 600;
-  font-style: normal;
-}}
-@font-face {{
-  font-family: 'Inter';
-  src: url('Inter-Bold.otf') format('opentype');
-  font-weight: 700;
-  font-style: normal;
-}}
-@font-face {{
-  font-family: 'Liberation Mono';
-  src: url('LiberationMono-Regular.ttf') format('truetype');
-  font-weight: 400;
-  font-style: normal;
-}}
-@font-face {{
-  font-family: 'Liberation Mono';
-  src: url('LiberationMono-Bold.ttf') format('truetype');
-  font-weight: 700;
-  font-style: normal;
-}}
-@font-face {{
-  font-family: 'Liberation Mono';
-  src: url('LiberationMono-Italic.ttf') format('truetype');
-  font-weight: 400;
-  font-style: italic;
-}}
-@font-face {{
-  font-family: 'Liberation Serif';
-  src: url('LiberationSerif-Regular.ttf') format('truetype');
-  font-weight: 400;
-  font-style: normal;
-}}
-@font-face {{
-  font-family: 'Liberation Serif';
-  src: url('LiberationSerif-Bold.ttf') format('truetype');
-  font-weight: 700;
-  font-style: normal;
-}}
-@font-face {{
-  font-family: 'Liberation Serif';
-  src: url('LiberationSerif-Italic.ttf') format('truetype');
-  font-weight: 400;
-  font-style: italic;
-}}
-*, *::before, *::after {{
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}}
+{PINNED_FONTS_CSS}
 html, body {{
   width: {width}px;
   height: {height}px;
@@ -1101,19 +1037,7 @@ html, body {{
   text-rendering: geometricPrecision;
   -webkit-font-smoothing: antialiased;
 }}
-@keyframes spin {{
-  to {{ transform: rotate(360deg); }}
-}}
-@keyframes ping {{
-  75%, 100% {{ transform: scale(2); opacity: 0; }}
-}}
-@keyframes pulse {{
-  50% {{ opacity: 0.5; }}
-}}
-@keyframes bounce {{
-  0%, 100% {{ transform: translateY(-25%); animation-timing-function: cubic-bezier(0.8, 0, 1, 1); }}
-  50% {{ transform: none; animation-timing-function: cubic-bezier(0, 0, 0.2, 1); }}
-}}
+{BUILTIN_KEYFRAMES_CSS}
 {extra_kf}
 {extra_css}
 </style>

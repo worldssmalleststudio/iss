@@ -227,3 +227,87 @@ fn scoped_dark_mode_and_nested_light_island_and_fast_paths() {
         text_tw("Scoped", tw!("text-sm text-zinc-900 dark:text-white"));
     assert!(!dynamic_dark_txt.is_fast_path());
 }
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn m19_opt_audit_container_normal_skip_content_box_and_custom_data_attr_runtime() {
+    let renderer = test_renderer();
+    let limits = Limits::new(Size::ZERO, Size::new(500.0, 400.0));
+
+    // 1. `@container-normal` MUST NOT trap size queries: child skips narrow 160px `@container-normal`
+    //    wrapper and queries the enclosing 420px `@container` ancestor (`@sm:` = 384px matches!).
+    let probe = tw!("w-8 h-10 @sm:h-24");
+    let skipped_tree: TestElem = col_tw(
+        vec![col_tw(
+            vec![box_tw(Space::new(0, 0), probe)],
+            tw!("@container-normal w-[160px]"),
+        )],
+        tw!("@container w-[420px]"),
+    );
+    let mut t1 = Tree::new(&skipped_tree);
+    let n1 = skipped_tree.as_widget().layout(&mut t1, &renderer, &limits);
+    assert!(
+        (n1.size().height - 96.0).abs() < 1.0,
+        "@container-normal must be skipped so child sees outer 420px container -> @sm:h-24 (96px); got height {}",
+        n1.size().height
+    );
+
+    // 2. `md:@container-normal` disables container behavior at md (>= 768px):
+    let vp_md = IssViewport::new(800.0);
+    let disabled_style = vp_md.resolve(tw!("@container md:@container-normal w-[420px]"));
+    assert!(!disabled_style.is_query_container());
+    let disabled_tree: TestElem = col_tw(vec![box_tw(Space::new(0, 0), probe)], disabled_style);
+    let mut t2 = Tree::new(&disabled_tree);
+    let n2 = disabled_tree.as_widget().layout(&mut t2, &renderer, &limits);
+    assert!(
+        (n2.size().height - 40.0).abs() < 1.0,
+        "md:@container-normal must disable container behavior at 800px -> h-10 (40px); got height {}",
+        n2.size().height
+    );
+
+    // 3. Content-box inline size subtracts BOTH horizontal border AND horizontal padding:
+    //    `w-[260px] p-4 border-4` -> content-box = 260 - 32 - 8 = 220px.
+    //    Child matches `@min-[220px]:h-20` (80px) and NOT `@min-[221px]:h-32` (128px).
+    //    Outer height = 80 + 32 (py-4) + 8 (border-4) = 120px.
+    let cb_probe = tw!("w-8 h-10 @min-[220px]:h-20 @min-[221px]:h-32");
+    let cb_tree: TestElem = col_tw(
+        vec![box_tw(Space::new(0, 0), cb_probe)],
+        tw!("@container w-[260px] p-4 border-4"),
+    );
+    let mut t3 = Tree::new(&cb_tree);
+    let n3 = cb_tree.as_widget().layout(&mut t3, &renderer, &limits);
+    assert!(
+        (n3.size().height - 120.0).abs() < 1.0,
+        "content-box width must be exactly 220px (260 - 32 pad - 8 border) -> h-20 (80 + 40 insets = 120px), got {}",
+        n3.size().height
+    );
+
+    // 4. Custom `IssThemeMode::data_attr("mode", "night")` with nested `data-mode="day"` light reset:
+    let vp_night = IssViewport::new(480.0).with_theme_mode(IssThemeMode::data_attr("mode", "night"));
+    let dark_probe = vp_night.resolve(tw!("w-10 dark:w-24 h-8"));
+    let custom_dark_tree: TestElem = box_tw_state(
+        row_tw(
+            vec![
+                box_tw(Space::new(0, 0), dark_probe.clone()),
+                box_tw_state(
+                    box_tw(Space::new(0, 0), dark_probe),
+                    tw!("p-0"),
+                    IssNodeState::new().with_data("mode", "day"),
+                ),
+            ],
+            tw!("gap-2"),
+        ),
+        tw!("p-0"),
+        IssNodeState::new().with_data("mode", "night"),
+    );
+    crate::with_media_prefs(&vp_night, || {
+        let mut t4 = Tree::new(&custom_dark_tree);
+        let n4 = custom_dark_tree.as_widget().layout(&mut t4, &renderer, &limits);
+        // Width should be 96 (night dark:w-24) + 8 (gap-2) + 40 (day reset w-10) = 144px!
+        assert!(
+            (n4.size().width - 144.0).abs() < 1.5,
+            "data-mode=\"night\" (96px) + gap (8px) + nested data-mode=\"day\" (40px) = 144px, got {}",
+            n4.size().width
+        );
+    });
+}

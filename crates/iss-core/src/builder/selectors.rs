@@ -448,6 +448,15 @@ impl IssStyle {
     /// Marks this element as an unnamed Tailwind v4 `@container` (`container-type: inline-size`).
     #[inline]
     pub fn container_query(mut self) -> Self {
+        if self
+            .cold
+            .as_ref()
+            .is_some_and(|c| c.container_type_override() != ContainerType::None)
+        {
+            self.cold
+                .make_mut()
+                .set_container_type_override(ContainerType::None);
+        }
         self.variants.markers_mut().set_container(ContainerType::InlineSize);
         self.recompute_features();
         self
@@ -456,6 +465,15 @@ impl IssStyle {
     /// Marks this element as a named Tailwind v4 `@container/<name>` (`container-type: inline-size; container-name: <name>`).
     #[inline]
     pub fn container_named(mut self, name: &str) -> Self {
+        if self
+            .cold
+            .as_ref()
+            .is_some_and(|c| c.container_type_override() != ContainerType::None)
+        {
+            self.cold
+                .make_mut()
+                .set_container_type_override(ContainerType::None);
+        }
         self.variants.markers_mut().set_container_named(name);
         self.recompute_features();
         self
@@ -464,6 +482,15 @@ impl IssStyle {
     /// Marks this element as `@container-normal` (`container-type: normal`).
     #[inline]
     pub fn container_normal(mut self) -> Self {
+        if self
+            .cold
+            .as_ref()
+            .is_some_and(|c| c.container_type_override() != ContainerType::None)
+        {
+            self.cold
+                .make_mut()
+                .set_container_type_override(ContainerType::None);
+        }
         self.variants.markers_mut().set_container(ContainerType::Normal);
         self.recompute_features();
         self

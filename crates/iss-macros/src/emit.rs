@@ -1068,15 +1068,29 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
         }
         (None, None) => {}
     }
-    if !variants.is_empty() {
-        fields.push(format!("variants:{}", emit_variants(variants)));
+    let mut sorted_variants: Vec<VariantEntry> = variants.to_vec();
+    if sorted_variants.len() > 1 {
+        sorted_variants.sort_by_key(|e| {
+            iss_core::query_cascade_key(e.key, &iss_core::SelectorChain::EMPTY)
+        });
+    }
+    if !sorted_variants.is_empty() {
+        fields.push(format!("variants:{}", emit_variants(&sorted_variants)));
     }
     if has_ext {
-        let ext_slice = s.variants.extended_slice();
+        let mut ext_sorted: Vec<ExtendedVariantEntry> = s.variants.extended_slice().to_vec();
+        if ext_sorted.len() > 1 {
+            ext_sorted.sort_by_key(|e| {
+                (
+                    e.chain.contains_pseudo(),
+                    iss_core::query_cascade_key(e.key, &e.chain),
+                )
+            });
+        }
         let mut pseudo_mask: u16 = 0;
-        let mut first_pseudo: usize = ext_slice.len();
+        let mut first_pseudo: usize = ext_sorted.len();
         let mut last_non_pseudo: usize = 0;
-        for (idx, e) in ext_slice.iter().enumerate() {
+        for (idx, e) in ext_sorted.iter().enumerate() {
             if let Some(p) = e.chain.pseudo {
                 pseudo_mask |= 1u16 << (p as u8);
                 if idx < first_pseudo {
@@ -1088,8 +1102,8 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
         }
         fields.push(format!(
             "ext_variants:Some(&_i::StaticExtendedVariants{{variants:{},extended:{},markers:{},pseudo_mask:{pseudo_mask},first_pseudo:{first_pseudo},last_non_pseudo:{last_non_pseudo}}})",
-            emit_variants(variants),
-            emit_extended_variants(ext_slice),
+            emit_variants(&sorted_variants),
+            emit_extended_variants(&ext_sorted),
             emit_selector_markers(s.variants.markers()),
         ));
     }

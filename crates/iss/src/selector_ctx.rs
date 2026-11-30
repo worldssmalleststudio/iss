@@ -503,12 +503,7 @@ pub(crate) fn resolve_node_theme_override(
         };
         for attr in self_attrs {
             if attr.kind == AttrKind::Data && attr.key.as_str() == target_key {
-                if attr.value.as_str() == target_val {
-                    return Some(true);
-                }
-                if attr.value.as_str() == "light" {
-                    return Some(false);
-                }
+                return Some(attr.value.as_str() == target_val);
             }
         }
     }
@@ -639,9 +634,16 @@ pub(crate) fn collect_preceding_peers(child_trees: &[Tree]) -> Option<Vec<Vec<Pe
     Some(result)
 }
 
-/// Returns `true` if a child tree (or its immediate wrapper) uses [`IssSelectorTreeState`].
+/// Returns `true` if a child tree (unwrapping transparent theme/dir scopes) uses [`IssSelectorTreeState`].
 #[inline]
-pub(crate) fn is_selector_tree(tree: &Tree) -> bool {
+pub(crate) fn is_selector_tree(mut tree: &Tree) -> bool {
+    while tree.tag == tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>() {
+        if let Some(inner) = tree.children.first() {
+            tree = inner;
+        } else {
+            return false;
+        }
+    }
     tree.tag == tree::Tag::of::<IssSelectorTreeState>()
 }
 

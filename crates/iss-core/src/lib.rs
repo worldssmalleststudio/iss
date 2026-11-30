@@ -20,7 +20,7 @@ pub use color::{parse_alpha_modifier_value, parse_arbitrary_color, IssColor};
 pub use parser::{parse_classes, ParseError};
 pub use style::{
     compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
-    format_selector_css, format_selector_css_with_theme_mode, AccentColor, AlignContent,
+    format_selector_css, format_selector_css_with_theme_mode, query_cascade_key, AccentColor, AlignContent,
     AlignItems, AlignSelf, AnPlusB, AnimationPreset, Appearance, AspectRatio, AttrKind,
     AttrTarget, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord,
     BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,

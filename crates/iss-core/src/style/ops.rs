@@ -408,6 +408,9 @@ pub enum VariantStorage {
     /// Resolved style retaining only pseudo-element entries from a static `.rodata` bundle
     /// (zero heap allocations on `resolve_with_selector_ctx`).
     StaticPseudoOnly(&'static StaticExtendedVariants),
+    /// Resolved style retaining only static selector markers (`@container`, `group`, `peer`)
+    /// from a `.rodata` bundle with zero heap allocations.
+    StaticMarkersOnly(&'static StaticExtendedVariants),
     OwnedExt(Box<OwnedExtendedVariants>),
 }
 
@@ -415,7 +418,7 @@ impl VariantStorage {
     #[inline]
     pub fn as_slice(&self) -> &[VariantEntry] {
         match self {
-            Self::None | Self::StaticPseudoOnly(_) => &[],
+            Self::None | Self::StaticPseudoOnly(_) | Self::StaticMarkersOnly(_) => &[],
             Self::Static(s) => s,
             Self::Owned(v) => v.as_slice(),
             Self::StaticExt(e) => e.variants,
@@ -426,7 +429,7 @@ impl VariantStorage {
     #[inline]
     pub fn extended_slice(&self) -> &[ExtendedVariantEntry] {
         match self {
-            Self::None | Self::Static(_) | Self::Owned(_) => &[],
+            Self::None | Self::Static(_) | Self::Owned(_) | Self::StaticMarkersOnly(_) => &[],
             Self::StaticExt(e) | Self::StaticPseudoOnly(e) => e.extended,
             Self::OwnedExt(e) => e.extended.as_slice(),
         }
@@ -449,7 +452,9 @@ impl VariantStorage {
     pub fn markers(&self) -> &SelectorMarkers {
         match self {
             Self::None | Self::Static(_) | Self::Owned(_) => &SelectorMarkers::EMPTY,
-            Self::StaticExt(e) | Self::StaticPseudoOnly(e) => &e.markers,
+            Self::StaticExt(e) | Self::StaticPseudoOnly(e) | Self::StaticMarkersOnly(e) => {
+                &e.markers
+            }
             Self::OwnedExt(e) => &e.markers,
         }
     }
@@ -501,6 +506,13 @@ impl VariantStorage {
                 *self = Self::OwnedExt(Box::new(OwnedExtendedVariants {
                     variants: Vec::new(),
                     extended,
+                    markers: e.markers,
+                }));
+            }
+            Self::StaticMarkersOnly(e) => {
+                *self = Self::OwnedExt(Box::new(OwnedExtendedVariants {
+                    variants: Vec::new(),
+                    extended: Vec::new(),
                     markers: e.markers,
                 }));
             }
@@ -558,7 +570,10 @@ impl VariantStorage {
                 *self = Self::Owned(v);
             }
             Self::Owned(v) => v.push(entry),
-            Self::StaticExt(_) | Self::StaticPseudoOnly(_) | Self::OwnedExt(_) => {
+            Self::StaticExt(_)
+            | Self::StaticPseudoOnly(_)
+            | Self::StaticMarkersOnly(_)
+            | Self::OwnedExt(_) => {
                 self.ensure_owned_ext().variants.push(entry);
             }
         }
@@ -578,7 +593,10 @@ impl VariantStorage {
                 *self = Self::Owned(v);
             }
             Self::Owned(v) => v.extend_from_slice(entries),
-            Self::StaticExt(_) | Self::StaticPseudoOnly(_) | Self::OwnedExt(_) => {
+            Self::StaticExt(_)
+            | Self::StaticPseudoOnly(_)
+            | Self::StaticMarkersOnly(_)
+            | Self::OwnedExt(_) => {
                 self.ensure_owned_ext().variants.extend_from_slice(entries);
             }
         }

@@ -419,57 +419,107 @@ impl<'a> StyleRef<'a> {
         let states_key = ctx.self_states.to_variant_key();
         let mut out = IssStyle::EMPTY;
         let mut matched_any = false;
-        let mut any_important = false;
 
-        // Pass 1: non-important matching entries in source order.
-        for entry in ext {
-            if entry.chain.pseudo != Some(pseudo) {
-                continue;
-            }
-            if entry.key.0 != 0 {
-                if entry.key.has_important() {
-                    any_important = true;
-                    continue;
-                }
-                if !entry.key.matches_states(states_key) {
-                    continue;
-                }
-                if let Some(w) = ctx.viewport_width {
-                    if !entry.key.matches_width(w) {
-                        continue;
-                    }
-                }
-                if entry.key.has_dark() && !ctx.is_dark.unwrap_or(false) {
-                    continue;
-                }
-            }
-            if entry.chain.len == 1 || ctx.matches_chain_ignoring_pseudo(&entry.chain) {
-                out.apply_op_raw(entry.op);
-                matched_any = true;
-            }
-        }
-
-        // Pass 2: `!important` matching entries (skipped completely when none exist).
-        if any_important {
+        if static_ext.is_some() {
+            // Compile-time `.rodata` pseudo entries are already pre-sorted by `query_cascade_key`
+            // (including `!important` last), so a single zero-allocation linear pass suffices.
             for entry in ext {
-                if !entry.key.has_important() || entry.chain.pseudo != Some(pseudo) {
+                if entry.chain.pseudo != Some(pseudo) {
                     continue;
                 }
-                if !entry.key.matches_states(states_key) {
-                    continue;
-                }
-                if let Some(w) = ctx.viewport_width {
-                    if !entry.key.matches_width(w) {
+                if entry.key.0 != 0 {
+                    if !entry.key.matches_states(states_key) {
                         continue;
                     }
-                }
-                if entry.key.has_dark() && !ctx.is_dark.unwrap_or(false) {
-                    continue;
+                    if let Some(w) = ctx.viewport_width {
+                        if !entry.key.matches_width(w) {
+                            continue;
+                        }
+                    } else if entry.key.has_breakpoints() {
+                        continue;
+                    }
+                    if entry.key.has_dark() && !ctx.is_dark.unwrap_or(false) {
+                        continue;
+                    }
                 }
                 if entry.chain.len == 1 || ctx.matches_chain_ignoring_pseudo(&entry.chain) {
                     out.apply_op_raw(entry.op);
                     matched_any = true;
                 }
+            }
+        } else {
+            // Runtime-owned styles: sort matching entries by `query_cascade_key` on the stack
+            // (0 heap allocations for <= 16 matches) so `dark:before:*`, `@sm:before:*`, and
+            // `!important` cascade identically regardless of class authoring order.
+            let mut stack_buf: [(QueryCascadeKey, usize); 16] = [((0, 0, 0, 0, 0), 0); 16];
+            let mut stack_len: usize = 0;
+            let mut overflow: Vec<(QueryCascadeKey, usize)> = Vec::new();
+            let mut needs_sort = false;
+            let mut prev_key: Option<QueryCascadeKey> = None;
+
+            for (idx, entry) in ext.iter().enumerate() {
+                if entry.chain.pseudo != Some(pseudo) {
+                    continue;
+                }
+                if entry.key.0 != 0 {
+                    if !entry.key.matches_states(states_key) {
+                        continue;
+                    }
+                    if let Some(w) = ctx.viewport_width {
+                        if !entry.key.matches_width(w) {
+                            continue;
+                        }
+                    } else if entry.key.has_breakpoints() {
+                        continue;
+                    }
+                    if entry.key.has_dark() && !ctx.is_dark.unwrap_or(false) {
+                        continue;
+                    }
+                }
+                if entry.chain.len == 1 || ctx.matches_chain_ignoring_pseudo(&entry.chain) {
+                    let k = query_cascade_key(entry.key, &entry.chain);
+                    if let Some(pk) = prev_key {
+                        if k < pk {
+                            needs_sort = true;
+                        }
+                    }
+                    prev_key = Some(k);
+                    if overflow.is_empty() && stack_len < stack_buf.len() {
+                        stack_buf[stack_len] = (k, idx);
+                        stack_len += 1;
+                    } else {
+                        if overflow.is_empty() {
+                            overflow.reserve(stack_len + 8);
+                            overflow.extend_from_slice(&stack_buf[..stack_len]);
+                        }
+                        overflow.push((k, idx));
+                    }
+                }
+            }
+            if !overflow.is_empty() {
+                if needs_sort {
+                    overflow.sort_by_key(|(k, _)| *k);
+                }
+                for (_, idx) in overflow {
+                    out.apply_op_raw(ext[idx].op);
+                }
+                matched_any = true;
+            } else if stack_len > 0 {
+                if needs_sort {
+                    for i in 1..stack_len {
+                        let cur = stack_buf[i];
+                        let mut j = i;
+                        while j > 0 && stack_buf[j - 1].0 > cur.0 {
+                            stack_buf[j] = stack_buf[j - 1];
+                            j -= 1;
+                        }
+                        stack_buf[j] = cur;
+                    }
+                }
+                for &(_, idx) in &stack_buf[..stack_len] {
+                    out.apply_op_raw(ext[idx].op);
+                }
+                matched_any = true;
             }
         }
 
