@@ -531,7 +531,7 @@ mod tests {
                     card(),
                 ),
             ],
-            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2).bg(palette::ZINC_950).items_stretch(),
         );
         let typed_img = crate::harness::render_iced_element(typed_elem);
         assert_eq!(
@@ -643,7 +643,7 @@ mod tests {
                     card(),
                 ),
             ],
-            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2).bg(palette::ZINC_950).items_stretch(),
         );
         let typed_img = crate::harness::render_iced_element(typed_elem);
         assert_eq!(
@@ -711,7 +711,7 @@ mod tests {
                                         text_tw("Auto", style().text_xs().font_bold().text_color(palette::WHITE)),
                                         style().px(3).py(1.5).bg(palette::INDIGO_500).border().border_color(palette::INDIGO_300).rounded_lg().pointer_events_auto().cursor_pointer(),
                                     ),
-                                    style().absolute().inset_0().bg(palette::INDIGO_500.with_opacity(0.2)).pointer_events_none().items_center().justify_center(),
+                                    style().absolute().inset_0().bg(palette::INDIGO_500.with_opacity(0.25)).pointer_events_none().items_center().justify_center(),
                                 ),
                             ],
                             style().relative().w_full().flex_1().bg(palette::ZINC_950).border().border_color(palette::ZINC_800).rounded_lg().overflow_hidden(),
@@ -766,7 +766,7 @@ mod tests {
                     card(),
                 ),
             ],
-            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2).bg(palette::ZINC_950).items_stretch(),
         );
         let typed_img = crate::harness::render_iced_element(typed_elem);
         assert_eq!(

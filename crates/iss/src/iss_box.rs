@@ -30,7 +30,8 @@ use crate::decorators::{
 };
 use crate::flex_grid::FlexGridItemMeta;
 use crate::interactivity::{
-    cursor_with_custom_to_iced_interaction, subtree_has_pointer_events_auto, PointerEventsGuard,
+    cursor_with_custom_to_iced_interaction, is_pointer_events_suppressed,
+    subtree_has_pointer_events_auto, PointerEventsGuard,
 };
 
 /// Unified tree state stored on [`IssBox`] and read directly by [`crate::IssFlex`],
@@ -1838,10 +1839,23 @@ where
             return event::Status::Ignored;
         };
 
+        // Zero-cost fast path: skip PointerEventsGuard and subtree walk whenever neither
+        // this box nor any ancestor suppresses pointer events.
         let (_pe_guard, suppressed, eff_cursor) =
-            PointerEventsGuard::enter(self.cfg.pointer_events, cursor);
-        let is_pointer_event = matches!(event, Event::Mouse(_) | Event::Touch(_));
-        if suppressed && is_pointer_event && !subtree_has_pointer_events_auto(&tree.children[0]) {
+            if self.cfg.pointer_events != Some(PointerEvents::None)
+                && !is_pointer_events_suppressed()
+            {
+                (None, false, cursor)
+            } else if self.cfg.pointer_events.is_some() {
+                let (g, s, c) = PointerEventsGuard::enter(self.cfg.pointer_events, cursor);
+                (Some(g), s, c)
+            } else {
+                (None, true, mouse::Cursor::Unavailable)
+            };
+        if suppressed
+            && matches!(event, Event::Mouse(_) | Event::Touch(_))
+            && !subtree_has_pointer_events_auto(&tree.children[0])
+        {
             return event::Status::Ignored;
         }
 
@@ -2012,8 +2026,19 @@ where
             return mouse::Interaction::None;
         };
 
+        // Zero-cost fast path: skip PointerEventsGuard and subtree walk whenever neither
+        // this box nor any ancestor suppresses pointer events.
         let (_pe_guard, suppressed, eff_cursor) =
-            PointerEventsGuard::enter(self.cfg.pointer_events, cursor);
+            if self.cfg.pointer_events != Some(PointerEvents::None)
+                && !is_pointer_events_suppressed()
+            {
+                (None, false, cursor)
+            } else if self.cfg.pointer_events.is_some() {
+                let (g, s, c) = PointerEventsGuard::enter(self.cfg.pointer_events, cursor);
+                (Some(g), s, c)
+            } else {
+                (None, true, mouse::Cursor::Unavailable)
+            };
         if suppressed && !subtree_has_pointer_events_auto(&tree.children[0]) {
             return mouse::Interaction::None;
         }

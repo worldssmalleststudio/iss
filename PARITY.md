@@ -58,11 +58,11 @@
 | `page_47_animations_transitions` | Page 47: Keyframe Animations (Spin/Pulse/Ping/Bounce) & Cubic-Bezier Transitions | `480x320` | **98.90%** | 88.38% | 0.378 | >= 98.5% | PASS |
 | `page_48_svg_fill_stroke` | Page 48: SVG Fill, Stroke Color & Stroke Width | `480x320` | **99.01%** | 96.52% | 0.242 | >= 98.5% | PASS |
 | `page_49_accessibility_sr_only` | Page 49: Accessibility (sr-only, not-sr-only, sm:not-sr-only & forced-color-adjust) | `480x320` | **98.76%** | 96.52% | 0.277 | >= 98.5% | PASS |
-| `page_50_interactivity_controls` | Page 50: Interactivity Controls (accent, appearance, caret, scheme, field-sizing, resize & select) | `480x320` | **98.79%** | 96.33% | 0.434 | >= 98.5% | PASS |
-| `page_51_interactivity_scroll_snap` | Page 51: Interactivity Scroll & Snap (scroll-smooth, scrollbar-*, scroll-m/p-* & snap-*) | `480x320` | **99.00%** | 96.93% | 0.612 | >= 98.5% | PASS |
-| `page_52_interactivity_cursor_pointer` | Page 52: Interactivity Cursor, Pointer Events, Touch Action & Will Change | `480x320` | **98.66%** | 86.16% | 0.644 | >= 98.5% | PASS |
+| `page_50_interactivity_controls` | Page 50: Interactivity Controls (accent, appearance, caret, scheme, field-sizing, resize & select) | `480x320` | **98.84%** | 96.38% | 0.337 | >= 98.5% | PASS |
+| `page_51_interactivity_scroll_snap` | Page 51: Interactivity Scroll & Snap (scroll-smooth, scrollbar-*, scroll-m/p-* & snap-*) | `480x320` | **99.37%** | 97.28% | 0.155 | >= 98.5% | PASS |
+| `page_52_interactivity_cursor_pointer` | Page 52: Interactivity Cursor, Pointer Events, Touch Action & Will Change | `480x320` | **98.84%** | 86.07% | 0.407 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `98.93%` (tolerance match) / `91.96%` (exact 0-diff match) / `0.365` RGB MAE across all 53 fixture runs (Pages 1-52).
+**Overall Mean Parity:** `98.94%` (tolerance match) / `91.96%` (exact 0-diff match) / `0.350` RGB MAE across all 53 fixture runs (Pages 1-52).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -259,26 +259,26 @@
 
 ## Tailwind CSS v4 Interactivity Docs Sidebar Progress (20/20 DONE)
 
-- [x] `accent-color` (`page_50_interactivity_controls`) - **98.79%** (DONE)
-- [x] `appearance` (`page_50_interactivity_controls`) - **98.79%** (DONE)
-- [x] `caret-color` (`page_50_interactivity_controls`) - **98.79%** (DONE)
-- [x] `color-scheme` (`page_50_interactivity_controls`) - **98.79%** (DONE)
-- [x] `cursor` (`page_52_interactivity_cursor_pointer`) - **98.66%** (DONE)
-- [x] `field-sizing` (`page_50_interactivity_controls`) - **98.79%** (DONE)
-- [x] `pointer-events` (`page_52_interactivity_cursor_pointer`) - **98.66%** (DONE)
-- [x] `resize` (`page_50_interactivity_controls`) - **98.79%** (DONE)
-- [x] `scroll-behavior` (`page_51_interactivity_scroll_snap`) - **99.00%** (DONE)
-- [x] `scrollbar-color` (`page_51_interactivity_scroll_snap`) - **99.00%** (DONE)
-- [x] `scrollbar-width` (`page_51_interactivity_scroll_snap`) - **99.00%** (DONE)
-- [x] `scrollbar-gutter` (`page_51_interactivity_scroll_snap`) - **99.00%** (DONE)
-- [x] `scroll-margin` (`page_51_interactivity_scroll_snap`) - **99.00%** (DONE)
-- [x] `scroll-padding` (`page_51_interactivity_scroll_snap`) - **99.00%** (DONE)
-- [x] `scroll-snap-align` (`page_51_interactivity_scroll_snap`) - **99.00%** (DONE)
-- [x] `scroll-snap-stop` (`page_51_interactivity_scroll_snap`) - **99.00%** (DONE)
-- [x] `scroll-snap-type` (`page_51_interactivity_scroll_snap`) - **99.00%** (DONE)
-- [x] `touch-action` (`page_52_interactivity_cursor_pointer`) - **98.66%** (DONE)
-- [x] `user-select` (`page_50_interactivity_controls`) - **98.79%** (DONE)
-- [x] `will-change` (`page_52_interactivity_cursor_pointer`) - **98.66%** (DONE)
+- [x] `accent-color` (`page_50_interactivity_controls`) - **98.84%** (DONE)
+- [x] `appearance` (`page_50_interactivity_controls`) - **98.84%** (DONE)
+- [x] `caret-color` (`page_50_interactivity_controls`) - **98.84%** (DONE)
+- [x] `color-scheme` (`page_50_interactivity_controls`) - **98.84%** (DONE)
+- [x] `cursor` (`page_52_interactivity_cursor_pointer`) - **98.84%** (DONE)
+- [x] `field-sizing` (`page_50_interactivity_controls`) - **98.84%** (DONE)
+- [x] `pointer-events` (`page_52_interactivity_cursor_pointer`) - **98.84%** (DONE)
+- [x] `resize` (`page_50_interactivity_controls`) - **98.84%** (DONE)
+- [x] `scroll-behavior` (`page_51_interactivity_scroll_snap`) - **99.37%** (DONE)
+- [x] `scrollbar-color` (`page_51_interactivity_scroll_snap`) - **99.37%** (DONE)
+- [x] `scrollbar-width` (`page_51_interactivity_scroll_snap`) - **99.37%** (DONE)
+- [x] `scrollbar-gutter` (`page_51_interactivity_scroll_snap`) - **99.37%** (DONE)
+- [x] `scroll-margin` (`page_51_interactivity_scroll_snap`) - **99.37%** (DONE)
+- [x] `scroll-padding` (`page_51_interactivity_scroll_snap`) - **99.37%** (DONE)
+- [x] `scroll-snap-align` (`page_51_interactivity_scroll_snap`) - **99.37%** (DONE)
+- [x] `scroll-snap-stop` (`page_51_interactivity_scroll_snap`) - **99.37%** (DONE)
+- [x] `scroll-snap-type` (`page_51_interactivity_scroll_snap`) - **99.37%** (DONE)
+- [x] `touch-action` (`page_52_interactivity_cursor_pointer`) - **98.84%** (DONE)
+- [x] `user-select` (`page_50_interactivity_controls`) - **98.84%** (DONE)
+- [x] `will-change` (`page_52_interactivity_cursor_pointer`) - **98.84%** (DONE)
 
 ## Tailwind CSS v4 SVG Docs Sidebar Progress (3/3 DONE)
 

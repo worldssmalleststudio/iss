@@ -2134,16 +2134,24 @@ impl<'a> StyleRef<'a> {
                     if let Some(custom) = self.scrollbar_color_custom() {
                         decls.push(format!("scrollbar-color: {custom}"));
                     }
-                } else if thumb == Some(ScrollbarColorPart::Auto) && track.is_none() {
+                } else if (thumb == Some(ScrollbarColorPart::Auto) && track.is_none())
+                    || (track == Some(ScrollbarColorPart::Auto) && thumb.is_none())
+                    || (thumb == Some(ScrollbarColorPart::Auto) && track == Some(ScrollbarColorPart::Auto))
+                {
                     decls.push(String::from("scrollbar-color: auto"));
+                } else if (thumb == Some(ScrollbarColorPart::Inherit) && matches!(track, None | Some(ScrollbarColorPart::Inherit | ScrollbarColorPart::Auto)))
+                    || (track == Some(ScrollbarColorPart::Inherit) && matches!(thumb, None | Some(ScrollbarColorPart::Inherit | ScrollbarColorPart::Auto)))
+                {
+                    // CSS Scrollbars Level 1: `inherit` is only valid as a CSS-wide keyword for the entire property.
+                    decls.push(String::from("scrollbar-color: inherit"));
                 } else {
                     let fmt_part = |p: Option<ScrollbarColorPart>, default_css: &str| -> String {
                         match p {
-                            Some(ScrollbarColorPart::Auto) | None => String::from(default_css),
-                            Some(ScrollbarColorPart::Inherit) => String::from("inherit"),
+                            Some(ScrollbarColorPart::Auto | ScrollbarColorPart::Inherit | ScrollbarColorPart::Custom) | None => {
+                                String::from(default_css)
+                            }
                             Some(ScrollbarColorPart::Current) => String::from("currentColor"),
                             Some(ScrollbarColorPart::Color(c)) => c.to_css(),
-                            Some(ScrollbarColorPart::Custom) => String::from(default_css),
                         }
                     };
                     let th_s = fmt_part(thumb, "currentColor");
@@ -2168,30 +2176,32 @@ impl<'a> StyleRef<'a> {
                 decls.push(format!("scrollbar-gutter: {s}"));
             }
             if ia.has_scroll_margin() {
-                if let Some(v) = ia.scroll_margin[0].get() {
+                let sm = ia.scroll_margin_px();
+                if let Some(v) = sm[0] {
                     decls.push(format!("scroll-margin-top: {}", fmt_px(v)));
                 }
-                if let Some(v) = ia.scroll_margin[1].get() {
+                if let Some(v) = sm[1] {
                     decls.push(format!("scroll-margin-right: {}", fmt_px(v)));
                 }
-                if let Some(v) = ia.scroll_margin[2].get() {
+                if let Some(v) = sm[2] {
                     decls.push(format!("scroll-margin-bottom: {}", fmt_px(v)));
                 }
-                if let Some(v) = ia.scroll_margin[3].get() {
+                if let Some(v) = sm[3] {
                     decls.push(format!("scroll-margin-left: {}", fmt_px(v)));
                 }
             }
             if ia.has_scroll_padding() {
-                if let Some(v) = ia.scroll_padding[0].get() {
+                let sp = ia.scroll_padding_px();
+                if let Some(v) = sp[0] {
                     decls.push(format!("scroll-padding-top: {}", fmt_px(v)));
                 }
-                if let Some(v) = ia.scroll_padding[1].get() {
+                if let Some(v) = sp[1] {
                     decls.push(format!("scroll-padding-right: {}", fmt_px(v)));
                 }
-                if let Some(v) = ia.scroll_padding[2].get() {
+                if let Some(v) = sp[2] {
                     decls.push(format!("scroll-padding-bottom: {}", fmt_px(v)));
                 }
-                if let Some(v) = ia.scroll_padding[3].get() {
+                if let Some(v) = sp[3] {
                     decls.push(format!("scroll-padding-left: {}", fmt_px(v)));
                 }
             }

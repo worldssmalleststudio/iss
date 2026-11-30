@@ -108,6 +108,13 @@ thread_local! {
     static PE_SAVED_CURSOR: Cell<mouse::Cursor> = const { Cell::new(mouse::Cursor::Unavailable) };
 }
 
+/// Fast-path check returning `true` only while an ancestor [`crate::IssBox`] has suppressed
+/// pointer events via `pointer-events-none`.
+#[inline]
+pub(crate) fn is_pointer_events_suppressed() -> bool {
+    PE_SUPPRESSED.with(Cell::get)
+}
+
 /// Zero-`unsafe` RAII guard propagating CSS `pointer-events: none` inheritance while preserving
 /// the real pointer cursor so nested `pointer-events: auto` descendants opt back in cleanly.
 pub(crate) struct PointerEventsGuard {

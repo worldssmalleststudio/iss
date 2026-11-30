@@ -63,7 +63,7 @@ mod tests {
             assert!(core::mem::size_of::<ColdFilters>() <= 64);
             assert!(core::mem::size_of::<ColdTransforms>() <= 64);
             assert!(core::mem::size_of::<ColdMotionSvg>() <= 40);
-            assert!(core::mem::size_of::<ColdInteractivity>() <= 64);
+            assert!(core::mem::size_of::<ColdInteractivity>() <= 40);
             assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
             assert!(core::mem::size_of::<ColdTypography>() <= 96);
             assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
@@ -2298,5 +2298,190 @@ mod tests {
         assert_eq!(custom_then_preset.as_style_ref().transition_timing_custom(), None);
         assert_eq!(custom_then_preset.get_animation(), Some(AnimationPreset::Pulse));
         assert_eq!(custom_then_preset.as_style_ref().animation_custom(), None);
+    }
+
+    #[test]
+    fn milestone14_opt_discrepancy_audit_and_compaction() {
+        // 1. Compact ColdInteractivity memory budget (56 B -> 40 B via Q2 fixed-point scroll offsets)
+        assert_eq!(core::mem::size_of::<ColdInteractivity>(), 40);
+        assert!(core::mem::size_of::<ColdInteractivity>() <= 40);
+
+        // 2. CSS Scrollbars Level 1 `scrollbar-color` valid single-side, inherit, auto, pair & reset semantics
+        let thumb_only = parse_classes("scrollbar-thumb-sky-500").unwrap().to_inline_css();
+        assert_eq!(thumb_only, "scrollbar-color: #0ea5e9 transparent");
+
+        let track_only = parse_classes("scrollbar-track-zinc-800").unwrap().to_inline_css();
+        assert_eq!(track_only, "scrollbar-color: currentColor #27272a");
+
+        // `inherit` / `auto` must NEVER emit invalid 2-token `inherit transparent` or `auto <color>`!
+        let thumb_inherit = parse_classes("scrollbar-thumb-inherit").unwrap().to_inline_css();
+        assert_eq!(thumb_inherit, "scrollbar-color: inherit");
+
+        let track_inherit = parse_classes("scrollbar-track-inherit").unwrap().to_inline_css();
+        assert_eq!(track_inherit, "scrollbar-color: inherit");
+
+        let color_auto = parse_classes("scrollbar-color-auto").unwrap().to_inline_css();
+        assert_eq!(color_auto, "scrollbar-color: auto");
+
+        let color_pair = parse_classes("scrollbar-color-[#0ea5e9_#18181b]")
+            .unwrap()
+            .to_inline_css();
+        assert_eq!(color_pair, "scrollbar-color: #0ea5e9 #18181b");
+
+        let sb_reset = parse_classes(
+            "scrollbar-thumb-sky-500 scrollbar-track-zinc-800 dark:scrollbar-color-auto",
+        )
+        .unwrap();
+        assert_eq!(
+            sb_reset.resolve(800.0, false).to_inline_css(),
+            "scrollbar-color: #0ea5e9 #27272a"
+        );
+        assert_eq!(
+            sb_reset.resolve(800.0, true).to_inline_css(),
+            "scrollbar-color: auto"
+        );
+
+        let sb_mixed = parse_classes("scrollbar-thumb-sky-500 scrollbar-track-zinc-800")
+            .unwrap()
+            .mix(parse_classes("scrollbar-color-auto").unwrap());
+        assert_eq!(sb_mixed.to_inline_css(), "scrollbar-color: auto");
+
+        // 3. CSS Scrollbar Gutter valid spec values (`both` -> `stable both-edges`, never bare `both-edges`)
+        assert_eq!(
+            parse_classes("scrollbar-gutter-auto").unwrap().to_inline_css(),
+            "scrollbar-gutter: auto"
+        );
+        assert_eq!(
+            parse_classes("scrollbar-gutter-stable").unwrap().to_inline_css(),
+            "scrollbar-gutter: stable"
+        );
+        assert_eq!(
+            parse_classes("scrollbar-gutter-both").unwrap().to_inline_css(),
+            "scrollbar-gutter: stable both-edges"
+        );
+
+        // 4. CSS Scroll Snap Type default proximity, order independence & `snap-none` variant resets
+        assert_eq!(
+            parse_classes("snap-x").unwrap().to_inline_css(),
+            "scroll-snap-type: x proximity"
+        );
+        assert_eq!(
+            parse_classes("snap-y").unwrap().to_inline_css(),
+            "scroll-snap-type: y proximity"
+        );
+        assert_eq!(
+            parse_classes("snap-both").unwrap().to_inline_css(),
+            "scroll-snap-type: both proximity"
+        );
+        assert_eq!(
+            parse_classes("snap-mandatory snap-x").unwrap(),
+            parse_classes("snap-x snap-mandatory").unwrap()
+        );
+        let snap_var = parse_classes("snap-x snap-mandatory md:snap-none").unwrap();
+        assert_eq!(
+            snap_var.resolve(480.0, false).to_inline_css(),
+            "scroll-snap-type: x mandatory"
+        );
+        assert_eq!(
+            snap_var.resolve(800.0, false).to_inline_css(),
+            "scroll-snap-type: none"
+        );
+        let snap_reenable = parse_classes("snap-none md:snap-y").unwrap();
+        assert_eq!(
+            snap_reenable.resolve(800.0, false).to_inline_css(),
+            "scroll-snap-type: y proximity"
+        );
+
+        // 5. Scroll Margin & Scroll Padding logical edges, negative, fractional Q2 precision & 0 resets
+        let sm = parse_classes(
+            "scroll-m-2.5 -scroll-mt-2 scroll-ms-3 scroll-me-4 scroll-mbs-[18.5px] scroll-mbe-0",
+        )
+        .unwrap();
+        assert_eq!(sm.as_style_ref().scroll_margin(), [Some(18.5), Some(16.0), Some(0.0), Some(12.0)]);
+        let sm_neg = parse_classes("-scroll-m-2.5 scroll-mx-0").unwrap();
+        assert_eq!(
+            sm_neg.as_style_ref().scroll_margin(),
+            [Some(-10.0), Some(0.0), Some(-10.0), Some(0.0)]
+        );
+        let sp = parse_classes("scroll-p-1.5 scroll-ps-[12.25px] scroll-pe-0 scroll-pbs-2 scroll-pbe-3")
+            .unwrap();
+        assert_eq!(
+            sp.as_style_ref().scroll_padding(),
+            [Some(8.0), Some(0.0), Some(12.0), Some(12.25)]
+        );
+
+        // 6. All 36 named Tailwind v4 cursors + arbitrary URL + CSS custom property
+        let all_cursors = [
+            ("cursor-auto", "cursor: auto"),
+            ("cursor-default", "cursor: default"),
+            ("cursor-pointer", "cursor: pointer"),
+            ("cursor-wait", "cursor: wait"),
+            ("cursor-text", "cursor: text"),
+            ("cursor-move", "cursor: move"),
+            ("cursor-help", "cursor: help"),
+            ("cursor-not-allowed", "cursor: not-allowed"),
+            ("cursor-none", "cursor: none"),
+            ("cursor-context-menu", "cursor: context-menu"),
+            ("cursor-progress", "cursor: progress"),
+            ("cursor-cell", "cursor: cell"),
+            ("cursor-crosshair", "cursor: crosshair"),
+            ("cursor-vertical-text", "cursor: vertical-text"),
+            ("cursor-alias", "cursor: alias"),
+            ("cursor-copy", "cursor: copy"),
+            ("cursor-no-drop", "cursor: no-drop"),
+            ("cursor-grab", "cursor: grab"),
+            ("cursor-grabbing", "cursor: grabbing"),
+            ("cursor-all-scroll", "cursor: all-scroll"),
+            ("cursor-col-resize", "cursor: col-resize"),
+            ("cursor-row-resize", "cursor: row-resize"),
+            ("cursor-n-resize", "cursor: n-resize"),
+            ("cursor-e-resize", "cursor: e-resize"),
+            ("cursor-s-resize", "cursor: s-resize"),
+            ("cursor-w-resize", "cursor: w-resize"),
+            ("cursor-ne-resize", "cursor: ne-resize"),
+            ("cursor-nw-resize", "cursor: nw-resize"),
+            ("cursor-se-resize", "cursor: se-resize"),
+            ("cursor-sw-resize", "cursor: sw-resize"),
+            ("cursor-ew-resize", "cursor: ew-resize"),
+            ("cursor-ns-resize", "cursor: ns-resize"),
+            ("cursor-nesw-resize", "cursor: nesw-resize"),
+            ("cursor-nwse-resize", "cursor: nwse-resize"),
+            ("cursor-zoom-in", "cursor: zoom-in"),
+            ("cursor-zoom-out", "cursor: zoom-out"),
+        ];
+        for (cls, css_expected) in all_cursors {
+            let s = parse_classes(cls).unwrap();
+            assert_eq!(s.to_inline_css(), css_expected, "cursor class {cls}");
+        }
+        assert_eq!(
+            parse_classes("cursor-[url(hand.cur),_grab]").unwrap().to_inline_css(),
+            "cursor: url(hand.cur), grab"
+        );
+        assert_eq!(
+            parse_classes("cursor-(--my-cur)").unwrap().to_inline_css(),
+            "cursor: var(--my-cur)"
+        );
+
+        // 7. Touch-action composable flags vs exclusive resets in base, variants & mix()
+        let ta_comp = parse_classes("touch-pan-x touch-pan-y touch-pinch-zoom").unwrap();
+        assert_eq!(
+            ta_comp.to_inline_css(),
+            "touch-action: pan-x pan-y pinch-zoom"
+        );
+        let ta_var = parse_classes("touch-none md:touch-pan-x dark:touch-manipulation").unwrap();
+        assert_eq!(ta_var.resolve(480.0, false).to_inline_css(), "touch-action: none");
+        assert_eq!(ta_var.resolve(800.0, false).to_inline_css(), "touch-action: pan-x");
+        assert_eq!(
+            ta_var.resolve(800.0, true).to_inline_css(),
+            "touch-action: manipulation"
+        );
+        let ta_mix = parse_classes("touch-pan-x touch-pinch-zoom")
+            .unwrap()
+            .mix(parse_classes("touch-none").unwrap());
+        assert_eq!(ta_mix.to_inline_css(), "touch-action: none");
+        let ta_mix2 = parse_classes("touch-none")
+            .unwrap()
+            .mix(parse_classes("touch-pan-y").unwrap());
+        assert_eq!(ta_mix2.to_inline_css(), "touch-action: pan-y");
     }
 }

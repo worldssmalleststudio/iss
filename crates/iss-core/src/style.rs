@@ -7471,7 +7471,7 @@ pub enum WillChange {
     Custom = 5,
 }
 
-/// Compact out-of-line storage (`56 B`, single CPU cache line, hard budget `<= 64 B`) for
+/// Compact out-of-line storage (`40 B`, single CPU cache line, hard budget `<= 40 B`) for
 /// ALL 20 Tailwind CSS v4 Section 13 Interactivity pages (`#161..#180`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdInteractivity {
@@ -7485,10 +7485,10 @@ pub struct ColdInteractivity {
     pub scrollbar_thumb: IssColor,
     /// `scrollbar-track-*` RGBA (when scrollbar track mode == 4).
     pub scrollbar_track: IssColor,
-    /// `[top, right, bottom, left]` `scroll-margin` in px (`16 B`).
-    pub scroll_margin: [OptF32; 4],
-    /// `[top, right, bottom, left]` `scroll-padding` in px (`16 B`).
-    pub scroll_padding: [OptF32; 4],
+    /// `[top, right, bottom, left]` `scroll-margin` in Q2 (`1/4 px`, `i16::MIN` = unset, `8 B`).
+    pub scroll_margin_q: [i16; 4],
+    /// `[top, right, bottom, left]` `scroll-padding` in Q2 (`1/4 px`, `i16::MIN` = unset, `8 B`).
+    pub scroll_padding_q: [i16; 4],
 }
 
 impl Default for ColdInteractivity {
@@ -7541,6 +7541,7 @@ impl ColdInteractivity {
     const TOUCH_MASK: u64 = 0x7F << Self::TOUCH_SHIFT;
     pub const HAS_SCROLL_MARGIN: u64 = 1 << 59;
     pub const HAS_SCROLL_PADDING: u64 = 1 << 60;
+    pub const SCROLL_Q_NONE: i16 = i16::MIN;
 
     pub const EMPTY: Self = Self {
         flags: 0,
@@ -7548,9 +7549,30 @@ impl ColdInteractivity {
         caret_color: IssColor::TRANSPARENT,
         scrollbar_thumb: IssColor::TRANSPARENT,
         scrollbar_track: IssColor::TRANSPARENT,
-        scroll_margin: [OptF32::NONE; 4],
-        scroll_padding: [OptF32::NONE; 4],
+        scroll_margin_q: [Self::SCROLL_Q_NONE; 4],
+        scroll_padding_q: [Self::SCROLL_Q_NONE; 4],
     };
+
+    #[inline]
+    pub fn encode_scroll_q4(px: f32) -> i16 {
+        let q = (px * 4.0)
+            .round()
+            .clamp(f32::from(i16::MIN + 1), f32::from(i16::MAX)) as i16;
+        if q == Self::SCROLL_Q_NONE {
+            i16::MIN + 1
+        } else {
+            q
+        }
+    }
+
+    #[inline]
+    pub const fn decode_scroll_q4(q: i16) -> Option<f32> {
+        if q == Self::SCROLL_Q_NONE {
+            None
+        } else {
+            Some((q as f32) * 0.25)
+        }
+    }
 
     #[inline]
     pub const fn is_empty(&self) -> bool {
@@ -7849,11 +7871,11 @@ impl ColdInteractivity {
 
     #[inline]
     pub fn set_scroll_margin(&mut self, mask: u8, px: f32) {
-        let v = OptF32::some(px);
-        if (mask & 1) != 0 { self.scroll_margin[0] = v; }
-        if (mask & 2) != 0 { self.scroll_margin[1] = v; }
-        if (mask & 4) != 0 { self.scroll_margin[2] = v; }
-        if (mask & 8) != 0 { self.scroll_margin[3] = v; }
+        let q = Self::encode_scroll_q4(px);
+        if (mask & 1) != 0 { self.scroll_margin_q[0] = q; }
+        if (mask & 2) != 0 { self.scroll_margin_q[1] = q; }
+        if (mask & 4) != 0 { self.scroll_margin_q[2] = q; }
+        if (mask & 8) != 0 { self.scroll_margin_q[3] = q; }
         if mask != 0 {
             self.flags |= Self::HAS_SCROLL_MARGIN;
         }
@@ -7861,14 +7883,34 @@ impl ColdInteractivity {
 
     #[inline]
     pub fn set_scroll_padding(&mut self, mask: u8, px: f32) {
-        let v = OptF32::some(px);
-        if (mask & 1) != 0 { self.scroll_padding[0] = v; }
-        if (mask & 2) != 0 { self.scroll_padding[1] = v; }
-        if (mask & 4) != 0 { self.scroll_padding[2] = v; }
-        if (mask & 8) != 0 { self.scroll_padding[3] = v; }
+        let q = Self::encode_scroll_q4(px);
+        if (mask & 1) != 0 { self.scroll_padding_q[0] = q; }
+        if (mask & 2) != 0 { self.scroll_padding_q[1] = q; }
+        if (mask & 4) != 0 { self.scroll_padding_q[2] = q; }
+        if (mask & 8) != 0 { self.scroll_padding_q[3] = q; }
         if mask != 0 {
             self.flags |= Self::HAS_SCROLL_PADDING;
         }
+    }
+
+    #[inline]
+    pub const fn scroll_margin_px(&self) -> [Option<f32>; 4] {
+        [
+            Self::decode_scroll_q4(self.scroll_margin_q[0]),
+            Self::decode_scroll_q4(self.scroll_margin_q[1]),
+            Self::decode_scroll_q4(self.scroll_margin_q[2]),
+            Self::decode_scroll_q4(self.scroll_margin_q[3]),
+        ]
+    }
+
+    #[inline]
+    pub const fn scroll_padding_px(&self) -> [Option<f32>; 4] {
+        [
+            Self::decode_scroll_q4(self.scroll_padding_q[0]),
+            Self::decode_scroll_q4(self.scroll_padding_q[1]),
+            Self::decode_scroll_q4(self.scroll_padding_q[2]),
+            Self::decode_scroll_q4(self.scroll_padding_q[3]),
+        ]
     }
 
     #[inline]
@@ -11073,26 +11115,10 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn scrollbar_width(&self) -> Option<ScrollbarWidth> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_width) }
     #[inline] pub fn scrollbar_gutter(&self) -> Option<ScrollbarGutter> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_gutter) }
     #[inline] pub fn scroll_margin(&self) -> [Option<f32>; 4] {
-        match self.cold_interactivity() {
-            Some(ia) => [
-                ia.scroll_margin[0].get(),
-                ia.scroll_margin[1].get(),
-                ia.scroll_margin[2].get(),
-                ia.scroll_margin[3].get(),
-            ],
-            None => [None; 4],
-        }
+        self.cold_interactivity().map_or([None; 4], ColdInteractivity::scroll_margin_px)
     }
     #[inline] pub fn scroll_padding(&self) -> [Option<f32>; 4] {
-        match self.cold_interactivity() {
-            Some(ia) => [
-                ia.scroll_padding[0].get(),
-                ia.scroll_padding[1].get(),
-                ia.scroll_padding[2].get(),
-                ia.scroll_padding[3].get(),
-            ],
-            None => [None; 4],
-        }
+        self.cold_interactivity().map_or([None; 4], ColdInteractivity::scroll_padding_px)
     }
     #[inline] pub fn scroll_snap_align(&self) -> Option<ScrollSnapAlign> { self.cold_interactivity().and_then(ColdInteractivity::scroll_snap_align) }
     #[inline] pub fn scroll_snap_stop(&self) -> Option<ScrollSnapStop> { self.cold_interactivity().and_then(ColdInteractivity::scroll_snap_stop) }
@@ -12889,13 +12915,13 @@ impl IssStyle {
                 if let Some(sg) = oia.scrollbar_gutter() {
                     self.cold.make_mut_interactivity().set_scrollbar_gutter(Some(sg));
                 }
-                for (idx, v) in oia.scroll_margin.iter().enumerate() {
-                    if let Some(px) = v.get() {
+                for (idx, px) in oia.scroll_margin_px().into_iter().enumerate() {
+                    if let Some(px) = px {
                         self.cold.make_mut_interactivity().set_scroll_margin(1u8 << idx, px);
                     }
                 }
-                for (idx, v) in oia.scroll_padding.iter().enumerate() {
-                    if let Some(px) = v.get() {
+                for (idx, px) in oia.scroll_padding_px().into_iter().enumerate() {
+                    if let Some(px) = px {
                         self.cold.make_mut_interactivity().set_scroll_padding(1u8 << idx, px);
                     }
                 }
@@ -13275,6 +13301,6 @@ const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);
 const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdTransforms>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdMotionSvg>() <= 40);
-const _: () = assert!(core::mem::size_of::<ColdInteractivity>() <= 64);
+const _: () = assert!(core::mem::size_of::<ColdInteractivity>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

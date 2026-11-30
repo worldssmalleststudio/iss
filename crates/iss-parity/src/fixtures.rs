@@ -5932,7 +5932,7 @@ pub fn page_50_interactivity_controls() -> ParityFixture {
         "Page 50: Interactivity Controls (accent, appearance, caret, scheme, field-sizing, resize & select)",
         98.5,
         ParityNode::grid(
-            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2 bg-zinc-950 items-stretch",
             vec![
                 // Q1: `accent-sky-500`, `accent-emerald-500`, `appearance-none` custom checkboxes & radios
                 ParityNode::col(
@@ -6059,7 +6059,7 @@ pub fn page_51_interactivity_scroll_snap() -> ParityFixture {
         "Page 51: Interactivity Scroll & Snap (scroll-smooth, scrollbar-*, scroll-m/p-* & snap-*)",
         98.5,
         ParityNode::grid(
-            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2 bg-zinc-950 items-stretch",
             vec![
                 // Q1: Horizontal snap carousel (`snap-x snap-mandatory scroll-smooth scrollbar-none scroll-px-2`)
                 ParityNode::col(
@@ -6162,7 +6162,7 @@ pub fn page_52_interactivity_cursor_pointer() -> ParityFixture {
         "Page 52: Interactivity Cursor, Pointer Events, Touch Action & Will Change",
         98.5,
         ParityNode::grid(
-            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2 bg-zinc-950 items-stretch",
             vec![
                 // Q1: Cursor palette (`cursor-pointer`, `cursor-not-allowed`, `cursor-grab`, `cursor-zoom-in`)
                 ParityNode::col(
@@ -6205,7 +6205,7 @@ pub fn page_52_interactivity_cursor_pointer() -> ParityFixture {
                                     ParityNode::empty_box("w-8 h-3 bg-zinc-800 rounded-sm"),
                                 ),
                                 ParityNode::box_with(
-                                    "absolute inset-0 bg-indigo-500/20 pointer-events-none items-center justify-center",
+                                    "absolute inset-0 bg-indigo-500/25 pointer-events-none items-center justify-center",
                                     ParityNode::box_with(
                                         "px-3 py-1.5 bg-indigo-500 border border-indigo-300 rounded-lg pointer-events-auto cursor-pointer",
                                         ParityNode::text("Auto", "text-xs font-bold text-white"),

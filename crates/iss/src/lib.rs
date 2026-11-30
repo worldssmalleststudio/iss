@@ -672,7 +672,9 @@ where
         container_features
     };
 
-    if !force_iss_box && !skip_user_padding && eff_features.is_none() {
+    let has_hover_cursor = !style.variants().is_empty() && style.hover_state().cursor.is_some();
+
+    if !force_iss_box && !skip_user_padding && eff_features.is_none() && !has_hover_cursor {
         let mut c = Container::new(content)
             .padding(effective_padding(style))
             .width(width)
@@ -3106,8 +3108,8 @@ mod tests {
 
         assert_eq!(compiled, parsed);
         assert_eq!(compiled, typed);
-        assert_eq!(core::mem::size_of::<ColdInteractivity>(), 56);
-        assert!(core::mem::size_of::<ColdInteractivity>() <= 64);
+        assert_eq!(core::mem::size_of::<ColdInteractivity>(), 40);
+        assert!(core::mem::size_of::<ColdInteractivity>() <= 40);
 
         let css = compiled.to_inline_css();
         for expected in [
@@ -3470,6 +3472,93 @@ mod tests {
                 &renderer,
             ),
             mouse::Interaction::ZoomIn
+        );
+
+        // 5. M14.opt: `hover:cursor-pointer` WITHOUT a base `cursor-*` must still route
+        // through `IssBox` and return `Interaction::Pointer` on hover!
+        let hover_only: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
+            box_tw(Space::new(80, 32), tw!("w-20 h-8 hover:cursor-pointer"));
+        let mut h_tree = Tree::new(hover_only.as_widget());
+        let h_node = hover_only.as_widget().layout(&mut h_tree, &renderer, &limits);
+        let h_layout = iced::advanced::Layout::new(&h_node);
+        assert_eq!(
+            hover_only.as_widget().mouse_interaction(
+                &h_tree,
+                h_layout,
+                mouse::Cursor::Available(Point::new(16.0, 16.0)),
+                &viewport,
+                &renderer,
+            ),
+            mouse::Interaction::Pointer,
+            "hover:cursor-pointer without base cursor must return Pointer when hovered"
+        );
+        assert_eq!(
+            hover_only.as_widget().mouse_interaction(
+                &h_tree,
+                h_layout,
+                mouse::Cursor::Available(Point::new(200.0, 200.0)),
+                &viewport,
+                &renderer,
+            ),
+            mouse::Interaction::None
+        );
+
+        // 6. M14.opt: 3-level nesting `pointer-events-none` -> `pointer-events-auto` -> `pointer-events-none`
+        // must re-suppress the innermost child while keeping the middle level interactive.
+        let inner_suppressed = box_tw(
+            button_tw(Space::new(40, 24), tw!("w-10 h-6 bg-rose-500")).on_press("inner_blocked"),
+            tw!("pointer-events-none cursor-grab"),
+        );
+        let middle_enabled = box_tw(
+            inner_suppressed,
+            tw!("w-24 h-12 pointer-events-auto cursor-zoom-out"),
+        );
+        let mut tri_nested: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
+            box_tw(middle_enabled, tw!("w-32 h-16 pointer-events-none"));
+        let mut tri_tree = Tree::new(tri_nested.as_widget());
+        let tri_node = tri_nested.as_widget().layout(&mut tri_tree, &renderer, &limits);
+        let tri_layout = iced::advanced::Layout::new(&tri_node);
+
+        // Over inner_suppressed (x=10, y=10): innermost button is blocked, middle's ZoomOut applies
+        let over_inner = mouse::Cursor::Available(Point::new(10.0, 10.0));
+        assert_eq!(
+            tri_nested.as_widget().mouse_interaction(
+                &tri_tree,
+                tri_layout,
+                over_inner,
+                &viewport,
+                &renderer,
+            ),
+            mouse::Interaction::ZoomOut,
+            "inner pointer-events-none must suppress its button and fall through to middle pointer-events-auto cursor"
+        );
+        let mut tri_msgs = Vec::new();
+        let mut tri_shell = Shell::new(&mut tri_msgs);
+        let p_ev = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let r_ev = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        tri_nested.as_widget_mut().on_event(
+            &mut tri_tree,
+            p_ev,
+            tri_layout,
+            over_inner,
+            &renderer,
+            &mut clip,
+            &mut tri_shell,
+            &viewport,
+        );
+        tri_nested.as_widget_mut().on_event(
+            &mut tri_tree,
+            r_ev,
+            tri_layout,
+            over_inner,
+            &renderer,
+            &mut clip,
+            &mut tri_shell,
+            &viewport,
+        );
+        assert!(
+            tri_msgs.is_empty(),
+            "innermost pointer-events-none inside pointer-events-auto must block button presses"
         );
     }
 }

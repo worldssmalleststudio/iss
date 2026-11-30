@@ -635,11 +635,11 @@ fn emit_cold_interactivity(ia: &ColdInteractivity) -> String {
     if ia.scrollbar_track != IssColor::TRANSPARENT {
         f.push(format!("scrollbar_track:{}", emit_color(ia.scrollbar_track)));
     }
-    if ia.scroll_margin.iter().any(|v| v.is_some()) {
-        f.push(format!("scroll_margin:{}", emit_opt_f32_arr4(ia.scroll_margin)));
+    if ia.scroll_margin_q != [ColdInteractivity::SCROLL_Q_NONE; 4] {
+        f.push(format!("scroll_margin_q:{:?}", ia.scroll_margin_q));
     }
-    if ia.scroll_padding.iter().any(|v| v.is_some()) {
-        f.push(format!("scroll_padding:{}", emit_opt_f32_arr4(ia.scroll_padding)));
+    if ia.scroll_padding_q != [ColdInteractivity::SCROLL_Q_NONE; 4] {
+        f.push(format!("scroll_padding_q:{:?}", ia.scroll_padding_q));
     }
     if f.is_empty() {
         String::from("_i::ColdInteractivity::EMPTY")
