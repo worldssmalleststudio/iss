@@ -41,6 +41,7 @@ pub(super) fn emit_op(op: StyleOp) -> String {
         StyleOp::Float(v) => format!("_i::StyleOp::Float(_i::Float::{v:?})"),
         StyleOp::Clear(v) => format!("_i::StyleOp::Clear(_i::Clear::{v:?})"),
         StyleOp::Isolation(v) => format!("_i::StyleOp::Isolation(_i::Isolation::{v:?})"),
+        StyleOp::ContainerType(v) => format!("_i::StyleOp::ContainerType(_i::ContainerType::{v:?})"),
         StyleOp::ObjectFit(v) => format!("_i::StyleOp::ObjectFit(_i::ObjectFit::{v:?})"),
         StyleOp::ObjectPosition(v) => format!("_i::StyleOp::ObjectPosition(_i::ObjectPosition::{v:?})"),
         StyleOp::FlexDirection(v) => format!("_i::StyleOp::FlexDirection(_i::FlexDirection::{v:?})"),

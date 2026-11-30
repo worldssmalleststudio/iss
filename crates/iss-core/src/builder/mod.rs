@@ -310,9 +310,10 @@ impl IssStyle {
     #[inline]
     pub fn variant(mut self, key: VariantKey, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
         let (entries, extended) = f(VariantBuilder::new(key)).into_parts();
+        let has_dark = key.has_dark() || entries.iter().any(|e| e.key.has_dark());
         self.variants.extend_from_slice(&entries);
         self.variants.extend_extended(&extended);
-        if !extended.is_empty() {
+        if !extended.is_empty() || has_dark {
             self.recompute_features();
         }
         self

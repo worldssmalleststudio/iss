@@ -2,8 +2,18 @@
 
 use iss::{IssNodeState, NodeStateFlags, SvgFillRule, SvgLineCap, SvgLineJoin};
 use super::media_html::render_media_scoped_html;
-use super::node::{EXTRA_CSS_RULES, EXTRA_KEYFRAMES, NODE_CLASS_SEQ};
+use super::node::{ACTIVE_THEME_MODE, EXTRA_CSS_RULES, EXTRA_KEYFRAMES, NODE_CLASS_SEQ};
 use super::{test_pattern_data_url, ParityNode, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+
+fn resolve_html_style(classes: &str, viewport_width: f32, is_dark: bool) -> iss_core::IssStyle {
+    let parsed = iss_core::parse_classes(classes).expect("valid fixture classes");
+    let mode = ACTIVE_THEME_MODE.with(std::cell::Cell::get);
+    if mode == iss::IssThemeMode::System {
+        parsed.resolve(viewport_width, is_dark)
+    } else {
+        parsed.resolve_for_width(viewport_width)
+    }
+}
 
 fn next_node_class() -> String {
     NODE_CLASS_SEQ.with(|c| {
@@ -103,7 +113,8 @@ fn emit_element_attrs(
     }
     let cls = next_node_class();
     let selector = format!(".{cls}");
-    let rules = style.to_css_rules(&selector);
+    let theme_mode = ACTIVE_THEME_MODE.with(std::cell::Cell::get);
+    let rules = style.to_css_rules_with_theme_mode(&selector, theme_mode);
     EXTRA_CSS_RULES.with(|buf| {
         let mut v = buf.borrow_mut();
         v.push(format!("{selector} {{ {full_css} }}"));
@@ -125,7 +136,8 @@ fn tree_uses_stylesheet_selectors(node: &ParityNode) -> bool {
         | ParityNode::StatefulRow { .. }
         | ParityNode::StatefulCol { .. }
         | ParityNode::StatefulGrid { .. }
-        | ParityNode::DirScope { .. } => true,
+        | ParityNode::DirScope { .. }
+        | ParityNode::ScopedTheme { .. } => true,
         ParityNode::Box { classes, child } => {
             classes_have_sel(classes)
                 || child.as_deref().is_some_and(tree_uses_stylesheet_selectors)
@@ -212,9 +224,7 @@ impl ParityNode {
                     Self::StatefulBox { state, .. } => state,
                     _ => &IssNodeState::NONE,
                 };
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from(
                     "display: flex; align-items: flex-start; justify-content: flex-start;",
                 );
@@ -293,9 +303,7 @@ impl ParityNode {
                     Self::StatefulRow { state, .. } => state,
                     _ => &IssNodeState::NONE,
                 };
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css =
                     String::from("display: flex; flex-direction: row; align-items: flex-start;");
                 let abs_stretch_x = style.position() == Some(iss_core::Position::Absolute)
@@ -341,9 +349,7 @@ impl ParityNode {
                     Self::StatefulCol { state, .. } => state,
                     _ => &IssNodeState::NONE,
                 };
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css =
                     String::from("display: flex; flex-direction: column; align-items: flex-start;");
                 let abs_stretch_x = style.position() == Some(iss_core::Position::Absolute)
@@ -380,9 +386,7 @@ impl ParityNode {
                 format!("<div {attrs}>{inner}</div>")
             }
             Self::Flex { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let is_row = matches!(
                     style.flex_direction(),
                     Some(iss_core::FlexDirection::Row | iss_core::FlexDirection::RowReverse)
@@ -435,9 +439,7 @@ impl ParityNode {
                     Self::StatefulGrid { state, .. } => state,
                     _ => &IssNodeState::NONE,
                 };
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from("display: grid; align-items: start;");
                 let inline = style.to_inline_css();
                 if !inline.is_empty() {
@@ -466,9 +468,7 @@ impl ParityNode {
                 format!("<div {attrs}>{inner}</div>")
             }
             Self::Columns { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from("display: block;");
                 let inline = style.to_inline_css();
                 if !inline.is_empty() {
@@ -483,9 +483,7 @@ impl ParityNode {
                 format!(r#"<div style="{css}">{inner}</div>"#)
             }
             Self::InlineBox { content, classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let font_sz = style.font_size().unwrap_or(16.0);
                 let line_h = match style.resolved_line_height() {
                     Some(iss_core::LineHeight::Absolute(px)) => px,
@@ -526,9 +524,7 @@ impl ParityNode {
                 format!(r#"<div style="{wrap_css}"><span style="{span_css}">{html_lines}</span></div>"#)
             }
             Self::Stack { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from("position: relative;");
                 if style.effective_width().is_none() && !style.is_flex_grow() {
                     css.push_str(" width: fit-content;");
@@ -549,9 +545,7 @@ impl ParityNode {
                 format!(r#"<div style="{css}">{inner}</div>"#)
             }
             Self::Flow { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from("display: flow-root;");
                 let inline = style.to_inline_css();
                 if !inline.is_empty() {
@@ -566,9 +560,7 @@ impl ParityNode {
                 format!(r#"<div style="{css}">{inner}</div>"#)
             }
             Self::TestImage { classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from("display: block;");
                 let inline = style.to_inline_css();
                 if !inline.is_empty() {
@@ -580,9 +572,7 @@ impl ParityNode {
                 format!(r#"<img src="{data_url}" style="{css}" />"#)
             }
             Self::Text { content, classes } | Self::NativeText { content, classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from("display: block;");
                 let inline = style.to_inline_css();
                 if !inline.is_empty() {
@@ -602,9 +592,7 @@ impl ParityNode {
                 format!("<span {attrs}>{text_body}</span>")
             }
             Self::Button { classes, child } | Self::NativeButton { classes, child } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from(
                     "appearance: none; border: 0; padding: 0; background: transparent; \
                      font: inherit; color: inherit; display: inline-flex; align-items: flex-start;",
@@ -620,9 +608,7 @@ impl ParityNode {
                 format!(r#"<button type="button" {attrs}>{inner}</button>"#)
             }
             Self::List { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let tag = if matches!(
                     style.as_style_ref().list_style_type(),
                     Some(iss_core::ListStyleType::Decimal)
@@ -646,9 +632,7 @@ impl ParityNode {
                 format!("<{tag} {attrs}>{inner}</{tag}>")
             }
             Self::ListItem { content, classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from("display: list-item;");
                 let inline = style.to_inline_css();
                 if !inline.is_empty() {
@@ -665,9 +649,7 @@ impl ParityNode {
                 caption,
                 rows,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut tcss = String::new();
                 let inline = style.to_inline_css();
                 if !inline.is_empty() {
@@ -709,9 +691,7 @@ impl ParityNode {
                 time_secs,
                 child,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from(
                     "display: flex; align-items: flex-start; justify-content: flex-start;",
                 );
@@ -813,9 +793,7 @@ impl ParityNode {
                 format!(r#"<div style="{css}">{inner}</div>"#)
             }
             Self::Svg { scene, classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let (vx, vy, vw, vh) = scene.view_box;
                 let cap = match scene.line_cap {
                     SvgLineCap::Butt => "butt",
@@ -847,9 +825,7 @@ impl ParityNode {
                 child.to_html_ctx(*width, is_dark, parent_stretch_x, parent_stretch_y, stylesheet_mode)
             }
             Self::NativeContainer { classes, child } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from(
                     "display: flex; align-items: flex-start; justify-content: flex-start;",
                 );
@@ -874,9 +850,7 @@ impl ParityNode {
                 checked,
                 classes,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let sref = style.as_style_ref();
                 let accent = match sref.accent_color() {
                     Some(iss_core::AccentColor::Color(c)) => c.to_css(),
@@ -946,9 +920,7 @@ impl ParityNode {
                 value,
                 classes,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve_html_style(classes, viewport_width, is_dark);
                 let mut css = String::from(
                     "appearance: none; outline: none; font-family: 'Inter', sans-serif; display: block;",
                 );
@@ -974,6 +946,43 @@ impl ParityNode {
                     r#"<div dir="{dir_str}" style="width: 100%; height: 100%; display: flex; flex-direction: column;">{inner}</div>"#
                 )
             }
+            Self::ScopedTheme {
+                mode,
+                is_dark: scope_dark,
+                child,
+            } => {
+                let prev = ACTIVE_THEME_MODE.with(|c| {
+                    let p = c.get();
+                    c.set(*mode);
+                    p
+                });
+                let inner = child.to_html_ctx(
+                    viewport_width,
+                    is_dark,
+                    parent_stretch_x,
+                    parent_stretch_y,
+                    true,
+                );
+                ACTIVE_THEME_MODE.with(|c| c.set(prev));
+                let scope_attr = match (mode, scope_dark) {
+                    (iss::IssThemeMode::Class, Some(true)) => String::from(r#"class="dark""#),
+                    (iss::IssThemeMode::Class, Some(false)) => String::from(r#"class="light""#),
+                    (iss::IssThemeMode::DataAttribute { name, value }, Some(true)) => {
+                        let k = name.strip_prefix("data-").unwrap_or(name);
+                        format!(r#"data-{k}="{value}""#)
+                    }
+                    (iss::IssThemeMode::DataAttribute { name, .. }, Some(false)) => {
+                        let k = name.strip_prefix("data-").unwrap_or(name);
+                        format!(r#"data-{k}="light""#)
+                    }
+                    _ => String::new(),
+                };
+                if scope_attr.is_empty() {
+                    inner
+                } else {
+                    format!(r#"<div {scope_attr} style="display: contents;">{inner}</div>"#)
+                }
+            }
             Self::MediaScope {
                 width,
                 height,
@@ -986,6 +995,7 @@ impl ParityNode {
                     width: *width,
                     height: *height,
                     is_dark,
+                    theme_mode: iss::IssThemeMode::System,
                     direction: iss::IssDirection::Ltr,
                     reduced_motion: *reduced_motion,
                     contrast: *contrast,

@@ -3,8 +3,8 @@
 //! form states, `aria-*`/`data-*` attributes, `rtl`/`ltr`, and media preferences).
 
 use super::{
-    AttrKind, AttrTarget, InlineStr, IssContrast, IssDirection, MediaPref, NodeAttr,
-    NodeStateFlags, SelectorAtom, SelectorChain, SimpleState,
+    px_from_le_bytes, AttrKind, AttrTarget, InlineStr, IssContrast, IssDirection, MediaPref,
+    NodeAttr, NodeStateFlags, SelectorAtom, SelectorChain, SimpleState,
 };
 
 /// Structural child index metadata pushed automatically by multi-child containers.
@@ -198,6 +198,10 @@ pub struct SelectorEvalContext {
     pub named_peers: Vec<(InlineStr<24>, NodeStateFlags, NodeStateFlags)>,
     /// Named preceding peer ARIA/data attributes `(peer_name, attr)`.
     pub named_peer_attrs: Vec<(InlineStr<24>, NodeAttr)>,
+    /// Nearest ancestor `@container` inline content width in px (for unnamed `@3xs:`..`@7xl:`, `@min-[...]:`, `@max-[...]:`).
+    pub container_width: Option<f32>,
+    /// Nearest named ancestor `@container/<name>` inline content widths `(name, width_px)`.
+    pub named_containers: Vec<(InlineStr<24>, f32)>,
 }
 
 impl SelectorEvalContext {
@@ -263,6 +267,18 @@ impl SelectorEvalContext {
     pub fn with_viewport(mut self, width: f32, height: f32) -> Self {
         self.viewport_width = Some(width);
         self.viewport_height = Some(height);
+        self
+    }
+
+    #[inline]
+    pub fn with_viewport_width(mut self, width: f32) -> Self {
+        self.viewport_width = Some(width);
+        self
+    }
+
+    #[inline]
+    pub fn with_dark(mut self, is_dark: bool) -> Self {
+        self.is_dark = Some(is_dark);
         self
     }
 
@@ -364,6 +380,37 @@ impl SelectorEvalContext {
     pub fn with_ancestor_attr(mut self, attr: NodeAttr) -> Self {
         self.ancestor_attrs.push(attr);
         self
+    }
+
+    pub fn with_container_width(mut self, width: f32) -> Self {
+        self.container_width = Some(width);
+        self
+    }
+
+    pub fn with_named_container(mut self, name: &str, width: f32) -> Self {
+        self.push_named_container(name, width);
+        self
+    }
+
+    pub fn push_named_container(&mut self, name: &str, width: f32) {
+        let key = InlineStr::<24>::from_str(name);
+        if let Some(entry) = self.named_containers.iter_mut().find(|(n, _)| *n == key) {
+            entry.1 = width;
+        } else {
+            self.named_containers.push((key, width));
+        }
+    }
+
+    #[inline]
+    pub fn container_width_for(&self, name: &str) -> Option<f32> {
+        if name.is_empty() {
+            self.container_width
+        } else {
+            self.named_containers
+                .iter()
+                .find(|(n, _)| n.as_str() == name)
+                .map(|(_, w)| *w)
+        }
     }
 
     #[inline]
@@ -671,6 +718,18 @@ impl SelectorEvalContext {
                 ref name,
             } => self.matches_attr_target(kind, target, expr.as_str(), name.as_str()),
             SelectorAtom::Media(pref) => self.matches_media(pref),
+            SelectorAtom::ViewportMin(le) => self
+                .viewport_width
+                .is_some_and(|w| w >= px_from_le_bytes(le)),
+            SelectorAtom::ViewportMax(le) => self
+                .viewport_width
+                .is_some_and(|w| w < px_from_le_bytes(le)),
+            SelectorAtom::ContainerMin { px_le, ref name } => self
+                .container_width_for(name.as_str())
+                .is_some_and(|w| w >= px_from_le_bytes(px_le)),
+            SelectorAtom::ContainerMax { px_le, ref name } => self
+                .container_width_for(name.as_str())
+                .is_some_and(|w| w < px_from_le_bytes(px_le)),
         }
     }
 

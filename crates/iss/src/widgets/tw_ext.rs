@@ -92,7 +92,11 @@ where
 /// `IssBox`/`IssSelectorBox` wrapper beyond what the native widget's own style closure renders.
 #[inline]
 fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
-    if !state.is_empty() || style.has_selector_features() || style.has_before_or_after() {
+    if !state.is_empty()
+        || style.has_selector_features()
+        || style.has_unresolved_dark()
+        || style.has_before_or_after()
+    {
         return true;
     }
     let f = style.features();
@@ -159,7 +163,11 @@ fn strip_control_surface_for_outer(style: &StyleRef<'_>) -> IssStyle {
 /// Returns `true` if `Text` styling also includes container/box properties requiring an outer box.
 #[inline]
 fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
-    if !state.is_empty() || style.has_selector_features() || style.has_before_or_after() {
+    if !state.is_empty()
+        || style.has_selector_features()
+        || style.has_unresolved_dark()
+        || style.has_before_or_after()
+    {
         return true;
     }
     style.has_padding()
@@ -284,7 +292,7 @@ where
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    if style.has_selector_features() {
+    if style.has_selector_features() || style.has_unresolved_dark() {
         return style_native_button_selector(btn, style, state);
     }
     let (width, height, _) = resolve_box_lengths(style);
@@ -377,11 +385,16 @@ where
     if let Some(font) = resolve_iced_font(style) {
         t = t.font(font);
     }
-    let has_dynamic_text_color = style.has_selector_features()
+    let has_dynamic_text_color = (style.has_selector_features()
         && style
             .extended_variants()
             .iter()
-            .any(|e| matches!(e.op, StyleOp::TextColor(_)));
+            .any(|e| matches!(e.op, StyleOp::TextColor(_))))
+        || (style.has_unresolved_dark()
+            && style
+                .variants()
+                .iter()
+                .any(|e| e.key.has_dark() && matches!(e.op, StyleOp::TextColor(_))));
     if !has_dynamic_text_color {
         if let Some(c) = style.resolved_text_color(None) {
             t = t.color(to_iced_color(c));
@@ -494,7 +507,10 @@ where
         }
     }
 
-    let mut styled = if style.has_selector_features() || !state.is_empty() {
+    let mut styled = if style.has_selector_features()
+        || style.has_unresolved_dark()
+        || !state.is_empty()
+    {
         let owned = style.clone().into_owned();
         let closure_state = state.clone();
         input.width(width).padding(pad).style(move |_theme: &Theme, status| {
@@ -667,7 +683,10 @@ where
         _ => 16.0,
     };
 
-    let mut styled = if style.has_selector_features() || !state.is_empty() {
+    let mut styled = if style.has_selector_features()
+        || style.has_unresolved_dark()
+        || !state.is_empty()
+    {
         let owned = style.clone().into_owned();
         let closure_state = state.clone();
         cb.size(size)

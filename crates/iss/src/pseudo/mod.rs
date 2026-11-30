@@ -30,10 +30,14 @@ use iced::{event, mouse, Element, Event, Length, Point, Rectangle, Size, Vector}
 
 use iss_core::{AlignItems, IssStyle, NodeAttr, NodeStateFlags, PseudoElement, Visibility};
 
+use crate::container_query::{
+    compute_container_content_width, ContainerQueryGuard, DynamicLayoutOverride,
+    PendingLayoutOverrideGuard,
+};
 use crate::iss_box::{IssBox, IssBoxConfig, IssItemMeta};
 use crate::selector_ctx::{
-    resolve_cascaded_style, snapshot_current_selector_env, subtree_node_attrs, subtree_node_states,
-    AncestorScopeGuard, IssNodeState, IssSelectorTreeState,
+    resolve_cascaded_style, snapshot_current_selector_env_with_theme, subtree_node_attrs,
+    subtree_node_states, AncestorScopeGuard, IssNodeState, IssSelectorTreeState,
 };
 use crate::widgets::build_iss_box_config_and_inner;
 
@@ -367,12 +371,13 @@ impl<'a, Message, Theme, Renderer> IssPseudoBox<'a, Message, Theme, Renderer> {
         desc_attrs: &[NodeAttr],
     ) -> (IssStyle, Option<IssStyle>, Option<IssStyle>, bool) {
         let is_empty = self.forced_state.flags().contains(NodeStateFlags::EMPTY);
-        let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env(
+        let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
             self_states,
             self.forced_state.attrs(),
             desc_states,
             desc_attrs,
             is_empty,
+            self.forced_state.theme_scope_raw(),
         );
         let effective = resolve_cascaded_style(&self.base_style, &ctx, &desc_ops, &direct_ops);
         let sref = self.base_style.as_style_ref();
@@ -538,11 +543,33 @@ where
         } else {
             Some(Box::new(self.forced_state.attrs().to_vec()))
         };
+        let may_hide = self.base_style.is_hidden()
+            || self.base_style.is_sr_only()
+            || self.base_style.as_style_ref().variants().iter().any(|e| {
+                matches!(
+                    e.op,
+                    iss_core::StyleOp::Display(iss_core::Display::None)
+                        | iss_core::StyleOp::SrOnly(true)
+                )
+            })
+            || self
+                .base_style
+                .as_style_ref()
+                .extended_variants()
+                .iter()
+                .any(|e| {
+                    matches!(
+                        e.op,
+                        iss_core::StyleOp::Display(iss_core::Display::None)
+                            | iss_core::StyleOp::SrOnly(true)
+                    )
+                });
         tree::State::new(IssSelectorTreeState::new(
             *self.base_style.selector_markers(),
             self.forced_state.flags(),
             attrs,
             is_empty,
+            may_hide,
         ))
     }
 
@@ -651,7 +678,9 @@ where
 
         let (effective, before_opt, after_opt, rtl) =
             self.resolve_state_and_pseudos(self_states, desc_states, &desc_attrs);
-        if effective.is_hidden() || effective.is_sr_only() {
+        let is_hidden = effective.is_hidden() || effective.is_sr_only();
+        tree.state.downcast_mut::<IssSelectorTreeState>().last_hidden = is_hidden;
+        if is_hidden {
             return layout::Node::new(Size::ZERO);
         }
 
@@ -686,7 +715,20 @@ where
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
         );
+        let _cq_guard = if effective.is_query_container() {
+            let host_cfg = self.build_host_cfg(&effective, rtl);
+            let cq_w = compute_container_content_width(&host_cfg, limits);
+            ContainerQueryGuard::enter(cq_w, effective.container_name())
+        } else {
+            ContainerQueryGuard::none()
+        };
+        let _layout_ov_guard = if self.content_is_layout_delegate {
+            PendingLayoutOverrideGuard::enter(DynamicLayoutOverride::from_style(&effective))
+        } else {
+            PendingLayoutOverrideGuard::none()
+        };
 
         let host_node = <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
             &host_box,
@@ -759,7 +801,23 @@ where
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
         );
+        let _cq_guard = if effective.is_query_container() {
+            let surface_bounds = host_layout
+                .children()
+                .next()
+                .map_or_else(|| host_layout.bounds(), |l| l.bounds());
+            let bw = effective.as_style_ref().effective_border_widths();
+            let pd = effective.as_style_ref().resolved_padding();
+            let insets = bw[1] + bw[3] + pd[1] + pd[3];
+            ContainerQueryGuard::enter(
+                (surface_bounds.width - insets).max(0.0),
+                effective.container_name(),
+            )
+        } else {
+            ContainerQueryGuard::none()
+        };
         <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::operate(
             &host_box,
             &mut tree.children[0],
@@ -831,7 +889,19 @@ where
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
         );
+        let _cq_guard = if effective.is_query_container() {
+            let bw = effective.as_style_ref().effective_border_widths();
+            let pd = effective.as_style_ref().resolved_padding();
+            let insets = bw[1] + bw[3] + pd[1] + pd[3];
+            ContainerQueryGuard::enter(
+                (surface_bounds.width - insets).max(0.0),
+                effective.container_name(),
+            )
+        } else {
+            ContainerQueryGuard::none()
+        };
         <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::on_event(
             &mut host_box,
             &mut tree.children[0],
@@ -908,7 +978,19 @@ where
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
         );
+        let _cq_guard = if effective.is_query_container() {
+            let bw = effective.as_style_ref().effective_border_widths();
+            let pd = effective.as_style_ref().resolved_padding();
+            let insets = bw[1] + bw[3] + pd[1] + pd[3];
+            ContainerQueryGuard::enter(
+                (surface_bounds.width - insets).max(0.0),
+                effective.container_name(),
+            )
+        } else {
+            ContainerQueryGuard::none()
+        };
 
         let draw_abs = |renderer: &mut Renderer, ps: &IssStyle, al: Layout<'_>, at: &Tree| {
             let pbox = build_pseudo_box(ps, rtl);
@@ -1060,6 +1142,29 @@ where
             after_inflow.as_ref(),
             rtl,
         );
+        let sref = self.base_style.as_style_ref();
+        let _guard = AncestorScopeGuard::enter(
+            *sref.selector_markers(),
+            self_states,
+            desc_states,
+            self.forced_state.attrs().to_vec(),
+            desc_attrs,
+            sref.descendant_entries(),
+            sref.direct_child_entries(),
+            self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
+        );
+        let _cq_guard = if effective.is_query_container() {
+            let bw = effective.as_style_ref().effective_border_widths();
+            let pd = effective.as_style_ref().resolved_padding();
+            let insets = bw[1] + bw[3] + pd[1] + pd[3];
+            ContainerQueryGuard::enter(
+                (surface_bounds.width - insets).max(0.0),
+                effective.container_name(),
+            )
+        } else {
+            ContainerQueryGuard::none()
+        };
         <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::mouse_interaction(
             &host_box,
             &tree.children[0],

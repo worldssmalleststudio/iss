@@ -13,6 +13,14 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.set_box_sizing(BoxSizing::Content);
             true
         }
+        "@container" => {
+            style.push_op(StyleOp::ContainerType(ContainerType::InlineSize));
+            true
+        }
+        "@container-normal" => {
+            style.push_op(StyleOp::ContainerType(ContainerType::Normal));
+            true
+        }
         "block" => {
             style.set_display(Display::Block);
             true

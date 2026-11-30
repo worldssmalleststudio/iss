@@ -37,10 +37,13 @@ pub use cold_visual::*;
 pub use hot::*;
 pub use logical::*;
 pub use ops::*;
+pub(crate) use resolve::query_cascade_key;
 pub use selector_eval::*;
 pub use selectors::*;
 pub use types::*;
-pub use crate::css::{escape_css_class_ident, format_selector_css};
+pub use crate::css::{
+    escape_css_class_ident, format_selector_css, format_selector_css_with_theme_mode,
+};
 
 // Ladybird-style hard compile-time memory-budget assertions.
 const _: () = assert!(core::mem::size_of::<TwStyle>() == 8);

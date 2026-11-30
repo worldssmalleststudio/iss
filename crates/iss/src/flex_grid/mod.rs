@@ -16,6 +16,7 @@ use iss_core::{
 
 use crate::iss_box::IssItemMeta;
 use crate::selector_ctx::IssSelectorTreeState;
+use crate::theme_scope::IssTransparentScopeTag;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct FlexGridItemMeta {
@@ -49,8 +50,16 @@ pub(super) fn read_child_meta<Message, Theme, Renderer>(
 where
     Renderer: iced::advanced::Renderer,
 {
-    if child_tree.tag == tree::Tag::of::<IssSelectorTreeState>() {
-        if let Some(inner_tree) = child_tree.children.first() {
+    let mut cur_tree = child_tree;
+    while cur_tree.tag == tree::Tag::of::<IssTransparentScopeTag>() {
+        if let Some(inner) = cur_tree.children.first() {
+            cur_tree = inner;
+        } else {
+            break;
+        }
+    }
+    if cur_tree.tag == tree::Tag::of::<IssSelectorTreeState>() {
+        if let Some(inner_tree) = cur_tree.children.first() {
             if inner_tree.tag == tree::Tag::of::<IssItemMeta>() {
                 let meta = *inner_tree.state.downcast_ref::<IssItemMeta>();
                 if meta.has_flex_grid {
@@ -59,8 +68,8 @@ where
             }
         }
     }
-    if child_tree.tag == tree::Tag::of::<IssItemMeta>() {
-        let meta = *child_tree.state.downcast_ref::<IssItemMeta>();
+    if cur_tree.tag == tree::Tag::of::<IssItemMeta>() {
+        let meta = *cur_tree.state.downcast_ref::<IssItemMeta>();
         if meta.has_flex_grid {
             return meta.flex_grid;
         }

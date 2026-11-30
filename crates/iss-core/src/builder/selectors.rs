@@ -1,9 +1,11 @@
 //! Typed Rust builder methods for `group`/`peer` markers and extended selector variants
 //! (`group-*`, `peer-*`, structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`).
 
+use crate::parser::StyleSink;
 use crate::style::{
-    AnPlusB, AttrKind, AttrTarget, InlineStr, IssStyle, MediaPref, PseudoElement, SelectorAtom,
-    SelectorChain, SimpleState,
+    px_to_le_bytes, AnPlusB, AttrKind, AttrTarget, Breakpoint, ContainerBreakpoint, ContainerType,
+    InlineStr, IssStyle, MediaPref, PseudoElement, SelectorAtom, SelectorChain, SimpleState,
+    StyleOp,
 };
 use super::VariantBuilder;
 
@@ -325,6 +327,84 @@ macro_rules! impl_selector_variant_methods {
             #[inline] pub fn print_media(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Print, f) }
             #[inline] pub fn noscript(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Noscript, f) }
             #[inline] pub fn starting(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Starting, f) }
+
+            // --- Max-width & arbitrary viewport breakpoints (`max-sm:`..`max-2xl:`, `min-[...]:`, `max-[...]:`) ---
+            #[inline] pub fn max_sm(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::SM_PX)), f)
+            }
+            #[inline] pub fn max_md(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::MD_PX)), f)
+            }
+            #[inline] pub fn max_lg(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::LG_PX)), f)
+            }
+            #[inline] pub fn max_xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::XL_PX)), f)
+            }
+            #[inline] pub fn max_2xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::XXL_PX)), f)
+            }
+            #[inline] pub fn max_xxl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.max_2xl(f)
+            }
+            #[inline] pub fn min_w_bp(self, px: f32, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ViewportMin(px_to_le_bytes(px)), f)
+            }
+            #[inline] pub fn max_w_bp(self, px: f32, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ViewportMax(px_to_le_bytes(px)), f)
+            }
+
+            // --- Container queries (`@3xs:`..`@7xl:`, `@max-3xs:`..`@max-7xl:`, `@min-[...]:`, `@max-[...]:`, named `/<name>`) ---
+            #[inline] pub fn cq(self, bp: ContainerBreakpoint, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ContainerMin { px_le: px_to_le_bytes(bp.px()), name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn cq_max(self, bp: ContainerBreakpoint, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ContainerMax { px_le: px_to_le_bytes(bp.px()), name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn cq_min_px(self, px: f32, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ContainerMin { px_le: px_to_le_bytes(px), name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn cq_max_px(self, px: f32, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ContainerMax { px_le: px_to_le_bytes(px), name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn cq_named(self, bp: ContainerBreakpoint, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ContainerMin { px_le: px_to_le_bytes(bp.px()), name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn cq_max_named(self, bp: ContainerBreakpoint, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ContainerMax { px_le: px_to_le_bytes(bp.px()), name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn cq_min_px_named(self, px: f32, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ContainerMin { px_le: px_to_le_bytes(px), name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn cq_max_px_named(self, px: f32, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::ContainerMax { px_le: px_to_le_bytes(px), name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn cq_3xs(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::ThreeXs, f) }
+            #[inline] pub fn cq_2xs(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::TwoXs, f) }
+            #[inline] pub fn cq_xs(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::Xs, f) }
+            #[inline] pub fn cq_sm(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::Sm, f) }
+            #[inline] pub fn cq_md(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::Md, f) }
+            #[inline] pub fn cq_lg(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::Lg, f) }
+            #[inline] pub fn cq_xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::Xl, f) }
+            #[inline] pub fn cq_2xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::TwoXl, f) }
+            #[inline] pub fn cq_3xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::ThreeXl, f) }
+            #[inline] pub fn cq_4xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::FourXl, f) }
+            #[inline] pub fn cq_5xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::FiveXl, f) }
+            #[inline] pub fn cq_6xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::SixXl, f) }
+            #[inline] pub fn cq_7xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq(ContainerBreakpoint::SevenXl, f) }
+            #[inline] pub fn cq_max_3xs(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::ThreeXs, f) }
+            #[inline] pub fn cq_max_2xs(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::TwoXs, f) }
+            #[inline] pub fn cq_max_xs(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::Xs, f) }
+            #[inline] pub fn cq_max_sm(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::Sm, f) }
+            #[inline] pub fn cq_max_md(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::Md, f) }
+            #[inline] pub fn cq_max_lg(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::Lg, f) }
+            #[inline] pub fn cq_max_xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::Xl, f) }
+            #[inline] pub fn cq_max_2xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::TwoXl, f) }
+            #[inline] pub fn cq_max_3xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::ThreeXl, f) }
+            #[inline] pub fn cq_max_4xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::FourXl, f) }
+            #[inline] pub fn cq_max_5xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::FiveXl, f) }
+            #[inline] pub fn cq_max_6xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::SixXl, f) }
+            #[inline] pub fn cq_max_7xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.cq_max(ContainerBreakpoint::SevenXl, f) }
         }
     };
 }
@@ -365,6 +445,30 @@ impl IssStyle {
         self
     }
 
+    /// Marks this element as an unnamed Tailwind v4 `@container` (`container-type: inline-size`).
+    #[inline]
+    pub fn container_query(mut self) -> Self {
+        self.variants.markers_mut().set_container(ContainerType::InlineSize);
+        self.recompute_features();
+        self
+    }
+
+    /// Marks this element as a named Tailwind v4 `@container/<name>` (`container-type: inline-size; container-name: <name>`).
+    #[inline]
+    pub fn container_named(mut self, name: &str) -> Self {
+        self.variants.markers_mut().set_container_named(name);
+        self.recompute_features();
+        self
+    }
+
+    /// Marks this element as `@container-normal` (`container-type: normal`).
+    #[inline]
+    pub fn container_normal(mut self) -> Self {
+        self.variants.markers_mut().set_container(ContainerType::Normal);
+        self.recompute_features();
+        self
+    }
+
     /// Applies overrides under an explicit [`SelectorAtom`] (or nested chain via closure).
     #[inline]
     pub fn selector(
@@ -380,6 +484,22 @@ impl IssStyle {
         self.variants.extend_from_slice(&entries);
         self.variants.extend_extended(&extended);
         self.recompute_features();
+        self
+    }
+}
+
+impl VariantBuilder {
+    /// Conditionally enables `container-type: inline-size` (e.g. `.md(|s| s.container_query())`).
+    #[inline]
+    pub fn container_query(mut self) -> Self {
+        self.push_op(StyleOp::ContainerType(ContainerType::InlineSize));
+        self
+    }
+
+    /// Conditionally resets to `container-type: normal` (e.g. `.md(|s| s.container_normal())`).
+    #[inline]
+    pub fn container_normal(mut self) -> Self {
+        self.push_op(StyleOp::ContainerType(ContainerType::Normal));
         self
     }
 }

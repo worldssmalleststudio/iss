@@ -14,16 +14,18 @@ thread_local! {
     pub(super) static EXTRA_KEYFRAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     pub(super) static EXTRA_CSS_RULES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     pub(super) static NODE_CLASS_SEQ: Cell<usize> = const { Cell::new(0) };
+    pub(super) static ACTIVE_THEME_MODE: Cell<iss::IssThemeMode> = const { Cell::new(iss::IssThemeMode::System) };
 }
 
 use iced::widget::{button, checkbox, container, image as iced_image, text, text_input, Space};
 use iced::{Element, Theme};
 use iss::{
-    box_tw, box_tw_state, button_tw, col_tw, col_tw_state, columns_tw, dir_ltr, dir_rtl, flex_tw,
-    flow_tw, grid_tw, grid_tw_state, image_tw, inline_box_tw, interpolate_styles, list_item_tw,
-    list_tw, row_tw, row_tw_state, stack_tw, svg_tw, table_caption_tw, table_cell_tw,
-    table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw, text_tw, IssColor,
-    IssContext, IssContrast, IssDirection, IssNodeState, IssViewport, SvgScene, TwExt,
+    box_tw, box_tw_state, button_tw, col_tw, col_tw_state, columns_tw, dark_scope, dir_ltr,
+    dir_rtl, flex_tw, flow_tw, grid_tw, grid_tw_state, image_tw, inline_box_tw, interpolate_styles,
+    light_scope, list_item_tw, list_tw, row_tw, row_tw_state, stack_tw, svg_tw, table_caption_tw,
+    table_cell_tw, table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw, text_tw,
+    IssColor, IssContext, IssContrast, IssDirection, IssNodeState, IssThemeMode, IssViewport,
+    SvgScene, TwExt,
 };
 
 pub type ParityElement = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
@@ -110,6 +112,12 @@ pub enum ParityNode {
     /// Scopes `dark:` resolution for its subtree without altering layout geometry.
     ThemeScope {
         is_dark: bool,
+        child: Box<ParityNode>,
+    },
+    /// Real Tailwind v4 scoped dark/light subtree (`.dark`/`data-theme="dark"` + nested light islands).
+    ScopedTheme {
+        mode: IssThemeMode,
+        is_dark: Option<bool>,
         child: Box<ParityNode>,
     },
     /// HTML/ISS `<table>` with optional `<caption>` and rows of `<th>`/`<td>` cells.
@@ -491,6 +499,7 @@ impl ParityNode {
     /// Converts this fixture node into an Iced widget tree using a full [`IssViewport`].
     pub fn to_iced_vp(&self, vp: &IssViewport) -> ParityElement {
         let use_media_vp = vp.height > 0.0
+            || vp.theme_mode != IssThemeMode::System
             || vp.direction.is_rtl()
             || vp.reduced_motion
             || vp.contrast != IssContrast::NoPreference
@@ -583,6 +592,20 @@ impl ParityNode {
                 let mut sub = *vp;
                 sub.is_dark = *d;
                 child.to_iced_vp(&sub)
+            }
+            Self::ScopedTheme {
+                mode,
+                is_dark: scope_dark,
+                child,
+            } => {
+                let mut sub = *vp;
+                sub.theme_mode = *mode;
+                let inner = child.to_iced_vp(&sub);
+                match scope_dark {
+                    Some(true) => dark_scope(inner),
+                    Some(false) => light_scope(inner),
+                    None => inner,
+                }
             }
             Self::Table {
                 classes,

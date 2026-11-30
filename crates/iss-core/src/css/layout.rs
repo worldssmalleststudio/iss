@@ -3,8 +3,9 @@
 use crate::style::GridLine;
 use crate::style::{
     AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, Clear,
-    Columns, Display, FlexDirection, FlexWrap, Float, GridAutoFlow, IssLength, Isolation, JustifyContent,
-    JustifyItems, JustifySelf, ObjectFit, ObjectPosition, Position, StyleRef, Visibility, ZIndex,
+    Columns, ContainerType, Display, FlexDirection, FlexWrap, Float, GridAutoFlow, IssLength,
+    Isolation, JustifyContent, JustifyItems, JustifySelf, ObjectFit, ObjectPosition, Position,
+    StyleRef, Visibility, ZIndex,
 };
 use super::{
     fmt_break_edge, fmt_break_inside, fmt_grid_line, fmt_grid_template, fmt_grid_track,
@@ -64,6 +65,18 @@ impl<'a> StyleRef<'a> {
                 Isolation::Auto => String::from("isolation: auto"),
                 Isolation::Isolate => String::from("isolation: isolate"),
             });
+        }
+        match self.container_type() {
+            ContainerType::InlineSize => {
+                decls.push(String::from("container-type: inline-size"));
+                if let Some(name) = self.container_name() {
+                    decls.push(format!("container-name: {name}"));
+                }
+            }
+            ContainerType::Normal => {
+                decls.push(String::from("container-type: normal"));
+            }
+            ContainerType::None => {}
         }
         if let Some(of) = self.object_fit() {
             decls.push(match of {

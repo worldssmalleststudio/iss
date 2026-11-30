@@ -381,6 +381,9 @@ pub enum StyleOp {
     TouchAction(TouchAction),
     UserSelect(UserSelect),
     WillChange(WillChange),
+
+    // Container Queries (`@container`, `@container-normal`)
+    ContainerType(ContainerType),
 }
 
 /// One sparse conditional style override entry (`VariantKey` + [`StyleOp`]).

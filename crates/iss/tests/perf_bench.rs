@@ -560,6 +560,33 @@ fn benchmark_core_style_and_view_construction() {
         m18_eval_us
     );
 
+    // Benchmark 22: 1,000x Milestone 19 max-*/arbitrary/@container + scoped dark resolution
+    let m19_style = tw!(
+        "@container/card flex-col p-2 bg-white dark:bg-zinc-900 \
+         max-md:p-3 min-[320px]:gap-2 max-[600px]:rounded-lg sm:max-lg:border-2 \
+         @3xs:p-3 @sm:flex-row @sm/card:grid-cols-2 @min-[220px]:bg-sky-500 \
+         @max-[400px]/card:text-xs @sm:dark:bg-zinc-800"
+    )
+    .into_iss()
+    .into_owned();
+    let m19_ctx = SelectorEvalContext::new()
+        .with_viewport_width(700.0)
+        .with_dark(true)
+        .with_container_width(390.0)
+        .with_named_container("card", 390.0);
+    let t23 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..1000 {
+            let r = black_box(&m19_style).resolve_with_selector_ctx(black_box(&m19_ctx));
+            black_box(r);
+        }
+    }
+    let m19_eval_us = t23.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!(
+        "1000x M19 max+arbitrary+container+dark resolve_with_selector_ctx() = {:.2} us",
+        m19_eval_us
+    );
+
     assert!(size_of::<ColdLayout>() <= 256);
     assert!(size_of::<ColdGrid>() <= 208);
     assert!(size_of::<ColdEffects>() <= 128);

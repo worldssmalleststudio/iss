@@ -72,19 +72,6 @@ impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
         self.already_rtl_flipped = flipped;
         self
     }
-
-    #[inline]
-    fn is_row(&self) -> bool {
-        matches!(self.direction, FlexDirection::Row | FlexDirection::RowReverse)
-    }
-
-    #[inline]
-    fn is_main_reverse(&self) -> bool {
-        matches!(
-            self.direction,
-            FlexDirection::RowReverse | FlexDirection::ColReverse
-        )
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -123,11 +110,28 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let is_row = self.is_row();
+        let dyn_ov = crate::container_query::take_pending_layout_override();
+        let eff_dir = dyn_ov.and_then(|o| o.flex_direction).unwrap_or(self.direction);
+        let eff_wrap = dyn_ov.and_then(|o| o.flex_wrap).unwrap_or(self.wrap);
+        let eff_gap_x = dyn_ov.and_then(|o| o.gap_x).unwrap_or(self.gap_x);
+        let eff_gap_y = dyn_ov.and_then(|o| o.gap_y).unwrap_or(self.gap_y);
+        let eff_justify = dyn_ov
+            .and_then(|o| o.justify_content)
+            .unwrap_or(self.justify_content);
+        let eff_align_content = dyn_ov
+            .and_then(|o| o.align_content)
+            .unwrap_or(self.align_content);
+        let eff_align_items = dyn_ov
+            .and_then(|o| o.align_items)
+            .unwrap_or(self.align_items);
+        let eff_rtl_flipped = dyn_ov.map_or(self.already_rtl_flipped, |o| o.rtl_flipped);
+
+        let is_row = matches!(eff_dir, FlexDirection::Row | FlexDirection::RowReverse);
         let tls_rtl = crate::selector_ctx::is_current_direction_rtl();
-        let row_rtl_flip = is_row && tls_rtl && !self.already_rtl_flipped;
-        let col_rtl_cross = !is_row && (tls_rtl || self.already_rtl_flipped);
-        let main_reverse = self.is_main_reverse() ^ row_rtl_flip;
+        let row_rtl_flip = is_row && tls_rtl && !eff_rtl_flipped;
+        let col_rtl_cross = !is_row && (tls_rtl || eff_rtl_flipped);
+        let main_reverse =
+            matches!(eff_dir, FlexDirection::RowReverse | FlexDirection::ColReverse) ^ row_rtl_flip;
         let n = self.children.len();
         let direct_ops = take_pending_direct_ops();
         let peer_snaps = collect_preceding_peers(&tree.children);
@@ -164,8 +168,8 @@ where
             return layout::Node::new(resolved);
         }
 
-        let gap_main = if is_row { self.gap_x } else { self.gap_y };
-        let gap_cross = if is_row { self.gap_y } else { self.gap_x };
+        let gap_main = if is_row { eff_gap_x } else { eff_gap_y };
+        let gap_cross = if is_row { eff_gap_y } else { eff_gap_x };
 
         let tight_main = max_main.is_finite() && (max_main - min_main).abs() < 1e-3 && max_main > 0.0;
         let tight_cross =
@@ -184,7 +188,27 @@ where
             f32::INFINITY
         };
 
-        // 1. Read child metadata and compute stable visual order (`order-*`).
+        // 1. Read child metadata and compute stable visual order (`order-*`),
+        // skipping children dynamically hidden under `@container` / selector queries.
+        let mut hidden_mask = vec![false; n];
+        if need_sel {
+            let probe_limits = layout::Limits::new(Size::ZERO, limits.max());
+            for i in 0..n {
+                if crate::selector_ctx::is_selector_tree_may_hide(&tree.children[i]) {
+                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                    let _sel_guard =
+                        ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers);
+                    let _ = self.children[i].as_widget().layout(
+                        &mut tree.children[i],
+                        renderer,
+                        &probe_limits,
+                    );
+                    if crate::selector_ctx::is_selector_tree_hidden(&tree.children[i]) {
+                        hidden_mask[i] = true;
+                    }
+                }
+            }
+        }
         let metas: Vec<FlexGridItemMeta> = self
             .children
             .iter()
@@ -192,11 +216,17 @@ where
             .map(|(i, c)| read_child_meta(c, &tree.children[i]))
             .collect();
 
-        let mut ordered: Vec<usize> = (0..n).collect();
+        let mut ordered: Vec<usize> = (0..n).filter(|&i| !hidden_mask[i]).collect();
         ordered.sort_by_key(|&i| metas[i].order);
         tree.state
             .downcast_mut::<FlexPaintOrderState>()
             .ordered_indices = ordered.clone();
+
+        if ordered.is_empty() {
+            let final_nodes = (0..n).map(|_| layout::Node::new(Size::ZERO)).collect();
+            let resolved = limits.resolve(self.width, self.height, Size::ZERO);
+            return layout::Node::with_children(resolved, final_nodes);
+        }
 
         // 2. Compute each item's flex base size and hypothetical main size.
         let mut base_main = vec![0.0_f32; n];
@@ -312,7 +342,7 @@ where
 
         // 3. Collect items into flex lines (`nowrap` vs `wrap` / `wrap-reverse`).
         let mut lines: Vec<Vec<usize>> = Vec::new();
-        if self.wrap == FlexWrap::Nowrap || !avail_main.is_finite() {
+        if eff_wrap == FlexWrap::Nowrap || !avail_main.is_finite() {
             lines.push(ordered.clone());
         } else {
             let mut cur_line: Vec<usize> = Vec::new();
@@ -558,7 +588,7 @@ where
                 let mut max_desc: f32 = 0.0;
                 let mut has_baseline = false;
                 for &i in line {
-                    let eff_align = effective_align_items(self.align_items, metas[i].align_self);
+                    let eff_align = effective_align_items(eff_align_items, metas[i].align_self);
                     if eff_align == AlignItems::Baseline && is_row {
                         has_baseline = true;
                         let asc = item_baseline[i];
@@ -589,12 +619,12 @@ where
 
         // Single-line `nowrap` expands line cross to container cross; multi-line or `wrap` applies `align-content`.
         let mut line_cross_pos = vec![0.0_f32; num_lines];
-        if self.wrap == FlexWrap::Nowrap && num_lines == 1 && definite_cross {
+        if eff_wrap == FlexWrap::Nowrap && num_lines == 1 && definite_cross {
             line_cross[0] = container_cross;
             line_cross_pos[0] = 0.0;
         } else if definite_cross {
             let free_cross = (container_cross - total_lines_cross).max(0.0);
-            if matches!(self.align_content, AlignContent::Normal | AlignContent::Stretch)
+            if matches!(eff_align_content, AlignContent::Normal | AlignContent::Stretch)
                 && free_cross > 0.0
                 && num_lines > 0
             {
@@ -611,7 +641,7 @@ where
                 let (lead, between) = compute_distribution(
                     free_cross,
                     num_lines,
-                    align_content_to_distribution(self.align_content),
+                    align_content_to_distribution(eff_align_content),
                 );
                 let mut cur = lead;
                 for l in 0..num_lines {
@@ -627,7 +657,7 @@ where
             }
         }
 
-        if self.wrap == FlexWrap::WrapReverse {
+        if eff_wrap == FlexWrap::WrapReverse {
             for l in 0..num_lines {
                 line_cross_pos[l] = (container_cross - line_cross_pos[l] - line_cross[l]).max(0.0);
             }
@@ -645,7 +675,7 @@ where
             let line_max_baseline: f32 = if is_row {
                 line.iter()
                     .filter(|&&i| {
-                        effective_align_items(self.align_items, metas[i].align_self)
+                        effective_align_items(eff_align_items, metas[i].align_self)
                             == AlignItems::Baseline
                             || matches!(metas[i].vertical_align, Some(VerticalAlign::Baseline))
                     })
@@ -659,7 +689,7 @@ where
                 line.iter().map(|&i| final_main[i]).sum::<f32>() + gap_main * (k.saturating_sub(1) as f32);
             let free_main = (container_main - used_main).max(0.0);
             let (lead_main, between_main) =
-                compute_distribution(free_main, k, justify_to_distribution(self.justify_content));
+                compute_distribution(free_main, k, justify_to_distribution(eff_justify));
 
             // Precompute effective CSS line-box bottom when vertical-align items (e.g. `align-sub`)
             // extend below the nominal line cross size `lc`.
@@ -690,7 +720,7 @@ where
             let mut cur_main = lead_main;
             for &i in line {
                 let m = metas[i];
-                let eff_align = effective_align_items(self.align_items, m.align_self);
+                let eff_align = effective_align_items(eff_align_items, m.align_self);
                 let explicit_cross = if is_row {
                     m.has_explicit_height
                         || matches!(self.children[i].as_widget().size().height, Length::Fixed(_))
@@ -753,7 +783,7 @@ where
                         VerticalAlign::Px(px) => (base_y - item_baseline[i] - px).round(),
                     }
                 } else {
-                    let cross_rev = (self.wrap == FlexWrap::WrapReverse) ^ col_rtl_cross;
+                    let cross_rev = (eff_wrap == FlexWrap::WrapReverse) ^ col_rtl_cross;
                     match eff_align {
                         AlignItems::Start | AlignItems::Stretch => {
                             if cross_rev {
@@ -789,7 +819,7 @@ where
                     cur_main
                 };
                 let main_coord = if matches!(
-                    self.justify_content,
+                    eff_justify,
                     JustifyContent::Center
                         | JustifyContent::End
                         | JustifyContent::Around
@@ -811,7 +841,10 @@ where
             }
         }
 
-        let final_nodes: Vec<layout::Node> = placed.into_iter().map(Option::unwrap).collect();
+        let final_nodes: Vec<layout::Node> = placed
+            .into_iter()
+            .map(|opt| opt.unwrap_or_else(|| layout::Node::new(Size::ZERO)))
+            .collect();
         let final_size = if is_row {
             Size::new(container_main, container_cross)
         } else {

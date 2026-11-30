@@ -21,13 +21,36 @@ use iced::{event, mouse, Event, Length, Rectangle, Size, Vector};
 
 use iss_core::{IssStyle, NodeAttr, NodeStateFlags, StyleOp, Visibility};
 
+use crate::container_query::{
+    compute_container_content_width, ContainerQueryGuard, DynamicLayoutOverride,
+    PendingLayoutOverrideGuard,
+};
 use crate::iss_box::{IssBox, IssBoxConfig, IssItemMeta};
 use crate::selector_ctx::{
-    resolve_cascaded_style, snapshot_current_selector_env, subtree_node_attrs, subtree_node_states,
-    AncestorScopeGuard, IssNativeStyleHint, IssNodeState, IssSelectorTreeState,
-    SuppressNativeChildSurfaceGuard,
+    resolve_cascaded_style, snapshot_current_selector_env_with_theme, subtree_node_attrs,
+    subtree_node_states, AncestorScopeGuard, IssNativeStyleHint, IssNodeState,
+    IssSelectorTreeState, SuppressNativeChildSurfaceGuard,
 };
 use crate::widgets::build_iss_box_config_and_inner;
+
+#[inline]
+fn style_may_be_hidden(style: &IssStyle) -> bool {
+    let sref = style.as_style_ref();
+    sref.is_hidden()
+        || sref.is_sr_only()
+        || sref.variants().iter().any(|e| {
+            matches!(
+                e.op,
+                StyleOp::Display(iss_core::Display::None) | StyleOp::SrOnly(true)
+            )
+        })
+        || sref.extended_variants().iter().any(|e| {
+            matches!(
+                e.op,
+                StyleOp::Display(iss_core::Display::None) | StyleOp::SrOnly(true)
+            )
+        })
+}
 
 /// Thin single-allocation wrapper around Iced's native [`container::Container`] that exposes a
 /// `Copy` [`IssNativeStyleHint`] in `Tree::state` so an enclosing Tailwind v4 `*:*` container
@@ -308,12 +331,13 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
         desc_attrs: &[NodeAttr],
         child_hint: Option<IssNativeStyleHint>,
     ) -> (IssStyle, bool) {
-        let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env(
+        let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
             self_states,
             self.forced_state.attrs(),
             desc_states,
             desc_attrs,
             self.is_empty,
+            self.forced_state.theme_scope_raw(),
         );
         let mut resolved = resolve_cascaded_style(&self.base_style, &ctx, &desc_ops, &direct_ops);
         if let Some(hint) = child_hint {
@@ -420,6 +444,7 @@ where
             self.forced_state.flags(),
             attrs,
             self.is_empty,
+            style_may_be_hidden(&self.base_style),
         ))
     }
 
@@ -445,6 +470,7 @@ where
             Some(Box::new(self.forced_state.attrs().to_vec()))
         };
         st.is_empty = self.is_empty;
+        st.may_be_hidden = style_may_be_hidden(&self.base_style);
         let init_meta = self.build_cfg(&self.base_style, false).meta;
         let borrow = self.content.borrow();
         let inner = borrow.as_ref().expect("IssSelectorBox content present");
@@ -538,7 +564,9 @@ where
             .effective_self_states();
         let (effective, rtl) =
             self.resolve_effective_style(self_states, desc_states, &desc_attrs, child_hint);
-        if effective.is_hidden() || effective.is_sr_only() {
+        let is_hidden = effective.is_hidden() || effective.is_sr_only();
+        tree.state.downcast_mut::<IssSelectorTreeState>().last_hidden = is_hidden;
+        if is_hidden {
             return layout::Node::new(Size::ZERO);
         }
         let cfg = self.build_cfg(&effective, rtl);
@@ -556,7 +584,19 @@ where
             desc_ops,
             direct_ops,
             self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
         );
+        let _cq_guard = if effective.is_query_container() {
+            let cq_w = compute_container_content_width(&cfg, limits);
+            ContainerQueryGuard::enter(cq_w, effective.container_name())
+        } else {
+            ContainerQueryGuard::none()
+        };
+        let _layout_ov_guard = if self.content_is_layout_delegate {
+            PendingLayoutOverrideGuard::enter(DynamicLayoutOverride::from_style(&effective))
+        } else {
+            PendingLayoutOverrideGuard::none()
+        };
 
         self.with_tmp_box(cfg, |tmp| {
             <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
@@ -575,6 +615,10 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        let surface_bounds = layout
+            .children()
+            .next()
+            .map_or_else(|| layout.bounds(), |l| l.bounds());
         let child_tree = &tree.children[0].children[0];
         let desc_states = subtree_node_states(child_tree);
         let desc_attrs = subtree_node_attrs(child_tree);
@@ -596,7 +640,18 @@ where
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
         );
+        let _cq_guard = if effective.is_query_container() {
+            let insets =
+                cfg.border_pad.left + cfg.border_pad.right + cfg.user_pad.left + cfg.user_pad.right;
+            ContainerQueryGuard::enter(
+                (surface_bounds.width - insets).max(0.0),
+                effective.container_name(),
+            )
+        } else {
+            ContainerQueryGuard::none()
+        };
         self.with_tmp_box(cfg, |tmp| {
             <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::operate(
                 tmp,
@@ -661,7 +716,18 @@ where
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
         );
+        let _cq_guard = if effective.is_query_container() {
+            let insets =
+                cfg.border_pad.left + cfg.border_pad.right + cfg.user_pad.left + cfg.user_pad.right;
+            ContainerQueryGuard::enter(
+                (surface_bounds.width - insets).max(0.0),
+                effective.container_name(),
+            )
+        } else {
+            ContainerQueryGuard::none()
+        };
         self.with_tmp_box(cfg, |tmp| {
             <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::on_event(
                 tmp,
@@ -718,7 +784,18 @@ where
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
         );
+        let _cq_guard = if effective.is_query_container() {
+            let insets =
+                cfg.border_pad.left + cfg.border_pad.right + cfg.user_pad.left + cfg.user_pad.right;
+            ContainerQueryGuard::enter(
+                (surface_bounds.width - insets).max(0.0),
+                effective.container_name(),
+            )
+        } else {
+            ContainerQueryGuard::none()
+        };
         let _suppress = SuppressNativeChildSurfaceGuard::enter(child_hint.is_some());
         self.with_tmp_box(cfg, |tmp| {
             <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
@@ -770,7 +847,18 @@ where
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
+            self.forced_state.theme_scope_raw(),
         );
+        let _cq_guard = if effective.is_query_container() {
+            let insets =
+                cfg.border_pad.left + cfg.border_pad.right + cfg.user_pad.left + cfg.user_pad.right;
+            ContainerQueryGuard::enter(
+                (surface_bounds.width - insets).max(0.0),
+                effective.container_name(),
+            )
+        } else {
+            ContainerQueryGuard::none()
+        };
         self.with_tmp_box(cfg, |tmp| {
             <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::mouse_interaction(
                 tmp,

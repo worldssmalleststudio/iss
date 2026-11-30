@@ -545,6 +545,7 @@ where
     }
 
     if style.has_selector_features()
+        || style.has_unresolved_dark()
         || !forced_state.is_empty()
         || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
     {

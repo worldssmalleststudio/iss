@@ -856,6 +856,16 @@ fn emit_selector_atom(atom: SelectorAtom) -> String {
             emit_inline_str_n(name)
         ),
         SelectorAtom::Media(m) => format!("_i::SelectorAtom::Media(_i::MediaPref::{m:?})"),
+        SelectorAtom::ViewportMin(px_le) => format!("_i::SelectorAtom::ViewportMin({px_le:?})"),
+        SelectorAtom::ViewportMax(px_le) => format!("_i::SelectorAtom::ViewportMax({px_le:?})"),
+        SelectorAtom::ContainerMin { px_le, name } => format!(
+            "_i::SelectorAtom::ContainerMin{{px_le:{px_le:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::ContainerMax { px_le, name } => format!(
+            "_i::SelectorAtom::ContainerMax{{px_le:{px_le:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
     }
 }
 
@@ -885,7 +895,7 @@ fn emit_selector_markers(m: &SelectorMarkers) -> String {
         return String::from("_i::SelectorMarkers::EMPTY");
     }
     format!(
-        "_i::SelectorMarkers{{is_group:{},is_peer:{},group_names:[{},{}],group_name_len:{},peer_names:[{},{}],peer_name_len:{}}}",
+        "_i::SelectorMarkers{{is_group:{},is_peer:{},group_names:[{},{}],group_name_len:{},peer_names:[{},{}],peer_name_len:{},container_type:_i::ContainerType::{:?},container_name:{}}}",
         m.is_group,
         m.is_peer,
         emit_inline_str24(m.group_names[0]),
@@ -894,6 +904,8 @@ fn emit_selector_markers(m: &SelectorMarkers) -> String {
         emit_inline_str24(m.peer_names[0]),
         emit_inline_str24(m.peer_names[1]),
         m.peer_name_len,
+        m.container_type,
+        emit_inline_str24(m.container_name),
     )
 }
 

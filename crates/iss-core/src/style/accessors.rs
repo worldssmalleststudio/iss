@@ -106,6 +106,27 @@ impl<'a> StyleRef<'a> {
     pub fn clear(&self) -> Option<Clear> { self.cold().and_then(ColdLayout::clear) }
     #[inline]
     pub fn isolation(&self) -> Option<Isolation> { self.cold().and_then(ColdLayout::isolation) }
+    /// Effective CSS `container-type` (`@container` / `@container-normal`).
+    #[inline]
+    pub fn container_type(&self) -> ContainerType {
+        if let Some(c) = self.cold() {
+            let ov = c.container_type_override();
+            if ov != ContainerType::None {
+                return ov;
+            }
+        }
+        self.selector_markers().container_type
+    }
+    /// Optional container query name from `@container/<name>`.
+    #[inline]
+    pub fn container_name(&self) -> Option<&str> {
+        self.selector_markers().container_name_opt()
+    }
+    /// Returns `true` when this element establishes an `inline-size` container query context.
+    #[inline]
+    pub fn is_query_container(&self) -> bool {
+        self.container_type() == ContainerType::InlineSize
+    }
     #[inline]
     pub fn object_fit(&self) -> Option<ObjectFit> { self.cold().and_then(ColdLayout::object_fit) }
     #[inline]
@@ -840,6 +861,11 @@ impl IssStyle {
     #[inline] pub fn display(&self) -> Option<Display> { self.as_style_ref().display() }
     #[inline] pub fn visibility(&self) -> Option<Visibility> { self.as_style_ref().visibility() }
     #[inline] pub fn isolation(&self) -> Option<Isolation> { self.as_style_ref().isolation() }
+    #[inline] pub fn container_type(&self) -> ContainerType { self.as_style_ref().container_type() }
+    #[inline] pub fn container_name(&self) -> Option<&str> { self.variants.markers().container_name_opt() }
+    #[inline] pub fn is_query_container(&self) -> bool { self.as_style_ref().is_query_container() }
+    #[inline] pub fn has_unresolved_dark(&self) -> bool { self.as_style_ref().has_unresolved_dark() }
+    #[inline] pub fn has_container_query_variants(&self) -> bool { self.as_style_ref().has_container_query_variants() }
     #[inline] pub fn display_flex(&self) -> bool { self.as_style_ref().display_flex() }
     #[inline] pub fn flex_direction(&self) -> Option<FlexDirection> { self.as_style_ref().flex_direction() }
     #[inline] pub fn flex_basis(&self) -> Option<IssLength> { self.as_style_ref().flex_basis() }

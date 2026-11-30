@@ -438,10 +438,21 @@ impl TwStyle {
         self.as_style_ref().to_inline_css()
     }
 
-    /// Emits exact CSS stylesheet rules for extended selector variants scoped to `scope_selector`.
+    /// Emits exact CSS stylesheet rules for conditional variants scoped to `scope_selector`.
     #[inline]
     pub fn to_css_rules(self, scope_selector: &str) -> Vec<String> {
         self.as_style_ref().to_css_rules(scope_selector)
+    }
+
+    /// Emits exact CSS stylesheet rules using the requested [`IssThemeMode`] for `dark:*` variants.
+    #[inline]
+    pub fn to_css_rules_with_theme_mode(
+        self,
+        scope_selector: &str,
+        theme_mode: IssThemeMode,
+    ) -> Vec<String> {
+        self.as_style_ref()
+            .to_css_rules_with_theme_mode(scope_selector, theme_mode)
     }
 
     #[inline]
@@ -928,7 +939,26 @@ impl<'a> StyleRef<'a> {
 
     #[inline]
     pub fn has_selector_features(&self) -> bool {
-        !self.extended_variants().is_empty() || !self.selector_markers().is_empty()
+        !self.extended_variants().is_empty()
+            || !self.selector_markers().is_empty()
+            || self.is_query_container()
+    }
+
+    /// Returns `true` when this style still carries unresolved `dark:*` variant entries.
+    #[inline]
+    pub fn has_unresolved_dark(&self) -> bool {
+        self.features().contains(FeatureFlags::HAS_DARK_VARIANT)
+    }
+
+    /// Returns `true` when this style carries `@container` query conditional variants.
+    #[inline]
+    pub fn has_container_query_variants(&self) -> bool {
+        if !self.features().contains(FeatureFlags::HAS_SELECTOR_STATE) {
+            return false;
+        }
+        self.extended_variants()
+            .iter()
+            .any(|e| e.chain.contains_container_query())
     }
 
     #[inline]
@@ -1036,6 +1066,22 @@ impl IssStyle {
             {
                 f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
             }
+        }
+        if self
+            .cold
+            .as_ref()
+            .is_some_and(|c| c.container_type_override() == ContainerType::InlineSize)
+        {
+            f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
+        }
+        if self.variants.as_slice().iter().any(|e| e.key.has_dark())
+            || self
+                .variants
+                .extended_slice()
+                .iter()
+                .any(|e| e.key.has_dark())
+        {
+            f = f.union(FeatureFlags::HAS_DARK_VARIANT);
         }
         self.hot.features = f;
     }

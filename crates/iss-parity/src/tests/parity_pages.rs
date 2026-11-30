@@ -374,3 +374,13 @@ use super::{assert_fixture_parity, optional_out_dir};
     fn parity_page_59_rtl_ltr_media_prefs() {
         assert_fixture_parity(page_59_rtl_ltr_media_prefs());
     }
+
+    #[test]
+    fn parity_page_60_responsive_max_arbitrary_container() {
+        assert_fixture_parity(page_60_responsive_max_arbitrary_container());
+    }
+
+    #[test]
+    fn parity_page_61_scoped_dark_mode() {
+        assert_fixture_parity(page_61_scoped_dark_mode());
+    }

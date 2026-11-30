@@ -368,13 +368,15 @@ where
 {
     fn build_extended(&self) -> Option<ExtendedText<'a, Theme, Renderer>> {
         let is_empty = self.raw_content.is_empty();
-        let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
-            self.forced_state.flags(),
-            self.forced_state.attrs(),
-            iss_core::NodeStateFlags::NONE,
-            &[],
-            is_empty,
-        );
+        let (ctx, desc_ops, direct_ops) =
+            crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                self.forced_state.flags(),
+                self.forced_state.attrs(),
+                iss_core::NodeStateFlags::NONE,
+                &[],
+                is_empty,
+                self.forced_state.theme_scope_raw(),
+            );
         let resolved = crate::selector_ctx::resolve_cascaded_style(
             &self.base_style,
             &ctx,
@@ -579,6 +581,7 @@ where
         forced_state: IssNodeState,
     ) -> Self {
         if style.has_selector_features()
+            || style.has_unresolved_dark()
             || !forced_state.is_empty()
             || (matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
                 && !style.rtl_flipped())

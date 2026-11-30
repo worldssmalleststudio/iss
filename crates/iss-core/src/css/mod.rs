@@ -6,14 +6,16 @@ mod selectors;
 mod typography;
 mod visual;
 
-pub use selectors::{escape_css_class_ident, format_selector_css};
+pub use selectors::{
+    escape_css_class_ident, format_selector_css, format_selector_css_with_theme_mode,
+};
 
 use crate::color::IssColor;
 use crate::style::{
     BgColorKeyword, BgCoord, BgImageKind, BgSizeDim, BorderStyle, BreakEdge, BreakInside,
     ColdBackground, ColdEffects, GradientInterp, GridLine, GridTemplate, GridTrack, GridTrackBound,
-    IssLength, IssOffset, IssStyle, Overflow, OverscrollBehavior, RadialExtent, RadialShape,
-    ShadowColor, StyleRef,
+    IssLength, IssOffset, IssStyle, IssThemeMode, Overflow, OverscrollBehavior, RadialExtent,
+    RadialShape, ShadowColor, StyleRef,
 };
 
 pub(super) fn fmt_num(v: f32) -> String {
@@ -431,26 +433,57 @@ impl<'a> StyleRef<'a> {
     }
 
 
-    /// Emits exact CSS stylesheet rules for extended selector variants (`group-*`, `peer-*`,
-    /// structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`) scoped to `scope_selector` (e.g. `".n0"`).
+    /// Emits exact CSS stylesheet rules for all conditional variants (`sm:`..`2xl:`, `max-*`,
+    /// `min-[...]`, `@container` queries, `dark:`, `hover:`, `group-*`, `peer-*`, structural,
+    /// `*:*`, `**:*`, `has-*`, `not-*`, `in-*`, pseudo-elements) scoped to `scope_selector`
+    /// using [`IssThemeMode::System`].
     pub fn to_css_rules(&self, scope_selector: &str) -> Vec<String> {
+        self.to_css_rules_with_theme_mode(scope_selector, IssThemeMode::System)
+    }
+
+    /// Emits exact CSS stylesheet rules for all conditional variants using the specified
+    /// [`IssThemeMode`] (`System`, `Class`, or `DataAttribute`) for `dark:*` rules.
+    pub fn to_css_rules_with_theme_mode(
+        &self,
+        scope_selector: &str,
+        theme_mode: IssThemeMode,
+    ) -> Vec<String> {
+        let vars = self.variants();
         let ext = self.extended_variants();
-        if ext.is_empty() {
+        if vars.is_empty() && ext.is_empty() {
             return Vec::new();
         }
         let mut groups: Vec<(crate::style::VariantKey, crate::style::SelectorChain)> = Vec::new();
+        for e in vars {
+            if e.key == crate::style::VariantKey::BASE {
+                continue;
+            }
+            let pair = (e.key, crate::style::SelectorChain::EMPTY);
+            if !groups.contains(&pair) {
+                groups.push(pair);
+            }
+        }
         for e in ext {
             let pair = (e.key, e.chain);
             if !groups.contains(&pair) {
                 groups.push(pair);
             }
         }
+        groups.sort_by_key(|(k, c)| crate::style::query_cascade_key(*k, c));
         let mut rules = Vec::with_capacity(groups.len());
         for (key, chain) in groups {
             let mut sub = IssStyle::EMPTY;
-            for e in ext {
-                if e.key == key && e.chain == chain {
-                    sub.apply_op_raw(e.op);
+            if chain.is_empty() {
+                for e in vars {
+                    if e.key == key {
+                        sub.apply_op_raw(e.op);
+                    }
+                }
+            } else {
+                for e in ext {
+                    if e.key == key && e.chain == chain {
+                        sub.apply_op_raw(e.op);
+                    }
                 }
             }
             // If a conditional rule sets a border width without its own border color,
@@ -479,7 +512,8 @@ impl<'a> StyleRef<'a> {
             {
                 decls = format!(r#"content: ""; {decls}"#);
             }
-            let sel = crate::style::format_selector_css(scope_selector, key, &chain);
+            let sel =
+                format_selector_css_with_theme_mode(scope_selector, key, &chain, theme_mode);
             let body = if key.has_important() {
                 decls
                     .split("; ")
@@ -490,7 +524,10 @@ impl<'a> StyleRef<'a> {
                 decls
             };
             let mut rule = format!("{sel} {{ {body}; }}");
-            for at_rule in selectors::collect_media_at_rules(&chain).into_iter().rev() {
+            for at_rule in selectors::collect_at_rules(key, &chain, theme_mode)
+                .into_iter()
+                .rev()
+            {
                 rule = format!("{at_rule} {{ {rule} }}");
             }
             rules.push(rule);
@@ -564,10 +601,21 @@ impl IssStyle {
         self.as_style_ref().to_inline_css()
     }
 
-    /// Emits exact CSS stylesheet rules for extended selector variants scoped to `scope_selector`.
+    /// Emits exact CSS stylesheet rules for conditional variants scoped to `scope_selector`.
     #[inline]
     pub fn to_css_rules(&self, scope_selector: &str) -> Vec<String> {
         self.as_style_ref().to_css_rules(scope_selector)
+    }
+
+    /// Emits exact CSS stylesheet rules using the requested [`IssThemeMode`] for `dark:*` variants.
+    #[inline]
+    pub fn to_css_rules_with_theme_mode(
+        &self,
+        scope_selector: &str,
+        theme_mode: IssThemeMode,
+    ) -> Vec<String> {
+        self.as_style_ref()
+            .to_css_rules_with_theme_mode(scope_selector, theme_mode)
     }
 
     /// Returns inline CSS border rule applied between children for `divide-y` or `divide-x`.

@@ -9,17 +9,11 @@
 
 use std::cell::{Cell, RefCell};
 
-use iced::advanced::layout::{self, Layout};
-use iced::advanced::overlay;
-use iced::advanced::renderer;
 use iced::advanced::widget::tree::{self, Tree};
-use iced::advanced::widget::Operation;
-use iced::advanced::{Clipboard, Shell, Widget};
-use iced::{event, mouse, Element, Event, Length, Rectangle, Size, Vector};
 
 use iss_core::{
-    ChildPosition, ExtendedVariantEntry, InlineStr, IssDirection, NodeAttr, NodeStateFlags,
-    SelectorEvalContext, SelectorMarkers, ViewportResolveCtx,
+    AttrKind, ChildPosition, ExtendedVariantEntry, InlineStr, IssDirection, IssThemeMode,
+    NodeAttr, NodeStateFlags, SelectorEvalContext, SelectorMarkers, ViewportResolveCtx,
 };
 
 /// Live or deterministic state flags plus optional ARIA/data attributes attached to a widget node
@@ -27,6 +21,8 @@ use iss_core::{
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IssNodeState {
     flags: NodeStateFlags,
+    /// Optional explicit scoped theme override: `0 = unset`, `1 = light`, `2 = dark`.
+    theme_scope: u8,
     /// Boxed to keep `IssNodeState` compact (16 B) on the hot path when no ARIA/data attrs are set.
     #[allow(clippy::box_collection)]
     attrs: Option<Box<Vec<NodeAttr>>>,
@@ -35,6 +31,7 @@ pub struct IssNodeState {
 impl IssNodeState {
     pub const NONE: Self = Self {
         flags: NodeStateFlags::NONE,
+        theme_scope: 0,
         attrs: None,
     };
 
@@ -45,12 +42,21 @@ impl IssNodeState {
 
     #[inline]
     pub const fn from_flags(flags: NodeStateFlags) -> Self {
-        Self { flags, attrs: None }
+        Self {
+            flags,
+            theme_scope: 0,
+            attrs: None,
+        }
     }
 
     #[inline]
     pub const fn flags(&self) -> NodeStateFlags {
         self.flags
+    }
+
+    #[inline]
+    pub const fn theme_scope_raw(&self) -> u8 {
+        self.theme_scope
     }
 
     #[inline]
@@ -63,12 +69,17 @@ impl IssNodeState {
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.flags.is_empty() && self.attrs.as_deref().is_none_or(Vec::is_empty)
+        self.flags.is_empty()
+            && self.theme_scope == 0
+            && self.attrs.as_deref().is_none_or(Vec::is_empty)
     }
 
     #[inline]
     pub fn union(mut self, other: Self) -> Self {
         self.flags = self.flags.union(other.flags);
+        if other.theme_scope != 0 {
+            self.theme_scope = other.theme_scope;
+        }
         if let Some(other_attrs) = other.attrs {
             if !other_attrs.is_empty() {
                 let dst = self.attrs.get_or_insert_with(|| Box::new(Vec::new()));
@@ -114,7 +125,8 @@ impl IssNodeState {
     #[inline] pub fn visited(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::VISITED); self }
     #[inline] pub fn target(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::TARGET); self }
     #[inline] pub fn empty(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::EMPTY); self }
-    #[inline] pub fn dark(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::DARK); self }
+    #[inline] pub fn dark(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::DARK); self.theme_scope = 2; self }
+    #[inline] pub fn light(mut self) -> Self { self.flags = self.flags.without(NodeStateFlags::DARK); self.theme_scope = 1; self }
     #[inline] pub fn starting(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::STARTING); self }
     #[inline] pub fn rtl(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::RTL); self }
     #[inline] pub fn ltr(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::LTR); self }
@@ -228,6 +240,8 @@ pub(crate) struct IssSelectorTreeState {
     pub(crate) live_hover: bool,
     pub(crate) live_pressed: bool,
     pub(crate) is_empty: bool,
+    pub(crate) may_be_hidden: bool,
+    pub(crate) last_hidden: bool,
 }
 
 impl IssSelectorTreeState {
@@ -237,6 +251,7 @@ impl IssSelectorTreeState {
         forced_states: NodeStateFlags,
         forced_attrs: Option<Box<Vec<NodeAttr>>>,
         is_empty: bool,
+        may_be_hidden: bool,
     ) -> Self {
         Self {
             markers,
@@ -245,6 +260,8 @@ impl IssSelectorTreeState {
             live_hover: false,
             live_pressed: false,
             is_empty,
+            may_be_hidden,
+            last_hidden: false,
         }
     }
 
@@ -450,6 +467,66 @@ pub(crate) fn has_active_selector_context() -> bool {
     SELECTOR_ACTIVE_DEPTH.with(Cell::get) > 0
 }
 
+#[inline]
+pub(crate) fn inc_selector_depth() {
+    SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get() + 1));
+}
+
+#[inline]
+pub(crate) fn dec_selector_depth() {
+    SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+}
+
+/// Resolves whether a node's own state flags, explicit `.dark()`/`.light()` scope, or
+/// `data-*` attributes establish a dark (`Some(true)`) or light (`Some(false)`) theme override.
+pub(crate) fn resolve_node_theme_override(
+    self_states: NodeStateFlags,
+    self_attrs: &[NodeAttr],
+    theme_scope_raw: u8,
+    theme_mode: IssThemeMode,
+) -> Option<bool> {
+    if theme_scope_raw == 2 {
+        return Some(true);
+    }
+    if theme_scope_raw == 1 {
+        return Some(false);
+    }
+    if self_states.contains(NodeStateFlags::DARK) {
+        return Some(true);
+    }
+    if !self_attrs.is_empty() {
+        let (target_key, target_val) = match theme_mode {
+            IssThemeMode::DataAttribute { name, value } => {
+                (name.strip_prefix("data-").unwrap_or(name), value)
+            }
+            IssThemeMode::System | IssThemeMode::Class => ("theme", "dark"),
+        };
+        for attr in self_attrs {
+            if attr.kind == AttrKind::Data && attr.key.as_str() == target_key {
+                if attr.value.as_str() == target_val {
+                    return Some(true);
+                }
+                if attr.value.as_str() == "light" {
+                    return Some(false);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[inline]
+pub(crate) fn is_selector_tree_may_hide(tree: &Tree) -> bool {
+    tree.tag == tree::Tag::of::<IssSelectorTreeState>()
+        && tree.state.downcast_ref::<IssSelectorTreeState>().may_be_hidden
+}
+
+#[inline]
+pub(crate) fn is_selector_tree_hidden(tree: &Tree) -> bool {
+    tree.tag == tree::Tag::of::<IssSelectorTreeState>()
+        && tree.state.downcast_ref::<IssSelectorTreeState>().last_hidden
+}
+
 /// Fast O(1) check returning `true` when an enclosing `dir_rtl` / `with_direction(Rtl)` scope is active.
 #[inline]
 pub(crate) fn is_current_direction_rtl() -> bool {
@@ -581,6 +658,7 @@ pub(crate) struct AncestorScopeGuard {
     pushed_ancestor: bool,
     pushed_desc_ops: bool,
     prev_dir_rtl: Option<bool>,
+    _theme_guard: crate::theme_scope::ThemeScopeGuard,
     prev_pending_direct: Vec<ExtendedVariantEntry>,
     prev_current_direct: Option<DirectChildFrame>,
 }
@@ -596,6 +674,7 @@ impl AncestorScopeGuard {
         descendant_ops: Vec<ExtendedVariantEntry>,
         direct_ops: Vec<ExtendedVariantEntry>,
         content_is_layout_delegate: bool,
+        theme_scope_raw: u8,
     ) -> Self {
         SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get() + 1));
         let prev_dir_rtl = if self_states.contains(NodeStateFlags::RTL) {
@@ -612,6 +691,20 @@ impl AncestorScopeGuard {
             }))
         } else {
             None
+        };
+        let active_mode = SELECTOR_TLS.with(|tls| {
+            tls.borrow()
+                .media_override
+                .map_or(IssThemeMode::System, |v| v.theme_mode)
+        });
+        let theme_guard = match resolve_node_theme_override(
+            self_states,
+            &self_attrs,
+            theme_scope_raw,
+            active_mode,
+        ) {
+            Some(is_dark) => crate::theme_scope::ThemeScopeGuard::enter(is_dark),
+            None => crate::theme_scope::ThemeScopeGuard::none(),
         };
         SELECTOR_TLS.with(|tls| {
             let mut st = tls.borrow_mut();
@@ -647,6 +740,7 @@ impl AncestorScopeGuard {
                 pushed_ancestor,
                 pushed_desc_ops,
                 prev_dir_rtl,
+                _theme_guard: theme_guard,
                 prev_pending_direct,
                 prev_current_direct,
             }
@@ -728,6 +822,29 @@ pub(crate) fn snapshot_current_selector_env(
     Vec<ExtendedVariantEntry>,
     Vec<ExtendedVariantEntry>,
 ) {
+    snapshot_current_selector_env_with_theme(
+        self_states,
+        self_attrs,
+        descendant_states,
+        descendant_attrs,
+        is_empty,
+        0,
+    )
+}
+
+/// Like [`snapshot_current_selector_env`], with an explicit node `theme_scope_raw` (`0/1/2`).
+pub(crate) fn snapshot_current_selector_env_with_theme(
+    self_states: NodeStateFlags,
+    self_attrs: &[NodeAttr],
+    descendant_states: NodeStateFlags,
+    descendant_attrs: &[NodeAttr],
+    is_empty: bool,
+    theme_scope_raw: u8,
+) -> (
+    SelectorEvalContext,
+    Vec<ExtendedVariantEntry>,
+    Vec<ExtendedVariantEntry>,
+) {
     let dir = if self_states.contains(NodeStateFlags::RTL) {
         IssDirection::Rtl
     } else if self_states.contains(NodeStateFlags::LTR) {
@@ -754,22 +871,50 @@ pub(crate) fn snapshot_current_selector_env(
         ctx.descendant_attrs.extend_from_slice(descendant_attrs);
     }
 
+    let self_theme = resolve_node_theme_override(
+        self_states,
+        self_attrs,
+        theme_scope_raw,
+        IssThemeMode::System,
+    );
+
     if !has_active_selector_context() && !HAS_MEDIA_OVERRIDE.with(Cell::get) {
+        ctx.is_dark = Some(self_theme.unwrap_or(false));
         return (ctx, Vec::new(), Vec::new());
     }
 
+    crate::container_query::snapshot_containers_into(&mut ctx);
+
     SELECTOR_TLS.with(|tls| {
         let st = tls.borrow();
+        let active_mode = st
+            .media_override
+            .map_or(IssThemeMode::System, |v| v.theme_mode);
+        let self_theme_mode = resolve_node_theme_override(
+            self_states,
+            self_attrs,
+            theme_scope_raw,
+            active_mode,
+        );
+        let mut system_dark: Option<bool> = None;
         if let Some(vp) = st.media_override {
             ctx.viewport_width = Some(vp.width);
             ctx.viewport_height = (vp.height > 0.0).then_some(vp.height);
-            ctx.is_dark = Some(vp.is_dark);
+            if matches!(vp.theme_mode, IssThemeMode::System) {
+                system_dark = Some(vp.is_dark);
+            }
             ctx.reduced_motion = vp.reduced_motion;
             ctx.contrast = vp.contrast;
             ctx.forced_colors = vp.forced_colors;
             ctx.is_print = vp.is_print;
             ctx.is_noscript = vp.is_noscript;
         }
+        ctx.is_dark = Some(
+            self_theme_mode
+                .or_else(crate::theme_scope::current_theme_scope)
+                .or(system_dark)
+                .unwrap_or(false),
+        );
         for anc in &st.ancestors {
             ctx.ancestor_states = ctx.ancestor_states.union(anc.self_states);
             if !anc.self_attrs.is_empty() {
@@ -916,6 +1061,7 @@ pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
         Vec::new(),
         Vec::new(),
         false,
+        0,
     );
     let mut named_guards = Vec::with_capacity(state.named_groups.len());
     for (name, flags) in &state.named_groups {
@@ -935,6 +1081,7 @@ pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
             Vec::new(),
             Vec::new(),
             false,
+            0,
         ));
     }
     f()
@@ -966,186 +1113,4 @@ pub fn with_media_prefs<R>(vp: &crate::IssViewport, f: impl FnOnce() -> R) -> R 
     }
     let _reset = Reset(prev_flag, prev_vp);
     f()
-}
-
-/// Zero-visual scoped direction wrapper widget (`dir="rtl"` / `dir="ltr"`) that propagates
-/// [`IssDirection`] to all descendant widgets during layout, draw, and event dispatch.
-pub struct IssDirScope<'a, Message, Theme, Renderer> {
-    content: Element<'a, Message, Theme, Renderer>,
-    direction: IssDirection,
-}
-
-impl<'a, Message, Theme, Renderer> IssDirScope<'a, Message, Theme, Renderer> {
-    pub fn new(
-        content: impl Into<Element<'a, Message, Theme, Renderer>>,
-        direction: IssDirection,
-    ) -> Self {
-        Self {
-            content: content.into(),
-            direction,
-        }
-    }
-}
-
-impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for IssDirScope<'a, Message, Theme, Renderer>
-where
-    Renderer: iced::advanced::Renderer,
-{
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
-
-    fn layout(
-        &self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let _g = DirectionGuard::enter(self.direction);
-        self.content
-            .as_widget()
-            .layout(&mut tree.children[0], renderer, limits)
-    }
-
-    fn operate(
-        &self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        let _g = DirectionGuard::enter(self.direction);
-        self.content
-            .as_widget()
-            .operate(&mut tree.children[0], layout, renderer, operation);
-    }
-
-    fn on_event(
-        &mut self,
-        tree: &mut Tree,
-        event: Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) -> event::Status {
-        let _g = DirectionGuard::enter(self.direction);
-        self.content.as_widget_mut().on_event(
-            &mut tree.children[0],
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        )
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        let _g = DirectionGuard::enter(self.direction);
-        self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        let _g = DirectionGuard::enter(self.direction);
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content
-            .as_widget_mut()
-            .overlay(&mut tree.children[0], layout, renderer, translation)
-    }
-}
-
-impl<'a, Message, Theme, Renderer> From<IssDirScope<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
-{
-    fn from(scope: IssDirScope<'a, Message, Theme, Renderer>) -> Self {
-        Element::new(scope)
-    }
-}
-
-/// Wraps a subtree in a right-to-left (`dir="rtl"`) writing direction scope.
-///
-/// All descendant widgets automatically activate `rtl:*` variants and flip logical properties
-/// (`ps-*`, `pe-*`, `ms-*`, `me-*`, `start-*`, `end-*`, `border-s/e-*`, `rounded-s/e-*`,
-/// `text-start`/`text-end`, and `flex-row` horizontal flow).
-pub fn dir_rtl<'a, Message, Theme, Renderer>(
-    content: impl Into<Element<'a, Message, Theme, Renderer>>,
-) -> Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
-{
-    IssDirScope::new(content, IssDirection::Rtl).into()
-}
-
-/// Wraps a subtree in a left-to-right (`dir="ltr"`) writing direction scope.
-pub fn dir_ltr<'a, Message, Theme, Renderer>(
-    content: impl Into<Element<'a, Message, Theme, Renderer>>,
-) -> Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
-{
-    IssDirScope::new(content, IssDirection::Ltr).into()
 }

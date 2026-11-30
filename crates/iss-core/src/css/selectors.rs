@@ -3,9 +3,10 @@
 //! `aria-*`/`data-*`, `rtl`/`ltr`, and `@media`/`@starting-style` wrappers).
 
 use crate::style::{
-    AttrKind, AttrTarget, MediaPref, PseudoElement, SelectorAtom, SelectorChain, SimpleState,
-    VariantKey,
+    px_from_le_bytes, AttrKind, AttrTarget, IssThemeMode, MediaPref, PseudoElement, SelectorAtom,
+    SelectorChain, SimpleState, VariantKey,
 };
+use super::fmt_px;
 
 /// Escapes non-ident characters (such as `/`) for CSS class selectors (e.g. `.group\/card`).
 pub fn escape_css_class_ident(name: &str) -> String {
@@ -83,14 +84,31 @@ fn push_attr_atom(
     }
 }
 
-/// Emits a valid CSS selector for a `(VariantKey, SelectorChain)` applied to `scope_selector` (e.g. `.n5`).
+/// Emits a valid CSS selector for a `(VariantKey, SelectorChain)` applied to `scope_selector` (e.g. `.n5`),
+/// using [`IssThemeMode::System`] for `dark:*` variants.
 pub fn format_selector_css(scope_selector: &str, key: VariantKey, chain: &SelectorChain) -> String {
+    format_selector_css_with_theme_mode(scope_selector, key, chain, IssThemeMode::System)
+}
+
+/// Emits a valid CSS selector for a `(VariantKey, SelectorChain)` applied to `scope_selector`
+/// using the specified [`IssThemeMode`] for `dark:*` variants.
+pub fn format_selector_css_with_theme_mode(
+    scope_selector: &str,
+    key: VariantKey,
+    chain: &SelectorChain,
+    theme_mode: IssThemeMode,
+) -> String {
     let mut ancestor_prefixes: Vec<String> = Vec::new();
     let mut self_suffixes: Vec<String> = Vec::new();
     let mut child_combinator: Option<&'static str> = None;
     let mut child_suffixes: Vec<String> = Vec::new();
     let mut pseudo: Option<PseudoElement> = None;
 
+    if key.has_dark() {
+        if let Some(dark_suffix) = theme_mode.to_css_selector_suffix() {
+            self_suffixes.push(dark_suffix);
+        }
+    }
     if key.contains(VariantKey::HOVER) {
         self_suffixes.push(SimpleState::Hover.to_css_matcher());
     }
@@ -288,8 +306,12 @@ pub fn format_selector_css(scope_selector: &str, key: VariantKey, chain: &Select
             SelectorAtom::Media(MediaPref::Ltr) => {
                 target_suffixes.push(String::from(":dir(ltr)"));
             }
-            SelectorAtom::Media(_) => {
-                // Emitted as wrapping `@media (...)` / `@starting-style` block by `to_css_rules`.
+            SelectorAtom::Media(_)
+            | SelectorAtom::ViewportMin(_)
+            | SelectorAtom::ViewportMax(_)
+            | SelectorAtom::ContainerMin { .. }
+            | SelectorAtom::ContainerMax { .. } => {
+                // Emitted as wrapping `@media (...)` / `@container (...)` / `@starting-style` block by `to_css_rules`.
             }
         }
     }
@@ -324,13 +346,50 @@ pub fn format_selector_css(scope_selector: &str, key: VariantKey, chain: &Select
     }
 }
 
-/// Collects any `@media` / `@starting-style` wrappers declared in `chain`.
-pub fn collect_media_at_rules(chain: &SelectorChain) -> Vec<&'static str> {
-    chain
-        .iter()
-        .filter_map(|a| match a {
-            SelectorAtom::Media(m) => m.to_at_rule(),
-            _ => None,
-        })
-        .collect()
+/// Collects any `@media` / `@container` / `@starting-style` wrappers declared in `(key, chain, theme_mode)`.
+pub fn collect_at_rules(
+    key: VariantKey,
+    chain: &SelectorChain,
+    theme_mode: IssThemeMode,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(min_px) = key.min_width_px() {
+        out.push(format!("@media (width >= {})", fmt_px(min_px)));
+    }
+    if key.has_dark() && matches!(theme_mode, IssThemeMode::System) {
+        out.push(String::from("@media (prefers-color-scheme: dark)"));
+    }
+    for atom in chain.iter() {
+        match atom {
+            SelectorAtom::Media(m) => {
+                if let Some(r) = m.to_at_rule() {
+                    out.push(String::from(r));
+                }
+            }
+            SelectorAtom::ViewportMin(px_le) => {
+                out.push(format!("@media (width >= {})", fmt_px(px_from_le_bytes(px_le))));
+            }
+            SelectorAtom::ViewportMax(px_le) => {
+                out.push(format!("@media (width < {})", fmt_px(px_from_le_bytes(px_le))));
+            }
+            SelectorAtom::ContainerMin { px_le, name } => {
+                let w = fmt_px(px_from_le_bytes(px_le));
+                if name.is_empty() {
+                    out.push(format!("@container (width >= {w})"));
+                } else {
+                    out.push(format!("@container {} (width >= {w})", name.as_str()));
+                }
+            }
+            SelectorAtom::ContainerMax { px_le, name } => {
+                let w = fmt_px(px_from_le_bytes(px_le));
+                if name.is_empty() {
+                    out.push(format!("@container (width < {w})"));
+                } else {
+                    out.push(format!("@container {} (width < {w})", name.as_str()));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }

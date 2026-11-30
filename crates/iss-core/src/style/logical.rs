@@ -41,6 +41,7 @@ pub struct ViewportResolveCtx {
     pub width: f32,
     pub height: f32,
     pub is_dark: bool,
+    pub theme_mode: IssThemeMode,
     pub direction: IssDirection,
     pub reduced_motion: bool,
     pub contrast: IssContrast,
@@ -56,6 +57,7 @@ impl ViewportResolveCtx {
             width,
             height: 0.0,
             is_dark: false,
+            theme_mode: IssThemeMode::System,
             direction: IssDirection::Ltr,
             reduced_motion: false,
             contrast: IssContrast::NoPreference,
@@ -73,6 +75,7 @@ impl Default for ViewportResolveCtx {
             width: 0.0,
             height: 0.0,
             is_dark: false,
+            theme_mode: IssThemeMode::System,
             direction: IssDirection::Ltr,
             reduced_motion: false,
             contrast: IssContrast::NoPreference,
@@ -84,7 +87,7 @@ impl Default for ViewportResolveCtx {
 }
 
 impl ColdLayout {
-    // Packed into spare bits 41..=59 of `ColdLayout::flags: u64` (zero extra bytes!).
+    // Packed into spare bits 41..=61 of `ColdLayout::flags: u64` (zero extra bytes!).
     pub const LOGICAL_PAD_START_BIT: u64 = 1u64 << 41;
     pub const LOGICAL_PAD_END_BIT: u64 = 1u64 << 42;
     pub const LOGICAL_MARGIN_START_BIT: u64 = 1u64 << 43;
@@ -104,6 +107,23 @@ impl ColdLayout {
     pub const LOGICAL_SCROLL_M_END_BIT: u64 = 1u64 << 57;
     pub const LOGICAL_SCROLL_P_START_BIT: u64 = 1u64 << 58;
     pub const LOGICAL_SCROLL_P_END_BIT: u64 = 1u64 << 59;
+    /// 2-bit `ContainerType` override (`0=None, 1=InlineSize, 2=Normal`) packed at bits `60..62`.
+    pub const CONTAINER_TYPE_SHIFT: u32 = 60;
+
+    #[inline]
+    pub const fn container_type_override(&self) -> ContainerType {
+        match (self.flags >> Self::CONTAINER_TYPE_SHIFT) & 0x3 {
+            1 => ContainerType::InlineSize,
+            2 => ContainerType::Normal,
+            _ => ContainerType::None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_container_type_override(&mut self, ct: ContainerType) {
+        self.flags = (self.flags & !(0x3u64 << Self::CONTAINER_TYPE_SHIFT))
+            | ((ct as u64) << Self::CONTAINER_TYPE_SHIFT);
+    }
 
     pub const LOGICAL_ANY_MASK: u64 = Self::LOGICAL_PAD_START_BIT
         | Self::LOGICAL_PAD_END_BIT
@@ -419,10 +439,8 @@ impl<'a> StyleRef<'a> {
                         continue;
                     }
                 }
-                if let Some(d) = ctx.is_dark {
-                    if entry.key.has_dark() && !d {
-                        continue;
-                    }
+                if entry.key.has_dark() && !ctx.is_dark.unwrap_or(false) {
+                    continue;
                 }
             }
             if entry.chain.len == 1 || ctx.matches_chain_ignoring_pseudo(&entry.chain) {
@@ -445,10 +463,8 @@ impl<'a> StyleRef<'a> {
                         continue;
                     }
                 }
-                if let Some(d) = ctx.is_dark {
-                    if entry.key.has_dark() && !d {
-                        continue;
-                    }
+                if entry.key.has_dark() && !ctx.is_dark.unwrap_or(false) {
+                    continue;
                 }
                 if entry.chain.len == 1 || ctx.matches_chain_ignoring_pseudo(&entry.chain) {
                     out.apply_op_raw(entry.op);
@@ -482,13 +498,22 @@ impl<'a> StyleRef<'a> {
                     Some(FlexDirection::Row | FlexDirection::RowReverse)
                 )
                 || matches!(self.text_align(), Some(TextAlign::Start | TextAlign::End)));
+        let resolve_dark_eagerly = vp.theme_mode == IssThemeMode::System;
 
         // 0 ns zero-copy fast path when LTR + no media variants + no responsive/dark variants.
         if !has_media_ext && !needs_rtl_flip {
-            return self.resolve(vp.width, vp.is_dark);
+            return if resolve_dark_eagerly {
+                self.resolve(vp.width, vp.is_dark)
+            } else {
+                self.resolve_for_width(vp.width)
+            };
         }
 
-        let base_ref = self.resolve(vp.width, vp.is_dark);
+        let base_ref = if resolve_dark_eagerly {
+            self.resolve(vp.width, vp.is_dark)
+        } else {
+            self.resolve_for_width(vp.width)
+        };
         let mut owned = base_ref.into_owned();
         let ext = owned.variants.extended_slice().to_vec();
 
@@ -496,7 +521,7 @@ impl<'a> StyleRef<'a> {
             let mut ctx = SelectorEvalContext::new();
             ctx.viewport_width = Some(vp.width);
             ctx.viewport_height = (vp.height > 0.0).then_some(vp.height);
-            ctx.is_dark = Some(vp.is_dark);
+            ctx.is_dark = resolve_dark_eagerly.then_some(vp.is_dark);
             ctx.direction = vp.direction;
             ctx.reduced_motion = vp.reduced_motion;
             ctx.contrast = vp.contrast;
@@ -507,7 +532,10 @@ impl<'a> StyleRef<'a> {
             let mut remaining: Vec<ExtendedVariantEntry> = Vec::new();
             // Pass 1: apply non-important pure-media entries.
             for entry in &ext {
-                if !entry.chain.is_pure_media_chain() || entry.key.has_states() {
+                if !entry.chain.is_pure_media_chain()
+                    || entry.key.has_states()
+                    || (!resolve_dark_eagerly && entry.key.has_dark())
+                {
                     remaining.push(*entry);
                     continue;
                 }
@@ -522,6 +550,7 @@ impl<'a> StyleRef<'a> {
             for entry in &ext {
                 if !entry.chain.is_pure_media_chain()
                     || entry.key.has_states()
+                    || (!resolve_dark_eagerly && entry.key.has_dark())
                     || !entry.key.has_important()
                 {
                     continue;

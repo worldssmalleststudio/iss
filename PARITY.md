@@ -68,8 +68,10 @@
 | `page_57_pseudo_elements` | Page 57: Pseudo-Elements (`before:`, `after:`, `placeholder:`, `marker:`, `selection:`, `first-line:`, `first-letter:`) | `480x320` | **98.86%** | 97.03% | 0.258 | >= 98.5% | PASS |
 | `page_58_aria_data_form_states` | Page 58: ARIA, Data Attributes, Group/Peer Combinators & Form States | `480x320` | **98.65%** | 96.91% | 0.234 | >= 98.5% | PASS |
 | `page_59_rtl_ltr_media_prefs` | Page 59: RTL/LTR Directionality, Logical Flipping & Media Preferences | `480x320` | **98.89%** | 97.51% | 0.204 | >= 98.5% | PASS |
+| `page_60_responsive_max_arbitrary_container` | Page 60: Max-Width, Ranges, Arbitrary Viewport & `@container` / Named Queries | `480x320` | **98.85%** | 97.68% | 0.204 | >= 98.5% | PASS |
+| `page_61_scoped_dark_mode` | Page 61: Complete Scoped Dark Mode (Light Root / `data-theme="dark"` Panel / Light Island) | `480x320` | **98.78%** | 89.41% | 0.301 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `98.92%` (tolerance match) / `91.87%` (exact 0-diff match) / `0.343` RGB MAE across all 60 fixture runs (Pages 1-59).
+**Overall Mean Parity:** `98.92%` (tolerance match) / `91.93%` (exact 0-diff match) / `0.340` RGB MAE across all 62 fixture runs (Pages 1-61).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -302,7 +304,7 @@
 
 - [x] All 15 sections combined (`page_53_kitchen_sink_stress`) - **98.76%** (DONE)
 
-## Tailwind CSS v4 Core Concepts & Native `.tw(...)` Ergonomics (Milestones 17-18)
+## Tailwind CSS v4 Core Concepts & Native `.tw(...)` Ergonomics (Milestones 17-19)
 
 - [x] Structural pseudo-classes (`first`, `last`, `only`, `odd`, `even`, `*-of-type`, `nth-*`, `nth-last-*`, `empty`), `not-*`, direct-child `*:*`, and all-descendant `**:*` (`page_54_structural_nth_child_star`) - **98.81%** (DONE)
 - [x] `group` / named `group/<name>` isolation, `peer` / named `peer/<name>` sibling propagation, `has-*`, and `in-*` (`page_55_group_peer_relational`) - **98.84%** (DONE)
@@ -310,3 +312,5 @@
 - [x] Real rendered pseudo-elements: `before:`, `after:` (automatic Tailwind v4 default `content: ""`, in-flow prefixes/badges + rounded-clipped absolute overlays), `placeholder:`, `marker:`, `selection:`, `first-line:`, `first-letter:` (including `float-left` drop-caps), plus `file:` and `backdrop:` (`page_57_pseudo_elements`) - **98.86%** (DONE)
 - [x] Complete form states (`focus-within`, `checked`, `indeterminate`, `default`, `required`, `valid`, `invalid`, `in-range`, `out-of-range`, `placeholder-shown`, `autofill`, `read-only`, `open`, `inert`, `visited`, `target`, `enabled`), strict `aria-*="true"` + arbitrary `aria-[...]:*`, bare `data-<name>:*` + bracketed `data-[...]:*`, and `group`/`peer`/`in`/`not-in`/`has`/`not` ARIA/data combinators (`page_58_aria_data_form_states`) - **98.65%** (DONE)
 - [x] `rtl:`/`ltr:` directionality with idempotent W3C logical flipping (`ps`/`pe`, `ms`/`me`, `start`/`end`, `text-start`/`text-end`, `rounded-s`/`e`/`ss`/`se`/`es`/`ee`, `border-s`/`e`, `scroll-ms`/`me`/`ps`/`pe`, `flex-row`, `float-start`/`end`, `clear-start`/`end`) plus media preferences (`motion-safe`/`reduce`, `contrast-more`/`less`, `forced-colors`, `portrait`/`landscape`, `print`, `noscript`, `starting`) (`page_59_rtl_ltr_media_prefs`) - **98.89%** (DONE)
+- [x] Max-width viewport breakpoints (`max-sm:`..`max-2xl:`, strict `<`), ranges (`sm:max-lg:`, `md:max-xl:`), arbitrary viewport breakpoints (`min-[...]:`, `max-[...]:`), and first-class Tailwind v4 container queries (`@container`, `@container/<name>`, `@container-normal`, `@3xs:`..`@7xl:`, `@max-3xs:`..`@max-7xl:`, `@min-[...]:`, `@max-[...]:`, named `@sm/<name>:`) with a zero-`unsafe` Iced layout-time `ContainerQueryStack` engine (`page_60_responsive_max_arbitrary_container`) - **98.85%** (DONE)
+- [x] Complete Scoped Dark Mode (`IssThemeMode::{System, Class, DataAttribute}`, `dark_scope` / `light_scope` / `theme_scope`, `.dark` / `data-theme="dark"` with light root -> dark panel -> light island nesting across `tw!()`, typed builders, CSS emission, and Iced runtime) (`page_61_scoped_dark_mode`) - **98.78%** (DONE)

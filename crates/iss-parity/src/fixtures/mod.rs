@@ -8,6 +8,7 @@ mod layout_flex_grid;
 mod media_html;
 mod node;
 mod node_html;
+mod responsive_dark;
 mod tables_motion_interactivity;
 mod typography_bg_border;
 
@@ -21,10 +22,11 @@ pub use node::{
     ParityTableCell, ParityTableRow, CANVAS_BG, TEST_PATTERN_H, TEST_PATTERN_W, VIEWPORT_HEIGHT,
     VIEWPORT_WIDTH,
 };
+pub use responsive_dark::*;
 pub use tables_motion_interactivity::*;
 pub use typography_bg_border::*;
 
-/// Returns all 60 Tailwind CSS v4 Docs parity fixture runs (Pages 1-59, with Page 13 tested at both 360px and 720px).
+/// Returns all 62 Tailwind CSS v4 Docs parity fixture runs (Pages 1-61, with Page 13 tested at both 360px and 720px).
 pub fn all_fixtures() -> Vec<ParityFixture> {
     vec![
         page_01_spacing(),
@@ -87,5 +89,7 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_57_pseudo_elements(),
         page_58_aria_data_form_states(),
         page_59_rtl_ltr_media_prefs(),
+        page_60_responsive_max_arbitrary_container(),
+        page_61_scoped_dark_mode(),
     ]
 }

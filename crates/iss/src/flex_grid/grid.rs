@@ -391,6 +391,35 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        let dyn_ov = crate::container_query::take_pending_layout_override();
+        let eff_template_cols = dyn_ov
+            .and_then(|o| o.grid_template_columns)
+            .or(self.template_cols);
+        let eff_template_rows = dyn_ov
+            .and_then(|o| o.grid_template_rows)
+            .or(self.template_rows);
+        let eff_auto_flow = dyn_ov.and_then(|o| o.grid_auto_flow).unwrap_or(self.auto_flow);
+        let eff_auto_cols = dyn_ov
+            .and_then(|o| o.grid_auto_columns)
+            .unwrap_or(self.auto_cols);
+        let eff_auto_rows = dyn_ov
+            .and_then(|o| o.grid_auto_rows)
+            .unwrap_or(self.auto_rows);
+        let eff_gap_x = dyn_ov.and_then(|o| o.gap_x).unwrap_or(self.gap_x).max(0.0);
+        let eff_gap_y = dyn_ov.and_then(|o| o.gap_y).unwrap_or(self.gap_y).max(0.0);
+        let eff_justify_content = dyn_ov
+            .and_then(|o| o.justify_content)
+            .unwrap_or(self.justify_content);
+        let eff_align_content = dyn_ov
+            .and_then(|o| o.align_content)
+            .unwrap_or(self.align_content);
+        let eff_justify_items = dyn_ov
+            .and_then(|o| o.justify_items)
+            .unwrap_or(self.justify_items);
+        let eff_align_items = dyn_ov
+            .and_then(|o| o.align_items)
+            .unwrap_or(self.align_items);
+
         let n = self.children.len();
         let direct_ops = crate::selector_ctx::take_pending_direct_ops();
         let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
@@ -417,7 +446,30 @@ where
             return layout::Node::new(resolved);
         }
 
-        // 1. Read child metadata and compute stable visual order (`order-*`).
+        // 1. Read child metadata and compute stable visual order (`order-*`),
+        // skipping any children that resolve to `hidden` under live container/selector queries.
+        let mut hidden_mask = vec![false; n];
+        if need_sel {
+            let probe_limits = layout::Limits::new(Size::ZERO, limits.max());
+            for i in 0..n {
+                if crate::selector_ctx::is_selector_tree_may_hide(&tree.children[i]) {
+                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                    let _sel_guard = crate::selector_ctx::ChildSelectorGuard::enter(
+                        iss_core::ChildPosition::new(i, n),
+                        &direct_ops,
+                        peers,
+                    );
+                    let _ = self.children[i].as_widget().layout(
+                        &mut tree.children[i],
+                        renderer,
+                        &probe_limits,
+                    );
+                    if crate::selector_ctx::is_selector_tree_hidden(&tree.children[i]) {
+                        hidden_mask[i] = true;
+                    }
+                }
+            }
+        }
         let metas: Vec<FlexGridItemMeta> = self
             .children
             .iter()
@@ -425,19 +477,21 @@ where
             .map(|(i, c)| read_child_meta(c, &tree.children[i]))
             .collect();
 
-        let mut ordered: Vec<usize> = (0..n).collect();
+        let mut ordered: Vec<usize> = (0..n).filter(|&i| !hidden_mask[i]).collect();
         ordered.sort_by_key(|&i| metas[i].order);
         tree.state
             .downcast_mut::<FlexPaintOrderState>()
             .ordered_indices = ordered.clone();
 
+        if ordered.is_empty() {
+            let final_nodes = (0..n).map(|_| layout::Node::new(Size::ZERO)).collect();
+            let resolved = limits.resolve(self.width, self.height, Size::ZERO);
+            return layout::Node::with_children(resolved, final_nodes);
+        }
+
         // 2. Explicit grid counts & W3C CSS Grid auto-placement algorithm with occupancy matrix.
-        let explicit_cols = self
-            .template_cols
-            .map_or(0, GridTemplate::track_count);
-        let explicit_rows = self
-            .template_rows
-            .map_or(0, GridTemplate::track_count);
+        let explicit_cols = eff_template_cols.map_or(0, GridTemplate::track_count);
+        let explicit_rows = eff_template_rows.map_or(0, GridTemplate::track_count);
 
         let col_specs: Vec<AxisPlacement> = (0..n)
             .map(|i| {
@@ -458,9 +512,9 @@ where
             })
             .collect();
 
-        let is_col_flow = matches!(self.auto_flow, GridAutoFlow::Col | GridAutoFlow::ColDense);
+        let is_col_flow = matches!(eff_auto_flow, GridAutoFlow::Col | GridAutoFlow::ColDense);
         let is_dense = matches!(
-            self.auto_flow,
+            eff_auto_flow,
             GridAutoFlow::Dense | GridAutoFlow::RowDense | GridAutoFlow::ColDense
         );
 
@@ -744,16 +798,16 @@ where
         // 3. Build track definitions for every column and row.
         let col_defs: Vec<GridTrack> = (0..total_cols)
             .map(|c| {
-                self.template_cols
+                eff_template_cols
                     .and_then(|tpl| tpl.track_at(c))
-                    .unwrap_or(self.auto_cols)
+                    .unwrap_or(eff_auto_cols)
             })
             .collect();
         let row_defs: Vec<GridTrack> = (0..total_rows)
             .map(|r| {
-                self.template_rows
+                eff_template_rows
                     .and_then(|tpl| tpl.track_at(r))
-                    .unwrap_or(self.auto_rows)
+                    .unwrap_or(eff_auto_rows)
             })
             .collect();
 
@@ -798,7 +852,7 @@ where
                 if cell.cspan == 1 {
                     col_intrinsics[cell.col] = col_intrinsics[cell.col].max(w);
                 } else {
-                    let per = (w - self.gap_x * ((cell.cspan - 1) as f32)).max(0.0)
+                    let per = (w - eff_gap_x * ((cell.cspan - 1) as f32)).max(0.0)
                         / (cell.cspan as f32);
                     for c in cell.col..(cell.col + cell.cspan) {
                         if matches!(
@@ -813,18 +867,18 @@ where
         }
 
         let stretch_auto_cols =
-            matches!(self.justify_content, JustifyContent::Normal | JustifyContent::Stretch);
+            matches!(eff_justify_content, JustifyContent::Normal | JustifyContent::Stretch);
         let col_widths = resolve_grid_tracks(
             &col_defs,
             &col_intrinsics,
             max_w,
             definite_w,
-            self.gap_x,
+            eff_gap_x,
             stretch_auto_cols,
         );
 
         let total_cols_w: f32 =
-            col_widths.iter().sum::<f32>() + self.gap_x * (total_cols.saturating_sub(1) as f32);
+            col_widths.iter().sum::<f32>() + eff_gap_x * (total_cols.saturating_sub(1) as f32);
         let container_w = if definite_w {
             max_w
         } else {
@@ -833,13 +887,13 @@ where
 
         let free_w = (container_w - total_cols_w).max(0.0);
         let (lead_x, extra_gap_x) =
-            compute_distribution(free_w, total_cols, justify_to_distribution(self.justify_content));
+            compute_distribution(free_w, total_cols, justify_to_distribution(eff_justify_content));
         let mut col_x = vec![0.0_f32; total_cols];
         {
             let mut cur = lead_x;
             for c in 0..total_cols {
                 col_x[c] = cur;
-                cur += col_widths[c] + self.gap_x + extra_gap_x;
+                cur += col_widths[c] + eff_gap_x + extra_gap_x;
             }
         }
 
@@ -851,7 +905,7 @@ where
             let cell = cells[i];
             let area_w = (col_x[cell.col + cell.cspan - 1] + col_widths[cell.col + cell.cspan - 1])
                 - col_x[cell.col];
-            let jx = effective_justify_items(self.justify_items, metas[i].justify_self);
+            let jx = effective_justify_items(eff_justify_items, metas[i].justify_self);
             let stretch_x = matches!(jx, JustifyItems::Stretch | JustifyItems::Normal)
                 && !metas[i].has_explicit_width
                 && !matches!(self.children[i].as_widget().size().width, Length::Fixed(_));
@@ -885,7 +939,7 @@ where
 
         // Distribute spanning items' extra height across spanned intrinsic rows.
         for (r0, rspan, req_h) in multi_row_reqs {
-            let gaps = self.gap_y * ((rspan - 1) as f32);
+            let gaps = eff_gap_y * ((rspan - 1) as f32);
             let cur_sum: f32 = (r0..(r0 + rspan)).map(|r| row_intrinsics[r]).sum::<f32>() + gaps;
             if req_h > cur_sum {
                 let excess = req_h - cur_sum;
@@ -907,18 +961,18 @@ where
         }
 
         let stretch_auto_rows =
-            matches!(self.align_content, AlignContent::Normal | AlignContent::Stretch);
+            matches!(eff_align_content, AlignContent::Normal | AlignContent::Stretch);
         let row_heights = resolve_grid_tracks(
             &row_defs,
             &row_intrinsics,
             max_h,
             definite_h,
-            self.gap_y,
+            eff_gap_y,
             stretch_auto_rows,
         );
 
         let total_rows_h: f32 =
-            row_heights.iter().sum::<f32>() + self.gap_y * (total_rows.saturating_sub(1) as f32);
+            row_heights.iter().sum::<f32>() + eff_gap_y * (total_rows.saturating_sub(1) as f32);
         let container_h = if definite_h {
             max_h
         } else {
@@ -929,14 +983,14 @@ where
         let (lead_y, extra_gap_y) = compute_distribution(
             free_h,
             total_rows,
-            align_content_to_distribution(self.align_content),
+            align_content_to_distribution(eff_align_content),
         );
         let mut row_y = vec![0.0_f32; total_rows];
         {
             let mut cur = lead_y;
             for r in 0..total_rows {
                 row_y[r] = cur;
-                cur += row_heights[r] + self.gap_y + extra_gap_y;
+                cur += row_heights[r] + eff_gap_y + extra_gap_y;
             }
         }
 
@@ -956,8 +1010,8 @@ where
             let area_y = raw_y0.round();
             let area_h = (raw_y1.round() - area_y).max(0.0);
 
-            let jx = effective_justify_items(self.justify_items, m.justify_self);
-            let ay = effective_align_items(self.align_items, m.align_self);
+            let jx = effective_justify_items(eff_justify_items, m.justify_self);
+            let ay = effective_align_items(eff_align_items, m.align_self);
 
             let child_size = self.children[i].as_widget().size();
             let stretch_x = matches!(jx, JustifyItems::Stretch | JustifyItems::Normal)
@@ -1005,7 +1059,10 @@ where
             placed[i] = Some(node.move_to(Point::new(pos_x, pos_y)));
         }
 
-        let final_nodes: Vec<layout::Node> = placed.into_iter().map(Option::unwrap).collect();
+        let final_nodes: Vec<layout::Node> = placed
+            .into_iter()
+            .map(|opt| opt.unwrap_or_else(|| layout::Node::new(Size::ZERO)))
+            .collect();
         let resolved = limits.resolve(self.width, self.height, Size::new(container_w, container_h));
         layout::Node::with_children(resolved, final_nodes)
     }

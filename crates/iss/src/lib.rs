@@ -37,6 +37,7 @@ extern crate self as iss;
 mod animations;
 mod backgrounds;
 mod borders;
+mod container_query;
 mod decorators;
 mod effects;
 mod filters;
@@ -50,6 +51,7 @@ mod selector_box;
 mod selector_ctx;
 mod svg;
 mod tables;
+mod theme_scope;
 mod transforms;
 mod typography;
 
@@ -66,6 +68,7 @@ pub use crate::animations::{
     eval_animation, eval_animation_frame, eval_cubic_bezier, eval_steps, eval_timing,
     interpolate_styles, AnimationFrame, IssContext,
 };
+pub use crate::container_query::{with_container_width, ContainerQueryFrame, ContainerQueryStack};
 pub use crate::decorators::IssRoundedClip;
 pub use crate::flex_grid::{IssFlex, IssGrid};
 pub use crate::interactivity::{
@@ -78,8 +81,7 @@ pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
 pub use crate::pseudo::IssPseudoBox;
 pub use crate::selector_box::IssSelectorBox;
 pub use crate::selector_ctx::{
-    dir_ltr, dir_rtl, with_direction, with_group_state, with_media_prefs, IssDirScope,
-    IssGroupState, IssNodeState,
+    with_direction, with_group_state, with_media_prefs, IssGroupState, IssNodeState,
 };
 pub use crate::svg::{
     svg_handle_tw, svg_tw, IssSvg, SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape,
@@ -87,6 +89,10 @@ pub use crate::svg::{
 pub use crate::tables::{
     table_caption_tw, table_cell_tw, table_header_cell_tw, table_row_tw, table_tw,
     table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,
+};
+pub use crate::theme_scope::{
+    dark_scope, dir_ltr, dir_rtl, light_scope, theme_scope, with_theme_scope, IssDirScope,
+    IssThemeScope,
 };
 pub use crate::typography::{
     resolve_iced_font, to_iced_family, to_iced_font_style, to_iced_stretch, to_iced_weight,
@@ -96,31 +102,32 @@ pub use crate::typography::{
 pub use iss_core as __private_core;
 pub use iss_core::{
     compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
-    format_selector_css, palette, parse_classes, AccentColor, AlignContent, AlignItems, AlignSelf,
-    AnPlusB, AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget, BackfaceVisibility,
-    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
-    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
-    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    Breakpoint, CaptionSide, CaretColor, ChildPosition, Clear, ColdBackground, ColdBorderOutline,
-    ColdEffects, ColdFilters, ColdFull, ColdGrid, ColdInteractivity, ColdLayout, ColdMotionSvg,
-    ColdStorage, ColdTextStrings, ColdTransforms, ColdTypoStorage, ColdTypoWithStrings,
-    ColdTypography, ColorScheme, Columns, CompactGridTrack, CompactShadow, CompiledStyle,
-    ContentValue, Cursor, DecorationColor, Display, DropShadowPreset, ExtendedVariantEntry,
-    FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
-    FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust, GradientDirection,
-    GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle,
-    Hyphens, InlineStr, InsetShadowPreset, Isolation, IssColor, IssContrast, IssDirection,
-    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
-    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref,
-    MixBlendMode, NodeAttr, NodeStateFlags, ObjectFit, ObjectPosition, OptF32, OutlineColor,
-    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, OwnedExtendedVariants, ParseError,
-    PointerEvents, Position, PseudoElement, Px, RadialExtent, RadialShape, Resize, ResolvedStyle,
-    ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType,
-    ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, SelectorAtom, SelectorChain,
-    SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset, SimpleState, StateStyle,
-    StaticCold, StaticExtendedVariants, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef,
-    SvgPaint, TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
+    format_selector_css, format_selector_css_with_theme_mode, palette, parse_classes, AccentColor,
+    AlignContent, AlignItems, AlignSelf, AnPlusB, AnimationPreset, Appearance, AspectRatio,
+    AttrKind, AttrTarget, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
+    BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
+    BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Breakpoint, CaptionSide, CaretColor, ChildPosition, Clear, ColdBackground,
+    ColdBorderOutline, ColdEffects, ColdFilters, ColdFull, ColdGrid, ColdInteractivity, ColdLayout,
+    ColdMotionSvg, ColdStorage, ColdTextStrings, ColdTransforms, ColdTypoStorage,
+    ColdTypoWithStrings, ColdTypography, ColorScheme, Columns, CompactGridTrack, CompactShadow,
+    CompiledStyle, ContainerBreakpoint, ContainerType, ContentValue, Cursor, DecorationColor,
+    Display, DropShadowPreset, ExtendedVariantEntry, FeatureFlags, FieldSizing, FlexDirection,
+    FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
+    FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
+    GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset,
+    Isolation, IssColor, IssContrast, IssDirection, IssLength, IssOffset, IssStyle, IssTheme,
+    IssThemeMode, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
+    MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr,
+    NodeStateFlags, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
+    OverflowWrap, OverscrollBehavior, OwnedExtendedVariants, ParseError, PointerEvents, Position,
+    PseudoElement, Px, RadialExtent, RadialShape, Resize, ResolvedStyle, ScrollBehavior,
+    ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart,
+    ScrollbarGutter, ScrollbarWidth, SelectorAtom, SelectorChain, SelectorEvalContext,
+    SelectorMarkers, ShadowColor, ShadowPreset, SimpleState, StateStyle, StaticCold,
+    StaticExtendedVariants, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint,
+    TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
     TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot, TextTransform,
     TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior,
     TransitionProperty, TransitionTiming, TwStyle, TwUnit, UserSelect, VariantBuilder,
@@ -244,6 +251,7 @@ pub struct IssViewport {
     pub width: f32,
     pub height: f32,
     pub is_dark: bool,
+    pub theme_mode: IssThemeMode,
     pub direction: IssDirection,
     pub reduced_motion: bool,
     pub contrast: IssContrast,
@@ -259,6 +267,7 @@ impl IssViewport {
             width,
             height: 0.0,
             is_dark: false,
+            theme_mode: IssThemeMode::System,
             direction: IssDirection::Ltr,
             reduced_motion: false,
             contrast: IssContrast::NoPreference,
@@ -266,6 +275,27 @@ impl IssViewport {
             is_print: false,
             is_noscript: false,
         }
+    }
+
+    /// Configures the Tailwind CSS v4 `dark:*` activation strategy (`System`, `Class`, or `DataAttribute`).
+    #[inline]
+    pub const fn with_theme_mode(mut self, theme_mode: IssThemeMode) -> Self {
+        self.theme_mode = theme_mode;
+        self
+    }
+
+    /// Enables Tailwind CSS v4 class-based scoped dark mode (`.dark` / `dark_scope`).
+    #[inline]
+    pub const fn with_class_dark_mode(mut self) -> Self {
+        self.theme_mode = IssThemeMode::Class;
+        self
+    }
+
+    /// Enables Tailwind CSS v4 data-attribute scoped dark mode (`data-theme="dark"` / `dark_scope`).
+    #[inline]
+    pub const fn with_data_theme_dark_mode(mut self) -> Self {
+        self.theme_mode = IssThemeMode::DATA_THEME_DARK;
+        self
     }
 
     #[inline]
@@ -363,6 +393,7 @@ impl IssViewport {
             width: self.width,
             height: self.height,
             is_dark: self.is_dark,
+            theme_mode: self.theme_mode,
             direction: self.direction,
             reduced_motion: self.reduced_motion,
             contrast: self.contrast,

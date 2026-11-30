@@ -163,6 +163,7 @@ impl IssStyle {
             StyleOp::Float(f) => self.cold.make_mut().set_float(Some(f)),
             StyleOp::Clear(c) => self.cold.make_mut().set_clear(Some(c)),
             StyleOp::Isolation(i) => self.cold.make_mut().set_isolation(Some(i)),
+            StyleOp::ContainerType(ct) => self.cold.make_mut().set_container_type_override(ct),
             StyleOp::ObjectFit(f) => self.cold.make_mut().set_object_fit(Some(f)),
             StyleOp::ObjectPosition(p) => self.cold.make_mut().set_object_position(Some(p)),
 

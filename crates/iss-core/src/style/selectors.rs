@@ -7,7 +7,22 @@
 //! `HotStyle` (`<= 128 B`), `IssStyle` (`<= 192 B`), `StyleFlags` (`12 B`), and `TwStyle` (`8 B`)
 //! pay zero extra bytes on simple styles.
 
-use super::{InlineStr, StyleOp, VariantEntry, VariantKey};
+use super::{ContainerType, InlineStr, StyleOp, VariantEntry, VariantKey};
+
+/// Encodes a finite `f32` pixel threshold into canonical 1-byte-aligned little-endian bytes
+/// (normalizing `-0.0` to `+0.0` so `SelectorAtom` stays `Eq + Hash` and `<= 36 B`).
+#[inline]
+pub const fn px_to_le_bytes(px: f32) -> [u8; 4] {
+    let bits = px.to_bits();
+    let norm = if bits == 0x8000_0000 { 0u32 } else { bits };
+    norm.to_le_bytes()
+}
+
+/// Decodes a canonical 4-byte pixel threshold back into `f32`.
+#[inline]
+pub const fn px_from_le_bytes(bytes: [u8; 4]) -> f32 {
+    f32::from_bits(u32::from_le_bytes(bytes))
+}
 
 /// W3C Selectors Level 4 `An+B` microsyntax value (`a * n + b`, `n >= 0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -733,6 +748,20 @@ pub enum SelectorAtom {
     /// `contrast-more:`, `contrast-less:`, `forced-colors:`, `portrait:`, `landscape:`, `print:`,
     /// `noscript:`, `starting:`).
     Media(MediaPref),
+    /// Arbitrary or explicit viewport min-width breakpoint (`min-[320px]:*`, `min-[40rem]:*`: `width >= px`).
+    ViewportMin([u8; 4]),
+    /// Max-width viewport breakpoint (`max-sm:`..`max-2xl:`, `max-[600px]:*`: strictly `width < px`).
+    ViewportMax([u8; 4]),
+    /// Container min-width query (`@3xs:`..`@7xl:`, `@min-[200px]:*`, named `@md/sidebar:*`: `width >= px`).
+    ContainerMin {
+        px_le: [u8; 4],
+        name: InlineStr<24>,
+    },
+    /// Container max-width query (`@max-3xs:`..`@max-7xl:`, `@max-[400px]:*`, named `@max-md/sidebar:*`: strictly `width < px`).
+    ContainerMax {
+        px_le: [u8; 4],
+        name: InlineStr<24>,
+    },
 }
 
 /// Up to 4 stacked extended selector atoms on a single utility token.
@@ -836,6 +865,58 @@ impl SelectorChain {
         self.iter().any(|a| matches!(a, SelectorAtom::Media(_)))
     }
 
+    #[inline]
+    pub fn contains_viewport_query(&self) -> bool {
+        self.iter()
+            .any(|a| matches!(a, SelectorAtom::ViewportMin(_) | SelectorAtom::ViewportMax(_)))
+    }
+
+    #[inline]
+    pub fn contains_container_query(&self) -> bool {
+        self.iter().any(|a| {
+            matches!(
+                a,
+                SelectorAtom::ContainerMin { .. } | SelectorAtom::ContainerMax { .. }
+            )
+        })
+    }
+
+    /// Returns `true` when every atom in this chain is a viewport min/max width query.
+    #[inline]
+    pub fn is_pure_viewport_chain(&self) -> bool {
+        !self.is_empty()
+            && self
+                .iter()
+                .all(|a| matches!(a, SelectorAtom::ViewportMin(_) | SelectorAtom::ViewportMax(_)))
+    }
+
+    /// Returns whether all `ViewportMin` / `ViewportMax` atoms in this chain match `viewport_width`.
+    #[inline]
+    pub fn matches_viewport_width(&self, viewport_width: f32) -> bool {
+        self.iter().all(|a| match a {
+            SelectorAtom::ViewportMin(le) => viewport_width >= px_from_le_bytes(le),
+            SelectorAtom::ViewportMax(le) => viewport_width < px_from_le_bytes(le),
+            _ => true,
+        })
+    }
+
+    /// Returns a copy of this chain with all `ViewportMin` / `ViewportMax` atoms removed.
+    pub fn without_viewport_queries(&self) -> Self {
+        let mut out = Self::EMPTY;
+        for atom in self.iter() {
+            if matches!(
+                atom,
+                SelectorAtom::ViewportMin(_) | SelectorAtom::ViewportMax(_)
+            ) {
+                continue;
+            }
+            if let Some(next) = out.push(atom) {
+                out = next;
+            }
+        }
+        out
+    }
+
     /// Returns `true` when every atom in this chain is a viewport/direction media preference
     /// (excluding `starting:`, which is a node lifecycle state).
     #[inline]
@@ -867,7 +948,8 @@ impl SelectorChain {
     }
 }
 
-/// Group & peer marker classes (`group`, `group/<name>`, `peer`, `peer/<name>`) attached to an element.
+/// Group, peer, and container-query marker classes (`group`, `group/<name>`, `peer`, `peer/<name>`,
+/// `@container`, `@container/<name>`, `@container-normal`) attached to an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct SelectorMarkers {
     pub is_group: bool,
@@ -876,6 +958,8 @@ pub struct SelectorMarkers {
     pub group_name_len: u8,
     pub peer_names: [InlineStr<24>; 2],
     pub peer_name_len: u8,
+    pub container_type: ContainerType,
+    pub container_name: InlineStr<24>,
 }
 
 impl SelectorMarkers {
@@ -886,6 +970,8 @@ impl SelectorMarkers {
         group_name_len: 0,
         peer_names: [InlineStr::EMPTY; 2],
         peer_name_len: 0,
+        container_type: ContainerType::None,
+        container_name: InlineStr::EMPTY,
     };
 
     #[inline]
@@ -894,6 +980,33 @@ impl SelectorMarkers {
             && !self.is_peer
             && self.group_name_len == 0
             && self.peer_name_len == 0
+            && matches!(self.container_type, ContainerType::None)
+            && self.container_name.len == 0
+    }
+
+    #[inline]
+    pub fn set_container(&mut self, ct: ContainerType) {
+        self.container_type = ct;
+    }
+
+    #[inline]
+    pub fn set_container_named(&mut self, name: &str) {
+        self.container_type = ContainerType::InlineSize;
+        self.container_name = InlineStr::<24>::from_str(name);
+    }
+
+    #[inline]
+    pub const fn is_query_container(&self) -> bool {
+        matches!(self.container_type, ContainerType::InlineSize)
+    }
+
+    #[inline]
+    pub fn container_name_opt(&self) -> Option<&str> {
+        if self.container_name.is_empty() {
+            None
+        } else {
+            Some(self.container_name.as_str())
+        }
     }
 
     #[inline]
@@ -970,6 +1083,12 @@ impl SelectorMarkers {
         }
         for n in other.peer_names_slice() {
             self.add_peer_name(n.as_str());
+        }
+        if !matches!(other.container_type, ContainerType::None) {
+            self.container_type = other.container_type;
+        }
+        if !other.container_name.is_empty() {
+            self.container_name = other.container_name;
         }
     }
 }

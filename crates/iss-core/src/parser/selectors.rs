@@ -4,8 +4,8 @@
 //! and media preferences).
 
 use crate::style::{
-    AnPlusB, AttrKind, AttrTarget, InlineStr, MediaPref, PseudoElement, SelectorAtom,
-    SelectorMarkers, SimpleState,
+    px_to_le_bytes, AnPlusB, AttrKind, AttrTarget, Breakpoint, ContainerBreakpoint, ContainerType,
+    InlineStr, MediaPref, PseudoElement, SelectorAtom, SelectorMarkers, SimpleState,
 };
 
 fn is_valid_ident(name: &str) -> bool {
@@ -16,7 +16,8 @@ fn is_valid_ident(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Parses marker-only utility tokens (`group`, `group/<name>`, `peer`, `peer/<name>`).
+/// Parses marker-only utility tokens (`group`, `group/<name>`, `peer`, `peer/<name>`,
+/// `@container`, `@container/<name>`, `@container-normal`).
 pub(super) fn try_apply_selector_marker(markers: &mut SelectorMarkers, token: &str) -> bool {
     if token == "group" {
         markers.add_group();
@@ -25,6 +26,20 @@ pub(super) fn try_apply_selector_marker(markers: &mut SelectorMarkers, token: &s
     if token == "peer" {
         markers.add_peer();
         return true;
+    }
+    if token == "@container" {
+        markers.set_container(ContainerType::InlineSize);
+        return true;
+    }
+    if token == "@container-normal" {
+        markers.set_container(ContainerType::Normal);
+        return true;
+    }
+    if let Some(name) = token.strip_prefix("@container/") {
+        if is_valid_ident(name) {
+            markers.set_container_named(name);
+            return true;
+        }
     }
     if let Some(name) = token.strip_prefix("group/") {
         if is_valid_ident(name) {
@@ -39,6 +54,27 @@ pub(super) fn try_apply_selector_marker(markers: &mut SelectorMarkers, token: &s
         }
     }
     false
+}
+
+/// Parses a bracketed CSS length (`[320px]`, `[30rem]`, `[40em]`) for viewport/container queries.
+fn parse_query_length_px(raw: &str) -> Option<f32> {
+    let inner = raw.strip_prefix('[')?.strip_suffix(']')?.trim();
+    if inner.is_empty() {
+        return None;
+    }
+    if let Some(num) = inner.strip_suffix("px") {
+        let v: f32 = num.trim().parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(v);
+    }
+    if let Some(num) = inner.strip_suffix("rem") {
+        let v: f32 = num.trim().parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(v * 16.0);
+    }
+    if let Some(num) = inner.strip_suffix("em") {
+        let v: f32 = num.trim().parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(v * 16.0);
+    }
+    None
 }
 
 fn split_named_suffix(rest: &str) -> Option<(&str, InlineStr<24>)> {
@@ -195,6 +231,11 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<SelectorAtom
     }
 
     match prefix {
+        "max-sm" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::SM_PX))),
+        "max-md" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::MD_PX))),
+        "max-lg" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::LG_PX))),
+        "max-xl" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::XL_PX))),
+        "max-2xl" => return Some(SelectorAtom::ViewportMax(px_to_le_bytes(Breakpoint::XXL_PX))),
         "*" => return Some(SelectorAtom::DirectChild),
         "**" => return Some(SelectorAtom::AllDescendants),
         "first" => return Some(SelectorAtom::Structural(SimpleState::First)),
@@ -225,6 +266,55 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<SelectorAtom
         "target" => return Some(SelectorAtom::SelfState(SimpleState::Target)),
         "enabled" => return Some(SelectorAtom::SelfState(SimpleState::Enabled)),
         _ => {}
+    }
+
+    // Arbitrary viewport breakpoints (`min-[320px]:`, `max-[600px]:`, `min-[30rem]:`, `max-[40em]:`)
+    if let Some(rest) = prefix.strip_prefix("min-") {
+        if let Some(px) = parse_query_length_px(rest) {
+            return Some(SelectorAtom::ViewportMin(px_to_le_bytes(px)));
+        }
+    }
+    if let Some(rest) = prefix.strip_prefix("max-") {
+        if let Some(px) = parse_query_length_px(rest) {
+            return Some(SelectorAtom::ViewportMax(px_to_le_bytes(px)));
+        }
+    }
+
+    // Container query variants (`@3xs:`..`@7xl:`, `@max-3xs:`..`@max-7xl:`,
+    // `@min-[...]:`, `@max-[...]:`, and named `/<name>` forms).
+    if let Some(rest) = prefix.strip_prefix('@') {
+        let (cond, name) = split_named_suffix(rest)?;
+        if let Some(inner) = cond.strip_prefix("min-") {
+            if let Some(px) = parse_query_length_px(inner) {
+                return Some(SelectorAtom::ContainerMin {
+                    px_le: px_to_le_bytes(px),
+                    name,
+                });
+            }
+            return None;
+        }
+        if let Some(inner) = cond.strip_prefix("max-") {
+            if let Some(px) = parse_query_length_px(inner) {
+                return Some(SelectorAtom::ContainerMax {
+                    px_le: px_to_le_bytes(px),
+                    name,
+                });
+            }
+            if let Some(cb) = ContainerBreakpoint::from_name(inner) {
+                return Some(SelectorAtom::ContainerMax {
+                    px_le: px_to_le_bytes(cb.px()),
+                    name,
+                });
+            }
+            return None;
+        }
+        if let Some(cb) = ContainerBreakpoint::from_name(cond) {
+            return Some(SelectorAtom::ContainerMin {
+                px_le: px_to_le_bytes(cb.px()),
+                name,
+            });
+        }
+        return None;
     }
 
     // Standalone `aria-*` / `aria-[...]` / `data-*` / `data-[...]`

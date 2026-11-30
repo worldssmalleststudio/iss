@@ -2,6 +2,49 @@
 
 use super::*;
 
+/// Unified Tailwind CSS v4 cascade sort key for viewport/container/dark/state/important variants.
+///
+/// Ordering:
+/// 1. Non-important (`0`) before `!important` (`1`)
+/// 2. Non-state (`0`) before interactive states (`1`)
+/// 3. Non-dark (`0`) before `dark:` (`1`)
+/// 4. Ascending min-width threshold (`sm` < `md` < `lg`, `@3xs` < `@sm`, `min-[320px]` < `sm`)
+/// 5. Descending max-width threshold (`max-lg` < `max-sm`, `@max-md` < `@max-xs`), and range
+///    queries (`sm:max-lg`) after bare min queries (`sm`).
+pub(crate) type QueryCascadeKey = (u8, u8, u8, i32, i32);
+
+pub(crate) fn query_cascade_key(key: VariantKey, chain: &SelectorChain) -> QueryCascadeKey {
+    let imp = u8::from(key.has_important());
+    let states = u8::from(key.has_states());
+    let dark = u8::from(key.has_dark());
+    let mut min_px: f32 = key.min_width_px().unwrap_or(0.0);
+    let mut max_px: Option<f32> = None;
+    for atom in chain.iter() {
+        match atom {
+            SelectorAtom::ViewportMin(px_le) | SelectorAtom::ContainerMin { px_le, .. } => {
+                let p = px_from_le_bytes(px_le);
+                if p > min_px {
+                    min_px = p;
+                }
+            }
+            SelectorAtom::ViewportMax(px_le) | SelectorAtom::ContainerMax { px_le, .. } => {
+                let p = px_from_le_bytes(px_le);
+                max_px = Some(match max_px {
+                    Some(prev) => prev.min(p),
+                    None => p,
+                });
+            }
+            _ => {}
+        }
+    }
+    let min_q = (min_px * 10.0).round() as i32;
+    let max_key = match max_px {
+        Some(m) => 1_000_000i32.saturating_sub((m * 10.0).round() as i32),
+        None => 0,
+    };
+    (imp, states, dark, min_q, max_key)
+}
+
 fn has_context_variants(
     variants: &[VariantEntry],
     extended: &[ExtendedVariantEntry],
@@ -28,6 +71,9 @@ fn has_context_variants(
         if (e.key.0 & mask) != 0 {
             return true;
         }
+        if check_bp && e.chain.contains_viewport_query() {
+            return true;
+        }
     }
     false
 }
@@ -51,67 +97,22 @@ fn resolve_into_owned_storage(
         variants: VariantStorage::None,
     };
 
-    let mut rank_mask: u64 = 0;
-    let mut has_remaining = false;
-    let mut any_state_entries = false;
     let resolve_states = active_states.is_some();
     let states = active_states.unwrap_or(VariantKey::BASE);
+    let has_ext_viewport =
+        viewport_width.is_some() && extended.iter().any(|e| e.chain.contains_viewport_query());
 
-    for entry in variants {
-        let entry_has_states = entry.key.has_states();
-        if entry_has_states {
-            any_state_entries = true;
-        }
-        let bp_ok = match viewport_width {
-            Some(w) => entry.key.matches_width(w),
-            None => !entry.key.has_breakpoints(),
-        };
-        let dark_ok = match is_dark {
-            Some(dark) => !entry.key.has_dark() || dark,
-            None => !entry.key.has_dark(),
-        };
-        let state_ok = if resolve_states {
-            entry.key.matches_states(states)
-        } else {
-            !entry_has_states
-        };
-        if bp_ok && dark_ok && state_ok {
-            let ctx = entry.key.cascade_rank();
-            let rank = if entry.key.has_important() {
-                let base = ctx - 12;
-                if entry_has_states { 36 + base } else { 24 + base }
-            } else if entry_has_states {
-                12 + ctx
-            } else {
-                ctx
-            };
-            rank_mask |= 1u64 << rank;
-        }
-        if entry_has_states || viewport_width.is_none() || is_dark.is_none() {
-            has_remaining = true;
-        }
-    }
+    let mut has_remaining = false;
+    let mut any_state_entries = false;
 
-    let mut pending = rank_mask;
-    while pending != 0 {
-        let rank = pending.trailing_zeros() as u8;
-        pending &= pending - 1;
+    if has_ext_viewport {
+        // Unified cascade replay when extended viewport queries (`max-*`, `min-[...]`, `max-[...]`,
+        // or ranges like `sm:max-lg:`) coexist with standard `sm:`..`2xl:` variants.
+        let mut matched: Vec<(QueryCascadeKey, StyleOp)> = Vec::new();
         for entry in variants {
             let entry_has_states = entry.key.has_states();
-            if !resolve_states && entry_has_states {
-                continue;
-            }
-            let ctx = entry.key.cascade_rank();
-            let entry_rank = if entry.key.has_important() {
-                let base = ctx - 12;
-                if entry_has_states { 36 + base } else { 24 + base }
-            } else if entry_has_states {
-                12 + ctx
-            } else {
-                ctx
-            };
-            if entry_rank != rank {
-                continue;
+            if entry_has_states {
+                any_state_entries = true;
             }
             let bp_ok = match viewport_width {
                 Some(w) => entry.key.matches_width(w),
@@ -127,7 +128,114 @@ fn resolve_into_owned_storage(
                 !entry_has_states
             };
             if bp_ok && dark_ok && state_ok {
-                out.apply_op_raw(entry.op);
+                matched.push((query_cascade_key(entry.key, &SelectorChain::EMPTY), entry.op));
+            }
+            if entry_has_states || viewport_width.is_none() || is_dark.is_none() {
+                has_remaining = true;
+            }
+        }
+        let vw = viewport_width.unwrap_or(0.0);
+        for entry in extended {
+            if !entry.chain.is_pure_viewport_chain() {
+                continue;
+            }
+            let entry_has_states = entry.key.has_states();
+            if entry_has_states {
+                any_state_entries = true;
+            }
+            let bp_ok = entry.key.matches_width(vw) && entry.chain.matches_viewport_width(vw);
+            let dark_ok = match is_dark {
+                Some(dark) => !entry.key.has_dark() || dark,
+                None => !entry.key.has_dark(),
+            };
+            let state_ok = if resolve_states {
+                entry.key.matches_states(states)
+            } else {
+                !entry_has_states
+            };
+            if bp_ok && dark_ok && state_ok {
+                matched.push((query_cascade_key(entry.key, &entry.chain), entry.op));
+            }
+        }
+        matched.sort_by_key(|(k, _)| *k);
+        for (_, op) in matched {
+            out.apply_op_raw(op);
+        }
+    } else {
+        let mut rank_mask: u64 = 0;
+
+        for entry in variants {
+            let entry_has_states = entry.key.has_states();
+            if entry_has_states {
+                any_state_entries = true;
+            }
+            let bp_ok = match viewport_width {
+                Some(w) => entry.key.matches_width(w),
+                None => !entry.key.has_breakpoints(),
+            };
+            let dark_ok = match is_dark {
+                Some(dark) => !entry.key.has_dark() || dark,
+                None => !entry.key.has_dark(),
+            };
+            let state_ok = if resolve_states {
+                entry.key.matches_states(states)
+            } else {
+                !entry_has_states
+            };
+            if bp_ok && dark_ok && state_ok {
+                let ctx = entry.key.cascade_rank();
+                let rank = if entry.key.has_important() {
+                    let base = ctx - 12;
+                    if entry_has_states { 36 + base } else { 24 + base }
+                } else if entry_has_states {
+                    12 + ctx
+                } else {
+                    ctx
+                };
+                rank_mask |= 1u64 << rank;
+            }
+            if entry_has_states || viewport_width.is_none() || is_dark.is_none() {
+                has_remaining = true;
+            }
+        }
+
+        let mut pending = rank_mask;
+        while pending != 0 {
+            let rank = pending.trailing_zeros() as u8;
+            pending &= pending - 1;
+            for entry in variants {
+                let entry_has_states = entry.key.has_states();
+                if !resolve_states && entry_has_states {
+                    continue;
+                }
+                let ctx = entry.key.cascade_rank();
+                let entry_rank = if entry.key.has_important() {
+                    let base = ctx - 12;
+                    if entry_has_states { 36 + base } else { 24 + base }
+                } else if entry_has_states {
+                    12 + ctx
+                } else {
+                    ctx
+                };
+                if entry_rank != rank {
+                    continue;
+                }
+                let bp_ok = match viewport_width {
+                    Some(w) => entry.key.matches_width(w),
+                    None => !entry.key.has_breakpoints(),
+                };
+                let dark_ok = match is_dark {
+                    Some(dark) => !entry.key.has_dark() || dark,
+                    None => !entry.key.has_dark(),
+                };
+                let state_ok = if resolve_states {
+                    entry.key.matches_states(states)
+                } else {
+                    !entry_has_states
+                };
+                if bp_ok && dark_ok && state_ok {
+                    out.apply_op_raw(entry.op);
+                }
             }
         }
     }
@@ -165,17 +273,21 @@ fn resolve_into_owned_storage(
         }
     }
 
-    // Preserve markers and extended selector entries (filtering/stripping resolved bp/dark/state keys).
+    // Preserve markers and extended selector entries (filtering/stripping resolved bp/dark/state/viewport keys).
     if !markers.is_empty() {
         out.variants.merge_markers(markers);
     }
     for entry in extended {
         let mut remaining_key = entry.key;
+        let mut remaining_chain = entry.chain;
         if let Some(w) = viewport_width {
-            if !entry.key.matches_width(w) {
+            if !entry.key.matches_width(w) || !entry.chain.matches_viewport_width(w) {
                 continue;
             }
             remaining_key = VariantKey(remaining_key.0 & !VariantKey::BREAKPOINT_MASK);
+            if remaining_chain.contains_viewport_query() {
+                remaining_chain = remaining_chain.without_viewport_queries();
+            }
         }
         if let Some(dark) = is_dark {
             if entry.key.has_dark() && !dark {
@@ -189,9 +301,21 @@ fn resolve_into_owned_storage(
             }
             remaining_key = VariantKey(remaining_key.0 & !VariantKey::STATE_MASK);
         }
+        if remaining_chain.is_empty() {
+            if remaining_key == VariantKey::IMPORTANT && (resolve_states || !any_state_entries) {
+                remaining_key = VariantKey::BASE;
+            }
+            if remaining_key != VariantKey::BASE {
+                out.variants.push(VariantEntry {
+                    key: remaining_key,
+                    op: entry.op,
+                });
+            }
+            continue;
+        }
         out.variants.push_extended(ExtendedVariantEntry {
             key: remaining_key,
-            chain: entry.chain,
+            chain: remaining_chain,
             op: entry.op,
         });
     }
@@ -343,60 +467,94 @@ impl<'a> StyleRef<'a> {
             ),
             None => (ext, 0usize),
         };
-        let mut any_important = false;
+        let has_query_ext = scan_ext
+            .iter()
+            .any(|e| e.chain.contains_container_query() || e.chain.contains_viewport_query());
         let mut applied_any = false;
-        for entry in scan_ext {
-            if entry.chain.contains_pseudo() {
-                pseudo_count += 1;
-                continue;
-            }
-            if entry.key.0 != 0 {
-                if entry.key.has_important() {
-                    any_important = true;
+        if has_query_ext {
+            let mut matched: Vec<(QueryCascadeKey, StyleOp)> = Vec::new();
+            for entry in scan_ext {
+                if entry.chain.contains_pseudo() {
+                    pseudo_count += 1;
                     continue;
                 }
-                if !entry.key.matches_states(states_key) {
-                    continue;
-                }
-                if let Some(w) = ctx.viewport_width {
-                    if !entry.key.matches_width(w) {
+                if entry.key.0 != 0 {
+                    if !entry.key.matches_states(states_key) {
+                        continue;
+                    }
+                    if let Some(w) = ctx.viewport_width {
+                        if !entry.key.matches_width(w) {
+                            continue;
+                        }
+                    } else if entry.key.has_breakpoints() {
+                        continue;
+                    }
+                    if entry.key.has_dark() && !ctx.is_dark.unwrap_or(false) {
                         continue;
                     }
                 }
-                if let Some(d) = ctx.is_dark {
-                    if entry.key.has_dark() && !d {
-                        continue;
-                    }
+                if ctx.matches_chain(&entry.chain) {
+                    matched.push((query_cascade_key(entry.key, &entry.chain), entry.op));
                 }
             }
-            if ctx.matches_chain(&entry.chain) {
-                out.apply_op_raw(entry.op);
+            if !matched.is_empty() {
+                matched.sort_by_key(|(k, _)| *k);
+                for (_, op) in matched {
+                    out.apply_op_raw(op);
+                }
                 applied_any = true;
             }
-        }
-
-        // Pass 2: `!important` matching non-pseudo entries (skipped completely when none exist).
-        if any_important {
+        } else {
+            let mut any_important = false;
             for entry in scan_ext {
-                if !entry.key.has_important() || entry.chain.contains_pseudo() {
+                if entry.chain.contains_pseudo() {
+                    pseudo_count += 1;
                     continue;
                 }
-                if !entry.key.matches_states(states_key) {
-                    continue;
-                }
-                if let Some(w) = ctx.viewport_width {
-                    if !entry.key.matches_width(w) {
+                if entry.key.0 != 0 {
+                    if entry.key.has_important() {
+                        any_important = true;
                         continue;
                     }
-                }
-                if let Some(d) = ctx.is_dark {
-                    if entry.key.has_dark() && !d {
+                    if !entry.key.matches_states(states_key) {
+                        continue;
+                    }
+                    if let Some(w) = ctx.viewport_width {
+                        if !entry.key.matches_width(w) {
+                            continue;
+                        }
+                    }
+                    if entry.key.has_dark() && !ctx.is_dark.unwrap_or(false) {
                         continue;
                     }
                 }
                 if ctx.matches_chain(&entry.chain) {
                     out.apply_op_raw(entry.op);
                     applied_any = true;
+                }
+            }
+
+            // Pass 2: `!important` matching non-pseudo entries (skipped completely when none exist).
+            if any_important {
+                for entry in scan_ext {
+                    if !entry.key.has_important() || entry.chain.contains_pseudo() {
+                        continue;
+                    }
+                    if !entry.key.matches_states(states_key) {
+                        continue;
+                    }
+                    if let Some(w) = ctx.viewport_width {
+                        if !entry.key.matches_width(w) {
+                            continue;
+                        }
+                    }
+                    if entry.key.has_dark() && !ctx.is_dark.unwrap_or(false) {
+                        continue;
+                    }
+                    if ctx.matches_chain(&entry.chain) {
+                        out.apply_op_raw(entry.op);
+                        applied_any = true;
+                    }
                 }
             }
         }
@@ -696,6 +854,10 @@ impl IssStyle {
                 }
                 if oc.rtl_flipped() {
                     c.set_rtl_flipped(true);
+                }
+                let ct_ov = oc.container_type_override();
+                if ct_ov != ContainerType::None {
+                    c.set_container_type_override(ct_ov);
                 }
             }
         }

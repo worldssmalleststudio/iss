@@ -81,7 +81,10 @@ fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> Option<usize> {
 
 fn suggest_class_fix(raw_token: &str) -> Option<String> {
     const VARIANTS: &[&str] = &[
-        "sm", "md", "lg", "xl", "2xl", "dark", "hover", "active", "focus", "focus-visible",
+        "sm", "md", "lg", "xl", "2xl", "max-sm", "max-md", "max-lg", "max-xl", "max-2xl",
+        "@3xs", "@2xs", "@xs", "@sm", "@md", "@lg", "@xl", "@2xl", "@3xl", "@4xl", "@5xl",
+        "@6xl", "@7xl", "@max-3xs", "@max-2xs", "@max-xs", "@max-sm", "@max-md", "@max-lg",
+        "@max-xl", "@max-2xl", "dark", "hover", "active", "focus", "focus-visible",
         "disabled", "first", "last", "only", "odd", "even", "empty", "first-of-type",
         "last-of-type", "only-of-type", "group-hover", "group-focus", "group-active",
         "group-disabled", "group-checked", "peer-hover", "peer-focus", "peer-checked",
@@ -101,6 +104,7 @@ fn suggest_class_fix(raw_token: &str) -> Option<String> {
         "scrollbar-thumb-", "scrollbar-track-",
     ];
     const COMMON_CLASSES: &[&str] = &[
+        "@container", "@container-normal",
         "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "hidden",
         "contents", "table", "relative", "absolute", "fixed", "sticky", "static",
         "flex-row", "flex-col", "flex-row-reverse", "flex-col-reverse", "flex-wrap", "flex-nowrap",
