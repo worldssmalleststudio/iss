@@ -11,7 +11,8 @@ use iced::widget::{image as iced_image, Space};
 use iced::{Element, Theme};
 use iss::{
     box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-    list_item_tw, list_tw, row_tw, stack_tw, text_tw, IssColor,
+    list_item_tw, list_tw, row_tw, stack_tw, table_caption_tw, table_cell_tw, table_header_cell_tw,
+    table_row_tw, table_tw, table_with_caption_tw, text_tw, IssColor,
 };
 
 pub type ParityElement = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
@@ -100,6 +101,25 @@ pub enum ParityNode {
         is_dark: bool,
         child: Box<ParityNode>,
     },
+    /// HTML/ISS `<table>` with optional `<caption>` and rows of `<th>`/`<td>` cells.
+    Table {
+        classes: &'static str,
+        caption: Option<(&'static str, Box<ParityNode>)>,
+        rows: Vec<ParityTableRow>,
+    },
+}
+
+#[derive(Clone)]
+pub struct ParityTableCell {
+    pub classes: &'static str,
+    pub is_header: bool,
+    pub child: ParityNode,
+}
+
+#[derive(Clone)]
+pub struct ParityTableRow {
+    pub classes: &'static str,
+    pub cells: Vec<ParityTableCell>,
 }
 
 impl ParityNode {
@@ -176,6 +196,38 @@ impl ParityNode {
         Self::ThemeScope {
             is_dark,
             child: Box::new(child),
+        }
+    }
+
+    pub fn table(
+        classes: &'static str,
+        caption: Option<(&'static str, ParityNode)>,
+        rows: Vec<ParityTableRow>,
+    ) -> Self {
+        Self::Table {
+            classes,
+            caption: caption.map(|(c, n)| (c, Box::new(n))),
+            rows,
+        }
+    }
+
+    pub fn table_row(classes: &'static str, cells: Vec<ParityTableCell>) -> ParityTableRow {
+        ParityTableRow { classes, cells }
+    }
+
+    pub fn table_cell(classes: &'static str, child: ParityNode) -> ParityTableCell {
+        ParityTableCell {
+            classes,
+            is_header: false,
+            child,
+        }
+    }
+
+    pub fn table_header(classes: &'static str, child: ParityNode) -> ParityTableCell {
+        ParityTableCell {
+            classes,
+            is_header: true,
+            child,
         }
     }
 
@@ -310,6 +362,41 @@ impl ParityNode {
                 list_item_tw(*content, style)
             }
             Self::ThemeScope { is_dark: d, child } => child.to_iced_with(viewport_width, *d),
+            Self::Table {
+                classes,
+                caption,
+                rows,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let iced_rows = rows.iter().map(|r| {
+                    let rstyle = iss_core::parse_classes(r.classes)
+                        .expect("valid fixture classes")
+                        .resolve(viewport_width, is_dark);
+                    let cells = r.cells.iter().map(|c| {
+                        let cstyle = iss_core::parse_classes(c.classes)
+                            .expect("valid fixture classes")
+                            .resolve(viewport_width, is_dark);
+                        let elem = c.child.to_iced_with(viewport_width, is_dark);
+                        if c.is_header {
+                            table_header_cell_tw(elem, cstyle)
+                        } else {
+                            table_cell_tw(elem, cstyle)
+                        }
+                    });
+                    table_row_tw(cells, rstyle)
+                });
+                if let Some((cap_cls, cap_node)) = caption {
+                    let cap_style = iss_core::parse_classes(cap_cls)
+                        .expect("valid fixture classes")
+                        .resolve(viewport_width, is_dark);
+                    let cap = table_caption_tw(cap_node.to_iced_with(viewport_width, is_dark), cap_style);
+                    table_with_caption_tw(cap, iced_rows, style)
+                } else {
+                    table_tw(iced_rows, style)
+                }
+            }
         }
     }
 
@@ -733,6 +820,50 @@ impl ParityNode {
                 format!(r#"<li style="{css}">{content}</li>"#)
             }
             Self::ThemeScope { is_dark: d, child } => child.to_html_with(viewport_width, *d),
+            Self::Table {
+                classes,
+                caption,
+                rows,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let mut tcss = String::new();
+                let inline = style.to_inline_css();
+                if !inline.is_empty() {
+                    tcss.push_str(&inline);
+                    tcss.push(';');
+                }
+                let mut inner = String::new();
+                if let Some((cap_cls, cap_node)) = caption {
+                    let cstyle = iss_core::parse_classes(cap_cls)
+                        .expect("valid fixture classes")
+                        .resolve(viewport_width, is_dark);
+                    let cinline = cstyle.to_inline_css();
+                    let cap_html = cap_node.to_html_with(viewport_width, is_dark);
+                    inner.push_str(&format!(r#"<caption style="{cinline};">{cap_html}</caption>"#));
+                }
+                inner.push_str("<tbody>");
+                for r in rows {
+                    let rstyle = iss_core::parse_classes(r.classes)
+                        .expect("valid fixture classes")
+                        .resolve(viewport_width, is_dark);
+                    let rinline = rstyle.to_inline_css();
+                    inner.push_str(&format!(r#"<tr style="{rinline};">"#));
+                    for c in &r.cells {
+                        let cstyle = iss_core::parse_classes(c.classes)
+                            .expect("valid fixture classes")
+                            .resolve(viewport_width, is_dark);
+                        let cinline = cstyle.to_inline_css();
+                        let tag = if c.is_header { "th" } else { "td" };
+                        let cell_html = c.child.to_html_with(viewport_width, is_dark);
+                        inner.push_str(&format!(r#"<{tag} style="{cinline};">{cell_html}</{tag}>"#));
+                    }
+                    inner.push_str("</tr>");
+                }
+                inner.push_str("</tbody>");
+                format!(r#"<table style="{tcss}">{inner}</table>"#)
+            }
         }
     }
 
@@ -981,6 +1112,9 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_41_filters_color_matrix(),
         page_42_filters_blur_drop_shadow(),
         page_43_backdrop_filters_glass(),
+        page_44_tables(),
+        page_45_transforms_2d(),
+        page_46_transforms_3d_zoom(),
     ]
 }
 
@@ -4815,6 +4949,346 @@ pub fn page_43_backdrop_filters_glass() -> ParityFixture {
                                 ),
                                 ParityNode::empty_box(
                                     "w-14 h-full bg-white/10 backdrop-sepia border border-white/30 rounded-xl",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 44: Section 10 Tables (`#140..#143`: `border-collapse`, `border-separate`,
+/// `border-spacing-*`, `table-fixed`, `table-auto`, `caption-top`, `caption-bottom`).
+pub fn page_44_tables() -> ParityFixture {
+    ParityFixture::standard(
+        "page_44_tables",
+        "Page 44: Tables (Fixed/Auto Layout, Collapse/Separate Borders, Border Spacing & Captions)",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: table-fixed + border-collapse + caption-top
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::table(
+                            "w-full table-fixed border-collapse caption-top",
+                            Some((
+                                "caption-top pb-1.5 text-left",
+                                ParityNode::text("Fixed Top", "text-xs font-semibold text-sky-400"),
+                            )),
+                            vec![
+                                ParityNode::table_row(
+                                    "bg-zinc-800",
+                                    vec![
+                                        ParityNode::table_header("border border-zinc-600 p-1.5 text-left", ParityNode::empty_box("w-8 h-2.5 bg-sky-400 rounded-sm")),
+                                        ParityNode::table_header("border border-zinc-600 p-1.5 text-left", ParityNode::empty_box("w-8 h-2.5 bg-indigo-400 rounded-sm")),
+                                        ParityNode::table_header("border border-zinc-600 p-1.5 text-left", ParityNode::empty_box("w-8 h-2.5 bg-violet-400 rounded-sm")),
+                                    ],
+                                ),
+                                ParityNode::table_row(
+                                    "bg-zinc-900",
+                                    vec![
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("A1", "text-xs text-zinc-200")),
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("B1", "text-xs text-zinc-200")),
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("C1", "text-xs text-zinc-200")),
+                                    ],
+                                ),
+                                ParityNode::table_row(
+                                    "bg-zinc-950",
+                                    vec![
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("A2", "text-xs text-zinc-300")),
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("B2", "text-xs text-zinc-300")),
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("C2", "text-xs text-zinc-300")),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: table-auto + border-collapse + caption-bottom
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::table(
+                            "w-full table-auto border-collapse caption-bottom",
+                            Some((
+                                "caption-bottom pt-1.5 text-left",
+                                ParityNode::text("Auto Bottom", "text-xs font-semibold text-emerald-400"),
+                            )),
+                            vec![
+                                ParityNode::table_row(
+                                    "bg-zinc-800",
+                                    vec![
+                                        ParityNode::table_header("border border-zinc-600 p-1.5 text-left", ParityNode::empty_box("w-4 h-2.5 bg-emerald-400 rounded-sm")),
+                                        ParityNode::table_header("border border-zinc-600 p-1.5 text-left", ParityNode::empty_box("w-20 h-2.5 bg-teal-400 rounded-sm")),
+                                        ParityNode::table_header("border border-zinc-600 p-1.5 text-left", ParityNode::empty_box("w-5 h-2.5 bg-cyan-400 rounded-sm")),
+                                    ],
+                                ),
+                                ParityNode::table_row(
+                                    "bg-zinc-900",
+                                    vec![
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("1", "text-xs text-zinc-200")),
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("Auto Wide", "text-xs text-zinc-200")),
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("Y", "text-xs text-emerald-300")),
+                                    ],
+                                ),
+                                ParityNode::table_row(
+                                    "bg-zinc-950",
+                                    vec![
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("2", "text-xs text-zinc-300")),
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("Measured", "text-xs text-zinc-300")),
+                                        ParityNode::table_cell("border border-zinc-600 p-1 text-left", ParityNode::text("Y", "text-xs text-emerald-300")),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: border-separate + border-spacing-2 (8px uniform)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Spacing-2", "text-xs font-semibold text-amber-400"),
+                        ParityNode::table(
+                            "w-full table-fixed border-separate border-spacing-2 bg-zinc-950 border border-zinc-700",
+                            None,
+                            vec![
+                                ParityNode::table_row(
+                                    "",
+                                    vec![
+                                        ParityNode::table_cell("bg-sky-600 border border-sky-400 p-1.5", ParityNode::empty_box("w-full h-3 bg-sky-300/40 rounded-sm")),
+                                        ParityNode::table_cell("bg-indigo-600 border border-indigo-400 p-1.5", ParityNode::empty_box("w-full h-3 bg-indigo-300/40 rounded-sm")),
+                                    ],
+                                ),
+                                ParityNode::table_row(
+                                    "",
+                                    vec![
+                                        ParityNode::table_cell("bg-emerald-600 border border-emerald-400 p-1.5", ParityNode::empty_box("w-full h-3 bg-emerald-300/40 rounded-sm")),
+                                        ParityNode::table_cell("bg-violet-600 border border-violet-400 p-1.5", ParityNode::empty_box("w-full h-3 bg-violet-300/40 rounded-sm")),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: border-separate + border-spacing-x-3 border-spacing-y-1 (12px x 4px)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Spacing X-3 Y-1", "text-xs font-semibold text-rose-400"),
+                        ParityNode::table(
+                            "w-full table-fixed border-separate border-spacing-x-3 border-spacing-y-1 bg-zinc-950 border border-zinc-700",
+                            None,
+                            vec![
+                                ParityNode::table_row(
+                                    "",
+                                    vec![
+                                        ParityNode::table_cell("bg-rose-600 border border-rose-400 p-1.5", ParityNode::empty_box("w-full h-3 bg-rose-300/40 rounded-sm")),
+                                        ParityNode::table_cell("bg-amber-600 border border-amber-400 p-1.5", ParityNode::empty_box("w-full h-3 bg-amber-300/40 rounded-sm")),
+                                    ],
+                                ),
+                                ParityNode::table_row(
+                                    "",
+                                    vec![
+                                        ParityNode::table_cell("bg-teal-600 border border-teal-400 p-1.5", ParityNode::empty_box("w-full h-3 bg-teal-300/40 rounded-sm")),
+                                        ParityNode::table_cell("bg-cyan-600 border border-cyan-400 p-1.5", ParityNode::empty_box("w-full h-3 bg-cyan-300/40 rounded-sm")),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 45: Section 12 2D Transforms (`#153..#157`, `#159`: `translate`, `rotate`, `scale`,
+/// `skew`, `transform-origin`, and CSS Transforms Level 2 composition).
+pub fn page_45_transforms_2d() -> ParityFixture {
+    ParityFixture::standard(
+        "page_45_transforms_2d",
+        "Page 45: 2D Transforms (Translate, Rotate, Scale, Skew, Origins & Composition)",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: translate-x-4, -translate-y-2, translate-1/2
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Translate", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-4 px-2 items-center justify-around",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-10 h-10 bg-zinc-800 rounded-md",
+                                    ParityNode::empty_box("w-10 h-10 bg-sky-500 rounded-md translate-x-4"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-10 h-10 bg-zinc-800 rounded-md",
+                                    ParityNode::empty_box("w-10 h-10 bg-emerald-500 rounded-md -translate-y-2"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-10 h-10 bg-zinc-800 rounded-md",
+                                    ParityNode::empty_box("w-10 h-10 bg-amber-400 rounded-md translate-1/2"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: rotate-12, -rotate-45, origin-top-left, origin-bottom-right, origin-center
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Rotate & Origin", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-3 px-2 items-center justify-around",
+                            vec![
+                                ParityNode::empty_box("w-9 h-9 bg-sky-500 rounded-md rotate-12 origin-center"),
+                                ParityNode::empty_box("w-9 h-9 bg-rose-500 rounded-md -rotate-45 origin-center"),
+                                ParityNode::empty_box("w-9 h-9 bg-emerald-500 rounded-md rotate-12 origin-top-left"),
+                                ParityNode::empty_box("w-9 h-9 bg-violet-500 rounded-md -rotate-12 origin-bottom-right"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: scale-75, scale-110, scale-x-125
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Scale", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-4 px-2 items-center justify-around",
+                            vec![
+                                ParityNode::empty_box("w-10 h-10 bg-sky-500 rounded-lg scale-75"),
+                                ParityNode::empty_box("w-10 h-10 bg-emerald-500 rounded-lg scale-110"),
+                                ParityNode::empty_box("w-10 h-10 bg-amber-400 rounded-lg scale-x-125"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: skew-x-12, -skew-y-6, combined translate-x-2 rotate-6 scale-95
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Skew & Combined", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-4 px-2 items-center justify-around",
+                            vec![
+                                ParityNode::empty_box("w-10 h-10 bg-fuchsia-500 rounded-md skew-x-12"),
+                                ParityNode::empty_box("w-10 h-10 bg-cyan-500 rounded-md -skew-y-6"),
+                                ParityNode::empty_box(
+                                    "w-10 h-10 bg-indigo-500 rounded-md translate-x-2 rotate-6 scale-95",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 46: Section 12 3D Transforms & CSS Zoom (`#150..#152`, `#153`, `#158`, `#160`:
+/// `perspective-*`, `perspective-origin-*`, `rotate-x/y-*`, `transform-3d`,
+/// `backface-visible/hidden`, and CSS `zoom`).
+pub fn page_46_transforms_3d_zoom() -> ParityFixture {
+    ParityFixture::standard(
+        "page_46_transforms_3d_zoom",
+        "Page 46: 3D Perspective, Rotate-X/Y, Backface Culling & CSS Zoom",
+        98.0,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: perspective-near + perspective-origin-center + rotate-x-30 / rotate-y-35 + transform-3d
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("3D Perspective Center", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-4 px-2 items-center justify-around perspective-near perspective-origin-center",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-14 h-12 bg-sky-500 border-2 border-sky-300 rounded-lg items-center justify-center transform-3d rotate-x-30",
+                                    ParityNode::text("RX", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-14 h-12 bg-emerald-500 border-2 border-emerald-300 rounded-lg items-center justify-center transform-3d rotate-y-35",
+                                    ParityNode::text("RY", "text-xs font-bold text-white"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: perspective-normal + perspective-origin-top-left + rotate-y-35 / -rotate-x-30
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Perspective Top-Left", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-4 px-2 items-center justify-around perspective-normal perspective-origin-top-left",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-14 h-12 bg-violet-500 border-2 border-violet-300 rounded-lg items-center justify-center transform-3d rotate-y-35",
+                                    ParityNode::text("TL", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-14 h-12 bg-amber-500 border-2 border-amber-300 rounded-lg items-center justify-center transform-3d -rotate-x-30",
+                                    ParityNode::text("-X", "text-xs font-bold text-zinc-950"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: backface-visible vs backface-hidden (`rotate-y-180 backface-hidden` culled!)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Backface Visibility", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-4 px-2 items-center justify-around perspective-normal",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-16 h-12 bg-zinc-800 border border-zinc-700 rounded-lg items-center justify-center",
+                                    ParityNode::box_with(
+                                        "w-14 h-10 bg-rose-500 rounded-md items-center justify-center rotate-y-180 backface-visible",
+                                        ParityNode::text("VIS", "text-xs font-bold text-white"),
+                                    ),
+                                ),
+                                ParityNode::box_with(
+                                    "w-16 h-12 bg-zinc-800 border border-zinc-700 rounded-lg items-center justify-center",
+                                    ParityNode::box_with(
+                                        "w-14 h-10 bg-sky-500 rounded-md items-center justify-center rotate-y-180 backface-hidden",
+                                        ParityNode::text("HID", "text-xs font-bold text-white"),
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: CSS `zoom` cards (zoom-75, zoom-normal, zoom-125)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("CSS Zoom", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2 px-1 items-center justify-around",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-12 h-10 bg-sky-500 rounded-md items-center justify-center zoom-75",
+                                    ParityNode::text("75", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-12 h-10 bg-emerald-500 rounded-md items-center justify-center zoom-normal",
+                                    ParityNode::text("100", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-12 h-10 bg-amber-500 rounded-md items-center justify-center zoom-125",
+                                    ParityNode::text("125", "text-xs font-bold text-zinc-950"),
                                 ),
                             ],
                         ),

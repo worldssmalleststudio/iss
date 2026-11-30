@@ -1718,6 +1718,147 @@ impl<'a> StyleRef<'a> {
             }
         }
 
+        // Section 10: Tables (#140..#143) & Section 12: Transforms + Zoom (#150..#160)
+        if let Some(tr) = self.cold_transforms() {
+            if let Some(bc) = tr.border_collapse() {
+                decls.push(format!("border-collapse: {}", bc.to_css()));
+            }
+            if tr.border_spacing_x().is_some() || tr.border_spacing_y().is_some() {
+                let sx = tr.border_spacing_x().unwrap_or(0.0);
+                let sy = tr.border_spacing_y().unwrap_or(0.0);
+                decls.push(format!("border-spacing: {} {}", fmt_px(sx), fmt_px(sy)));
+            }
+            if let Some(tl) = tr.table_layout() {
+                decls.push(format!("table-layout: {}", tl.to_css()));
+            }
+            if let Some(cs) = tr.caption_side() {
+                decls.push(format!("caption-side: {}", cs.to_css()));
+            }
+
+            if let Some(bv) = tr.backface_visibility() {
+                decls.push(format!("backface-visibility: {}", bv.to_css()));
+            }
+            if tr.perspective_none() {
+                decls.push(String::from("perspective: none"));
+            } else if let Some(p) = tr.perspective() {
+                decls.push(format!("perspective: {}", fmt_px(p)));
+            }
+            if tr.perspective_origin_x().is_some() || tr.perspective_origin_y().is_some() {
+                let px = tr.perspective_origin_x().unwrap_or(BgCoord::Percent(50.0));
+                let py = tr.perspective_origin_y().unwrap_or(BgCoord::Percent(50.0));
+                decls.push(format!(
+                    "perspective-origin: {} {}",
+                    fmt_bg_coord(px),
+                    fmt_bg_coord(py)
+                ));
+            }
+            if let Some(ts) = tr.transform_style() {
+                decls.push(format!("transform-style: {}", ts.to_css()));
+            }
+            if tr.origin_x().is_some() || tr.origin_y().is_some() || tr.origin_z().is_some() {
+                let ox = tr.origin_x().unwrap_or(BgCoord::Percent(50.0));
+                let oy = tr.origin_y().unwrap_or(BgCoord::Percent(50.0));
+                if let Some(oz) = tr.origin_z() {
+                    decls.push(format!(
+                        "transform-origin: {} {} {}",
+                        fmt_bg_coord(ox),
+                        fmt_bg_coord(oy),
+                        fmt_px(oz)
+                    ));
+                } else {
+                    decls.push(format!(
+                        "transform-origin: {} {}",
+                        fmt_bg_coord(ox),
+                        fmt_bg_coord(oy)
+                    ));
+                }
+            }
+            if tr.translate_none() {
+                decls.push(String::from("translate: none"));
+            } else if tr.translate_x().is_some()
+                || tr.translate_y().is_some()
+                || tr.translate_z().is_some()
+                || tr.translate_3d()
+            {
+                let tx = tr.translate_x().unwrap_or(BgCoord::Px(0.0));
+                let ty = tr.translate_y().unwrap_or(BgCoord::Px(0.0));
+                if tr.translate_z().is_some() || tr.translate_3d() {
+                    let tz = tr.translate_z().unwrap_or(0.0);
+                    decls.push(format!(
+                        "translate: {} {} {}",
+                        fmt_bg_coord(tx),
+                        fmt_bg_coord(ty),
+                        fmt_px(tz)
+                    ));
+                } else {
+                    decls.push(format!(
+                        "translate: {} {}",
+                        fmt_bg_coord(tx),
+                        fmt_bg_coord(ty)
+                    ));
+                }
+            }
+            if tr.rotate_none() {
+                decls.push(String::from("rotate: none"));
+            } else if let Some(deg) = tr.rotate() {
+                decls.push(format!("rotate: {}deg", fmt_num(deg)));
+            }
+            if tr.scale_none() {
+                decls.push(String::from("scale: none"));
+            } else if tr.scale_x().is_some()
+                || tr.scale_y().is_some()
+                || tr.scale_z().is_some()
+                || tr.scale_3d()
+            {
+                let sx = tr.scale_x().unwrap_or(1.0) * 100.0;
+                let sy = tr.scale_y().unwrap_or(1.0) * 100.0;
+                if tr.scale_z().is_some() || tr.scale_3d() {
+                    let sz = tr.scale_z().unwrap_or(1.0) * 100.0;
+                    decls.push(format!(
+                        "scale: {}% {}% {}%",
+                        fmt_num(sx),
+                        fmt_num(sy),
+                        fmt_num(sz)
+                    ));
+                } else {
+                    decls.push(format!("scale: {}% {}%", fmt_num(sx), fmt_num(sy)));
+                }
+            }
+            if tr.transform_none() {
+                decls.push(String::from("transform: none"));
+            } else if let Some(raw) = self.transform_arbitrary() {
+                decls.push(format!("transform: {raw}"));
+            } else {
+                let mut tfns: Vec<String> = Vec::new();
+                if tr.transform_gpu() {
+                    tfns.push(String::from("translateZ(0)"));
+                }
+                if let Some(rx) = tr.rotate_x() {
+                    tfns.push(format!("rotateX({}deg)", fmt_num(rx)));
+                }
+                if let Some(ry) = tr.rotate_y() {
+                    tfns.push(format!("rotateY({}deg)", fmt_num(ry)));
+                }
+                if let Some(rz) = tr.rotate_z() {
+                    tfns.push(format!("rotateZ({}deg)", fmt_num(rz)));
+                }
+                if let Some(kx) = tr.skew_x() {
+                    tfns.push(format!("skewX({}deg)", fmt_num(kx)));
+                }
+                if let Some(ky) = tr.skew_y() {
+                    tfns.push(format!("skewY({}deg)", fmt_num(ky)));
+                }
+                if !tfns.is_empty() {
+                    decls.push(format!("transform: {}", tfns.join(" ")));
+                }
+            }
+            if tr.zoom_normal() {
+                decls.push(String::from("zoom: normal"));
+            } else if let Some(z) = tr.zoom() {
+                decls.push(format!("zoom: {}%", fmt_num(z * 100.0)));
+            }
+        }
+
         decls.join("; ")
     }
 

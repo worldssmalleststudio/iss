@@ -1134,10 +1134,11 @@ pub enum TextStrSlot {
     FilterCustom = 6,
     BackdropFilterCustom = 7,
     BgImageCustom = 8,
+    TransformCustom = 9,
 }
 
 impl TextStrSlot {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::FontFamilyCustom,
         Self::FontFeatureSettings,
         Self::ListStyleTypeCustom,
@@ -1147,6 +1148,7 @@ impl TextStrSlot {
         Self::FilterCustom,
         Self::BackdropFilterCustom,
         Self::BgImageCustom,
+        Self::TransformCustom,
     ];
 }
 
@@ -2696,6 +2698,9 @@ impl FeatureFlags {
     pub const HAS_EFFECTS: Self = Self(1 << 19);
     /// Section 9 Filters requiring `IssBox` + `filters.rs` (element `filter` and `backdrop-filter`).
     pub const HAS_FILTERS: Self = Self(1 << 20);
+    /// Section 12 Transforms & Zoom requiring `IssBox` + `transforms.rs` (2D/3D transforms,
+    /// perspective, `transform-3d`, `backface-hidden`, and CSS `zoom`).
+    pub const HAS_TRANSFORMS: Self = Self(1 << 21);
 
     /// Container-affecting feature bits (simple boxes ignore typography/list flags on fast path).
     pub const CONTAINER_MASK: u32 = !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0);
@@ -5569,8 +5574,977 @@ impl ColdFilters {
     }
 }
 
+/// CSS `border-collapse` (#140: `border-collapse`, `border-separate`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BorderCollapse {
+    Collapse = 1,
+    Separate = 2,
+}
+
+impl BorderCollapse {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Collapse => "collapse",
+            Self::Separate => "separate",
+        }
+    }
+}
+
+/// CSS `table-layout` (#142: `table-auto`, `table-fixed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TableLayout {
+    Auto = 1,
+    Fixed = 2,
+}
+
+impl TableLayout {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Fixed => "fixed",
+        }
+    }
+}
+
+/// CSS `caption-side` (#143: `caption-top`, `caption-bottom`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CaptionSide {
+    Top = 1,
+    Bottom = 2,
+}
+
+impl CaptionSide {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
+/// CSS `backface-visibility` (#150: `backface-visible`, `backface-hidden`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BackfaceVisibility {
+    Visible = 1,
+    Hidden = 2,
+}
+
+impl BackfaceVisibility {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Visible => "visible",
+            Self::Hidden => "hidden",
+        }
+    }
+}
+
+/// CSS `transform-style` (#158: `transform-flat`, `transform-3d`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TransformStyle {
+    Flat = 1,
+    Preserve3d = 2,
+}
+
+impl TransformStyle {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Flat => "flat",
+            Self::Preserve3d => "preserve-3d",
+        }
+    }
+}
+
+/// Compact out-of-line storage (`68 B`, hard budget `<= 96 B` / `<= 128 B`) for
+/// Section 10 Tables (`#140..#143`) and Section 12 Transforms & Zoom (`#150..#160`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdTransforms {
+    /// Bitpacked table enums, backface/transform-style, perspective, rotate/scale/skew/transform flags.
+    pub flags: u32,
+    /// Bitpacked origin, translate, 3D, and zoom flags.
+    pub flags2: u32,
+    /// Independent `translate` X (px or % per `TRANSLATE_X_IS_PCT`).
+    pub translate_x: f32,
+    /// Independent `translate` Y (px or % per `TRANSLATE_Y_IS_PCT`).
+    pub translate_y: f32,
+    /// Independent `translate` Z (px).
+    pub translate_z: f32,
+    /// `perspective` distance in px (`perspective-dramatic`..`distant`, `perspective-[...]`).
+    pub perspective_px: f32,
+    /// `transform-origin` X (% or px per `ORIGIN_X_IS_PX`, default 50%).
+    pub origin_x: f32,
+    /// `transform-origin` Y (% or px per `ORIGIN_Y_IS_PX`, default 50%).
+    pub origin_y: f32,
+    /// `perspective-origin` X (% or px per `PERSP_ORIGIN_X_IS_PX`, default 50%).
+    pub persp_origin_x: f32,
+    /// `perspective-origin` Y (% or px per `PERSP_ORIGIN_Y_IS_PX`, default 50%).
+    pub persp_origin_y: f32,
+    /// Independent `rotate` angle in 1/16 deg.
+    pub rotate_q: i16,
+    /// `transform` `rotateX(...)` angle in 1/16 deg.
+    pub rotate_x_q: i16,
+    /// `transform` `rotateY(...)` angle in 1/16 deg.
+    pub rotate_y_q: i16,
+    /// `transform` `rotateZ(...)` angle in 1/16 deg.
+    pub rotate_z_q: i16,
+    /// Independent `scale` X in 1/1000 (`1000` = 100%, signed for `-scale-*`).
+    pub scale_x_q: i16,
+    /// Independent `scale` Y in 1/1000.
+    pub scale_y_q: i16,
+    /// Independent `scale` Z in 1/1000.
+    pub scale_z_q: i16,
+    /// `transform` `skewX(...)` angle in 1/16 deg.
+    pub skew_x_q: i16,
+    /// `transform` `skewY(...)` angle in 1/16 deg.
+    pub skew_y_q: i16,
+    /// `transform-origin` Z in 1/16 px.
+    pub origin_z_q: i16,
+    /// Table `border-spacing` X in 1/16 px.
+    pub border_spacing_x_q: u16,
+    /// Table `border-spacing` Y in 1/16 px.
+    pub border_spacing_y_q: u16,
+    /// CSS `zoom` factor in 1/1000 (`1000` = 100% / `normal`).
+    pub zoom_q: u16,
+    /// Explicit alignment padding.
+    pub _pad: u16,
+}
+
+impl Default for ColdTransforms {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdTransforms {
+    // flags bit layout (32 bits)
+    const BORDER_COLLAPSE_SHIFT: u32 = 0;
+    const BORDER_COLLAPSE_MASK: u32 = 0x3 << Self::BORDER_COLLAPSE_SHIFT;
+    const TABLE_LAYOUT_SHIFT: u32 = 2;
+    const TABLE_LAYOUT_MASK: u32 = 0x3 << Self::TABLE_LAYOUT_SHIFT;
+    const CAPTION_SIDE_SHIFT: u32 = 4;
+    const CAPTION_SIDE_MASK: u32 = 0x3 << Self::CAPTION_SIDE_SHIFT;
+    pub const HAS_BORDER_SPACING_X: u32 = 1 << 6;
+    pub const HAS_BORDER_SPACING_Y: u32 = 1 << 7;
+    const BACKFACE_SHIFT: u32 = 8;
+    const BACKFACE_MASK: u32 = 0x3 << Self::BACKFACE_SHIFT;
+    const TRANSFORM_STYLE_SHIFT: u32 = 10;
+    const TRANSFORM_STYLE_MASK: u32 = 0x3 << Self::TRANSFORM_STYLE_SHIFT;
+    pub const HAS_PERSPECTIVE: u32 = 1 << 12;
+    pub const PERSPECTIVE_NONE: u32 = 1 << 13;
+    pub const HAS_PERSP_ORIGIN_X: u32 = 1 << 14;
+    pub const HAS_PERSP_ORIGIN_Y: u32 = 1 << 15;
+    pub const PERSP_ORIGIN_X_IS_PX: u32 = 1 << 16;
+    pub const PERSP_ORIGIN_Y_IS_PX: u32 = 1 << 17;
+    pub const HAS_ROTATE: u32 = 1 << 18;
+    pub const ROTATE_NONE: u32 = 1 << 19;
+    pub const HAS_ROTATE_X: u32 = 1 << 20;
+    pub const HAS_ROTATE_Y: u32 = 1 << 21;
+    pub const HAS_ROTATE_Z: u32 = 1 << 22;
+    pub const HAS_SCALE_X: u32 = 1 << 23;
+    pub const HAS_SCALE_Y: u32 = 1 << 24;
+    pub const HAS_SCALE_Z: u32 = 1 << 25;
+    pub const SCALE_3D: u32 = 1 << 26;
+    pub const SCALE_NONE: u32 = 1 << 27;
+    pub const HAS_SKEW_X: u32 = 1 << 28;
+    pub const HAS_SKEW_Y: u32 = 1 << 29;
+    pub const TRANSFORM_NONE: u32 = 1 << 30;
+    pub const TRANSFORM_GPU: u32 = 1 << 31;
+
+    // flags2 bit layout
+    pub const TRANSFORM_CPU: u32 = 1 << 0;
+    pub const HAS_ARBITRARY_TRANSFORM: u32 = 1 << 1;
+    pub const HAS_ORIGIN_X: u32 = 1 << 2;
+    pub const HAS_ORIGIN_Y: u32 = 1 << 3;
+    pub const HAS_ORIGIN_Z: u32 = 1 << 4;
+    pub const ORIGIN_X_IS_PX: u32 = 1 << 5;
+    pub const ORIGIN_Y_IS_PX: u32 = 1 << 6;
+    pub const HAS_TRANSLATE_X: u32 = 1 << 7;
+    pub const HAS_TRANSLATE_Y: u32 = 1 << 8;
+    pub const HAS_TRANSLATE_Z: u32 = 1 << 9;
+    pub const TRANSLATE_X_IS_PCT: u32 = 1 << 10;
+    pub const TRANSLATE_Y_IS_PCT: u32 = 1 << 11;
+    pub const TRANSLATE_3D: u32 = 1 << 12;
+    pub const TRANSLATE_NONE: u32 = 1 << 13;
+    pub const HAS_ZOOM: u32 = 1 << 14;
+    pub const ZOOM_NORMAL: u32 = 1 << 15;
+
+    pub const EMPTY: Self = Self {
+        flags: 0,
+        flags2: 0,
+        translate_x: 0.0,
+        translate_y: 0.0,
+        translate_z: 0.0,
+        perspective_px: 0.0,
+        origin_x: 50.0,
+        origin_y: 50.0,
+        persp_origin_x: 50.0,
+        persp_origin_y: 50.0,
+        rotate_q: 0,
+        rotate_x_q: 0,
+        rotate_y_q: 0,
+        rotate_z_q: 0,
+        scale_x_q: 1000,
+        scale_y_q: 1000,
+        scale_z_q: 1000,
+        skew_x_q: 0,
+        skew_y_q: 0,
+        origin_z_q: 0,
+        border_spacing_x_q: 0,
+        border_spacing_y_q: 0,
+        zoom_q: 1000,
+        _pad: 0,
+    };
+
+    #[inline]
+    pub fn encode_q16_i16(v: f32) -> i16 {
+        (v * 16.0).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+    }
+
+    #[inline]
+    pub const fn decode_q16_i16(q: i16) -> f32 {
+        (q as f32) / 16.0
+    }
+
+    #[inline]
+    pub fn encode_q16_u16(v: f32) -> u16 {
+        (v.max(0.0) * 16.0).round().clamp(0.0, f32::from(u16::MAX)) as u16
+    }
+
+    #[inline]
+    pub const fn decode_q16_u16(q: u16) -> f32 {
+        (q as f32) / 16.0
+    }
+
+    #[inline]
+    pub fn encode_scale_q1000(v: f32) -> i16 {
+        (v * 1000.0).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+    }
+
+    #[inline]
+    pub const fn decode_scale_q1000(q: i16) -> f32 {
+        (q as f32) / 1000.0
+    }
+
+    #[inline]
+    pub fn encode_zoom_q1000(v: f32) -> u16 {
+        (v.max(0.0) * 1000.0).round().clamp(0.0, f32::from(u16::MAX)) as u16
+    }
+
+    #[inline]
+    pub const fn decode_zoom_q1000(q: u16) -> f32 {
+        (q as f32) / 1000.0
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.flags == 0 && self.flags2 == 0
+    }
+
+    // --- Section 10: Tables (#140..#143) ---
+
+    #[inline]
+    pub const fn border_collapse(&self) -> Option<BorderCollapse> {
+        match (self.flags >> Self::BORDER_COLLAPSE_SHIFT) & 0x3 {
+            1 => Some(BorderCollapse::Collapse),
+            2 => Some(BorderCollapse::Separate),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_border_collapse(&mut self, v: Option<BorderCollapse>) {
+        let bits = match v {
+            Some(bc) => bc as u32,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::BORDER_COLLAPSE_MASK) | (bits << Self::BORDER_COLLAPSE_SHIFT);
+    }
+
+    #[inline]
+    pub const fn table_layout(&self) -> Option<TableLayout> {
+        match (self.flags >> Self::TABLE_LAYOUT_SHIFT) & 0x3 {
+            1 => Some(TableLayout::Auto),
+            2 => Some(TableLayout::Fixed),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_table_layout(&mut self, v: Option<TableLayout>) {
+        let bits = match v {
+            Some(tl) => tl as u32,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::TABLE_LAYOUT_MASK) | (bits << Self::TABLE_LAYOUT_SHIFT);
+    }
+
+    #[inline]
+    pub const fn caption_side(&self) -> Option<CaptionSide> {
+        match (self.flags >> Self::CAPTION_SIDE_SHIFT) & 0x3 {
+            1 => Some(CaptionSide::Top),
+            2 => Some(CaptionSide::Bottom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_caption_side(&mut self, v: Option<CaptionSide>) {
+        let bits = match v {
+            Some(cs) => cs as u32,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::CAPTION_SIDE_MASK) | (bits << Self::CAPTION_SIDE_SHIFT);
+    }
+
+    #[inline]
+    pub const fn border_spacing_x(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_BORDER_SPACING_X) != 0 {
+            Some(Self::decode_q16_u16(self.border_spacing_x_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn border_spacing_y(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_BORDER_SPACING_Y) != 0 {
+            Some(Self::decode_q16_u16(self.border_spacing_y_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_border_spacing_x(&mut self, px: f32) {
+        self.flags |= Self::HAS_BORDER_SPACING_X;
+        self.border_spacing_x_q = Self::encode_q16_u16(px);
+    }
+
+    #[inline]
+    pub fn set_border_spacing_y(&mut self, px: f32) {
+        self.flags |= Self::HAS_BORDER_SPACING_Y;
+        self.border_spacing_y_q = Self::encode_q16_u16(px);
+    }
+
+    #[inline]
+    pub fn set_border_spacing(&mut self, px: f32) {
+        let q = Self::encode_q16_u16(px);
+        self.flags |= Self::HAS_BORDER_SPACING_X | Self::HAS_BORDER_SPACING_Y;
+        self.border_spacing_x_q = q;
+        self.border_spacing_y_q = q;
+    }
+
+    // --- Section 12: Transforms (#150..#160) ---
+
+    #[inline]
+    pub const fn backface_visibility(&self) -> Option<BackfaceVisibility> {
+        match (self.flags >> Self::BACKFACE_SHIFT) & 0x3 {
+            1 => Some(BackfaceVisibility::Visible),
+            2 => Some(BackfaceVisibility::Hidden),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_backface_visibility(&mut self, v: Option<BackfaceVisibility>) {
+        let bits = match v {
+            Some(bv) => bv as u32,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::BACKFACE_MASK) | (bits << Self::BACKFACE_SHIFT);
+    }
+
+    #[inline]
+    pub const fn transform_style(&self) -> Option<TransformStyle> {
+        match (self.flags >> Self::TRANSFORM_STYLE_SHIFT) & 0x3 {
+            1 => Some(TransformStyle::Flat),
+            2 => Some(TransformStyle::Preserve3d),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_transform_style(&mut self, v: Option<TransformStyle>) {
+        let bits = match v {
+            Some(ts) => ts as u32,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::TRANSFORM_STYLE_MASK) | (bits << Self::TRANSFORM_STYLE_SHIFT);
+    }
+
+    #[inline]
+    pub const fn perspective(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_PERSPECTIVE) != 0 {
+            Some(self.perspective_px)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn perspective_none(&self) -> bool {
+        (self.flags & Self::PERSPECTIVE_NONE) != 0
+    }
+
+    #[inline]
+    pub fn set_perspective(&mut self, px: f32) {
+        self.flags = (self.flags & !Self::PERSPECTIVE_NONE) | Self::HAS_PERSPECTIVE;
+        self.perspective_px = px.max(0.0);
+    }
+
+    #[inline]
+    pub fn set_perspective_none(&mut self) {
+        self.flags = (self.flags & !Self::HAS_PERSPECTIVE) | Self::PERSPECTIVE_NONE;
+        self.perspective_px = 0.0;
+    }
+
+    #[inline]
+    pub const fn perspective_origin_x(&self) -> Option<BgCoord> {
+        if (self.flags & Self::HAS_PERSP_ORIGIN_X) != 0 {
+            if (self.flags & Self::PERSP_ORIGIN_X_IS_PX) != 0 {
+                Some(BgCoord::Px(self.persp_origin_x))
+            } else {
+                Some(BgCoord::Percent(self.persp_origin_x))
+            }
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn perspective_origin_y(&self) -> Option<BgCoord> {
+        if (self.flags & Self::HAS_PERSP_ORIGIN_Y) != 0 {
+            if (self.flags & Self::PERSP_ORIGIN_Y_IS_PX) != 0 {
+                Some(BgCoord::Px(self.persp_origin_y))
+            } else {
+                Some(BgCoord::Percent(self.persp_origin_y))
+            }
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_perspective_origin_x(&mut self, coord: BgCoord) {
+        self.flags |= Self::HAS_PERSP_ORIGIN_X;
+        match coord {
+            BgCoord::Px(v) => {
+                self.flags |= Self::PERSP_ORIGIN_X_IS_PX;
+                self.persp_origin_x = v;
+            }
+            BgCoord::Percent(v) => {
+                self.flags &= !Self::PERSP_ORIGIN_X_IS_PX;
+                self.persp_origin_x = v;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn set_perspective_origin_y(&mut self, coord: BgCoord) {
+        self.flags |= Self::HAS_PERSP_ORIGIN_Y;
+        match coord {
+            BgCoord::Px(v) => {
+                self.flags |= Self::PERSP_ORIGIN_Y_IS_PX;
+                self.persp_origin_y = v;
+            }
+            BgCoord::Percent(v) => {
+                self.flags &= !Self::PERSP_ORIGIN_Y_IS_PX;
+                self.persp_origin_y = v;
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn rotate(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_ROTATE) != 0 {
+            Some(Self::decode_q16_i16(self.rotate_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn rotate_none(&self) -> bool {
+        (self.flags & Self::ROTATE_NONE) != 0
+    }
+
+    #[inline]
+    pub fn set_rotate(&mut self, deg: f32) {
+        self.flags = (self.flags & !Self::ROTATE_NONE) | Self::HAS_ROTATE;
+        self.rotate_q = Self::encode_q16_i16(deg);
+    }
+
+    #[inline]
+    pub fn set_rotate_none(&mut self) {
+        self.flags = (self.flags & !Self::HAS_ROTATE) | Self::ROTATE_NONE;
+        self.rotate_q = 0;
+    }
+
+    #[inline]
+    pub const fn rotate_x(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_ROTATE_X) != 0 {
+            Some(Self::decode_q16_i16(self.rotate_x_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_rotate_x(&mut self, deg: f32) {
+        self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_ROTATE_X;
+        self.flags2 &= !Self::HAS_ARBITRARY_TRANSFORM;
+        self.rotate_x_q = Self::encode_q16_i16(deg);
+    }
+
+    #[inline]
+    pub const fn rotate_y(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_ROTATE_Y) != 0 {
+            Some(Self::decode_q16_i16(self.rotate_y_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_rotate_y(&mut self, deg: f32) {
+        self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_ROTATE_Y;
+        self.flags2 &= !Self::HAS_ARBITRARY_TRANSFORM;
+        self.rotate_y_q = Self::encode_q16_i16(deg);
+    }
+
+    #[inline]
+    pub const fn rotate_z(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_ROTATE_Z) != 0 {
+            Some(Self::decode_q16_i16(self.rotate_z_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_rotate_z(&mut self, deg: f32) {
+        self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_ROTATE_Z;
+        self.flags2 &= !Self::HAS_ARBITRARY_TRANSFORM;
+        self.rotate_z_q = Self::encode_q16_i16(deg);
+    }
+
+    #[inline]
+    pub const fn scale_x(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_SCALE_X) != 0 {
+            Some(Self::decode_scale_q1000(self.scale_x_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn scale_y(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_SCALE_Y) != 0 {
+            Some(Self::decode_scale_q1000(self.scale_y_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn scale_z(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_SCALE_Z) != 0 {
+            Some(Self::decode_scale_q1000(self.scale_z_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn scale_3d(&self) -> bool {
+        (self.flags & Self::SCALE_3D) != 0
+    }
+
+    #[inline]
+    pub const fn scale_none(&self) -> bool {
+        (self.flags & Self::SCALE_NONE) != 0
+    }
+
+    #[inline]
+    pub fn set_scale(&mut self, factor: f32) {
+        let q = Self::encode_scale_q1000(factor);
+        self.flags = (self.flags & !Self::SCALE_NONE) | Self::HAS_SCALE_X | Self::HAS_SCALE_Y;
+        self.scale_x_q = q;
+        self.scale_y_q = q;
+    }
+
+    #[inline]
+    pub fn set_scale_x(&mut self, factor: f32) {
+        self.flags = (self.flags & !Self::SCALE_NONE) | Self::HAS_SCALE_X;
+        self.scale_x_q = Self::encode_scale_q1000(factor);
+    }
+
+    #[inline]
+    pub fn set_scale_y(&mut self, factor: f32) {
+        self.flags = (self.flags & !Self::SCALE_NONE) | Self::HAS_SCALE_Y;
+        self.scale_y_q = Self::encode_scale_q1000(factor);
+    }
+
+    #[inline]
+    pub fn set_scale_z(&mut self, factor: f32) {
+        self.flags = (self.flags & !Self::SCALE_NONE) | Self::HAS_SCALE_Z | Self::SCALE_3D;
+        self.scale_z_q = Self::encode_scale_q1000(factor);
+    }
+
+    #[inline]
+    pub fn set_scale_3d(&mut self) {
+        self.flags = (self.flags & !Self::SCALE_NONE) | Self::SCALE_3D;
+    }
+
+    #[inline]
+    pub fn set_scale_none(&mut self) {
+        self.flags = (self.flags & !(Self::HAS_SCALE_X | Self::HAS_SCALE_Y | Self::HAS_SCALE_Z | Self::SCALE_3D))
+            | Self::SCALE_NONE;
+        self.scale_x_q = 1000;
+        self.scale_y_q = 1000;
+        self.scale_z_q = 1000;
+    }
+
+    #[inline]
+    pub const fn skew_x(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_SKEW_X) != 0 {
+            Some(Self::decode_q16_i16(self.skew_x_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn skew_y(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_SKEW_Y) != 0 {
+            Some(Self::decode_q16_i16(self.skew_y_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_skew(&mut self, deg: f32) {
+        let q = Self::encode_q16_i16(deg);
+        self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_SKEW_X | Self::HAS_SKEW_Y;
+        self.flags2 &= !Self::HAS_ARBITRARY_TRANSFORM;
+        self.skew_x_q = q;
+        self.skew_y_q = q;
+    }
+
+    #[inline]
+    pub fn set_skew_x(&mut self, deg: f32) {
+        self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_SKEW_X;
+        self.flags2 &= !Self::HAS_ARBITRARY_TRANSFORM;
+        self.skew_x_q = Self::encode_q16_i16(deg);
+    }
+
+    #[inline]
+    pub fn set_skew_y(&mut self, deg: f32) {
+        self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::HAS_SKEW_Y;
+        self.flags2 &= !Self::HAS_ARBITRARY_TRANSFORM;
+        self.skew_y_q = Self::encode_q16_i16(deg);
+    }
+
+    #[inline]
+    pub const fn transform_none(&self) -> bool {
+        (self.flags & Self::TRANSFORM_NONE) != 0
+    }
+
+    #[inline]
+    pub const fn transform_gpu(&self) -> bool {
+        (self.flags & Self::TRANSFORM_GPU) != 0
+    }
+
+    #[inline]
+    pub const fn transform_cpu(&self) -> bool {
+        (self.flags2 & Self::TRANSFORM_CPU) != 0
+    }
+
+    #[inline]
+    pub fn set_transform_none(&mut self) {
+        self.flags = (self.flags
+            & !(Self::HAS_ROTATE_X
+                | Self::HAS_ROTATE_Y
+                | Self::HAS_ROTATE_Z
+                | Self::HAS_SKEW_X
+                | Self::HAS_SKEW_Y
+                | Self::TRANSFORM_GPU))
+            | Self::TRANSFORM_NONE;
+        self.flags2 &= !(Self::TRANSFORM_CPU | Self::HAS_ARBITRARY_TRANSFORM);
+        self.rotate_x_q = 0;
+        self.rotate_y_q = 0;
+        self.rotate_z_q = 0;
+        self.skew_x_q = 0;
+        self.skew_y_q = 0;
+    }
+
+    #[inline]
+    pub fn set_transform_gpu(&mut self) {
+        self.flags = (self.flags & !Self::TRANSFORM_NONE) | Self::TRANSFORM_GPU;
+        self.flags2 &= !(Self::TRANSFORM_CPU | Self::HAS_ARBITRARY_TRANSFORM);
+    }
+
+    #[inline]
+    pub fn set_transform_cpu(&mut self) {
+        self.flags &= !(Self::TRANSFORM_NONE | Self::TRANSFORM_GPU);
+        self.flags2 = (self.flags2 & !Self::HAS_ARBITRARY_TRANSFORM) | Self::TRANSFORM_CPU;
+    }
+
+    #[inline]
+    pub const fn origin_x(&self) -> Option<BgCoord> {
+        if (self.flags2 & Self::HAS_ORIGIN_X) != 0 {
+            if (self.flags2 & Self::ORIGIN_X_IS_PX) != 0 {
+                Some(BgCoord::Px(self.origin_x))
+            } else {
+                Some(BgCoord::Percent(self.origin_x))
+            }
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn origin_y(&self) -> Option<BgCoord> {
+        if (self.flags2 & Self::HAS_ORIGIN_Y) != 0 {
+            if (self.flags2 & Self::ORIGIN_Y_IS_PX) != 0 {
+                Some(BgCoord::Px(self.origin_y))
+            } else {
+                Some(BgCoord::Percent(self.origin_y))
+            }
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn origin_z(&self) -> Option<f32> {
+        if (self.flags2 & Self::HAS_ORIGIN_Z) != 0 {
+            Some(Self::decode_q16_i16(self.origin_z_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_origin_x(&mut self, coord: BgCoord) {
+        self.flags2 |= Self::HAS_ORIGIN_X;
+        match coord {
+            BgCoord::Px(v) => {
+                self.flags2 |= Self::ORIGIN_X_IS_PX;
+                self.origin_x = v;
+            }
+            BgCoord::Percent(v) => {
+                self.flags2 &= !Self::ORIGIN_X_IS_PX;
+                self.origin_x = v;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn set_origin_y(&mut self, coord: BgCoord) {
+        self.flags2 |= Self::HAS_ORIGIN_Y;
+        match coord {
+            BgCoord::Px(v) => {
+                self.flags2 |= Self::ORIGIN_Y_IS_PX;
+                self.origin_y = v;
+            }
+            BgCoord::Percent(v) => {
+                self.flags2 &= !Self::ORIGIN_Y_IS_PX;
+                self.origin_y = v;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn set_origin_z(&mut self, px: f32) {
+        self.flags2 |= Self::HAS_ORIGIN_Z;
+        self.origin_z_q = Self::encode_q16_i16(px);
+    }
+
+    #[inline]
+    pub const fn translate_x(&self) -> Option<BgCoord> {
+        if (self.flags2 & Self::HAS_TRANSLATE_X) != 0 {
+            if (self.flags2 & Self::TRANSLATE_X_IS_PCT) != 0 {
+                Some(BgCoord::Percent(self.translate_x))
+            } else {
+                Some(BgCoord::Px(self.translate_x))
+            }
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn translate_y(&self) -> Option<BgCoord> {
+        if (self.flags2 & Self::HAS_TRANSLATE_Y) != 0 {
+            if (self.flags2 & Self::TRANSLATE_Y_IS_PCT) != 0 {
+                Some(BgCoord::Percent(self.translate_y))
+            } else {
+                Some(BgCoord::Px(self.translate_y))
+            }
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn translate_z(&self) -> Option<f32> {
+        if (self.flags2 & Self::HAS_TRANSLATE_Z) != 0 {
+            Some(self.translate_z)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn translate_3d(&self) -> bool {
+        (self.flags2 & Self::TRANSLATE_3D) != 0
+    }
+
+    #[inline]
+    pub const fn translate_none(&self) -> bool {
+        (self.flags2 & Self::TRANSLATE_NONE) != 0
+    }
+
+    #[inline]
+    pub fn set_translate(&mut self, coord: BgCoord) {
+        self.set_translate_x(coord);
+        self.set_translate_y(coord);
+    }
+
+    #[inline]
+    pub fn set_translate_x(&mut self, coord: BgCoord) {
+        self.flags2 = (self.flags2 & !Self::TRANSLATE_NONE) | Self::HAS_TRANSLATE_X;
+        match coord {
+            BgCoord::Px(v) => {
+                self.flags2 &= !Self::TRANSLATE_X_IS_PCT;
+                self.translate_x = v;
+            }
+            BgCoord::Percent(v) => {
+                self.flags2 |= Self::TRANSLATE_X_IS_PCT;
+                self.translate_x = v;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn set_translate_y(&mut self, coord: BgCoord) {
+        self.flags2 = (self.flags2 & !Self::TRANSLATE_NONE) | Self::HAS_TRANSLATE_Y;
+        match coord {
+            BgCoord::Px(v) => {
+                self.flags2 &= !Self::TRANSLATE_Y_IS_PCT;
+                self.translate_y = v;
+            }
+            BgCoord::Percent(v) => {
+                self.flags2 |= Self::TRANSLATE_Y_IS_PCT;
+                self.translate_y = v;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn set_translate_z(&mut self, px: f32) {
+        self.flags2 =
+            (self.flags2 & !Self::TRANSLATE_NONE) | Self::HAS_TRANSLATE_Z | Self::TRANSLATE_3D;
+        self.translate_z = px;
+    }
+
+    #[inline]
+    pub fn set_translate_3d(&mut self) {
+        self.flags2 = (self.flags2 & !Self::TRANSLATE_NONE) | Self::TRANSLATE_3D;
+    }
+
+    #[inline]
+    pub fn set_translate_none(&mut self) {
+        self.flags2 = (self.flags2
+            & !(Self::HAS_TRANSLATE_X
+                | Self::HAS_TRANSLATE_Y
+                | Self::HAS_TRANSLATE_Z
+                | Self::TRANSLATE_X_IS_PCT
+                | Self::TRANSLATE_Y_IS_PCT
+                | Self::TRANSLATE_3D))
+            | Self::TRANSLATE_NONE;
+        self.translate_x = 0.0;
+        self.translate_y = 0.0;
+        self.translate_z = 0.0;
+    }
+
+    #[inline]
+    pub const fn zoom(&self) -> Option<f32> {
+        if (self.flags2 & Self::HAS_ZOOM) != 0 {
+            Some(Self::decode_zoom_q1000(self.zoom_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn zoom_normal(&self) -> bool {
+        (self.flags2 & Self::ZOOM_NORMAL) != 0
+    }
+
+    #[inline]
+    pub fn set_zoom(&mut self, factor: f32) {
+        self.flags2 = (self.flags2 & !Self::ZOOM_NORMAL) | Self::HAS_ZOOM;
+        self.zoom_q = Self::encode_zoom_q1000(factor);
+    }
+
+    #[inline]
+    pub fn set_zoom_normal(&mut self) {
+        self.flags2 = (self.flags2 & !Self::HAS_ZOOM) | Self::ZOOM_NORMAL;
+        self.zoom_q = 1000;
+    }
+
+    #[inline]
+    pub const fn has_active_transform(&self) -> bool {
+        let has_t = ((self.flags2 & Self::HAS_TRANSLATE_X) != 0 && self.translate_x != 0.0)
+            || ((self.flags2 & Self::HAS_TRANSLATE_Y) != 0 && self.translate_y != 0.0)
+            || ((self.flags2 & Self::HAS_TRANSLATE_Z) != 0 && self.translate_z != 0.0);
+        let has_r = ((self.flags & Self::HAS_ROTATE) != 0 && self.rotate_q != 0)
+            || ((self.flags & Self::HAS_ROTATE_X) != 0 && self.rotate_x_q != 0)
+            || ((self.flags & Self::HAS_ROTATE_Y) != 0 && self.rotate_y_q != 0)
+            || ((self.flags & Self::HAS_ROTATE_Z) != 0 && self.rotate_z_q != 0);
+        let has_s = ((self.flags & Self::HAS_SCALE_X) != 0 && self.scale_x_q != 1000)
+            || ((self.flags & Self::HAS_SCALE_Y) != 0 && self.scale_y_q != 1000)
+            || ((self.flags & Self::HAS_SCALE_Z) != 0 && self.scale_z_q != 1000);
+        let has_sk = ((self.flags & Self::HAS_SKEW_X) != 0 && self.skew_x_q != 0)
+            || ((self.flags & Self::HAS_SKEW_Y) != 0 && self.skew_y_q != 0);
+        has_t || has_r || has_s || has_sk || (self.flags2 & Self::HAS_ARBITRARY_TRANSFORM) != 0
+    }
+
+    #[inline]
+    pub const fn has_active_perspective(&self) -> bool {
+        (self.flags & Self::HAS_PERSPECTIVE) != 0 && self.perspective_px > 0.0
+    }
+
+    #[inline]
+    pub const fn has_active_zoom(&self) -> bool {
+        (self.flags2 & Self::HAS_ZOOM) != 0 && self.zoom_q != 1000
+    }
+
+    #[inline]
+    pub const fn needs_container_transforms(&self) -> bool {
+        self.has_active_transform()
+            || self.has_active_perspective()
+            || self.has_active_zoom()
+            || matches!(self.transform_style(), Some(TransformStyle::Preserve3d))
+            || matches!(self.backface_visibility(), Some(BackfaceVisibility::Hidden))
+    }
+}
+
 /// Combined cold bundle allocated only when a widget combines multiple cold families
-/// (e.g. cold layout + gradient background + custom border/outline + effects).
+/// (e.g. cold layout + gradient background + custom border/outline + effects + filters + transforms).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdFull {
     pub layout: ColdLayout,
@@ -5578,6 +6552,7 @@ pub struct ColdFull {
     pub border: ColdBorderOutline,
     pub effects: ColdEffects,
     pub filters: ColdFilters,
+    pub transforms: ColdTransforms,
 }
 
 impl Default for ColdFull {
@@ -5594,6 +6569,7 @@ impl ColdFull {
         border: ColdBorderOutline::EMPTY,
         effects: ColdEffects::EMPTY,
         filters: ColdFilters::EMPTY,
+        transforms: ColdTransforms::EMPTY,
     };
 }
 
@@ -5606,6 +6582,7 @@ pub enum StaticCold {
     Border(&'static ColdBorderOutline),
     Effects(&'static ColdEffects),
     Filters(&'static ColdFilters),
+    Transforms(&'static ColdTransforms),
     Full(&'static ColdFull),
 }
 
@@ -5615,7 +6592,12 @@ impl StaticCold {
         match self {
             Self::Layout(l) => Some(l),
             Self::Full(f) => Some(&f.layout),
-            Self::None | Self::Bg(_) | Self::Border(_) | Self::Effects(_) | Self::Filters(_) => None,
+            Self::None
+            | Self::Bg(_)
+            | Self::Border(_)
+            | Self::Effects(_)
+            | Self::Filters(_)
+            | Self::Transforms(_) => None,
         }
     }
 
@@ -5624,7 +6606,12 @@ impl StaticCold {
         match self {
             Self::Bg(b) => Some(b),
             Self::Full(f) => Some(&f.bg),
-            Self::None | Self::Layout(_) | Self::Border(_) | Self::Effects(_) | Self::Filters(_) => None,
+            Self::None
+            | Self::Layout(_)
+            | Self::Border(_)
+            | Self::Effects(_)
+            | Self::Filters(_)
+            | Self::Transforms(_) => None,
         }
     }
 
@@ -5633,7 +6620,12 @@ impl StaticCold {
         match self {
             Self::Border(bo) => Some(bo),
             Self::Full(f) => Some(&f.border),
-            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Effects(_) | Self::Filters(_) => None,
+            Self::None
+            | Self::Layout(_)
+            | Self::Bg(_)
+            | Self::Effects(_)
+            | Self::Filters(_)
+            | Self::Transforms(_) => None,
         }
     }
 
@@ -5642,7 +6634,12 @@ impl StaticCold {
         match self {
             Self::Effects(e) => Some(e),
             Self::Full(f) => Some(&f.effects),
-            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Border(_) | Self::Filters(_) => None,
+            Self::None
+            | Self::Layout(_)
+            | Self::Bg(_)
+            | Self::Border(_)
+            | Self::Filters(_)
+            | Self::Transforms(_) => None,
         }
     }
 
@@ -5651,7 +6648,26 @@ impl StaticCold {
         match self {
             Self::Filters(fi) => Some(fi),
             Self::Full(f) => Some(&f.filters),
-            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Border(_) | Self::Effects(_) => None,
+            Self::None
+            | Self::Layout(_)
+            | Self::Bg(_)
+            | Self::Border(_)
+            | Self::Effects(_)
+            | Self::Transforms(_) => None,
+        }
+    }
+
+    #[inline]
+    pub const fn transforms(self) -> Option<&'static ColdTransforms> {
+        match self {
+            Self::Transforms(tr) => Some(tr),
+            Self::Full(f) => Some(&f.transforms),
+            Self::None
+            | Self::Layout(_)
+            | Self::Bg(_)
+            | Self::Border(_)
+            | Self::Effects(_)
+            | Self::Filters(_) => None,
         }
     }
 }
@@ -5662,7 +6678,7 @@ pub const fn compute_features(
     cold: Option<&ColdLayout>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_all(hot, cold, None, None, None, None, typo)
+    compute_features_all(hot, cold, None, None, None, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot, cold layout, cold background,
@@ -5675,11 +6691,12 @@ pub const fn compute_features_full(
     effects: Option<&ColdEffects>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_all(hot, cold, bg, border, effects, None, typo)
+    compute_features_all(hot, cold, bg, border, effects, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot and ALL cold storage families
-/// (layout, background, border/outline, effects, filters, and typography).
+/// (layout, background, border/outline, effects, filters, transforms, and typography).
+#[allow(clippy::too_many_arguments)]
 pub const fn compute_features_all(
     hot: &HotStyle,
     cold: Option<&ColdLayout>,
@@ -5687,6 +6704,7 @@ pub const fn compute_features_all(
     border: Option<&ColdBorderOutline>,
     effects: Option<&ColdEffects>,
     filters: Option<&ColdFilters>,
+    transforms: Option<&ColdTransforms>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
     let mut bits: u32 = 0;
@@ -5903,11 +6921,17 @@ pub const fn compute_features_all(
         }
     }
 
+    if let Some(tr) = transforms {
+        if tr.needs_container_transforms() {
+            bits |= FeatureFlags::HAS_TRANSFORMS.0;
+        }
+    }
+
     FeatureFlags(bits)
 }
 
 /// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdBackground`], [`ColdBorderOutline`],
-/// [`ColdEffects`], and [`ColdFilters`].
+/// [`ColdEffects`], [`ColdFilters`], and [`ColdTransforms`].
 /// Single-pointer payload variants keep `size_of::<ColdStorage>() == 16 B` and `size_of::<IssStyle>() <= 192 B`.
 #[derive(Debug, Clone, Default)]
 pub enum ColdStorage {
@@ -5918,12 +6942,14 @@ pub enum ColdStorage {
     StaticBorder(&'static ColdBorderOutline),
     StaticEffects(&'static ColdEffects),
     StaticFilters(&'static ColdFilters),
+    StaticTransforms(&'static ColdTransforms),
     StaticFull(&'static ColdFull),
     Owned(Box<ColdLayout>),
     OwnedBg(Box<ColdBackground>),
     OwnedBorder(Box<ColdBorderOutline>),
     OwnedEffects(Box<ColdEffects>),
     OwnedFilters(Box<ColdFilters>),
+    OwnedTransforms(Box<ColdTransforms>),
     OwnedFull(Box<ColdFull>),
 }
 
@@ -5940,10 +6966,12 @@ impl ColdStorage {
             | Self::StaticBorder(_)
             | Self::StaticEffects(_)
             | Self::StaticFilters(_)
+            | Self::StaticTransforms(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_) => None,
+            | Self::OwnedFilters(_)
+            | Self::OwnedTransforms(_) => None,
         }
     }
 
@@ -5959,10 +6987,12 @@ impl ColdStorage {
             | Self::StaticBorder(_)
             | Self::StaticEffects(_)
             | Self::StaticFilters(_)
+            | Self::StaticTransforms(_)
             | Self::Owned(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_) => None,
+            | Self::OwnedFilters(_)
+            | Self::OwnedTransforms(_) => None,
         }
     }
 
@@ -5978,10 +7008,12 @@ impl ColdStorage {
             | Self::StaticBg(_)
             | Self::StaticEffects(_)
             | Self::StaticFilters(_)
+            | Self::StaticTransforms(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_) => None,
+            | Self::OwnedFilters(_)
+            | Self::OwnedTransforms(_) => None,
         }
     }
 
@@ -5997,10 +7029,12 @@ impl ColdStorage {
             | Self::StaticBg(_)
             | Self::StaticBorder(_)
             | Self::StaticFilters(_)
+            | Self::StaticTransforms(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
-            | Self::OwnedFilters(_) => None,
+            | Self::OwnedFilters(_)
+            | Self::OwnedTransforms(_) => None,
         }
     }
 
@@ -6016,10 +7050,33 @@ impl ColdStorage {
             | Self::StaticBg(_)
             | Self::StaticBorder(_)
             | Self::StaticEffects(_)
+            | Self::StaticTransforms(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
-            | Self::OwnedEffects(_) => None,
+            | Self::OwnedEffects(_)
+            | Self::OwnedTransforms(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn transforms_ref(&self) -> Option<&ColdTransforms> {
+        match self {
+            Self::StaticTransforms(tr) => Some(tr),
+            Self::OwnedTransforms(tr) => Some(tr),
+            Self::StaticFull(f) => Some(&f.transforms),
+            Self::OwnedFull(f) => Some(&f.transforms),
+            Self::None
+            | Self::Static(_)
+            | Self::StaticBg(_)
+            | Self::StaticBorder(_)
+            | Self::StaticEffects(_)
+            | Self::StaticFilters(_)
+            | Self::Owned(_)
+            | Self::OwnedBg(_)
+            | Self::OwnedBorder(_)
+            | Self::OwnedEffects(_)
+            | Self::OwnedFilters(_) => None,
         }
     }
 
@@ -6030,6 +7087,7 @@ impl ColdStorage {
             border: self.border_ref().copied().unwrap_or(ColdBorderOutline::EMPTY),
             effects: self.effects_ref().copied().unwrap_or(ColdEffects::EMPTY),
             filters: self.filters_ref().copied().unwrap_or(ColdFilters::EMPTY),
+            transforms: self.transforms_ref().copied().unwrap_or(ColdTransforms::EMPTY),
         };
         *self = Self::OwnedFull(Box::new(full));
         match self {
@@ -6157,6 +7215,30 @@ impl ColdStorage {
             _ => &mut self.promote_to_full().filters,
         }
     }
+
+    #[inline]
+    pub fn make_mut_transforms(&mut self) -> &mut ColdTransforms {
+        match self {
+            Self::None => {
+                *self = Self::OwnedTransforms(Box::new(ColdTransforms::EMPTY));
+                match self {
+                    Self::OwnedTransforms(tr) => tr,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticTransforms(s) => {
+                let copy = **s;
+                *self = Self::OwnedTransforms(Box::new(copy));
+                match self {
+                    Self::OwnedTransforms(tr) => tr,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedTransforms(tr) => tr,
+            Self::OwnedFull(f) => &mut f.transforms,
+            _ => &mut self.promote_to_full().transforms,
+        }
+    }
 }
 
 impl PartialEq for ColdStorage {
@@ -6171,7 +7253,9 @@ impl PartialEq for ColdStorage {
         let eb = other.effects_ref().unwrap_or(&ColdEffects::EMPTY);
         let fa = self.filters_ref().unwrap_or(&ColdFilters::EMPTY);
         let fb = other.filters_ref().unwrap_or(&ColdFilters::EMPTY);
-        la == lb && ba == bb && boa == bob && ea == eb && fa == fb
+        let ta = self.transforms_ref().unwrap_or(&ColdTransforms::EMPTY);
+        let tb = other.transforms_ref().unwrap_or(&ColdTransforms::EMPTY);
+        la == lb && ba == bb && boa == bob && ea == eb && fa == fb && ta == tb
     }
 }
 
@@ -6533,6 +7617,52 @@ pub enum StyleOp {
     BackdropOpacity(f32),
     BackdropSaturate(f32),
     BackdropSepia(f32),
+
+    // Section 10: Tables (#140..#143)
+    BorderCollapse(BorderCollapse),
+    BorderSpacing(f32),
+    BorderSpacingX(f32),
+    BorderSpacingY(f32),
+    TableLayout(TableLayout),
+    CaptionSide(CaptionSide),
+
+    // Section 12: Transforms & Zoom (#150..#160)
+    BackfaceVisibility(BackfaceVisibility),
+    Perspective(f32),
+    PerspectiveNone,
+    PerspectiveOriginPreset(BgPositionPreset),
+    PerspectiveOriginX(BgCoord),
+    PerspectiveOriginY(BgCoord),
+    Rotate(f32),
+    RotateNone,
+    RotateX(f32),
+    RotateY(f32),
+    RotateZ(f32),
+    Scale(f32),
+    ScaleX(f32),
+    ScaleY(f32),
+    ScaleZ(f32),
+    Scale3d,
+    ScaleNone,
+    Skew(f32),
+    SkewX(f32),
+    SkewY(f32),
+    TransformNone,
+    TransformGpu,
+    TransformCpu,
+    TransformOriginPreset(BgPositionPreset),
+    TransformOriginX(BgCoord),
+    TransformOriginY(BgCoord),
+    TransformOriginZ(f32),
+    TransformStyle(TransformStyle),
+    Translate(BgCoord),
+    TranslateX(BgCoord),
+    TranslateY(BgCoord),
+    TranslateZ(f32),
+    Translate3d,
+    TranslateNone,
+    Zoom(f32),
+    ZoomNormal,
 }
 
 /// One sparse conditional style override entry (`VariantKey` + [`StyleOp`]).
@@ -6739,6 +7869,11 @@ impl TwStyle {
     }
 
     #[inline]
+    pub const fn cold_transforms(self) -> Option<&'static ColdTransforms> {
+        self.0.cold.transforms()
+    }
+
+    #[inline]
     pub const fn typo(self) -> Option<&'static ColdTypography> {
         self.0.typo.typo()
     }
@@ -6775,6 +7910,7 @@ impl TwStyle {
                 StaticCold::Border(bo) => ColdStorage::StaticBorder(bo),
                 StaticCold::Effects(e) => ColdStorage::StaticEffects(e),
                 StaticCold::Filters(fi) => ColdStorage::StaticFilters(fi),
+                StaticCold::Transforms(tr) => ColdStorage::StaticTransforms(tr),
                 StaticCold::Full(f) => ColdStorage::StaticFull(f),
             },
             typo: match self.0.typo {
@@ -6960,6 +8096,8 @@ impl PartialEq for TwStyle {
                 == other.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
             && self.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
                 == other.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
+            && self.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
+                == other.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -6981,6 +8119,8 @@ impl PartialEq<IssStyle> for TwStyle {
                 == other.cold.effects_ref().unwrap_or(&ColdEffects::EMPTY)
             && self.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
                 == other.cold.filters_ref().unwrap_or(&ColdFilters::EMPTY)
+            && self.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
+                == other.cold.transforms_ref().unwrap_or(&ColdTransforms::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -7007,6 +8147,8 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
                 == other.cold.effects_ref().unwrap_or(&ColdEffects::EMPTY)
             && self.cold_filters().unwrap_or(&ColdFilters::EMPTY)
                 == other.cold.filters_ref().unwrap_or(&ColdFilters::EMPTY)
+            && self.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
+                == other.cold.transforms_ref().unwrap_or(&ColdTransforms::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -7028,6 +8170,8 @@ impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
                 == other.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
             && self.cold_filters().unwrap_or(&ColdFilters::EMPTY)
                 == other.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
+            && self.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
+                == other.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -7048,6 +8192,8 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
                 == other.cold_effects().unwrap_or(&ColdEffects::EMPTY)
             && self.cold_filters().unwrap_or(&ColdFilters::EMPTY)
                 == other.cold_filters().unwrap_or(&ColdFilters::EMPTY)
+            && self.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
+                == other.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -7080,6 +8226,7 @@ fn resolve_into_owned(
     cold_border: Option<&ColdBorderOutline>,
     cold_effects: Option<&ColdEffects>,
     cold_filters: Option<&ColdFilters>,
+    cold_transforms: Option<&ColdTransforms>,
     typo: Option<&ColdTypography>,
     text_strings: Option<&ColdTextStrings>,
     variants: &[VariantEntry],
@@ -7098,19 +8245,28 @@ fn resolve_into_owned(
         (Some(t), None) => ColdTypoStorage::Owned(Box::new(*t)),
         (None, None) => ColdTypoStorage::None,
     };
-    let cold_storage = match (cold, cold_bg, cold_border, cold_effects, cold_filters) {
-        (None, None, None, None, None) => ColdStorage::None,
-        (Some(l), None, None, None, None) => ColdStorage::Owned(Box::new(*l)),
-        (None, Some(b), None, None, None) => ColdStorage::OwnedBg(Box::new(*b)),
-        (None, None, Some(bo), None, None) => ColdStorage::OwnedBorder(Box::new(*bo)),
-        (None, None, None, Some(e), None) => ColdStorage::OwnedEffects(Box::new(*e)),
-        (None, None, None, None, Some(fi)) => ColdStorage::OwnedFilters(Box::new(*fi)),
-        (l, b, bo, e, fi) => ColdStorage::OwnedFull(Box::new(ColdFull {
+    let cold_storage = match (
+        cold,
+        cold_bg,
+        cold_border,
+        cold_effects,
+        cold_filters,
+        cold_transforms,
+    ) {
+        (None, None, None, None, None, None) => ColdStorage::None,
+        (Some(l), None, None, None, None, None) => ColdStorage::Owned(Box::new(*l)),
+        (None, Some(b), None, None, None, None) => ColdStorage::OwnedBg(Box::new(*b)),
+        (None, None, Some(bo), None, None, None) => ColdStorage::OwnedBorder(Box::new(*bo)),
+        (None, None, None, Some(e), None, None) => ColdStorage::OwnedEffects(Box::new(*e)),
+        (None, None, None, None, Some(fi), None) => ColdStorage::OwnedFilters(Box::new(*fi)),
+        (None, None, None, None, None, Some(tr)) => ColdStorage::OwnedTransforms(Box::new(*tr)),
+        (l, b, bo, e, fi, tr) => ColdStorage::OwnedFull(Box::new(ColdFull {
             layout: l.copied().unwrap_or(ColdLayout::EMPTY),
             bg: b.copied().unwrap_or(ColdBackground::EMPTY),
             border: bo.copied().unwrap_or(ColdBorderOutline::EMPTY),
             effects: e.copied().unwrap_or(ColdEffects::EMPTY),
             filters: fi.copied().unwrap_or(ColdFilters::EMPTY),
+            transforms: tr.copied().unwrap_or(ColdTransforms::EMPTY),
         })),
     };
     let mut out = IssStyle {
@@ -7227,6 +8383,15 @@ impl<'a> StyleRef<'a> {
     }
 
     #[inline]
+    pub fn cold_transforms(&self) -> Option<&ColdTransforms> {
+        match self {
+            Self::Static(c) => c.cold.transforms(),
+            Self::Borrowed(s) => s.cold.transforms_ref(),
+            Self::Owned(s) => s.cold.transforms_ref(),
+        }
+    }
+
+    #[inline]
     pub fn typo(&self) -> Option<&ColdTypography> {
         match self {
             Self::Static(c) => c.typo.typo(),
@@ -7285,6 +8450,7 @@ impl<'a> StyleRef<'a> {
             self.cold_border(),
             self.cold_effects(),
             self.cold_filters(),
+            self.cold_transforms(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -7307,6 +8473,7 @@ impl<'a> StyleRef<'a> {
             self.cold_border(),
             self.cold_effects(),
             self.cold_filters(),
+            self.cold_transforms(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -7329,6 +8496,7 @@ impl<'a> StyleRef<'a> {
             self.cold_border(),
             self.cold_effects(),
             self.cold_filters(),
+            self.cold_transforms(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -8010,6 +9178,54 @@ impl<'a> StyleRef<'a> {
             None
         }
     }
+
+    // --- Section 10 Tables (#140..#143) accessors ---
+    #[inline] pub fn border_collapse(&self) -> Option<BorderCollapse> { self.cold_transforms().and_then(ColdTransforms::border_collapse) }
+    #[inline] pub fn border_spacing_x(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::border_spacing_x) }
+    #[inline] pub fn border_spacing_y(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::border_spacing_y) }
+    #[inline] pub fn table_layout(&self) -> Option<TableLayout> { self.cold_transforms().and_then(ColdTransforms::table_layout) }
+    #[inline] pub fn caption_side(&self) -> Option<CaptionSide> { self.cold_transforms().and_then(ColdTransforms::caption_side) }
+
+    // --- Section 12 Transforms & Zoom (#150..#160) accessors ---
+    #[inline] pub fn backface_visibility(&self) -> Option<BackfaceVisibility> { self.cold_transforms().and_then(ColdTransforms::backface_visibility) }
+    #[inline] pub fn perspective(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::perspective) }
+    #[inline] pub fn perspective_none(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::perspective_none) }
+    #[inline] pub fn perspective_origin_x(&self) -> Option<BgCoord> { self.cold_transforms().and_then(ColdTransforms::perspective_origin_x) }
+    #[inline] pub fn perspective_origin_y(&self) -> Option<BgCoord> { self.cold_transforms().and_then(ColdTransforms::perspective_origin_y) }
+    #[inline] pub fn rotate(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::rotate) }
+    #[inline] pub fn rotate_none(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::rotate_none) }
+    #[inline] pub fn rotate_x(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::rotate_x) }
+    #[inline] pub fn rotate_y(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::rotate_y) }
+    #[inline] pub fn rotate_z(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::rotate_z) }
+    #[inline] pub fn scale_x(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::scale_x) }
+    #[inline] pub fn scale_y(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::scale_y) }
+    #[inline] pub fn scale_z(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::scale_z) }
+    #[inline] pub fn scale_3d(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::scale_3d) }
+    #[inline] pub fn scale_none(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::scale_none) }
+    #[inline] pub fn skew_x(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::skew_x) }
+    #[inline] pub fn skew_y(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::skew_y) }
+    #[inline] pub fn transform_none(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::transform_none) }
+    #[inline] pub fn transform_gpu(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::transform_gpu) }
+    #[inline] pub fn transform_cpu(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::transform_cpu) }
+    #[inline] pub fn transform_arbitrary(&self) -> Option<&str> {
+        let tr = self.cold_transforms()?;
+        if (tr.flags2 & ColdTransforms::HAS_ARBITRARY_TRANSFORM) != 0 {
+            self.text_strings().and_then(|s| s.get(TextStrSlot::TransformCustom))
+        } else {
+            None
+        }
+    }
+    #[inline] pub fn origin_x(&self) -> Option<BgCoord> { self.cold_transforms().and_then(ColdTransforms::origin_x) }
+    #[inline] pub fn origin_y(&self) -> Option<BgCoord> { self.cold_transforms().and_then(ColdTransforms::origin_y) }
+    #[inline] pub fn origin_z(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::origin_z) }
+    #[inline] pub fn transform_style(&self) -> Option<TransformStyle> { self.cold_transforms().and_then(ColdTransforms::transform_style) }
+    #[inline] pub fn translate_x(&self) -> Option<BgCoord> { self.cold_transforms().and_then(ColdTransforms::translate_x) }
+    #[inline] pub fn translate_y(&self) -> Option<BgCoord> { self.cold_transforms().and_then(ColdTransforms::translate_y) }
+    #[inline] pub fn translate_z(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::translate_z) }
+    #[inline] pub fn translate_3d(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::translate_3d) }
+    #[inline] pub fn translate_none(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::translate_none) }
+    #[inline] pub fn zoom(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::zoom) }
+    #[inline] pub fn zoom_normal(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::zoom_normal) }
 }
 
 impl IssStyle {
@@ -8041,6 +9257,7 @@ impl IssStyle {
             self.cold.border_ref(),
             self.cold.effects_ref(),
             self.cold.filters_ref(),
+            self.cold.transforms_ref(),
             self.typo.as_ref(),
         );
     }
@@ -8578,6 +9795,12 @@ impl IssStyle {
                         let b = self.cold.make_mut_bg();
                         b.image_kind = Some(BgImageKind::Arbitrary);
                     }
+                    TextStrSlot::TransformCustom => {
+                        let tr = self.cold.make_mut_transforms();
+                        tr.set_transform_none();
+                        tr.flags &= !ColdTransforms::TRANSFORM_NONE;
+                        tr.flags2 |= ColdTransforms::HAS_ARBITRARY_TRANSFORM;
+                    }
                 }
                 s.clear_slot(slot);
             }
@@ -8858,6 +10081,151 @@ impl IssStyle {
             StyleOp::BackdropSepia(f) => {
                 self.cold.make_mut_filters().set_backdrop_sepia(f);
                 self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
+            }
+
+            // Section 10: Tables (#140..#143)
+            StyleOp::BorderCollapse(bc) => {
+                self.cold.make_mut_transforms().set_border_collapse(Some(bc));
+            }
+            StyleOp::BorderSpacing(px) => {
+                self.cold.make_mut_transforms().set_border_spacing(px);
+            }
+            StyleOp::BorderSpacingX(px) => {
+                self.cold.make_mut_transforms().set_border_spacing_x(px);
+            }
+            StyleOp::BorderSpacingY(px) => {
+                self.cold.make_mut_transforms().set_border_spacing_y(px);
+            }
+            StyleOp::TableLayout(tl) => {
+                self.cold.make_mut_transforms().set_table_layout(Some(tl));
+            }
+            StyleOp::CaptionSide(cs) => {
+                self.cold.make_mut_transforms().set_caption_side(Some(cs));
+            }
+
+            // Section 12: Transforms & Zoom (#150..#160)
+            StyleOp::BackfaceVisibility(bv) => {
+                self.cold.make_mut_transforms().set_backface_visibility(Some(bv));
+            }
+            StyleOp::Perspective(px) => {
+                self.cold.make_mut_transforms().set_perspective(px);
+            }
+            StyleOp::PerspectiveNone => {
+                self.cold.make_mut_transforms().set_perspective_none();
+            }
+            StyleOp::PerspectiveOriginPreset(p) => {
+                let (x, y) = p.to_coords();
+                let tr = self.cold.make_mut_transforms();
+                tr.set_perspective_origin_x(x);
+                tr.set_perspective_origin_y(y);
+            }
+            StyleOp::PerspectiveOriginX(x) => {
+                self.cold.make_mut_transforms().set_perspective_origin_x(x);
+            }
+            StyleOp::PerspectiveOriginY(y) => {
+                self.cold.make_mut_transforms().set_perspective_origin_y(y);
+            }
+            StyleOp::Rotate(deg) => {
+                self.cold.make_mut_transforms().set_rotate(deg);
+            }
+            StyleOp::RotateNone => {
+                self.cold.make_mut_transforms().set_rotate_none();
+            }
+            StyleOp::RotateX(deg) => {
+                self.cold.make_mut_transforms().set_rotate_x(deg);
+                self.clear_text_str_slot(TextStrSlot::TransformCustom);
+            }
+            StyleOp::RotateY(deg) => {
+                self.cold.make_mut_transforms().set_rotate_y(deg);
+                self.clear_text_str_slot(TextStrSlot::TransformCustom);
+            }
+            StyleOp::RotateZ(deg) => {
+                self.cold.make_mut_transforms().set_rotate_z(deg);
+                self.clear_text_str_slot(TextStrSlot::TransformCustom);
+            }
+            StyleOp::Scale(f) => {
+                self.cold.make_mut_transforms().set_scale(f);
+            }
+            StyleOp::ScaleX(f) => {
+                self.cold.make_mut_transforms().set_scale_x(f);
+            }
+            StyleOp::ScaleY(f) => {
+                self.cold.make_mut_transforms().set_scale_y(f);
+            }
+            StyleOp::ScaleZ(f) => {
+                self.cold.make_mut_transforms().set_scale_z(f);
+            }
+            StyleOp::Scale3d => {
+                self.cold.make_mut_transforms().set_scale_3d();
+            }
+            StyleOp::ScaleNone => {
+                self.cold.make_mut_transforms().set_scale_none();
+            }
+            StyleOp::Skew(deg) => {
+                self.cold.make_mut_transforms().set_skew(deg);
+                self.clear_text_str_slot(TextStrSlot::TransformCustom);
+            }
+            StyleOp::SkewX(deg) => {
+                self.cold.make_mut_transforms().set_skew_x(deg);
+                self.clear_text_str_slot(TextStrSlot::TransformCustom);
+            }
+            StyleOp::SkewY(deg) => {
+                self.cold.make_mut_transforms().set_skew_y(deg);
+                self.clear_text_str_slot(TextStrSlot::TransformCustom);
+            }
+            StyleOp::TransformNone => {
+                self.cold.make_mut_transforms().set_transform_none();
+                self.clear_text_str_slot(TextStrSlot::TransformCustom);
+            }
+            StyleOp::TransformGpu => {
+                self.cold.make_mut_transforms().set_transform_gpu();
+                self.clear_text_str_slot(TextStrSlot::TransformCustom);
+            }
+            StyleOp::TransformCpu => {
+                self.cold.make_mut_transforms().set_transform_cpu();
+                self.clear_text_str_slot(TextStrSlot::TransformCustom);
+            }
+            StyleOp::TransformOriginPreset(p) => {
+                let (x, y) = p.to_coords();
+                let tr = self.cold.make_mut_transforms();
+                tr.set_origin_x(x);
+                tr.set_origin_y(y);
+            }
+            StyleOp::TransformOriginX(x) => {
+                self.cold.make_mut_transforms().set_origin_x(x);
+            }
+            StyleOp::TransformOriginY(y) => {
+                self.cold.make_mut_transforms().set_origin_y(y);
+            }
+            StyleOp::TransformOriginZ(z) => {
+                self.cold.make_mut_transforms().set_origin_z(z);
+            }
+            StyleOp::TransformStyle(ts) => {
+                self.cold.make_mut_transforms().set_transform_style(Some(ts));
+            }
+            StyleOp::Translate(coord) => {
+                self.cold.make_mut_transforms().set_translate(coord);
+            }
+            StyleOp::TranslateX(coord) => {
+                self.cold.make_mut_transforms().set_translate_x(coord);
+            }
+            StyleOp::TranslateY(coord) => {
+                self.cold.make_mut_transforms().set_translate_y(coord);
+            }
+            StyleOp::TranslateZ(px) => {
+                self.cold.make_mut_transforms().set_translate_z(px);
+            }
+            StyleOp::Translate3d => {
+                self.cold.make_mut_transforms().set_translate_3d();
+            }
+            StyleOp::TranslateNone => {
+                self.cold.make_mut_transforms().set_translate_none();
+            }
+            StyleOp::Zoom(factor) => {
+                self.cold.make_mut_transforms().set_zoom(factor);
+            }
+            StyleOp::ZoomNormal => {
+                self.cold.make_mut_transforms().set_zoom_normal();
             }
         }
         self.recompute_features();
@@ -9221,6 +10589,69 @@ impl IssStyle {
             }
         }
 
+        if let Some(otr) = other.cold_transforms() {
+            if !otr.is_empty() {
+                let tr = self.cold.make_mut_transforms();
+                // Section 10: Tables
+                if let Some(bc) = otr.border_collapse() { tr.set_border_collapse(Some(bc)); }
+                if let Some(tl) = otr.table_layout() { tr.set_table_layout(Some(tl)); }
+                if let Some(cs) = otr.caption_side() { tr.set_caption_side(Some(cs)); }
+                if let Some(sx) = otr.border_spacing_x() { tr.set_border_spacing_x(sx); }
+                if let Some(sy) = otr.border_spacing_y() { tr.set_border_spacing_y(sy); }
+                // Section 12: Transforms & Zoom
+                if let Some(bv) = otr.backface_visibility() { tr.set_backface_visibility(Some(bv)); }
+                if let Some(ts) = otr.transform_style() { tr.set_transform_style(Some(ts)); }
+                if otr.perspective_none() { tr.set_perspective_none(); }
+                else if let Some(p) = otr.perspective() { tr.set_perspective(p); }
+                if let Some(px) = otr.perspective_origin_x() { tr.set_perspective_origin_x(px); }
+                if let Some(py) = otr.perspective_origin_y() { tr.set_perspective_origin_y(py); }
+                if otr.rotate_none() { tr.set_rotate_none(); }
+                else if let Some(r) = otr.rotate() { tr.set_rotate(r); }
+                if otr.scale_none() {
+                    tr.set_scale_none();
+                } else {
+                    if let Some(sx) = otr.scale_x() { tr.set_scale_x(sx); }
+                    if let Some(sy) = otr.scale_y() { tr.set_scale_y(sy); }
+                    if let Some(sz) = otr.scale_z() { tr.set_scale_z(sz); }
+                    if otr.scale_3d() { tr.set_scale_3d(); }
+                }
+                if otr.translate_none() {
+                    tr.set_translate_none();
+                } else {
+                    if let Some(tx) = otr.translate_x() { tr.set_translate_x(tx); }
+                    if let Some(ty) = otr.translate_y() { tr.set_translate_y(ty); }
+                    if let Some(tz) = otr.translate_z() { tr.set_translate_z(tz); }
+                    if otr.translate_3d() { tr.set_translate_3d(); }
+                }
+                if let Some(ox) = otr.origin_x() { tr.set_origin_x(ox); }
+                if let Some(oy) = otr.origin_y() { tr.set_origin_y(oy); }
+                if let Some(oz) = otr.origin_z() { tr.set_origin_z(oz); }
+                if otr.zoom_normal() { tr.set_zoom_normal(); }
+                else if let Some(z) = otr.zoom() { tr.set_zoom(z); }
+
+                let mut clear_custom_transform = false;
+                if otr.transform_none() {
+                    tr.set_transform_none();
+                    clear_custom_transform = true;
+                } else if (otr.flags2 & ColdTransforms::HAS_ARBITRARY_TRANSFORM) != 0 {
+                    tr.set_transform_none();
+                    tr.flags &= !ColdTransforms::TRANSFORM_NONE;
+                    tr.flags2 |= ColdTransforms::HAS_ARBITRARY_TRANSFORM;
+                } else {
+                    if let Some(rx) = otr.rotate_x() { tr.set_rotate_x(rx); clear_custom_transform = true; }
+                    if let Some(ry) = otr.rotate_y() { tr.set_rotate_y(ry); clear_custom_transform = true; }
+                    if let Some(rz) = otr.rotate_z() { tr.set_rotate_z(rz); clear_custom_transform = true; }
+                    if let Some(kx) = otr.skew_x() { tr.set_skew_x(kx); clear_custom_transform = true; }
+                    if let Some(ky) = otr.skew_y() { tr.set_skew_y(ky); clear_custom_transform = true; }
+                    if otr.transform_gpu() { tr.set_transform_gpu(); clear_custom_transform = true; }
+                    else if otr.transform_cpu() { tr.set_transform_cpu(); clear_custom_transform = true; }
+                }
+                if clear_custom_transform {
+                    self.clear_text_str_slot(TextStrSlot::TransformCustom);
+                }
+            }
+        }
+
         if let Some(ot) = other.typo() {
             let t = self.typo.make_mut();
             if ot.font_weight_custom.is_some() { t.font_weight_custom = ot.font_weight_custom; }
@@ -9299,6 +10730,7 @@ impl IssStyle {
             self.cold.border_ref(),
             self.cold.effects_ref(),
             self.cold.filters_ref(),
+            self.cold.transforms_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -9319,6 +10751,7 @@ impl IssStyle {
             self.cold.border_ref(),
             self.cold.effects_ref(),
             self.cold.filters_ref(),
+            self.cold.transforms_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -9339,6 +10772,7 @@ impl IssStyle {
             self.cold.border_ref(),
             self.cold.effects_ref(),
             self.cold.filters_ref(),
+            self.cold.transforms_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -9484,6 +10918,27 @@ impl IssStyle {
     #[inline] pub fn resolved_border_color(&self, state: Option<&StateStyle>) -> Option<IssColor> { self.as_style_ref().resolved_border_color(state) }
     #[inline] pub fn resolved_ring_color(&self, state: Option<&StateStyle>) -> IssColor { self.as_style_ref().resolved_ring_color(state) }
     #[inline] pub fn resolved_divide_color(&self) -> IssColor { self.as_style_ref().resolved_divide_color() }
+    #[inline] pub fn get_border_collapse(&self) -> Option<BorderCollapse> { self.as_style_ref().border_collapse() }
+    #[inline] pub fn get_border_spacing_x(&self) -> Option<f32> { self.as_style_ref().border_spacing_x() }
+    #[inline] pub fn get_border_spacing_y(&self) -> Option<f32> { self.as_style_ref().border_spacing_y() }
+    #[inline] pub fn get_table_layout(&self) -> Option<TableLayout> { self.as_style_ref().table_layout() }
+    #[inline] pub fn get_caption_side(&self) -> Option<CaptionSide> { self.as_style_ref().caption_side() }
+    #[inline] pub fn get_backface_visibility(&self) -> Option<BackfaceVisibility> { self.as_style_ref().backface_visibility() }
+    #[inline] pub fn get_perspective(&self) -> Option<f32> { self.as_style_ref().perspective() }
+    #[inline] pub fn get_rotate(&self) -> Option<f32> { self.as_style_ref().rotate() }
+    #[inline] pub fn get_rotate_x(&self) -> Option<f32> { self.as_style_ref().rotate_x() }
+    #[inline] pub fn get_rotate_y(&self) -> Option<f32> { self.as_style_ref().rotate_y() }
+    #[inline] pub fn get_rotate_z(&self) -> Option<f32> { self.as_style_ref().rotate_z() }
+    #[inline] pub fn get_scale_x(&self) -> Option<f32> { self.as_style_ref().scale_x() }
+    #[inline] pub fn get_scale_y(&self) -> Option<f32> { self.as_style_ref().scale_y() }
+    #[inline] pub fn get_scale_z(&self) -> Option<f32> { self.as_style_ref().scale_z() }
+    #[inline] pub fn get_skew_x(&self) -> Option<f32> { self.as_style_ref().skew_x() }
+    #[inline] pub fn get_skew_y(&self) -> Option<f32> { self.as_style_ref().skew_y() }
+    #[inline] pub fn get_transform_style(&self) -> Option<TransformStyle> { self.as_style_ref().transform_style() }
+    #[inline] pub fn get_translate_x(&self) -> Option<BgCoord> { self.as_style_ref().translate_x() }
+    #[inline] pub fn get_translate_y(&self) -> Option<BgCoord> { self.as_style_ref().translate_y() }
+    #[inline] pub fn get_translate_z(&self) -> Option<f32> { self.as_style_ref().translate_z() }
+    #[inline] pub fn get_zoom(&self) -> Option<f32> { self.as_style_ref().zoom() }
 }
 
 // Ladybird-style hard compile-time memory-budget assertions.
@@ -9501,5 +10956,6 @@ const _: () = assert!(core::mem::size_of::<ColdBackground>() <= 72);
 const _: () = assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);
 const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 64);
+const _: () = assert!(core::mem::size_of::<ColdTransforms>() <= 96);
 const _: () = assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

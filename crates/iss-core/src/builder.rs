@@ -7,22 +7,22 @@
 use crate::color::IssColor;
 use crate::parser::{apply_glass_preset_sink, StyleSink};
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgBlendMode, BgClip,
-    BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim, BgSizePreset,
-    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear,
-    Columns, CompactGridTrack, CompactShadow, ContentValue, DecorationColor, Display,
-    DropShadowPreset, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch,
-    FontStyle,
-    FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
-    GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength,
-    IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
-    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite,
-    MaskMode, MaskOrigin, MaskRepeat, MaskType, MixBlendMode, ObjectFit, ObjectPosition,
-    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent,
-    RadialShape, ShadowColor, ShadowPreset, StyleOp, TextAlign, TextColorKeyword,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BackfaceVisibility, BgAttachment,
+    BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim,
+    BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing,
+    BreakEdge, BreakInside, CaptionSide, Clear, Columns, CompactGridTrack, CompactShadow,
+    ContentValue, DecorationColor, Display, DropShadowPreset, FlexDirection, FlexWrap, Float,
+    FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength, IssOffset, IssStyle,
+    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
+    MaskOrigin, MaskRepeat, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OutlineColor,
+    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape,
+    ShadowColor, ShadowPreset, StyleOp, TableLayout, TextAlign, TextColorKeyword,
     TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-    TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, VariantEntry,
-    VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+    TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, TransformStyle,
+    VariantEntry, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -974,6 +974,59 @@ macro_rules! impl_style_builders {
                 mask_radial_farthest_side => StyleOp::MaskRadialExtent(RadialExtent::FarthestSide);
                 mask_radial_closest_corner => StyleOp::MaskRadialExtent(RadialExtent::ClosestCorner);
                 mask_radial_farthest_corner => StyleOp::MaskRadialExtent(RadialExtent::FarthestCorner);
+
+                // Section 10: Tables (#140..#143)
+                border_collapse => StyleOp::BorderCollapse(BorderCollapse::Collapse);
+                border_separate => StyleOp::BorderCollapse(BorderCollapse::Separate);
+                table_auto => StyleOp::TableLayout(TableLayout::Auto);
+                table_fixed => StyleOp::TableLayout(TableLayout::Fixed);
+                caption_top => StyleOp::CaptionSide(CaptionSide::Top);
+                caption_bottom => StyleOp::CaptionSide(CaptionSide::Bottom);
+
+                // Section 12: Transforms & Zoom (#150..#160)
+                backface_visible => StyleOp::BackfaceVisibility(BackfaceVisibility::Visible);
+                backface_hidden => StyleOp::BackfaceVisibility(BackfaceVisibility::Hidden);
+                perspective_dramatic => StyleOp::Perspective(100.0);
+                perspective_near => StyleOp::Perspective(300.0);
+                perspective_normal => StyleOp::Perspective(500.0);
+                perspective_midrange => StyleOp::Perspective(800.0);
+                perspective_distant => StyleOp::Perspective(1200.0);
+                perspective_none => StyleOp::PerspectiveNone;
+                perspective_origin_center => StyleOp::PerspectiveOriginPreset(BgPositionPreset::Center);
+                perspective_origin_top => StyleOp::PerspectiveOriginPreset(BgPositionPreset::Top);
+                perspective_origin_top_right => StyleOp::PerspectiveOriginPreset(BgPositionPreset::TopRight);
+                perspective_origin_right => StyleOp::PerspectiveOriginPreset(BgPositionPreset::Right);
+                perspective_origin_bottom_right => StyleOp::PerspectiveOriginPreset(BgPositionPreset::BottomRight);
+                perspective_origin_bottom => StyleOp::PerspectiveOriginPreset(BgPositionPreset::Bottom);
+                perspective_origin_bottom_left => StyleOp::PerspectiveOriginPreset(BgPositionPreset::BottomLeft);
+                perspective_origin_left => StyleOp::PerspectiveOriginPreset(BgPositionPreset::Left);
+                perspective_origin_top_left => StyleOp::PerspectiveOriginPreset(BgPositionPreset::TopLeft);
+                rotate_none => StyleOp::RotateNone;
+                scale_none => StyleOp::ScaleNone;
+                scale_3d => StyleOp::Scale3d;
+                transform_none => StyleOp::TransformNone;
+                transform_gpu => StyleOp::TransformGpu;
+                transform_cpu => StyleOp::TransformCpu;
+                transform_3d => StyleOp::TransformStyle(TransformStyle::Preserve3d);
+                transform_flat => StyleOp::TransformStyle(TransformStyle::Flat);
+                origin_center => StyleOp::TransformOriginPreset(BgPositionPreset::Center);
+                origin_top => StyleOp::TransformOriginPreset(BgPositionPreset::Top);
+                origin_top_right => StyleOp::TransformOriginPreset(BgPositionPreset::TopRight);
+                origin_right => StyleOp::TransformOriginPreset(BgPositionPreset::Right);
+                origin_bottom_right => StyleOp::TransformOriginPreset(BgPositionPreset::BottomRight);
+                origin_bottom => StyleOp::TransformOriginPreset(BgPositionPreset::Bottom);
+                origin_bottom_left => StyleOp::TransformOriginPreset(BgPositionPreset::BottomLeft);
+                origin_left => StyleOp::TransformOriginPreset(BgPositionPreset::Left);
+                origin_top_left => StyleOp::TransformOriginPreset(BgPositionPreset::TopLeft);
+                translate_none => StyleOp::TranslateNone;
+                translate_3d => StyleOp::Translate3d;
+                translate_full => StyleOp::Translate(BgCoord::Percent(100.0));
+                translate_x_full => StyleOp::TranslateX(BgCoord::Percent(100.0));
+                translate_y_full => StyleOp::TranslateY(BgCoord::Percent(100.0));
+                translate_px => StyleOp::Translate(BgCoord::Px(1.0));
+                translate_x_px_1 => StyleOp::TranslateX(BgCoord::Px(1.0));
+                translate_y_px_1 => StyleOp::TranslateY(BgCoord::Px(1.0));
+                zoom_normal => StyleOp::ZoomNormal;
             }
 
             op2_fns! {
@@ -1485,6 +1538,52 @@ macro_rules! impl_style_builders {
             #[inline] pub fn tab(mut self, n: u8) -> Self { self.push_op(StyleOp::TabSize(n)); self }
             #[inline] pub fn align_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::VerticalAlign(VerticalAlign::Px(px.to_px_raw()))); self }
             #[inline] pub fn content_str(mut self, s: &str) -> Self { self.set_text_str(TextStrSlot::Content, s); self }
+
+            // Section 10: Tables parameterized builders
+            #[inline] pub fn border_spacing(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::BorderSpacing(u.to_px())); self }
+            #[inline] pub fn border_spacing_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::BorderSpacing(px.to_px_raw())); self }
+            #[inline] pub fn border_spacing_x(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::BorderSpacingX(u.to_px())); self }
+            #[inline] pub fn border_spacing_x_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::BorderSpacingX(px.to_px_raw())); self }
+            #[inline] pub fn border_spacing_y(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::BorderSpacingY(u.to_px())); self }
+            #[inline] pub fn border_spacing_y_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::BorderSpacingY(px.to_px_raw())); self }
+
+            // Section 12: Transforms & Zoom parameterized builders
+            #[inline] pub fn perspective_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Perspective(px.to_px_raw())); self }
+            #[inline] pub fn perspective_origin(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::PerspectiveOriginX(x)); self.push_op(StyleOp::PerspectiveOriginY(y)); self }
+            #[inline] pub fn rotate(mut self, deg: impl Px) -> Self { self.push_op(StyleOp::Rotate(deg.to_px_raw())); self }
+            #[inline] pub fn rotate_x(mut self, deg: impl Px) -> Self { self.push_op(StyleOp::RotateX(deg.to_px_raw())); self }
+            #[inline] pub fn rotate_y(mut self, deg: impl Px) -> Self { self.push_op(StyleOp::RotateY(deg.to_px_raw())); self }
+            #[inline] pub fn rotate_z(mut self, deg: impl Px) -> Self { self.push_op(StyleOp::RotateZ(deg.to_px_raw())); self }
+            #[inline] pub fn scale(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::Scale(pct.to_px_raw() / 100.0)); self }
+            #[inline] pub fn scale_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::Scale(factor)); self }
+            #[inline] pub fn scale_x(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::ScaleX(pct.to_px_raw() / 100.0)); self }
+            #[inline] pub fn scale_x_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::ScaleX(factor)); self }
+            #[inline] pub fn scale_y(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::ScaleY(pct.to_px_raw() / 100.0)); self }
+            #[inline] pub fn scale_y_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::ScaleY(factor)); self }
+            #[inline] pub fn scale_z(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::ScaleZ(pct.to_px_raw() / 100.0)); self }
+            #[inline] pub fn scale_z_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::ScaleZ(factor)); self }
+            #[inline] pub fn skew(mut self, deg: impl Px) -> Self { self.push_op(StyleOp::Skew(deg.to_px_raw())); self }
+            #[inline] pub fn skew_x(mut self, deg: impl Px) -> Self { self.push_op(StyleOp::SkewX(deg.to_px_raw())); self }
+            #[inline] pub fn skew_y(mut self, deg: impl Px) -> Self { self.push_op(StyleOp::SkewY(deg.to_px_raw())); self }
+            #[inline] pub fn transform_raw(mut self, raw: &str) -> Self { self.set_text_str(TextStrSlot::TransformCustom, raw); self }
+            #[inline] pub fn origin(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::TransformOriginX(x)); self.push_op(StyleOp::TransformOriginY(y)); self }
+            #[inline] pub fn origin_3d(mut self, x: BgCoord, y: BgCoord, z: impl Px) -> Self { self.push_op(StyleOp::TransformOriginX(x)); self.push_op(StyleOp::TransformOriginY(y)); self.push_op(StyleOp::TransformOriginZ(z.to_px_raw())); self }
+            #[inline] pub fn translate(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Translate(BgCoord::Px(u.to_px()))); self }
+            #[inline] pub fn translate_px_val(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Translate(BgCoord::Px(px.to_px_raw()))); self }
+            #[inline] pub fn translate_pct(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::Translate(BgCoord::Percent(pct.to_px_raw()))); self }
+            #[inline] pub fn translate_frac(mut self, n: i32, d: i32) -> Self { self.push_op(StyleOp::Translate(BgCoord::Percent((n as f32 / d as f32) * 100.0))); self }
+            #[inline] pub fn translate_x(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::TranslateX(BgCoord::Px(u.to_px()))); self }
+            #[inline] pub fn translate_x_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::TranslateX(BgCoord::Px(px.to_px_raw()))); self }
+            #[inline] pub fn translate_x_pct(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::TranslateX(BgCoord::Percent(pct.to_px_raw()))); self }
+            #[inline] pub fn translate_x_frac(mut self, n: i32, d: i32) -> Self { self.push_op(StyleOp::TranslateX(BgCoord::Percent((n as f32 / d as f32) * 100.0))); self }
+            #[inline] pub fn translate_y(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::TranslateY(BgCoord::Px(u.to_px()))); self }
+            #[inline] pub fn translate_y_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::TranslateY(BgCoord::Px(px.to_px_raw()))); self }
+            #[inline] pub fn translate_y_pct(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::TranslateY(BgCoord::Percent(pct.to_px_raw()))); self }
+            #[inline] pub fn translate_y_frac(mut self, n: i32, d: i32) -> Self { self.push_op(StyleOp::TranslateY(BgCoord::Percent((n as f32 / d as f32) * 100.0))); self }
+            #[inline] pub fn translate_z(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::TranslateZ(u.to_px())); self }
+            #[inline] pub fn translate_z_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::TranslateZ(px.to_px_raw())); self }
+            #[inline] pub fn zoom(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::Zoom(pct.to_px_raw() / 100.0)); self }
+            #[inline] pub fn zoom_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::Zoom(factor)); self }
 
             // Glass presets
             #[inline] pub fn glass_sheet_dark(mut self) -> Self { let _ = apply_glass_preset_sink(&mut self, "glass-sheet-dark"); self }

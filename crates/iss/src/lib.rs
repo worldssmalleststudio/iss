@@ -42,6 +42,8 @@ mod flex_grid;
 mod iss_box;
 mod layout_m5;
 mod layout_widgets;
+mod tables;
+mod transforms;
 mod typography;
 
 use iced::alignment;
@@ -58,6 +60,10 @@ pub use crate::flex_grid::{IssFlex, IssGrid};
 pub use crate::iss_box::IssBox;
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
+pub use crate::tables::{
+    table_caption_tw, table_cell_tw, table_header_cell_tw, table_row_tw, table_tw,
+    table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,
+};
 pub use crate::typography::{
     resolve_iced_font, to_iced_family, to_iced_font_style, to_iced_stretch, to_iced_weight,
     IssList, IssText,
@@ -66,27 +72,28 @@ pub use crate::typography::{
 pub use iss_core as __private_core;
 pub use iss_core::{
     compute_features, compute_features_all, compute_features_full, palette, parse_classes,
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgBlendMode, BgClip,
-    BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
-    BgSizePreset, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
-    BreakInside, Breakpoint, Clear, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters,
-    ColdFull, ColdLayout, ColdStorage, ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings,
-    ColdTypography, Columns, CompactGridTrack, CompactShadow, CompiledStyle, ContentValue,
-    DecorationColor, Display, DropShadowPreset, FeatureFlags, FlexDirection, FlexWrap, Float,
-    FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
-    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset, Isolation, IssColor,
-    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
-    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
-    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
-    OverscrollBehavior, ParseError, Position, Px, RadialExtent, RadialShape, ResolvedStyle,
-    ShadowColor, ShadowPreset, StateStyle, StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef,
-    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BackfaceVisibility, BgAttachment,
+    BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
+    BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle,
+    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear,
+    ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdFull, ColdLayout, ColdStorage,
+    ColdTextStrings, ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns,
+    CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, DecorationColor, Display,
+    DropShadowPreset, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
+    FontStretch, FontStyle, FontVariantNumeric, FontWeight, GradientDirection, GradientInterp,
+    GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr,
+    InsetShadowPreset, Isolation, IssColor, IssLength, IssOffset, IssStyle, IssTheme,
+    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
+    MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OptF32,
+    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, ParseError, Position,
+    Px, RadialExtent, RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle,
+    StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef, TableLayout, TextAlign,
+    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
     TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
-    TwStyle, TwUnit, VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
-    MAX_GRID_TRACKS,
+    TransformStyle, TwStyle, TwUnit, VariantBuilder, VariantEntry, VariantKey, VariantStorage,
+    VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
+    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -96,26 +103,28 @@ pub use iss_macros::tw;
 pub mod typed {
     pub use crate::{
         box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-        input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, text_tw, tw_resolve,
-        tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment,
-        BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
-        BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle,
-        BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, Columns,
-        CompactShadow, ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags,
-        FlexDirection,
+        input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, table_caption_tw,
+        table_cell_tw, table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw,
+        text_tw, tw_resolve, tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf,
+        AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
+        BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
+        BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak,
+        BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear, Columns, CompactShadow,
+        ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags, FlexDirection,
         FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
         FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
         GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation, IssAspectRatio,
         IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow, IssGrid, IssHidden,
-        IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable, IssStyle, IssText,
-        IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf,
-        LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-        MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType,
-        MixBlendMode, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
-        OverflowWrap, OverscrollBehavior, Position, Px, RadialExtent, RadialShape, ResolvedStyle,
-        ShadowColor, ShadowPreset, StateStyle, StyleRef, TextAlign, TextColorKeyword,
-        TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-        TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TwExt, TwStyle, TwUnit,
+        IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable, IssStyle, IssTable,
+        IssTableCaption, IssTableCell, IssTableRow, IssText, IssTheme, IssViewport, IssVisibility,
+        JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+        ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
+        MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition,
+        OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position,
+        Px, RadialExtent, RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle,
+        StyleRef, TableLayout, TextAlign, TextColorKeyword, TextDecorationLine,
+        TextDecorationStyle, TextDecorationThickness, TextOverflow, TextShadowPreset,
+        TextTransform, TextUnderlineOffset, TextWrap, TransformStyle, TwExt, TwStyle, TwUnit,
         VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
     };
 
@@ -131,26 +140,28 @@ pub mod typed {
 pub mod short {
     pub use crate::{
         box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-        input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, text_tw, tw, tw_resolve,
-        tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment,
-        BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
-        BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle,
-        BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, Columns,
-        CompactShadow, ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags,
-        FlexDirection,
+        input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, table_caption_tw,
+        table_cell_tw, table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw,
+        text_tw, tw, tw_resolve, tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf,
+        AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
+        BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
+        BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak,
+        BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear, Columns, CompactShadow,
+        ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags, FlexDirection,
         FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
         FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
         GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation, IssAspectRatio,
         IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow, IssGrid, IssHidden,
-        IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable, IssStyle, IssText,
-        IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf,
-        LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-        MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType,
-        MixBlendMode, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
-        OverflowWrap, OverscrollBehavior, Position, Px, RadialExtent, RadialShape, ResolvedStyle,
-        ShadowColor, ShadowPreset, StateStyle, StyleRef, TextAlign, TextColorKeyword,
-        TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-        TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TwExt, TwStyle, TwUnit,
+        IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable, IssStyle, IssTable,
+        IssTableCaption, IssTableCell, IssTableRow, IssText, IssTheme, IssViewport, IssVisibility,
+        JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+        ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
+        MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition,
+        OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position,
+        Px, RadialExtent, RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle,
+        StyleRef, TableLayout, TextAlign, TextColorKeyword, TextDecorationLine,
+        TextDecorationStyle, TextDecorationThickness, TextOverflow, TextShadowPreset,
+        TextTransform, TextUnderlineOffset, TextWrap, TransformStyle, TwExt, TwStyle, TwUnit,
         VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
     };
 
@@ -854,6 +865,8 @@ where
     let cold_bg = style.cold_bg().copied();
     let cold_effects = style.cold_effects().copied();
     let cold_filters = style.cold_filters().copied();
+    let cold_transforms = style.cold_transforms().copied();
+    let transform_arbitrary = style.transform_arbitrary().map(str::to_owned);
     let opacity = style.opacity().unwrap_or(1.0);
     let raw_bg = style.bg().map(to_iced_color);
     let raw_text_color = style.text_color().map(to_iced_color);
@@ -883,6 +896,8 @@ where
         cold_bg,
         cold_effects,
         cold_filters,
+        cold_transforms,
+        transform_arbitrary,
         shadow_preset: style.shadow(),
         opacity,
         border_widths,
@@ -1734,6 +1749,8 @@ where
         cold_bg: None,
         cold_effects: None,
         cold_filters: style.cold_filters().copied(),
+        cold_transforms: style.cold_transforms().copied(),
+        transform_arbitrary: style.transform_arbitrary().map(str::to_owned),
         shadow_preset: None,
         opacity: 1.0,
         border_widths: [0.0; 4],

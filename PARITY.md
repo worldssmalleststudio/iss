@@ -52,8 +52,11 @@
 | `page_41_filters_color_matrix` | Page 41: Element Color Filters (Brightness, Contrast, Grayscale, Hue-Rotate, Invert, Saturate & Sepia) | `480x320` | **99.36%** | 77.11% | 0.267 | >= 98.5% | PASS |
 | `page_42_filters_blur_drop_shadow` | Page 42: Gaussian Blur & Shape-Following Drop Shadows (Colored + Silhouette) | `480x320` | **99.00%** | 83.46% | 0.602 | >= 98.5% | PASS |
 | `page_43_backdrop_filters_glass` | Page 43: Backdrop Filters & Frosted Glass (Blur, Matrix, Opacity & Saturated Glass) | `480x320` | **99.27%** | 51.76% | 0.475 | >= 98.0% | PASS |
+| `page_44_tables` | Page 44: Tables (Fixed/Auto Layout, Collapse/Separate Borders, Border Spacing & Captions) | `480x320` | **98.75%** | 93.86% | 0.444 | >= 98.5% | PASS |
+| `page_45_transforms_2d` | Page 45: 2D Transforms (Translate, Rotate, Scale, Skew, Origins & Composition) | `480x320` | **99.39%** | 97.57% | 0.121 | >= 98.5% | PASS |
+| `page_46_transforms_3d_zoom` | Page 46: 3D Perspective, Rotate-X/Y, Backface Culling & CSS Zoom | `480x320` | **98.75%** | 96.50% | 0.330 | >= 98.0% | PASS |
 
-**Overall Mean Parity:** `98.93%` (tolerance match) / `91.47%` (exact 0-diff match) / `0.363` RGB MAE across all 44 fixture runs (Pages 1-43).
+**Overall Mean Parity:** `98.93%` (tolerance match) / `91.75%` (exact 0-diff match) / `0.359` RGB MAE across all 47 fixture runs (Pages 1-46).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -217,3 +220,24 @@
 - [x] `backdrop-opacity` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
 - [x] `backdrop-saturate` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
 - [x] `backdrop-sepia` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+
+## Tailwind CSS v4 Tables Docs Sidebar Progress (4/4 DONE)
+
+- [x] `border-collapse` (`page_44_tables`) - **98.75%** (DONE)
+- [x] `border-spacing` (`page_44_tables`) - **98.75%** (DONE)
+- [x] `table-layout` (`page_44_tables`) - **98.75%** (DONE)
+- [x] `caption-side` (`page_44_tables`) - **98.75%** (DONE)
+
+## Tailwind CSS v4 Transforms Docs Sidebar Progress (11/11 DONE)
+
+- [x] `backface-visibility` (`page_46_transforms_3d_zoom`) - **98.75%** (DONE)
+- [x] `perspective` (`page_46_transforms_3d_zoom`) - **98.75%** (DONE)
+- [x] `perspective-origin` (`page_46_transforms_3d_zoom`) - **98.75%** (DONE)
+- [x] `rotate` (`page_45_transforms_2d`) - **99.39%** (DONE)
+- [x] `scale` (`page_45_transforms_2d`) - **99.39%** (DONE)
+- [x] `skew` (`page_45_transforms_2d`) - **99.39%** (DONE)
+- [x] `transform` (`page_45_transforms_2d`) - **99.39%** (DONE)
+- [x] `transform-origin` (`page_45_transforms_2d`) - **99.39%** (DONE)
+- [x] `transform-style` (`page_46_transforms_3d_zoom`) - **98.75%** (DONE)
+- [x] `translate` (`page_45_transforms_2d`) - **99.39%** (DONE)
+- [x] `zoom` (`page_46_transforms_3d_zoom`) - **98.75%** (DONE)

@@ -5,9 +5,10 @@ use std::time::Instant;
 use iced::widget::Space;
 use iced::Element;
 use iss::{
-    box_tw, col_tw, row_tw, text_tw, tw, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdFilters, ColdLayout, ColdTextStrings, ColdTypography, FeatureFlags, HotStyle, IssStyle,
-    IssViewport, OptF32, ResolvedStyle, StyleFlags, StyleOp, TwStyle,
+    box_tw, col_tw, row_tw, table_caption_tw, table_cell_tw, table_row_tw, table_with_caption_tw,
+    text_tw, tw, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdLayout,
+    ColdTextStrings, ColdTransforms, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport,
+    OptF32, ResolvedStyle, StyleFlags, StyleOp, TwStyle,
 };
 
 #[test]
@@ -31,6 +32,7 @@ fn benchmark_core_style_and_view_construction() {
     println!("size_of::<ColdBorderOutline>() = {} B", size_of::<ColdBorderOutline>());
     println!("size_of::<ColdEffects>() = {} B", size_of::<ColdEffects>());
     println!("size_of::<ColdFilters>() = {} B", size_of::<ColdFilters>());
+    println!("size_of::<ColdTransforms>() = {} B", size_of::<ColdTransforms>());
     println!("size_of::<ColdTypography>() = {} B", size_of::<ColdTypography>());
     println!("size_of::<ColdTextStrings>() = {} B", size_of::<ColdTextStrings>());
 
@@ -315,7 +317,77 @@ fn benchmark_core_style_and_view_construction() {
         m11_resp_resolve_us
     );
 
+    // Benchmark 13: 1,000x Milestone 12 2D/3D transform + zoom box_tw() view()
+    let m12_tr_style = tw!(
+        "w-24 h-16 p-2 bg-sky-500 rounded-xl \
+         perspective-near perspective-origin-center transform-3d backface-hidden \
+         translate-x-2 rotate-6 rotate-y-30 scale-95 skew-x-6 origin-center zoom-110"
+    );
+    for _ in 0..10 {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m12_tr_style));
+        }
+        black_box(nodes);
+    }
+    let t13 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m12_tr_style));
+        }
+        black_box(nodes);
+    }
+    let m12_tr_us = t13.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000-node M12 transform+3d+zoom box_tw() = {:.2} us", m12_tr_us);
+
+    // Benchmark 14: 1,000x Milestone 12 responsive + dark transform/table resolve()
+    let m12_resp_style = tw!(
+        "table-fixed border-separate border-spacing-x-3 border-spacing-y-1 \
+         translate-x-4 rotate-12 scale-110 skew-x-6 zoom-125 \
+         dark:border-collapse dark:rotate-none dark:translate-none dark:zoom-normal \
+         md:scale-none md:transform-none"
+    );
+    let t14 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..1000 {
+            let r = vp.resolve(black_box(m12_resp_style));
+            black_box(r);
+        }
+    }
+    let m12_resp_resolve_us = t14.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!(
+        "1000x M12 responsive+dark transform+table resolve() = {:.2} us",
+        m12_resp_resolve_us
+    );
+
+    // Benchmark 15: 200x Milestone 12 styled table_with_caption_tw() view()
+    let t15 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(200);
+        for _ in 0..200 {
+            let tbl = table_with_caption_tw(
+                table_caption_tw(text_tw("Metrics", tw!("text-xs text-zinc-400")), tw!("caption-top pb-1")),
+                [
+                    table_row_tw(
+                        [
+                            table_cell_tw(text_tw("A", tw!("text-xs text-white")), tw!("border border-zinc-700 p-1")),
+                            table_cell_tw(text_tw("B", tw!("text-xs text-white")), tw!("border border-zinc-700 p-1")),
+                        ],
+                        tw!("bg-zinc-900"),
+                    ),
+                ],
+                tw!("w-full table-fixed border-collapse"),
+            );
+            nodes.push(tbl);
+        }
+        black_box(nodes);
+    }
+    let m12_table_us = t15.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("200-node M12 table_with_caption_tw() = {:.2} us", m12_table_us);
+
     assert!(size_of::<ColdEffects>() <= 128);
     assert!(size_of::<ColdFilters>() <= 64);
+    assert!(size_of::<ColdTransforms>() <= 96);
     assert!(size_of::<ColdTextStrings>() <= 160);
 }

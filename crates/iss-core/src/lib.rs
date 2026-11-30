@@ -13,26 +13,26 @@ pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
     compute_features, compute_features_all, compute_features_full, AlignContent, AlignItems,
-    AlignSelf, AspectRatio, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord,
-    BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
-    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    Breakpoint, Clear, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdFull,
-    ColdLayout, ColdStorage, ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings, ColdTypography,
-    Columns, CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, DecorationColor,
-    Display, DropShadowPreset, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily,
-    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, GradientDirection,
-    GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle,
-    Hyphens, InlineStr, InsetShadowPreset, Isolation, IssLength, IssOffset, IssStyle, IssTheme,
-    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
-    MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OptF32,
-    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent,
-    RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle, StaticCold, StaticTypo,
-    StyleFlags, StyleOp, StyleRef, TextAlign, TextColorKeyword, TextDecorationLine,
-    TextDecorationStyle, TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot,
-    TextTransform, TextUnderlineOffset, TextWrap, TwStyle, VariantEntry, VariantKey,
-    VariantStorage, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
-    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    AlignSelf, AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
+    BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
+    BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Breakpoint, CaptionSide, Clear, ColdBackground, ColdBorderOutline, ColdEffects,
+    ColdFilters, ColdFull, ColdLayout, ColdStorage, ColdTextStrings, ColdTransforms,
+    ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns, CompactGridTrack, CompactShadow,
+    CompiledStyle, ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags,
+    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
+    GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset,
+    Isolation, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
+    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
+    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+    OverscrollBehavior, Position, RadialExtent, RadialShape, ResolvedStyle, ShadowColor,
+    ShadowPreset, StateStyle, StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef, TableLayout,
+    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
+    TransformStyle, TwStyle, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility,
+    WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
 #[cfg(test)]
@@ -56,12 +56,13 @@ mod tests {
             assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
             assert!(core::mem::size_of::<ColdEffects>() <= 128);
             assert!(core::mem::size_of::<ColdFilters>() <= 64);
+            assert!(core::mem::size_of::<ColdTransforms>() <= 96);
             assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
             assert!(core::mem::size_of::<ColdTypography>() <= 96);
             assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
         }
         println!(
-            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdFilters={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
+            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdFilters={} ColdTransforms={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
             core::mem::size_of::<TwStyle>(),
             core::mem::size_of::<HotStyle>(),
             core::mem::size_of::<IssStyle>(),
@@ -72,6 +73,7 @@ mod tests {
             core::mem::size_of::<ColdBorderOutline>(),
             core::mem::size_of::<ColdEffects>(),
             core::mem::size_of::<ColdFilters>(),
+            core::mem::size_of::<ColdTransforms>(),
             core::mem::size_of::<ColdTypography>(),
             core::mem::size_of::<ColdTextStrings>(),
             core::mem::size_of::<CompiledStyle>(),
@@ -1749,5 +1751,112 @@ mod tests {
         let long_s = parse_classes(&format!("filter-[{long_url}]")).unwrap();
         assert_eq!(long_s.as_style_ref().filter_arbitrary(), Some(long_url));
         assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
+    }
+
+    #[test]
+    fn parses_m12_tables_and_transforms_with_typed_css_and_variant_resets() {
+        // Section 10: Tables (#140..#143)
+        let tbl = parse_classes(
+            "table-fixed border-separate border-spacing-x-3 border-spacing-y-1 caption-bottom",
+        )
+        .unwrap();
+        let typed_tbl = IssStyle::new()
+            .table_fixed()
+            .border_separate()
+            .border_spacing_x(3)
+            .border_spacing_y(1)
+            .caption_bottom();
+        assert_eq!(tbl, typed_tbl);
+        let tcss = tbl.to_inline_css();
+        assert!(tcss.contains("table-layout: fixed"), "{tcss}");
+        assert!(tcss.contains("border-collapse: separate"), "{tcss}");
+        assert!(tcss.contains("border-spacing: 12px 4px"), "{tcss}");
+        assert!(tcss.contains("caption-side: bottom"), "{tcss}");
+        // Table-only utilities stay off the HAS_TRANSFORMS path
+        assert!(!tbl.hot.features.contains(FeatureFlags::HAS_TRANSFORMS));
+
+        let tbl_col = parse_classes("table-auto border-collapse border-spacing-[6px] caption-top").unwrap();
+        assert_eq!(tbl_col.get_table_layout(), Some(TableLayout::Auto));
+        assert_eq!(tbl_col.get_border_collapse(), Some(BorderCollapse::Collapse));
+        assert_eq!(tbl_col.get_border_spacing_x(), Some(6.0));
+        assert_eq!(tbl_col.get_border_spacing_y(), Some(6.0));
+        assert_eq!(tbl_col.get_caption_side(), Some(CaptionSide::Top));
+
+        // Section 12: 2D & 3D Transforms + Zoom (#150..#160)
+        let tr2d = parse_classes(
+            "translate-x-4 -translate-y-2 rotate-12 scale-110 skew-x-6 -skew-y-3 origin-top-left",
+        )
+        .unwrap();
+        let typed_tr2d = IssStyle::new()
+            .translate_x(4)
+            .translate_y(-2)
+            .rotate(12)
+            .scale(110)
+            .skew_x(6)
+            .skew_y(-3)
+            .origin_top_left();
+        assert_eq!(tr2d, typed_tr2d);
+        assert!(tr2d.hot.features.contains(FeatureFlags::HAS_TRANSFORMS));
+        let css2d = tr2d.to_inline_css();
+        assert!(css2d.contains("translate: 16px -8px"), "{css2d}");
+        assert!(css2d.contains("rotate: 12deg"), "{css2d}");
+        assert!(css2d.contains("scale: 110% 110%"), "{css2d}");
+        assert!(css2d.contains("transform: skewX(6deg) skewY(-3deg)"), "{css2d}");
+        assert!(css2d.contains("transform-origin: 0% 0%"), "{css2d}");
+
+        // Fractions, 3D transforms, perspective, backface, zoom
+        let tr3d = parse_classes(
+            "perspective-near perspective-origin-top-left transform-3d backface-hidden \
+             rotate-x-30 -rotate-y-45 rotate-z-15 translate-1/2 translate-z-8 scale-z-125 zoom-125",
+        )
+        .unwrap();
+        let typed_tr3d = IssStyle::new()
+            .perspective_near()
+            .perspective_origin_top_left()
+            .transform_3d()
+            .backface_hidden()
+            .rotate_x(30)
+            .rotate_y(-45)
+            .rotate_z(15)
+            .translate_frac(1, 2)
+            .translate_z(8)
+            .scale_z(125)
+            .zoom(125);
+        assert_eq!(tr3d, typed_tr3d);
+        let css3d = tr3d.to_inline_css();
+        assert!(css3d.contains("perspective: 300px"), "{css3d}");
+        assert!(css3d.contains("perspective-origin: 0% 0%"), "{css3d}");
+        assert!(css3d.contains("transform-style: preserve-3d"), "{css3d}");
+        assert!(css3d.contains("backface-visibility: hidden"), "{css3d}");
+        assert!(css3d.contains("translate: 50% 50% 32px"), "{css3d}");
+        assert!(css3d.contains("scale: 100% 100% 125%"), "{css3d}");
+        assert!(css3d.contains("transform: rotateX(30deg) rotateY(-45deg) rotateZ(15deg)"), "{css3d}");
+        assert!(css3d.contains("zoom: 125%"), "{css3d}");
+
+        // Responsive + dark resets (`dark:rotate-none`, `md:scale-none`, `dark:translate-none`, `md:transform-none`, `dark:border-collapse`, `dark:zoom-normal`)
+        let v = parse_classes(
+            "border-separate translate-x-4 rotate-12 scale-110 skew-x-6 zoom-125 \
+             dark:border-collapse dark:rotate-none dark:translate-none dark:zoom-normal \
+             md:scale-none md:transform-none",
+        )
+        .unwrap();
+        let resolved = v.resolve(800.0, true);
+        assert_eq!(resolved.get_border_collapse(), Some(BorderCollapse::Collapse));
+        assert!(resolved.as_style_ref().rotate_none());
+        assert!(resolved.as_style_ref().scale_none());
+        assert!(resolved.as_style_ref().translate_none());
+        assert!(resolved.as_style_ref().transform_none());
+        assert!(resolved.as_style_ref().zoom_normal());
+        assert!(!resolved.hot.features.contains(FeatureFlags::HAS_TRANSFORMS));
+
+        // Arbitrary values + mix()
+        let arb = parse_classes("perspective-[750px] origin-[33%_75%] transform-[rotate(15deg)_scale(1.1)] zoom-[1.1]").unwrap();
+        assert_eq!(arb.get_perspective(), Some(750.0));
+        assert_eq!(arb.as_style_ref().transform_arbitrary(), Some("rotate(15deg) scale(1.1)"));
+        assert!((arb.get_zoom().unwrap() - 1.1).abs() < 0.002);
+        let mixed = arb.mix(IssStyle::new().transform_none().zoom_normal());
+        assert!(mixed.as_style_ref().transform_none());
+        assert_eq!(mixed.as_style_ref().transform_arbitrary(), None);
+        assert!(mixed.as_style_ref().zoom_normal());
     }
 }

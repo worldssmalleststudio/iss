@@ -19,8 +19,9 @@ use iced::{
 };
 
 use iss_core::{
-    BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects, ColdFilters, Float,
-    IssLength, IssOffset, MixBlendMode, OutlineStyle, OverscrollBehavior, ShadowPreset, Visibility,
+    BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects, ColdFilters,
+    ColdTransforms, Float, IssLength, IssOffset, MixBlendMode, OutlineStyle, OverscrollBehavior,
+    ShadowPreset, Visibility,
 };
 
 use crate::decorators::{
@@ -73,6 +74,8 @@ pub(crate) struct IssBoxConfig {
     pub(crate) cold_bg: Option<ColdBackground>,
     pub(crate) cold_effects: Option<ColdEffects>,
     pub(crate) cold_filters: Option<ColdFilters>,
+    pub(crate) cold_transforms: Option<ColdTransforms>,
+    pub(crate) transform_arbitrary: Option<String>,
     pub(crate) shadow_preset: Option<ShadowPreset>,
     pub(crate) opacity: f32,
     pub(crate) border_widths: [f32; 4],
@@ -228,11 +231,25 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     }
 
     #[inline]
+    fn active_zoom(&self) -> Option<f32> {
+        let z = self
+            .cfg
+            .cold_transforms
+            .as_ref()
+            .and_then(ColdTransforms::zoom)?;
+        if (z - 1.0).abs() > 1e-4 {
+            Some(z)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
     fn box_size_hint(&self) -> Size<Length> {
         let inner = self.surface_size_hint();
         let auto_h = (self.cfg.margin_auto_mask & 0b1010) != 0;
         let auto_v = (self.cfg.margin_auto_mask & 0b0101) != 0;
-        if auto_h || auto_v {
+        let mut sz = if auto_h || auto_v {
             Size::new(
                 if auto_h || inner.width.is_fill() {
                     Length::Fill
@@ -259,7 +276,16 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             Size::new(outer_w, outer_h)
         } else {
             inner
+        };
+        if let Some(z) = self.active_zoom() {
+            if let Length::Fixed(w) = sz.width {
+                sz.width = Length::Fixed((w * z).round());
+            }
+            if let Length::Fixed(h) = sz.height {
+                sz.height = Length::Fixed((h * z).round());
+            }
         }
+        sz
     }
 
     fn axis_clip_bounds(&self, bounds: Rectangle, viewport: &Rectangle) -> Option<Rectangle> {
@@ -919,6 +945,84 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             return;
         }
 
+        let tr_opt = self.cfg.cold_transforms.as_ref();
+        let zoom_opt = self.active_zoom();
+        let has_transform = tr_opt.is_some_and(ColdTransforms::has_active_transform);
+        let eff_bounds = match zoom_opt {
+            Some(z) => Rectangle {
+                x: bounds.x,
+                y: bounds.y,
+                width: (bounds.width * z).round(),
+                height: (bounds.height * z).round(),
+            },
+            None => bounds,
+        };
+
+        let draw_with_zoom_and_effects = |r: &mut Renderer, vp: &Rectangle| {
+            let _persp_guard = tr_opt
+                .and_then(|tr| crate::transforms::perspective_ctx_for_container(tr, eff_bounds))
+                .map(|ctx| crate::transforms::PerspectiveGuard::push(Some(ctx)));
+
+            if let Some(z) = zoom_opt {
+                if crate::transforms::draw_subtree_with_zoom(r, bounds, z, |zr, zvp| {
+                    self.draw_surface_with_blend(
+                        child_tree,
+                        zr,
+                        theme,
+                        style,
+                        surface_layout,
+                        bounds,
+                        cursor,
+                        zvp,
+                    );
+                }) {
+                    return;
+                }
+            }
+
+            self.draw_surface_with_blend(
+                child_tree,
+                r,
+                theme,
+                style,
+                surface_layout,
+                bounds,
+                cursor,
+                vp,
+            );
+        };
+
+        if has_transform {
+            let tr = tr_opt.expect("checked");
+            if crate::transforms::draw_subtree_with_transform(
+                renderer,
+                eff_bounds,
+                tr,
+                self.cfg.transform_arbitrary.as_deref(),
+                viewport,
+                draw_with_zoom_and_effects,
+            ) {
+                return;
+            }
+        }
+
+        draw_with_zoom_and_effects(renderer, viewport);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_surface_with_blend(
+        &self,
+        child_tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        surface_layout: Layout<'_>,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    {
         let mix_blend = self
             .cfg
             .cold_effects
@@ -1579,6 +1683,26 @@ where
         }
 
         let child_tree = &mut tree.children[0];
+        let zoom_opt = self.active_zoom();
+        if let Some(z) = zoom_opt {
+            if z <= 1e-4 {
+                return layout::Node::new(Size::ZERO);
+            }
+            let inv_z = 1.0 / z;
+            let unzoomed_limits = layout::Limits::new(
+                Size::new(limits.min().width * inv_z, limits.min().height * inv_z),
+                Size::new(limits.max().width * inv_z, limits.max().height * inv_z),
+            );
+            let (snode, unzoomed_outer) =
+                self.layout_with_margin(child_tree, renderer, &unzoomed_limits);
+            let pos = snode.bounds().position();
+            let shifted = snode.move_to(Point::new((pos.x * z).round(), (pos.y * z).round()));
+            let zoomed_outer = Size::new(
+                (unzoomed_outer.width * z).round(),
+                (unzoomed_outer.height * z).round(),
+            );
+            return layout::Node::with_children(zoomed_outer, vec![shifted]);
+        }
 
         match self.cfg.pos_mode {
             PosMode::None => {

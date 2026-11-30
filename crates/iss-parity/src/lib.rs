@@ -23,7 +23,8 @@ mod tests {
         page_35_border_styles_logical, page_36_outlines, page_37_shadows_inset_rings,
         page_38_text_shadow_opacity, page_39_blend_modes, page_40_masks,
         page_41_filters_color_matrix, page_42_filters_blur_drop_shadow,
-        page_43_backdrop_filters_glass, test_pattern_handle, ParityFixture,
+        page_43_backdrop_filters_glass, page_44_tables, page_45_transforms_2d,
+        page_46_transforms_3d_zoom, test_pattern_handle, ParityFixture,
     };
     use crate::harness::{
         format_parity_markdown, run_fixture, run_fixture_with_image, stack_images_vertical,
@@ -345,6 +346,354 @@ mod tests {
     #[test]
     fn parity_page_43_backdrop_filters_glass() {
         assert_fixture_parity(page_43_backdrop_filters_glass());
+    }
+
+    #[test]
+    fn parity_page_44_tables() {
+        assert_fixture_parity(page_44_tables());
+    }
+
+    #[test]
+    fn parity_page_45_transforms_2d() {
+        assert_fixture_parity(page_45_transforms_2d());
+    }
+
+    #[test]
+    fn parity_page_46_transforms_3d_zoom() {
+        assert_fixture_parity(page_46_transforms_3d_zoom());
+    }
+
+    #[test]
+    fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m12() {
+        assert_typed_matches_tw_page_44();
+        assert_typed_matches_tw_page_45();
+        assert_typed_matches_tw_page_46();
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_44() {
+        use iss::typed::*;
+        let tw_img = crate::harness::render_iced(&page_44_tables());
+        let card = || style().w_full().h_full().p(2.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl();
+        let hdr_c = || style().border().border_color(palette::ZINC_600).p(1.5).text_left();
+        let cell_c = || style().border().border_color(palette::ZINC_600).p(1).text_left();
+        let td_t = |s: &'static str, c: IssColor| text_tw(s, style().text_xs().text_color(c));
+        let bar = |w: i32, c: IssColor| m6_empty(style().w(w).h(2.5).bg(c).rounded_sm());
+        let fbar = |c: IssColor| m6_empty(style().w_full().h(3).bg(c.with_opacity(0.4)).rounded_sm());
+
+        let typed_elem: crate::fixtures::ParityElement = grid_tw(
+            [
+                col_tw(
+                    [table_with_caption_tw(
+                        table_caption_tw(
+                            text_tw("Fixed Top", style().text_xs().font_semibold().text_color(palette::SKY_400)),
+                            style().caption_top().pb(1.5).text_left(),
+                        ),
+                        [
+                            table_row_tw(
+                                [
+                                    table_header_cell_tw(bar(8, palette::SKY_400), hdr_c()),
+                                    table_header_cell_tw(bar(8, palette::INDIGO_400), hdr_c()),
+                                    table_header_cell_tw(bar(8, palette::VIOLET_400), hdr_c()),
+                                ],
+                                style().bg(palette::ZINC_800),
+                            ),
+                            table_row_tw(
+                                [
+                                    table_cell_tw(td_t("A1", palette::ZINC_200), cell_c()),
+                                    table_cell_tw(td_t("B1", palette::ZINC_200), cell_c()),
+                                    table_cell_tw(td_t("C1", palette::ZINC_200), cell_c()),
+                                ],
+                                style().bg(palette::ZINC_900),
+                            ),
+                            table_row_tw(
+                                [
+                                    table_cell_tw(td_t("A2", palette::ZINC_300), cell_c()),
+                                    table_cell_tw(td_t("B2", palette::ZINC_300), cell_c()),
+                                    table_cell_tw(td_t("C2", palette::ZINC_300), cell_c()),
+                                ],
+                                style().bg(palette::ZINC_950),
+                            ),
+                        ],
+                        style().w_full().table_fixed().border_collapse().caption_top(),
+                    )],
+                    card(),
+                ),
+                col_tw(
+                    [table_with_caption_tw(
+                        table_caption_tw(
+                            text_tw("Auto Bottom", style().text_xs().font_semibold().text_color(palette::EMERALD_400)),
+                            style().caption_bottom().pt(1.5).text_left(),
+                        ),
+                        [
+                            table_row_tw(
+                                [
+                                    table_header_cell_tw(bar(4, palette::EMERALD_400), hdr_c()),
+                                    table_header_cell_tw(bar(20, palette::TEAL_400), hdr_c()),
+                                    table_header_cell_tw(bar(5, palette::CYAN_400), hdr_c()),
+                                ],
+                                style().bg(palette::ZINC_800),
+                            ),
+                            table_row_tw(
+                                [
+                                    table_cell_tw(td_t("1", palette::ZINC_200), cell_c()),
+                                    table_cell_tw(td_t("Auto Wide", palette::ZINC_200), cell_c()),
+                                    table_cell_tw(td_t("Y", palette::EMERALD_300), cell_c()),
+                                ],
+                                style().bg(palette::ZINC_900),
+                            ),
+                            table_row_tw(
+                                [
+                                    table_cell_tw(td_t("2", palette::ZINC_300), cell_c()),
+                                    table_cell_tw(td_t("Measured", palette::ZINC_300), cell_c()),
+                                    table_cell_tw(td_t("Y", palette::EMERALD_300), cell_c()),
+                                ],
+                                style().bg(palette::ZINC_950),
+                            ),
+                        ],
+                        style().w_full().table_auto().border_collapse().caption_bottom(),
+                    )],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Spacing-2", style().text_xs().font_semibold().text_color(palette::AMBER_400)).into(),
+                        table_tw(
+                            [
+                                table_row_tw(
+                                    [
+                                        table_cell_tw(fbar(palette::SKY_300), style().bg(palette::SKY_600).border().border_color(palette::SKY_400).p(1.5)),
+                                        table_cell_tw(fbar(palette::INDIGO_300), style().bg(palette::INDIGO_600).border().border_color(palette::INDIGO_400).p(1.5)),
+                                    ],
+                                    style(),
+                                ),
+                                table_row_tw(
+                                    [
+                                        table_cell_tw(fbar(palette::EMERALD_300), style().bg(palette::EMERALD_600).border().border_color(palette::EMERALD_400).p(1.5)),
+                                        table_cell_tw(fbar(palette::VIOLET_300), style().bg(palette::VIOLET_600).border().border_color(palette::VIOLET_400).p(1.5)),
+                                    ],
+                                    style(),
+                                ),
+                            ],
+                            style().w_full().table_fixed().border_separate().border_spacing(2).bg(palette::ZINC_950).border().border_color(palette::ZINC_700),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Spacing X-3 Y-1", style().text_xs().font_semibold().text_color(palette::ROSE_400)).into(),
+                        table_tw(
+                            [
+                                table_row_tw(
+                                    [
+                                        table_cell_tw(fbar(palette::ROSE_300), style().bg(palette::ROSE_600).border().border_color(palette::ROSE_400).p(1.5)),
+                                        table_cell_tw(fbar(palette::AMBER_300), style().bg(palette::AMBER_600).border().border_color(palette::AMBER_400).p(1.5)),
+                                    ],
+                                    style(),
+                                ),
+                                table_row_tw(
+                                    [
+                                        table_cell_tw(fbar(palette::TEAL_300), style().bg(palette::TEAL_600).border().border_color(palette::TEAL_400).p(1.5)),
+                                        table_cell_tw(fbar(palette::CYAN_300), style().bg(palette::CYAN_600).border().border_color(palette::CYAN_400).p(1.5)),
+                                    ],
+                                    style(),
+                                ),
+                            ],
+                            style().w_full().table_fixed().border_separate().border_spacing_x(3).border_spacing_y(1).bg(palette::ZINC_950).border().border_color(palette::ZINC_700),
+                        ),
+                    ],
+                    card(),
+                ),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        );
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_44_tables"
+        );
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_45() {
+        use iss::typed::*;
+        let tw_img = crate::harness::render_iced(&page_45_transforms_2d());
+        let card = || style().w_full().h_full().p(2.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl();
+        let hdr = |t: &'static str| text_tw(t, style().text_xs().font_semibold().text_color(palette::ZINC_400)).into();
+
+        let typed_elem: crate::fixtures::ParityElement = grid_tw(
+            [
+                col_tw(
+                    [
+                        hdr("Translate"),
+                        row_tw(
+                            [
+                                box_tw(m6_empty(style().w(10).h(10).bg(palette::SKY_500).rounded_md().translate_x(4)), style().w(10).h(10).bg(palette::ZINC_800).rounded_md()),
+                                box_tw(m6_empty(style().w(10).h(10).bg(palette::EMERALD_500).rounded_md().translate_y(-2)), style().w(10).h(10).bg(palette::ZINC_800).rounded_md()),
+                                box_tw(m6_empty(style().w(10).h(10).bg(palette::AMBER_400).rounded_md().translate_frac(1, 2)), style().w(10).h(10).bg(palette::ZINC_800).rounded_md()),
+                            ],
+                            style().w_full().flex_1().gap(4).px(2).items_center().justify_around(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        hdr("Rotate & Origin"),
+                        row_tw(
+                            [
+                                m6_empty(style().w(9).h(9).bg(palette::SKY_500).rounded_md().rotate(12).origin_center()),
+                                m6_empty(style().w(9).h(9).bg(palette::ROSE_500).rounded_md().rotate(-45).origin_center()),
+                                m6_empty(style().w(9).h(9).bg(palette::EMERALD_500).rounded_md().rotate(12).origin_top_left()),
+                                m6_empty(style().w(9).h(9).bg(palette::VIOLET_500).rounded_md().rotate(-12).origin_bottom_right()),
+                            ],
+                            style().w_full().flex_1().gap(3).px(2).items_center().justify_around(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        hdr("Scale"),
+                        row_tw(
+                            [
+                                m6_empty(style().w(10).h(10).bg(palette::SKY_500).rounded_lg().scale(75)),
+                                m6_empty(style().w(10).h(10).bg(palette::EMERALD_500).rounded_lg().scale(110)),
+                                m6_empty(style().w(10).h(10).bg(palette::AMBER_400).rounded_lg().scale_x(125)),
+                            ],
+                            style().w_full().flex_1().gap(4).px(2).items_center().justify_around(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        hdr("Skew & Combined"),
+                        row_tw(
+                            [
+                                m6_empty(style().w(10).h(10).bg(palette::FUCHSIA_500).rounded_md().skew_x(12)),
+                                m6_empty(style().w(10).h(10).bg(palette::CYAN_500).rounded_md().skew_y(-6)),
+                                m6_empty(style().w(10).h(10).bg(palette::INDIGO_500).rounded_md().translate_x(2).rotate(6).scale(95)),
+                            ],
+                            style().w_full().flex_1().gap(4).px(2).items_center().justify_around(),
+                        ),
+                    ],
+                    card(),
+                ),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        );
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_45_transforms_2d"
+        );
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_46() {
+        use iss::typed::*;
+        let tw_img = crate::harness::render_iced(&page_46_transforms_3d_zoom());
+        let card = || style().w_full().h_full().p(2.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl();
+        let hdr = |t: &'static str| text_tw(t, style().text_xs().font_semibold().text_color(palette::ZINC_400)).into();
+
+        let typed_elem: crate::fixtures::ParityElement = grid_tw(
+            [
+                col_tw(
+                    [
+                        hdr("3D Perspective Center"),
+                        row_tw(
+                            [
+                                box_tw(
+                                    text_tw("RX", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w(14).h(12).bg(palette::SKY_500).border_2().border_color(palette::SKY_300).rounded_lg().items_center().justify_center().transform_3d().rotate_x(30),
+                                ),
+                                box_tw(
+                                    text_tw("RY", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w(14).h(12).bg(palette::EMERALD_500).border_2().border_color(palette::EMERALD_300).rounded_lg().items_center().justify_center().transform_3d().rotate_y(35),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(4).px(2).items_center().justify_around().perspective_near().perspective_origin_center(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        hdr("Perspective Top-Left"),
+                        row_tw(
+                            [
+                                box_tw(
+                                    text_tw("TL", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w(14).h(12).bg(palette::VIOLET_500).border_2().border_color(palette::VIOLET_300).rounded_lg().items_center().justify_center().transform_3d().rotate_y(35),
+                                ),
+                                box_tw(
+                                    text_tw("-X", style().text_xs().font_bold().text_color(palette::ZINC_950)),
+                                    style().w(14).h(12).bg(palette::AMBER_500).border_2().border_color(palette::AMBER_300).rounded_lg().items_center().justify_center().transform_3d().rotate_x(-30),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(4).px(2).items_center().justify_around().perspective_normal().perspective_origin_top_left(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        hdr("Backface Visibility"),
+                        row_tw(
+                            [
+                                box_tw(
+                                    box_tw(
+                                        text_tw("VIS", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                        style().w(14).h(10).bg(palette::ROSE_500).rounded_md().items_center().justify_center().rotate_y(180).backface_visible(),
+                                    ),
+                                    style().w(16).h(12).bg(palette::ZINC_800).border().border_color(palette::ZINC_700).rounded_lg().items_center().justify_center(),
+                                ),
+                                box_tw(
+                                    box_tw(
+                                        text_tw("HID", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                        style().w(14).h(10).bg(palette::SKY_500).rounded_md().items_center().justify_center().rotate_y(180).backface_hidden(),
+                                    ),
+                                    style().w(16).h(12).bg(palette::ZINC_800).border().border_color(palette::ZINC_700).rounded_lg().items_center().justify_center(),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(4).px(2).items_center().justify_around().perspective_normal(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        hdr("CSS Zoom"),
+                        row_tw(
+                            [
+                                box_tw(
+                                    text_tw("75", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w(12).h(10).bg(palette::SKY_500).rounded_md().items_center().justify_center().zoom(75),
+                                ),
+                                box_tw(
+                                    text_tw("100", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w(12).h(10).bg(palette::EMERALD_500).rounded_md().items_center().justify_center().zoom_normal(),
+                                ),
+                                box_tw(
+                                    text_tw("125", style().text_xs().font_bold().text_color(palette::ZINC_950)),
+                                    style().w(12).h(10).bg(palette::AMBER_500).rounded_md().items_center().justify_center().zoom(125),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(2).px(1).items_center().justify_around(),
+                        ),
+                    ],
+                    card(),
+                ),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        );
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_46_transforms_3d_zoom"
+        );
     }
 
     #[test]

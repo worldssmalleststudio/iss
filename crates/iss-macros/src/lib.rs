@@ -8,11 +8,11 @@ use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
     parse_classes, AspectRatio, BgCoord, BgSizeDim, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdFilters, ColdLayout, ColdTextStrings, ColdTypography, Columns, CompactGridTrack,
-    CompactShadow, DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp,
-    LineHeight, OptF32, OutlineColor, ShadowColor, StyleOp, TextDecorationThickness, TextStrSlot,
-    TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
+    ColdFilters, ColdLayout, ColdTextStrings, ColdTransforms, ColdTypography, Columns,
+    CompactGridTrack, CompactShadow, DecorationColor, FontStretch, FontWeight, GridLine,
+    GridTemplate, GridTrack, GridTrackBound, HotStyle, IssColor, IssLength, IssOffset, IssStyle,
+    LetterSpacing, LineClamp, LineHeight, OptF32, OutlineColor, ShadowColor, StyleOp,
+    TextDecorationThickness, TextStrSlot, TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -546,6 +546,38 @@ fn emit_cold_filters(fi: &ColdFilters) -> String {
     }
 }
 
+fn emit_cold_transforms(tr: &ColdTransforms) -> String {
+    let mut f: Vec<String> = Vec::new();
+    if tr.flags != 0 { f.push(format!("flags:{}", tr.flags)); }
+    if tr.flags2 != 0 { f.push(format!("flags2:{}", tr.flags2)); }
+    if tr.translate_x != 0.0 { f.push(format!("translate_x:{:?}", tr.translate_x)); }
+    if tr.translate_y != 0.0 { f.push(format!("translate_y:{:?}", tr.translate_y)); }
+    if tr.translate_z != 0.0 { f.push(format!("translate_z:{:?}", tr.translate_z)); }
+    if tr.perspective_px != 0.0 { f.push(format!("perspective_px:{:?}", tr.perspective_px)); }
+    if tr.origin_x != 50.0 { f.push(format!("origin_x:{:?}", tr.origin_x)); }
+    if tr.origin_y != 50.0 { f.push(format!("origin_y:{:?}", tr.origin_y)); }
+    if tr.persp_origin_x != 50.0 { f.push(format!("persp_origin_x:{:?}", tr.persp_origin_x)); }
+    if tr.persp_origin_y != 50.0 { f.push(format!("persp_origin_y:{:?}", tr.persp_origin_y)); }
+    if tr.rotate_q != 0 { f.push(format!("rotate_q:{}", tr.rotate_q)); }
+    if tr.rotate_x_q != 0 { f.push(format!("rotate_x_q:{}", tr.rotate_x_q)); }
+    if tr.rotate_y_q != 0 { f.push(format!("rotate_y_q:{}", tr.rotate_y_q)); }
+    if tr.rotate_z_q != 0 { f.push(format!("rotate_z_q:{}", tr.rotate_z_q)); }
+    if tr.scale_x_q != 1000 { f.push(format!("scale_x_q:{}", tr.scale_x_q)); }
+    if tr.scale_y_q != 1000 { f.push(format!("scale_y_q:{}", tr.scale_y_q)); }
+    if tr.scale_z_q != 1000 { f.push(format!("scale_z_q:{}", tr.scale_z_q)); }
+    if tr.skew_x_q != 0 { f.push(format!("skew_x_q:{}", tr.skew_x_q)); }
+    if tr.skew_y_q != 0 { f.push(format!("skew_y_q:{}", tr.skew_y_q)); }
+    if tr.origin_z_q != 0 { f.push(format!("origin_z_q:{}", tr.origin_z_q)); }
+    if tr.border_spacing_x_q != 0 { f.push(format!("border_spacing_x_q:{}", tr.border_spacing_x_q)); }
+    if tr.border_spacing_y_q != 0 { f.push(format!("border_spacing_y_q:{}", tr.border_spacing_y_q)); }
+    if tr.zoom_q != 1000 { f.push(format!("zoom_q:{}", tr.zoom_q)); }
+    if f.is_empty() {
+        String::from("_i::ColdTransforms::EMPTY")
+    } else {
+        format!("_i::ColdTransforms{{{},.._i::ColdTransforms::EMPTY}}", f.join(","))
+    }
+}
+
 fn emit_bg_coord(c: BgCoord) -> String {
     match c {
         BgCoord::Percent(p) => format!("_i::BgCoord::Percent({p:?})"),
@@ -958,6 +990,48 @@ fn emit_op(op: StyleOp) -> String {
         StyleOp::BackdropOpacity(v) => format!("_i::StyleOp::BackdropOpacity({v:?})"),
         StyleOp::BackdropSaturate(v) => format!("_i::StyleOp::BackdropSaturate({v:?})"),
         StyleOp::BackdropSepia(v) => format!("_i::StyleOp::BackdropSepia({v:?})"),
+        StyleOp::BorderCollapse(v) => format!("_i::StyleOp::BorderCollapse(_i::BorderCollapse::{v:?})"),
+        StyleOp::BorderSpacing(v) => format!("_i::StyleOp::BorderSpacing({v:?})"),
+        StyleOp::BorderSpacingX(v) => format!("_i::StyleOp::BorderSpacingX({v:?})"),
+        StyleOp::BorderSpacingY(v) => format!("_i::StyleOp::BorderSpacingY({v:?})"),
+        StyleOp::TableLayout(v) => format!("_i::StyleOp::TableLayout(_i::TableLayout::{v:?})"),
+        StyleOp::CaptionSide(v) => format!("_i::StyleOp::CaptionSide(_i::CaptionSide::{v:?})"),
+        StyleOp::BackfaceVisibility(v) => format!("_i::StyleOp::BackfaceVisibility(_i::BackfaceVisibility::{v:?})"),
+        StyleOp::Perspective(v) => format!("_i::StyleOp::Perspective({v:?})"),
+        StyleOp::PerspectiveNone => String::from("_i::StyleOp::PerspectiveNone"),
+        StyleOp::PerspectiveOriginPreset(v) => format!("_i::StyleOp::PerspectiveOriginPreset(_i::BgPositionPreset::{v:?})"),
+        StyleOp::PerspectiveOriginX(c) => format!("_i::StyleOp::PerspectiveOriginX({})", emit_bg_coord(c)),
+        StyleOp::PerspectiveOriginY(c) => format!("_i::StyleOp::PerspectiveOriginY({})", emit_bg_coord(c)),
+        StyleOp::Rotate(v) => format!("_i::StyleOp::Rotate({v:?})"),
+        StyleOp::RotateNone => String::from("_i::StyleOp::RotateNone"),
+        StyleOp::RotateX(v) => format!("_i::StyleOp::RotateX({v:?})"),
+        StyleOp::RotateY(v) => format!("_i::StyleOp::RotateY({v:?})"),
+        StyleOp::RotateZ(v) => format!("_i::StyleOp::RotateZ({v:?})"),
+        StyleOp::Scale(v) => format!("_i::StyleOp::Scale({v:?})"),
+        StyleOp::ScaleX(v) => format!("_i::StyleOp::ScaleX({v:?})"),
+        StyleOp::ScaleY(v) => format!("_i::StyleOp::ScaleY({v:?})"),
+        StyleOp::ScaleZ(v) => format!("_i::StyleOp::ScaleZ({v:?})"),
+        StyleOp::Scale3d => String::from("_i::StyleOp::Scale3d"),
+        StyleOp::ScaleNone => String::from("_i::StyleOp::ScaleNone"),
+        StyleOp::Skew(v) => format!("_i::StyleOp::Skew({v:?})"),
+        StyleOp::SkewX(v) => format!("_i::StyleOp::SkewX({v:?})"),
+        StyleOp::SkewY(v) => format!("_i::StyleOp::SkewY({v:?})"),
+        StyleOp::TransformNone => String::from("_i::StyleOp::TransformNone"),
+        StyleOp::TransformGpu => String::from("_i::StyleOp::TransformGpu"),
+        StyleOp::TransformCpu => String::from("_i::StyleOp::TransformCpu"),
+        StyleOp::TransformOriginPreset(v) => format!("_i::StyleOp::TransformOriginPreset(_i::BgPositionPreset::{v:?})"),
+        StyleOp::TransformOriginX(c) => format!("_i::StyleOp::TransformOriginX({})", emit_bg_coord(c)),
+        StyleOp::TransformOriginY(c) => format!("_i::StyleOp::TransformOriginY({})", emit_bg_coord(c)),
+        StyleOp::TransformOriginZ(v) => format!("_i::StyleOp::TransformOriginZ({v:?})"),
+        StyleOp::TransformStyle(v) => format!("_i::StyleOp::TransformStyle(_i::TransformStyle::{v:?})"),
+        StyleOp::Translate(c) => format!("_i::StyleOp::Translate({})", emit_bg_coord(c)),
+        StyleOp::TranslateX(c) => format!("_i::StyleOp::TranslateX({})", emit_bg_coord(c)),
+        StyleOp::TranslateY(c) => format!("_i::StyleOp::TranslateY({})", emit_bg_coord(c)),
+        StyleOp::TranslateZ(v) => format!("_i::StyleOp::TranslateZ({v:?})"),
+        StyleOp::Translate3d => String::from("_i::StyleOp::Translate3d"),
+        StyleOp::TranslateNone => String::from("_i::StyleOp::TranslateNone"),
+        StyleOp::Zoom(v) => format!("_i::StyleOp::Zoom({v:?})"),
+        StyleOp::ZoomNormal => String::from("_i::StyleOp::ZoomNormal"),
     }
 }
 
@@ -975,6 +1049,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     let border_opt = s.cold.border_ref().filter(|b| !b.is_empty());
     let effects_opt = s.cold.effects_ref().filter(|e| !e.is_empty());
     let filters_opt = s.cold.filters_ref().filter(|fi| !fi.is_empty());
+    let transforms_opt = s.cold.transforms_ref().filter(|tr| !tr.is_empty());
     let typo_opt = s.typo.as_ref().filter(|t| !t.is_empty());
     let strs_opt = s.typo.strings_ref().filter(|st| !st.is_empty());
     let variants = s.variants.as_slice();
@@ -984,6 +1059,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
         && border_opt.is_none()
         && effects_opt.is_none()
         && filters_opt.is_none()
+        && transforms_opt.is_none()
         && typo_opt.is_none()
         && strs_opt.is_none()
         && variants.is_empty()
@@ -995,31 +1071,35 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     if s.hot != HotStyle::EMPTY {
         fields.push(format!("hot:{}", emit_hot(&s.hot)));
     }
-    match (cold_opt, bg_opt, border_opt, effects_opt, filters_opt) {
-        (None, None, None, None, None) => {}
-        (Some(c), None, None, None, None) => {
+    match (cold_opt, bg_opt, border_opt, effects_opt, filters_opt, transforms_opt) {
+        (None, None, None, None, None, None) => {}
+        (Some(c), None, None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Layout(&{})", emit_cold_layout_val(c)));
         }
-        (None, Some(b), None, None, None) => {
+        (None, Some(b), None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Bg(&{})", emit_cold_bg(b)));
         }
-        (None, None, Some(bo), None, None) => {
+        (None, None, Some(bo), None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Border(&{})", emit_cold_border(bo)));
         }
-        (None, None, None, Some(e), None) => {
+        (None, None, None, Some(e), None, None) => {
             fields.push(format!("cold:_i::StaticCold::Effects(&{})", emit_cold_effects(e)));
         }
-        (None, None, None, None, Some(fi)) => {
+        (None, None, None, None, Some(fi), None) => {
             fields.push(format!("cold:_i::StaticCold::Filters(&{})", emit_cold_filters(fi)));
         }
-        (l, b, bo, e, fi) => {
+        (None, None, None, None, None, Some(tr)) => {
+            fields.push(format!("cold:_i::StaticCold::Transforms(&{})", emit_cold_transforms(tr)));
+        }
+        (l, b, bo, e, fi, tr) => {
             let l_expr = l.map_or_else(|| String::from("_i::ColdLayout::EMPTY"), emit_cold_layout_val);
             let b_expr = b.map_or_else(|| String::from("_i::ColdBackground::EMPTY"), emit_cold_bg);
             let bo_expr = bo.map_or_else(|| String::from("_i::ColdBorderOutline::EMPTY"), emit_cold_border);
             let e_expr = e.map_or_else(|| String::from("_i::ColdEffects::EMPTY"), emit_cold_effects);
             let fi_expr = fi.map_or_else(|| String::from("_i::ColdFilters::EMPTY"), emit_cold_filters);
+            let tr_expr = tr.map_or_else(|| String::from("_i::ColdTransforms::EMPTY"), emit_cold_transforms);
             fields.push(format!(
-                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr},effects:{e_expr},filters:{fi_expr}}})"
+                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr},effects:{e_expr},filters:{fi_expr},transforms:{tr_expr}}})"
             ));
         }
     }
