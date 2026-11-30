@@ -437,7 +437,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                             text_tw("Contrast", style().text_xs().font_semibold().text_color(palette::WHITE)).into(),
                             row_tw(
                                 vec![
-                                    box_tw(Space::new(0, 0), vp_port.with_animation_time(1.0).resolve(anim_style())),
+                                    box_tw(Space::new(0, 0), vp_port.clone().with_animation_time(1.0).resolve(anim_style())),
                                     box_tw(text_tw("Portrait", style().text_xs().font_bold().text_color(palette::WHITE)), vp_port.resolve(orient_badge())),
                                 ],
                                 style().w_full().gap(2).items_center(),
@@ -450,7 +450,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                             text_tw("Forced", style().text_xs().font_semibold().text_color(palette::WHITE)).into(),
                             row_tw(
                                 vec![
-                                    box_tw(Space::new(0, 0), vp_land.with_animation_time(1.0).resolve(anim_style())),
+                                    box_tw(Space::new(0, 0), vp_land.clone().with_animation_time(1.0).resolve(anim_style())),
                                     box_tw(text_tw("Landscape", style().text_xs().font_bold().text_color(palette::WHITE)), vp_land.resolve(orient_badge())),
                                 ],
                                 style().w_full().gap(2).items_center(),

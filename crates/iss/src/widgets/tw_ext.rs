@@ -95,6 +95,7 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bo
     if !state.is_empty()
         || style.has_selector_features()
         || style.has_unresolved_dark()
+        || style.has_theme_tokens()
         || style.has_before_or_after()
     {
         return true;
@@ -166,6 +167,7 @@ fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> b
     if !state.is_empty()
         || style.has_selector_features()
         || style.has_unresolved_dark()
+        || style.has_theme_tokens()
         || style.has_before_or_after()
     {
         return true;
@@ -292,7 +294,10 @@ where
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    if style.has_selector_features() || style.has_unresolved_dark() {
+    if style.has_selector_features()
+        || style.has_unresolved_dark()
+        || style.has_theme_tokens()
+    {
         return style_native_button_selector(btn, style, state);
     }
     let (width, height, _) = resolve_box_lengths(style);

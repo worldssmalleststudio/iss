@@ -24,8 +24,8 @@ use iss::{
     dir_rtl, flex_tw, flow_tw, grid_tw, grid_tw_state, image_tw, inline_box_tw, interpolate_styles,
     light_scope, list_item_tw, list_tw, row_tw, row_tw_state, stack_tw, svg_tw, table_caption_tw,
     table_cell_tw, table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw, text_tw,
-    IssColor, IssContext, IssContrast, IssDirection, IssNodeState, IssThemeMode, IssViewport,
-    SvgScene, TwExt,
+    theme_provider, IssColor, IssContext, IssContrast, IssDirection, IssNodeState, IssTheme,
+    IssThemeMode, IssViewport, SvgScene, TwExt,
 };
 
 pub type ParityElement = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
@@ -118,6 +118,11 @@ pub enum ParityNode {
     ScopedTheme {
         mode: IssThemeMode,
         is_dark: Option<bool>,
+        child: Box<ParityNode>,
+    },
+    /// Scoped Tailwind CSS v4 `@theme` design-token provider (`theme_provider(theme, child)`).
+    ThemeTokens {
+        theme: std::sync::Arc<IssTheme>,
         child: Box<ParityNode>,
     },
     /// HTML/ISS `<table>` with optional `<caption>` and rows of `<th>`/`<td>` cells.
@@ -589,7 +594,7 @@ impl ParityNode {
                 list_item_tw(*content, style)
             }
             Self::ThemeScope { is_dark: d, child } => {
-                let mut sub = *vp;
+                let mut sub = vp.clone();
                 sub.is_dark = *d;
                 child.to_iced_vp(&sub)
             }
@@ -598,7 +603,7 @@ impl ParityNode {
                 is_dark: scope_dark,
                 child,
             } => {
-                let mut sub = *vp;
+                let mut sub = vp.clone();
                 sub.theme_mode = *mode;
                 let inner = child.to_iced_vp(&sub);
                 match scope_dark {
@@ -639,7 +644,7 @@ impl ParityNode {
                 time_secs,
                 child,
             } => {
-                let ctx = IssContext::from_viewport(*vp).with_animation_time(*time_secs);
+                let ctx = IssContext::from_viewport(vp.clone()).with_animation_time(*time_secs);
                 let style = ctx.resolve(*classes);
                 let inner: ParityElement = match child {
                     Some(c) => c.to_iced_vp(vp),
@@ -667,7 +672,7 @@ impl ParityNode {
                 svg_tw(scene.clone(), style)
             }
             Self::ViewportScope { width, child } => {
-                let mut sub = *vp;
+                let mut sub = vp.clone();
                 sub.width = *width;
                 child.to_iced_vp(&sub)
             }
@@ -771,6 +776,9 @@ impl ParityNode {
                     .with_contrast(*contrast)
                     .with_forced_colors(*forced_colors);
                 child.to_iced_vp(&sub)
+            }
+            Self::ThemeTokens { theme, child } => {
+                theme_provider(std::sync::Arc::clone(theme), child.to_iced_vp(vp))
             }
         }
     }

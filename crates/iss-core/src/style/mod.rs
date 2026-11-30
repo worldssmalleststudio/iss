@@ -25,6 +25,7 @@ mod ops;
 mod resolve;
 mod selector_eval;
 mod selectors;
+mod theme_vars;
 mod types;
 
 pub use breakpoints::*;
@@ -43,7 +44,9 @@ pub use ops::*;
 pub use resolve::{query_cascade_key, QueryCascadeKey};
 pub use selector_eval::*;
 pub use selectors::*;
+pub use theme_vars::*;
 pub use types::*;
+pub use crate::theme::{IntoThemeEase, IssTheme, ThemeValue};
 pub use crate::css::{
     escape_css_class_ident, format_selector_css, format_selector_css_with_theme_mode,
 };

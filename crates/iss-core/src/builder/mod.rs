@@ -6,7 +6,8 @@
 
 use crate::parser::StyleSink;
 use crate::style::{
-    ExtendedVariantEntry, IssStyle, SelectorAtom, SelectorChain, StyleOp, VariantEntry, VariantKey,
+    ExtendedVariantEntry, IssStyle, SelectorAtom, SelectorChain, StyleOp, ThemeVarBinding,
+    VariantEntry, VariantKey,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -75,6 +76,7 @@ pub struct VariantBuilder {
     chain: SelectorChain,
     entries: Vec<VariantEntry>,
     extended: Vec<ExtendedVariantEntry>,
+    theme_bindings: Vec<ThemeVarBinding>,
 }
 
 impl VariantBuilder {
@@ -85,6 +87,7 @@ impl VariantBuilder {
             chain: SelectorChain::EMPTY,
             entries: Vec::new(),
             extended: Vec::new(),
+            theme_bindings: Vec::new(),
         }
     }
 
@@ -95,12 +98,15 @@ impl VariantBuilder {
             chain,
             entries: Vec::new(),
             extended: Vec::new(),
+            theme_bindings: Vec::new(),
         }
     }
 
     #[inline]
-    pub(crate) fn into_parts(self) -> (Vec<VariantEntry>, Vec<ExtendedVariantEntry>) {
-        (self.entries, self.extended)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (Vec<VariantEntry>, Vec<ExtendedVariantEntry>, Vec<ThemeVarBinding>) {
+        (self.entries, self.extended, self.theme_bindings)
     }
 }
 
@@ -130,6 +136,12 @@ impl StyleSink for VariantBuilder {
                 op,
             });
         }
+    }
+
+    #[inline]
+    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
+        self.theme_bindings
+            .push(binding.with_variant(self.key, self.chain));
     }
 }
 
@@ -255,15 +267,17 @@ mod visual;
 #[macro_use]
 mod typography_motion;
 mod selectors;
+mod theme_vars;
 
 impl VariantBuilder {
     /// Stacks another [`VariantKey`] layer on top of this builder (e.g. `.sm(|s| s.dark(|s| s.hover(|s| ...)))`).
     #[inline]
     pub fn variant(mut self, key: VariantKey, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-        let (entries, extended) =
+        let (entries, extended, bindings) =
             f(VariantBuilder::with_chain(self.key.union(key), self.chain)).into_parts();
         self.entries.extend(entries);
         self.extended.extend(extended);
+        self.theme_bindings.extend(bindings);
         self
     }
 
@@ -278,10 +292,11 @@ impl VariantBuilder {
             .chain
             .push(atom)
             .expect("too many stacked extended selector variants (max 4)");
-        let (entries, extended) =
+        let (entries, extended, bindings) =
             f(VariantBuilder::with_chain(self.key, next_chain)).into_parts();
         self.entries.extend(entries);
         self.extended.extend(extended);
+        self.theme_bindings.extend(bindings);
         self
     }
 
@@ -309,11 +324,14 @@ impl IssStyle {
     /// Applies conditional overrides for any [`VariantKey`] combination (e.g. `VariantKey::SM.union(VariantKey::DARK)`).
     #[inline]
     pub fn variant(mut self, key: VariantKey, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-        let (entries, extended) = f(VariantBuilder::new(key)).into_parts();
-        let has_dark = key.has_dark() || entries.iter().any(|e| e.key.has_dark());
+        let (entries, extended, bindings) = f(VariantBuilder::new(key)).into_parts();
+        let has_dark = key.has_dark()
+            || entries.iter().any(|e| e.key.has_dark())
+            || bindings.iter().any(|b| b.key.has_dark());
         self.variants.extend_from_slice(&entries);
         self.variants.extend_extended(&extended);
-        if !extended.is_empty() || has_dark {
+        self.variants.extend_theme_bindings(&bindings);
+        if !extended.is_empty() || !bindings.is_empty() || has_dark {
             self.recompute_features();
         }
         self
@@ -342,12 +360,13 @@ impl IssStyle {
     /// so important declarations still outrank subsequent non-important variant overrides on `.resolve()`.
     #[inline]
     pub fn important(mut self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-        let (entries, extended) = f(VariantBuilder::new(VariantKey::IMPORTANT)).into_parts();
+        let (entries, extended, bindings) = f(VariantBuilder::new(VariantKey::IMPORTANT)).into_parts();
         for entry in &entries {
             self.apply_op_raw(entry.op);
         }
         self.variants.extend_from_slice(&entries);
         self.variants.extend_extended(&extended);
+        self.variants.extend_theme_bindings(&bindings);
         self.recompute_features();
         self
     }

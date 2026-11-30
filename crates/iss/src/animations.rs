@@ -729,7 +729,7 @@ fn lerp_opt_coord(a: Option<BgCoord>, b: Option<BgCoord>, t: f32) -> Option<BgCo
 
 /// Complete rendering context combining responsive viewport width, dark mode theme, and an
 /// optional animation clock (in seconds) for evaluating Tailwind CSS v4 `animate-*` utilities.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct IssContext {
     pub viewport: IssViewport,
     pub animation_time_secs: Option<f32>,

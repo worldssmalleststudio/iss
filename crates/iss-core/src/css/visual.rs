@@ -23,7 +23,9 @@ impl<'a> StyleRef<'a> {
             });
         }
         if let Some(cb) = self.cold_bg() {
-            if let Some(img) = fmt_background_image(cb, self.bg_arbitrary_image()) {
+            if let Some(img) = super::theme_vars::fmt_gradient_with_theme_vars(self, cb)
+                .or_else(|| fmt_background_image(cb, self.bg_arbitrary_image()))
+            {
                 decls.push(format!("background-image: {img}"));
             }
             if let Some(att) = cb.attachment {
@@ -176,7 +178,10 @@ impl<'a> StyleRef<'a> {
                     BorderColorKeyword::Inherit => String::from("border-color: inherit"),
                     BorderColorKeyword::Current => String::from("border-color: currentColor"),
                 });
-            } else {
+            } else if !super::theme_vars::has_base_binding(
+                self,
+                crate::style::ThemeVarTarget::BorderColor,
+            ) {
                 let bc = self.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
                 decls.push(format!("border-color: {}", bc.to_css()));
             }

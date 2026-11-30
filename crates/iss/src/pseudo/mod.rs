@@ -379,8 +379,15 @@ impl<'a, Message, Theme, Renderer> IssPseudoBox<'a, Message, Theme, Renderer> {
             is_empty,
             self.forced_state.theme_scope_raw(),
         );
-        let effective = resolve_cascaded_style(&self.base_style, &ctx, &desc_ops, &direct_ops);
-        let sref = self.base_style.as_style_ref();
+        let themed_base;
+        let pseudo_src = if self.base_style.has_theme_tokens() {
+            themed_base = crate::theme_scope::resolve_with_active_theme(&self.base_style);
+            &themed_base
+        } else {
+            self.base_style.as_ref()
+        };
+        let effective = resolve_cascaded_style(pseudo_src, &ctx, &desc_ops, &direct_ops);
+        let sref = pseudo_src.as_style_ref();
         let before = resolve_generated_pseudo_style(&sref, &effective, PseudoElement::Before, &ctx);
         let after = resolve_generated_pseudo_style(&sref, &effective, PseudoElement::After, &ctx);
         (effective, before, after, ctx.direction.is_rtl())

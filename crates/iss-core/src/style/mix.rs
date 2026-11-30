@@ -704,6 +704,7 @@ impl IssStyle {
 
         self.variants.extend_from_slice(other.variants());
         self.variants.extend_extended(other.extended_variants());
+        self.variants.extend_theme_bindings(other.theme_bindings());
         if other.selector_markers().container_type != ContainerType::None
             && other
                 .cold()

@@ -384,3 +384,8 @@ use super::{assert_fixture_parity, optional_out_dir};
     fn parity_page_61_scoped_dark_mode() {
         assert_fixture_parity(page_61_scoped_dark_mode());
     }
+
+    #[test]
+    fn parity_page_62_theme_variables() {
+        assert_fixture_parity(page_62_theme_variables());
+    }

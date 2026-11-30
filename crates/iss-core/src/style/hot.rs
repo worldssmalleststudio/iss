@@ -607,6 +607,7 @@ impl PartialEq for IssStyle {
             && self.cold == other.cold
             && self.typo == other.typo
             && self.variants.markers() == other.variants.markers()
+            && self.variants.theme_bindings_slice() == other.variants.theme_bindings_slice()
             && variants_semantically_equal(self.variants.as_slice(), other.variants.as_slice())
             && extended_variants_semantically_equal(
                 self.variants.extended_slice(),
@@ -644,6 +645,7 @@ impl PartialEq for TwStyle {
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
             && self.selector_markers() == other.selector_markers()
+            && self.as_style_ref().theme_bindings() == other.as_style_ref().theme_bindings()
             && variants_semantically_equal(self.variants(), other.variants())
             && extended_variants_semantically_equal(
                 self.extended_variants(),
@@ -678,6 +680,7 @@ impl PartialEq<IssStyle> for TwStyle {
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.typo.strings_ref().unwrap_or(&ColdTextStrings::EMPTY)
             && self.selector_markers() == other.variants.markers()
+            && self.as_style_ref().theme_bindings() == other.variants.theme_bindings_slice()
             && variants_semantically_equal(self.variants(), other.variants.as_slice())
             && extended_variants_semantically_equal(
                 self.extended_variants(),
@@ -717,6 +720,7 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.typo.strings_ref().unwrap_or(&ColdTextStrings::EMPTY)
             && self.selector_markers() == other.variants.markers()
+            && self.theme_bindings() == other.variants.theme_bindings_slice()
             && variants_semantically_equal(self.variants(), other.variants.as_slice())
             && extended_variants_semantically_equal(
                 self.extended_variants(),
@@ -751,6 +755,7 @@ impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
             && self.selector_markers() == other.selector_markers()
+            && self.theme_bindings() == other.as_style_ref().theme_bindings()
             && variants_semantically_equal(self.variants(), other.variants())
             && extended_variants_semantically_equal(
                 self.extended_variants(),
@@ -784,6 +789,7 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
             && self.selector_markers() == other.selector_markers()
+            && self.theme_bindings() == other.theme_bindings()
             && variants_semantically_equal(self.variants(), other.variants())
             && extended_variants_semantically_equal(
                 self.extended_variants(),
@@ -1078,7 +1084,7 @@ impl IssStyle {
             if !self.variants.markers().is_empty() {
                 f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
             }
-        } else if self.variants.has_extended_or_markers() {
+        } else if !self.variants.extended_slice().is_empty() || !self.variants.markers().is_empty() {
             f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
             if self
                 .variants
@@ -1087,6 +1093,18 @@ impl IssStyle {
                 .any(|e| e.chain.contains_pseudo())
             {
                 f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
+            }
+        }
+        let tb = self.variants.theme_bindings_slice();
+        if !tb.is_empty() {
+            f = f.union(FeatureFlags::HAS_THEME_TOKENS);
+            for b in tb {
+                if !b.chain.is_empty() {
+                    f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
+                    if b.chain.contains_pseudo() {
+                        f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
+                    }
+                }
             }
         }
         if self
@@ -1102,6 +1120,7 @@ impl IssStyle {
                 .extended_slice()
                 .iter()
                 .any(|e| e.key.has_dark())
+            || tb.iter().any(|b| b.key.has_dark())
         {
             f = f.union(FeatureFlags::HAS_DARK_VARIANT);
         }

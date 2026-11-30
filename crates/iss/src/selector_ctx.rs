@@ -1002,7 +1002,14 @@ pub(crate) fn resolve_cascaded_style(
         }
     }
     // 3. Element's own base + conditional + extended styles beat non-important inherited defaults.
-    let own = base_style.resolve_with_selector_ctx(ctx);
+    let themed_base;
+    let eff_base = if base_style.has_theme_tokens() {
+        themed_base = crate::theme_scope::resolve_with_active_theme(base_style);
+        &themed_base
+    } else {
+        base_style
+    };
+    let own = eff_base.resolve_with_selector_ctx(ctx);
     let mut merged = if acc.hot == iss_core::HotStyle::EMPTY
         && matches!(acc.cold, iss_core::ColdStorage::None)
         && matches!(acc.typo, iss_core::ColdTypoStorage::None)

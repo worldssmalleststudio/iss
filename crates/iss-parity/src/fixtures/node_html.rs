@@ -166,6 +166,7 @@ fn tree_uses_stylesheet_selectors(node: &ParityNode) -> bool {
             classes_have_sel(classes) || tree_uses_stylesheet_selectors(child)
         }
         ParityNode::ThemeScope { child, .. }
+        | ParityNode::ThemeTokens { child, .. }
         | ParityNode::ViewportScope { child, .. }
         | ParityNode::MediaScope { child, .. } => tree_uses_stylesheet_selectors(child),
         ParityNode::Table {
@@ -982,6 +983,17 @@ impl ParityNode {
                 } else {
                     format!(r#"<div {scope_attr} style="display: contents;">{inner}</div>"#)
                 }
+            }
+            Self::ThemeTokens { theme, child } => {
+                let vars = theme.to_css_vars();
+                let inner = child.to_html_ctx(
+                    viewport_width,
+                    is_dark,
+                    parent_stretch_x,
+                    parent_stretch_y,
+                    stylesheet_mode,
+                );
+                format!(r#"<div style="display: contents; {vars}">{inner}</div>"#)
             }
             Self::MediaScope {
                 width,

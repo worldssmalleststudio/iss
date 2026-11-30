@@ -580,8 +580,14 @@ where
         style: &StyleRef<'_>,
         forced_state: IssNodeState,
     ) -> Self {
+        if style.has_theme_tokens() && crate::theme_scope::has_active_iss_theme() {
+            let resolved =
+                crate::theme_scope::resolve_with_active_theme(&style.clone().into_owned());
+            return Self::from_style_with_state(content, &resolved.as_style_ref(), forced_state);
+        }
         if style.has_selector_features()
             || style.has_unresolved_dark()
+            || style.has_theme_tokens()
             || !forced_state.is_empty()
             || (matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
                 && !style.rtl_flipped())

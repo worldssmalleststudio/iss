@@ -14,10 +14,12 @@ pub mod css;
 pub mod palette;
 pub mod parser;
 pub mod style;
+pub mod theme;
 
 pub use builder::{Px, TwUnit, VariantBuilder};
 pub use color::{parse_alpha_modifier_value, parse_arbitrary_color, IssColor};
 pub use parser::{parse_classes, ParseError};
+pub use theme::{IntoThemeEase, IssTheme, ThemeValue};
 pub use style::{
     compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
     format_selector_css, format_selector_css_with_theme_mode, query_cascade_key, AccentColor, AlignContent,
@@ -34,7 +36,7 @@ pub use style::{
     FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
     FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
     GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset,
-    Isolation, IssContrast, IssDirection, IssLength, IssOffset, IssStyle, IssTheme, IssThemeMode,
+    Isolation, IssContrast, IssDirection, IssLength, IssOffset, IssStyle, IssThemeMode,
     JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
     ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
     MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr,
@@ -47,7 +49,8 @@ pub use style::{
     StaticExtendedVariants, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint,
     TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
     TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot, TextTransform,
-    TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior,
+    TextUnderlineOffset, TextWrap, ThemeVarBinding, ThemeVarTarget, TouchAction, TransformStyle,
+    TransitionBehavior,
     TransitionProperty, TransitionTiming, TwStyle, UserSelect, VariantEntry, VariantKey,
     VariantStorage, VerticalAlign, ViewportResolveCtx, Visibility, WhiteSpace, WillChange,
     WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,

@@ -1,11 +1,16 @@
 //! Zero-`unsafe` scoped dark/light theme subtree propagation ([`IssThemeScope`],
-//! [`dark_scope`], [`light_scope`], [`theme_scope`], [`with_theme_scope`]).
+//! [`dark_scope`], [`light_scope`], [`theme_scope`], [`with_theme_scope`]) and live
+//! Tailwind CSS v4 `@theme` design-token provider ([`IssThemeProvider`], [`theme_provider`],
+//! [`with_iss_theme`]).
 //!
-//! Enables Tailwind CSS v4 class-based (`.dark`) and data-attribute (`data-theme="dark"`)
-//! scoped dark mode where light roots can embed dark panels and dark panels can embed light
-//! islands cleanly during layout, draw, and event dispatch without re-resolving the whole tree.
+//! Enables Tailwind CSS v4 class-based (`.dark`), data-attribute (`data-theme="dark"`),
+//! and nested CSS custom property (`@theme` / `var(--*)` / `(--*)`) inheritance during
+//! layout, draw, and event dispatch without recompiling or re-parsing styles.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+
+use iss_core::{IssStyle, IssTheme};
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
@@ -465,4 +470,252 @@ where
     Renderer: iced::advanced::Renderer + 'a,
 {
     IssDirScope::new(content, iss_core::IssDirection::Ltr).into()
+}
+
+thread_local! {
+    /// Active scoped [`IssTheme`] token stack depth (`0` = no provider active; O(1) fast skip).
+    static THEME_TOKEN_DEPTH: Cell<u32> = const { Cell::new(0) };
+    /// Nested [`IssTheme`] token stack (outermost first, innermost last for CSS inheritance).
+    static THEME_TOKEN_STACK: RefCell<Vec<Arc<IssTheme>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Fast O(1) check returning `true` only when at least one [`IssThemeProvider`] or
+/// [`with_iss_theme`] scope is active on the current thread.
+#[inline]
+pub(crate) fn has_active_iss_theme() -> bool {
+    THEME_TOKEN_DEPTH.with(Cell::get) > 0
+}
+
+/// Resolves theme-variable bindings on `style` against the currently active thread-local
+/// [`IssTheme`] inheritance stack (plus CSS `var(--x, fallback)` literals).
+pub(crate) fn resolve_with_active_theme(style: &IssStyle) -> IssStyle {
+    if !style.has_theme_tokens() {
+        return style.clone();
+    }
+    if !has_active_iss_theme() {
+        return style.resolve_theme_stack(&[]);
+    }
+    THEME_TOKEN_STACK.with(|stack| {
+        let borrow = stack.borrow();
+        let refs: Vec<&IssTheme> = borrow.iter().map(Arc::as_ref).collect();
+        style.resolve_theme_stack(&refs)
+    })
+}
+
+/// RAII guard pushing a scoped [`IssTheme`] onto the current thread's token inheritance stack.
+pub(crate) struct IssThemeTokenGuard {
+    active: bool,
+}
+
+impl IssThemeTokenGuard {
+    #[inline]
+    pub(crate) fn enter(theme: Arc<IssTheme>) -> Self {
+        THEME_TOKEN_STACK.with(|s| s.borrow_mut().push(theme));
+        THEME_TOKEN_DEPTH.with(|d| d.set(d.get() + 1));
+        Self { active: true }
+    }
+}
+
+impl Drop for IssThemeTokenGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.active {
+            THEME_TOKEN_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+            THEME_TOKEN_STACK.with(|s| {
+                s.borrow_mut().pop();
+            });
+        }
+    }
+}
+
+/// Runs a closure with a scoped [`IssTheme`] token registry active on the current thread.
+///
+/// Nested calls inherit parent tokens and override only tokens declared in the inner theme,
+/// matching CSS custom property scoping.
+pub fn with_iss_theme<R>(theme: impl Into<Arc<IssTheme>>, f: impl FnOnce() -> R) -> R {
+    let _g = IssThemeTokenGuard::enter(theme.into());
+    f()
+}
+
+/// Zero-visual scoped [`IssTheme`] token provider widget (`theme_provider(theme, child)`).
+///
+/// Propagates live Tailwind CSS v4 `@theme` custom properties (`--color-*`, `--spacing-*`,
+/// `--radius-*`, `--font-*`, `--text-*`, etc.) to all descendant widgets during layout, draw,
+/// and event dispatch with zero recompilation and CSS-style nested inheritance.
+pub struct IssThemeProvider<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+    theme: Arc<IssTheme>,
+}
+
+impl<'a, Message, Theme, Renderer> IssThemeProvider<'a, Message, Theme, Renderer> {
+    pub fn new(
+        theme: impl Into<Arc<IssTheme>>,
+        content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    ) -> Self {
+        Self {
+            content: content.into(),
+            theme: theme.into(),
+        }
+    }
+
+    #[inline]
+    pub fn theme(&self) -> &Arc<IssTheme> {
+        &self.theme
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssThemeProvider<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<IssTransparentScopeTag>()
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        self.content
+            .as_widget()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        self.content
+            .as_widget()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        self.content.as_widget_mut().on_event(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.content
+            .as_widget_mut()
+            .overlay(&mut tree.children[0], layout, renderer, translation)
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssThemeProvider<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(provider: IssThemeProvider<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(provider)
+    }
+}
+
+/// Wraps a subtree in a scoped [`IssTheme`] token provider (`theme_provider(theme, child)`).
+///
+/// Accepts either an `Arc<IssTheme>` or an owned [`IssTheme`]. All descendant widgets referencing
+/// `(--var)` or `[var(--var, fallback)]` resolve dynamically against `theme` (inheriting unset
+/// tokens from outer providers) with zero recompilation and zero string re-parsing.
+pub fn theme_provider<'a, Message, Theme, Renderer>(
+    theme: impl Into<Arc<IssTheme>>,
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    IssThemeProvider::new(theme, content).into()
 }

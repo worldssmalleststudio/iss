@@ -460,8 +460,24 @@ impl VariantStorage {
     }
 
     #[inline]
+    pub fn theme_bindings_slice(&self) -> &[ThemeVarBinding] {
+        match self {
+            Self::None | Self::Static(_) | Self::Owned(_) | Self::StaticMarkersOnly(_) => &[],
+            Self::StaticExt(e) | Self::StaticPseudoOnly(e) => e.theme_bindings,
+            Self::OwnedExt(e) => e.theme_bindings.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn has_theme_bindings(&self) -> bool {
+        !self.theme_bindings_slice().is_empty()
+    }
+
+    #[inline]
     pub fn has_extended_or_markers(&self) -> bool {
-        !self.extended_slice().is_empty() || !self.markers().is_empty()
+        !self.extended_slice().is_empty()
+            || !self.markers().is_empty()
+            || self.has_theme_bindings()
     }
 
     #[inline]
@@ -479,6 +495,7 @@ impl VariantStorage {
                     variants: s.to_vec(),
                     extended: Vec::new(),
                     markers: SelectorMarkers::EMPTY,
+                    theme_bindings: Vec::new(),
                 }));
             }
             Self::Owned(v) => {
@@ -487,6 +504,7 @@ impl VariantStorage {
                     variants,
                     extended: Vec::new(),
                     markers: SelectorMarkers::EMPTY,
+                    theme_bindings: Vec::new(),
                 }));
             }
             Self::StaticExt(e) => {
@@ -494,6 +512,7 @@ impl VariantStorage {
                     variants: e.variants.to_vec(),
                     extended: e.extended.to_vec(),
                     markers: e.markers,
+                    theme_bindings: e.theme_bindings.to_vec(),
                 }));
             }
             Self::StaticPseudoOnly(e) => {
@@ -507,6 +526,7 @@ impl VariantStorage {
                     variants: Vec::new(),
                     extended,
                     markers: e.markers,
+                    theme_bindings: e.theme_bindings.to_vec(),
                 }));
             }
             Self::StaticMarkersOnly(e) => {
@@ -514,6 +534,7 @@ impl VariantStorage {
                     variants: Vec::new(),
                     extended: Vec::new(),
                     markers: e.markers,
+                    theme_bindings: Vec::new(),
                 }));
             }
             Self::OwnedExt(_) => {}
@@ -541,13 +562,14 @@ impl VariantStorage {
                 variants,
                 extended,
                 markers,
+                theme_bindings: Vec::new(),
             }))
         }
     }
 
     #[inline]
     pub fn replace_extended(&mut self, next: Vec<ExtendedVariantEntry>) {
-        if next.is_empty() && self.markers().is_empty() {
+        if next.is_empty() && self.markers().is_empty() && !self.has_theme_bindings() {
             let vars = self.as_slice().to_vec();
             *self = if vars.is_empty() {
                 Self::None
@@ -556,6 +578,38 @@ impl VariantStorage {
             };
         } else {
             self.ensure_owned_ext().extended = next;
+        }
+    }
+
+    #[inline]
+    pub fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
+        self.ensure_owned_ext().theme_bindings.push(binding);
+    }
+
+    #[inline]
+    pub fn extend_theme_bindings(&mut self, bindings: &[ThemeVarBinding]) {
+        if bindings.is_empty() {
+            return;
+        }
+        self.ensure_owned_ext()
+            .theme_bindings
+            .extend_from_slice(bindings);
+    }
+
+    #[inline]
+    pub fn clear_theme_bindings(&mut self) {
+        if !self.has_theme_bindings() {
+            return;
+        }
+        let ext = self.ensure_owned_ext();
+        ext.theme_bindings.clear();
+        if ext.extended.is_empty() && ext.markers.is_empty() {
+            let vars = core::mem::take(&mut ext.variants);
+            *self = if vars.is_empty() {
+                Self::None
+            } else {
+                Self::Owned(vars)
+            };
         }
     }
 

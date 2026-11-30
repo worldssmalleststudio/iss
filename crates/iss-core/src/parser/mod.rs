@@ -12,6 +12,7 @@ mod keywords_visual;
 mod layout;
 mod motion;
 mod selectors;
+mod theme_vars;
 mod transforms;
 mod typography;
 mod visual;
@@ -25,6 +26,7 @@ use helpers::split_variant_colon;
 pub(crate) trait StyleSink {
     fn push_op(&mut self, op: StyleOp);
     fn push_variant_op(&mut self, key: VariantKey, op: StyleOp);
+    fn push_theme_binding(&mut self, binding: ThemeVarBinding);
 
     #[inline]
     fn set_pad(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
@@ -528,6 +530,12 @@ impl StyleSink for IssStyle {
     fn push_variant_op(&mut self, key: VariantKey, op: StyleOp) {
         self.variants.push(VariantEntry { key, op });
     }
+
+    #[inline]
+    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
+        self.variants.push_theme_binding(binding);
+        self.hot.features = self.hot.features.union(FeatureFlags::HAS_THEME_TOKENS);
+    }
 }
 
 /// Batch sink used by [`parse_classes`] to defer `recompute_features()` until all tokens finish.
@@ -542,6 +550,11 @@ impl<'a> StyleSink for BatchSink<'a> {
     #[inline]
     fn push_variant_op(&mut self, key: VariantKey, op: StyleOp) {
         self.0.variants.push(VariantEntry { key, op });
+    }
+
+    #[inline]
+    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
+        self.0.variants.push_theme_binding(binding);
     }
 }
 
@@ -566,6 +579,13 @@ impl<'a> StyleSink for BaseImportantSink<'a> {
             op,
         });
     }
+
+    #[inline]
+    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
+        self.0
+            .variants
+            .push_theme_binding(binding.with_variant(VariantKey::IMPORTANT, SelectorChain::EMPTY));
+    }
 }
 
 struct VariantSink<'a> {
@@ -585,6 +605,13 @@ impl<'a> StyleSink for VariantSink<'a> {
             key: self.key.union(sub_key),
             op,
         });
+    }
+
+    #[inline]
+    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
+        self.style
+            .variants
+            .push_theme_binding(binding.with_variant(self.key, SelectorChain::EMPTY));
     }
 }
 
@@ -611,6 +638,13 @@ impl<'a> StyleSink for ExtendedVariantSink<'a> {
             chain: self.chain,
             op,
         });
+    }
+
+    #[inline]
+    fn push_theme_binding(&mut self, binding: ThemeVarBinding) {
+        self.style
+            .variants
+            .push_theme_binding(binding.with_variant(self.key, self.chain));
     }
 }
 
@@ -872,6 +906,12 @@ fn apply_base_token<T: StyleSink>(
     token: &str,
     raw_token: &str,
 ) -> Result<(), ParseError> {
+    if (token.contains("(--") || token.contains("var(--") || token.contains(":--"))
+        && theme_vars::try_apply_theme_var_token(style, token, raw_token)?
+    {
+        return Ok(());
+    }
+
     if style.apply_glass(token) {
         return Ok(());
     }

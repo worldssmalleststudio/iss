@@ -507,9 +507,10 @@ impl IssStyle {
             crate::style::VariantKey::BASE,
             SelectorChain::single(atom),
         ));
-        let (entries, extended) = built.into_parts();
+        let (entries, extended, bindings) = built.into_parts();
         self.variants.extend_from_slice(&entries);
         self.variants.extend_extended(&extended);
+        self.variants.extend_theme_bindings(&bindings);
         self.recompute_features();
         self
     }

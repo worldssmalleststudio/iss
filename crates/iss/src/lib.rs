@@ -91,8 +91,8 @@ pub use crate::tables::{
     table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,
 };
 pub use crate::theme_scope::{
-    dark_scope, dir_ltr, dir_rtl, light_scope, theme_scope, with_theme_scope, IssDirScope,
-    IssThemeScope,
+    dark_scope, dir_ltr, dir_rtl, light_scope, theme_provider, theme_scope, with_iss_theme,
+    with_theme_scope, IssDirScope, IssThemeProvider, IssThemeScope,
 };
 pub use crate::typography::{
     resolve_iced_font, to_iced_family, to_iced_font_style, to_iced_stretch, to_iced_weight,
@@ -116,10 +116,10 @@ pub use iss_core::{
     FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
     FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
     GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset,
-    Isolation, IssColor, IssContrast, IssDirection, IssLength, IssOffset, IssStyle, IssTheme,
-    IssThemeMode, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
-    MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr,
+    IntoThemeEase, Isolation, IssColor, IssContrast, IssDirection, IssLength, IssOffset, IssStyle,
+    IssTheme, IssThemeMode, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
+    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite,
+    MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr,
     NodeStateFlags, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
     OverflowWrap, OverscrollBehavior, OwnedExtendedVariants, ParseError, PointerEvents, Position,
     PseudoElement, Px, RadialExtent, RadialShape, Resize, ResolvedStyle, ScrollBehavior,
@@ -129,13 +129,99 @@ pub use iss_core::{
     StaticExtendedVariants, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint,
     TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
     TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot, TextTransform,
-    TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior,
-    TransitionProperty, TransitionTiming, TwStyle, TwUnit, UserSelect, VariantBuilder,
-    VariantEntry, VariantKey, VariantStorage, VerticalAlign, ViewportResolveCtx, Visibility,
-    WhiteSpace, WillChange, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
-    MAX_GRID_TRACKS,
+    TextUnderlineOffset, TextWrap, ThemeValue, ThemeVarBinding, ThemeVarTarget, TouchAction,
+    TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle, TwUnit,
+    UserSelect, VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign,
+    ViewportResolveCtx, Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
+    DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
+
+/// Ergonomic macro for building a Tailwind CSS v4 `@theme` [`IssTheme`] token registry.
+///
+/// Accepts either a Tailwind CSS v4 `@theme { ... }` / CSS custom property string literal:
+/// ```
+/// use iss::theme;
+/// let t = theme!(r#"@theme { --color-primary: #38bdf8; --radius-card: 16px; }"#);
+/// assert!(t.get_color("--color-primary").is_some());
+/// ```
+/// or typed Rust `@theme` namespace entries:
+/// ```
+/// use iss::{palette, theme};
+/// let t = theme! {
+///     color "primary" => palette::SKY_400,
+///     spacing "card" => 16.0,
+///     radius "card" => 12.0,
+///     font "display" => "Inter",
+///     text "title" => 20.0,
+///     "--custom-gap" => 8.0,
+/// };
+/// assert_eq!(t.get_px("--radius-card"), Some(12.0));
+/// ```
+#[macro_export]
+macro_rules! theme {
+    ($css:literal) => {
+        $crate::IssTheme::from_css_vars($css)
+    };
+    ($($tt:tt)*) => {{
+        let __iss_theme = $crate::IssTheme::new();
+        $crate::__theme_entries!(__iss_theme; $($tt)*)
+    }};
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __theme_entries {
+    ($t:ident;) => { $t };
+    ($t:ident; color $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.color($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; spacing_base => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.spacing_base($val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; spacing $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.spacing($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; radius $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.radius($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; font $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.font($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; text $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.text_size($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; shadow $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.shadow($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; ease $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.ease($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; breakpoint $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.breakpoint($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; container $name:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.container_breakpoint($name, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; dark => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.with_dark($val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+    ($t:ident; $raw:expr => $val:expr $(, $($rest:tt)*)?) => {{
+        let $t = $t.var($raw, $val);
+        $crate::__theme_entries!($t; $($($rest)*)?)
+    }};
+}
 
 
 pub mod short;
@@ -246,7 +332,7 @@ pub fn tw_resolve<'s>(
 /// Lightweight viewport, direction, theme, and media-preference context for resolving
 /// responsive, themed, `rtl:`/`ltr:`, logical-flipped, and media-query styles across an Iced
 /// `view()` tree without duplicating conditional style closures.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct IssViewport {
     pub width: f32,
     pub height: f32,
@@ -258,6 +344,7 @@ pub struct IssViewport {
     pub forced_colors: bool,
     pub is_print: bool,
     pub is_noscript: bool,
+    pub theme_tokens: Option<std::sync::Arc<IssTheme>>,
 }
 
 impl IssViewport {
@@ -274,7 +361,16 @@ impl IssViewport {
             forced_colors: false,
             is_print: false,
             is_noscript: false,
+            theme_tokens: None,
         }
+    }
+
+    /// Attaches a live Tailwind CSS v4 [`IssTheme`] token registry used to resolve `(--var)` and
+    /// `[var(--var, fallback)]` tokens in [`Self::resolve`] / [`Self::tw`].
+    #[inline]
+    pub fn with_theme_tokens(mut self, theme: impl Into<std::sync::Arc<IssTheme>>) -> Self {
+        self.theme_tokens = Some(theme.into());
+        self
     }
 
     /// Configures the Tailwind CSS v4 `dark:*` activation strategy (`System`, `Class`, or `DataAttribute`).
@@ -300,10 +396,9 @@ impl IssViewport {
 
     #[inline]
     pub const fn with_theme(width: f32, is_dark: bool) -> Self {
-        Self {
-            is_dark,
-            ..Self::new(width)
-        }
+        let mut s = Self::new(width);
+        s.is_dark = is_dark;
+        s
     }
 
     #[inline]
@@ -314,10 +409,9 @@ impl IssViewport {
 
     #[inline]
     pub const fn dark(width: f32) -> Self {
-        Self {
-            is_dark: true,
-            ..Self::new(width)
-        }
+        let mut s = Self::new(width);
+        s.is_dark = true;
+        s
     }
 
     #[inline]
@@ -327,10 +421,9 @@ impl IssViewport {
 
     #[inline]
     pub const fn with_size(width: f32, height: f32) -> Self {
-        Self {
-            height,
-            ..Self::new(width)
-        }
+        let mut s = Self::new(width);
+        s.height = height;
+        s
     }
 
     #[inline]
@@ -409,15 +502,26 @@ impl IssViewport {
     }
 
     #[inline]
-    pub const fn theme(&self) -> IssTheme {
-        IssTheme::from_dark(self.is_dark)
+    pub fn theme(&self) -> IssTheme {
+        match &self.theme_tokens {
+            Some(t) => (**t).clone(),
+            None => IssTheme::from_dark(self.is_dark),
+        }
     }
 
-    /// Resolves responsive breakpoints, `dark:`, `rtl:`/`ltr:`, logical RTL flipping, and
-    /// media preferences in **0 ns** for static LTR styles without variants.
+    /// Resolves responsive breakpoints, `dark:`, `rtl:`/`ltr:`, logical RTL flipping,
+    /// media preferences, and attached [`IssTheme`] token bindings in **0 ns** for static
+    /// LTR styles without variants or theme tokens.
     #[inline]
     pub fn resolve<'s>(&self, classes: impl IntoIss<'s>) -> StyleRef<'s> {
-        classes.into_iss().resolve_viewport(&self.to_resolve_ctx())
+        let sref = classes.into_iss();
+        if let Some(theme) = &self.theme_tokens {
+            if sref.has_theme_tokens() {
+                let themed = sref.resolve_theme(theme);
+                return StyleRef::Owned(themed.resolve_viewport(&self.to_resolve_ctx()));
+            }
+        }
+        sref.resolve_viewport(&self.to_resolve_ctx())
     }
 
     /// Shorthand alias for [`Self::resolve`].

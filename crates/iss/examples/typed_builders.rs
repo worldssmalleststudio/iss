@@ -1,12 +1,16 @@
-//! Equivalent card built with the typed Rust builder prelude (`iss::typed::*`)
+//! Equivalent card built with the typed Rust builder prelude (`iss::typed::*`),
+//! native Iced `.tw(...)`, `group-hover:`, `@container`, and `IssTheme` tokens
 //! for full rust-analyzer autocomplete without class strings.
 
+use std::sync::Arc;
+
+use iced::widget::{button, container, text};
 use iced::{Element, Task};
 use iss::typed::*;
 
 fn main() -> iced::Result {
     iced::application("ISS Typed Builders", App::update, App::view)
-        .window_size((560.0, 360.0))
+        .window_size((600.0, 380.0))
         .run()
 }
 
@@ -32,20 +36,51 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let vp = IssViewport::with_theme(560.0, self.dark_mode);
+        let tokens = Arc::new(
+            IssTheme::new()
+                .color(
+                    "surface",
+                    if self.dark_mode {
+                        palette::ZINC_900
+                    } else {
+                        palette::WHITE
+                    },
+                )
+                .color(
+                    "border",
+                    if self.dark_mode {
+                        palette::ZINC_800
+                    } else {
+                        palette::ZINC_200
+                    },
+                )
+                .color(
+                    "fg",
+                    if self.dark_mode {
+                        palette::ZINC_100
+                    } else {
+                        palette::ZINC_900
+                    },
+                )
+                .color("primary", palette::SKY_500)
+                .spacing("card", 20.0)
+                .radius("card", 16.0),
+        );
 
-        let title_style = IssStyle::new()
+        let vp = IssViewport::with_theme(600.0, self.dark_mode);
+
+        let title_style = style()
             .text_base()
             .font_bold()
-            .text_color(palette::ZINC_900)
-            .dark(|s| s.text_color(palette::WHITE));
+            .text_color_var("--color-fg")
+            .group_hover(|s| s.text_color_var("--color-primary"));
 
-        let subtitle_style = IssStyle::new()
+        let subtitle_style = style()
             .text_sm()
             .text_color(palette::ZINC_600)
             .dark(|s| s.text_color(palette::ZINC_400));
 
-        let toggle_style = IssStyle::new()
+        let toggle_style = style()
             .px(3)
             .py(1.5)
             .bg(palette::ZINC_200)
@@ -54,30 +89,28 @@ impl App {
             .dark_hover(|s| s.bg(palette::ZINC_700))
             .rounded_lg();
 
-        let primary_btn = IssStyle::new()
+        let primary_btn = style()
             .px(4)
             .py(2)
-            .bg(palette::SKY_500)
-            .hover(|s| s.bg(palette::SKY_400))
-            .active(|s| s.bg(palette::SKY_600))
+            .bg_var("--color-primary")
+            .hover(|s| s.bg_var_alpha("--color-primary", 0.85))
             .rounded_lg()
             .shadow_sm();
 
-        let card_style = IssStyle::new()
+        let card_style = style()
+            .container_query()
+            .group()
             .w_full()
             .max_w_md()
-            .p(4)
-            .sm(|s| s.p(6))
+            .p_var("--spacing-card")
             .gap(4)
-            .bg(palette::WHITE)
-            .dark(|s| s.bg(palette::ZINC_900))
+            .bg_var("--color-surface")
             .border()
-            .border_color(palette::ZINC_200)
-            .dark(|s| s.border_color(palette::ZINC_800))
-            .rounded_2xl()
+            .border_color_var("--color-border")
+            .rounded_var("--radius-card")
             .shadow_lg();
 
-        let canvas_style = IssStyle::new()
+        let canvas_style = style()
             .w_full()
             .h_full()
             .p(6)
@@ -88,41 +121,47 @@ impl App {
 
         let header = row_tw(
             [
-                text_tw("Typed Builders", vp.resolve(&title_style)).into(),
-                button_tw(
-                    text_tw(
-                        if self.dark_mode { "Light" } else { "Dark" },
-                        vp.resolve(&subtitle_style),
-                    ),
-                    vp.resolve(&toggle_style),
+                text("Typed Builders").tw(title_style),
+                button(
+                    text(if self.dark_mode { "Light" } else { "Dark" })
+                        .tw(vp.resolve(&subtitle_style)),
                 )
                 .on_press(Message::ToggleTheme)
-                .into(),
+                .tw(vp.resolve(&toggle_style)),
             ],
-            IssStyle::new().w_full().items_center().justify_between(),
+            style().w_full().items_center().justify_between(),
         );
 
         let counter_label = format!("Clicks: {}", self.count);
-        let card = col_tw(
+        let body = flex_tw(
             [
-                header,
-                text_tw(counter_label, vp.resolve(&subtitle_style)).into(),
-                button_tw(
-                    text_tw(
-                        "Increment",
-                        IssStyle::new()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(palette::WHITE),
-                    ),
-                    primary_btn,
+                container(text(counter_label).tw(vp.resolve(&subtitle_style))).tw(style()
+                    .flex_1()
+                    .p(3)
+                    .rounded_xl()
+                    .bg_var_alpha("--color-primary", 0.12)
+                    .border()
+                    .border_color_var("--color-border")),
+                button(
+                    text("Increment").tw(style()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(palette::WHITE)),
                 )
                 .on_press(Message::Increment)
-                .into(),
+                .tw(primary_btn),
             ],
-            vp.resolve(&card_style),
+            style()
+                .w_full()
+                .flex_col()
+                .cq_sm(|s| s.flex_row())
+                .gap(3)
+                .items_start()
+                .cq_sm(|s| s.items_center()),
         );
 
-        col_tw([card], vp.resolve(&canvas_style))
+        let card = col_tw([header, body], card_style);
+
+        theme_provider(tokens, col_tw([card], vp.resolve(&canvas_style)))
     }
 }

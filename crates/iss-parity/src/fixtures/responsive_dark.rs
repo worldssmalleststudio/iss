@@ -1,7 +1,9 @@
-//! Milestone 19 parity fixtures: Pages 60-61 (Max-width/Arbitrary/Range/Container Queries
-//! and Complete Scoped Dark Mode).
+//! Milestone 19-20 parity fixtures: Pages 60-62 (Max-width/Arbitrary/Range/Container Queries,
+//! Complete Scoped Dark Mode, and Tailwind CSS v4 Theme Variables).
 
-use iss::IssThemeMode;
+use std::sync::Arc;
+
+use iss::{IssColor, IssTheme, IssThemeMode};
 
 use super::{ParityFixture, ParityNode};
 
@@ -178,6 +180,125 @@ pub fn page_61_scoped_dark_mode() -> ParityFixture {
                     },
                 ],
             )),
+        },
+    )
+}
+
+/// Shared Cobalt and Amber/Obsidian [`IssTheme`] token registries used by `page_62_theme_variables`
+/// and the `typed_m20` bit-identity test.
+pub fn page_62_themes() -> (Arc<IssTheme>, Arc<IssTheme>) {
+    let cobalt = Arc::new(
+        IssTheme::new()
+            .color("surface", IssColor::hex(0x0F172A))
+            .color("surface-dark", IssColor::hex(0x020617))
+            .color("primary", IssColor::hex(0x38BDF8))
+            .color("fg", IssColor::hex(0xF8FAFC))
+            .color("border", IssColor::hex(0x1E3A5F))
+            .color("a", IssColor::hex(0x0EA5E9))
+            .color("b", IssColor::hex(0x6366F1))
+            .spacing("card", 12.0)
+            .spacing("gap", 8.0)
+            .radius("card", 14.0),
+    );
+    let amber = Arc::new(
+        IssTheme::from_css_vars(
+            r#"@theme {
+                --color-surface: #1c1917;
+                --color-surface-dark: #0c0a09;
+                --color-primary: #f59e0b;
+                --color-fg: #fef3c7;
+                --color-border: #78350f;
+                --color-a: #f59e0b;
+                --color-b: #ef4444;
+                --spacing-card: 12px;
+                --spacing-gap: 8px;
+                --radius-card: 14px;
+            }"#,
+        ),
+    );
+    (cobalt, amber)
+}
+
+/// Page 62: Tailwind CSS v4 Theme Variables (`@theme` / `IssTheme` / scoped `theme_provider`).
+///
+/// Renders two live-themed cards side-by-side (Cobalt on the left, scoped Amber/Obsidian
+/// `theme_provider` sub-theme on the right) from the EXACT SAME `tw!()` classes:
+/// `bg-(--color-surface)`, `bg-(--color-primary)/20`, `text-(--color-fg)`, `border-(--color-border)`,
+/// `p-(--spacing-card)`, `gap-(--spacing-gap)`, `rounded-(--radius-card)`,
+/// `bg-linear-to-r from-(--color-a) to-(--color-b)`, `bg-[var(--color-missing,#22c55e)]`,
+/// and `dark:bg-(--color-surface-dark)`.
+pub fn page_62_theme_variables() -> ParityFixture {
+    let (cobalt, amber) = page_62_themes();
+
+    let card = |title: &'static str, tag: &'static str| {
+        ParityNode::col(
+            "flex-1 h-full p-(--spacing-card) gap-(--spacing-gap) rounded-(--radius-card) \
+             bg-(--color-surface) border border-(--color-border)",
+            vec![
+                ParityNode::row(
+                    "w-full items-center justify-between gap-2",
+                    vec![
+                        ParityNode::text(title, "text-sm font-bold text-(--color-fg)"),
+                        ParityNode::box_with(
+                            "px-2 py-0.5 rounded-md bg-(--color-primary)/20 border border-(--color-border)",
+                            ParityNode::text(tag, "text-xs font-semibold text-(--color-fg)"),
+                        ),
+                    ],
+                ),
+                ParityNode::empty_box(
+                    "w-full h-10 rounded-lg bg-linear-to-r from-(--color-a) to-(--color-b)",
+                ),
+                ParityNode::row(
+                    "w-full gap-(--spacing-gap) items-center",
+                    vec![
+                        ParityNode::box_with(
+                            "px-2.5 py-1 rounded-md bg-[var(--color-missing,#22c55e)]",
+                            ParityNode::text("FB", "text-xs font-bold text-zinc-950"),
+                        ),
+                        ParityNode::box_with(
+                            "flex-1 px-2.5 py-1 rounded-md bg-(--color-primary)/20",
+                            ParityNode::text("20%", "text-xs font-semibold text-(--color-fg)"),
+                        ),
+                    ],
+                ),
+                ParityNode::ScopedTheme {
+                    mode: IssThemeMode::DATA_THEME_DARK,
+                    is_dark: Some(true),
+                    child: Box::new(ParityNode::col(
+                        "w-full flex-1 p-2.5 gap-1 rounded-lg bg-(--color-surface) \
+                         dark:bg-(--color-surface-dark) border border-(--color-border)",
+                        vec![
+                            ParityNode::text(
+                                "Dark",
+                                "text-xs font-semibold text-(--color-fg)",
+                            ),
+                        ],
+                    )),
+                },
+            ],
+        )
+    };
+
+    ParityFixture::standard(
+        "page_62_theme_variables",
+        "Theme Variables (`@theme` / `IssTheme` / Live `(--*)` & `var(--*, fallback)`)",
+        98.5,
+        ParityNode::ScopedTheme {
+            mode: IssThemeMode::DATA_THEME_DARK,
+            is_dark: None,
+            child: Box::new(ParityNode::ThemeTokens {
+                theme: cobalt,
+                child: Box::new(ParityNode::row(
+                    "w-full h-full p-3 gap-3 bg-zinc-950 items-stretch",
+                    vec![
+                        card("Cobalt", "Root"),
+                        ParityNode::ThemeTokens {
+                            theme: amber,
+                            child: Box::new(card("Amber", "Scoped")),
+                        },
+                    ],
+                )),
+            }),
         },
     )
 }

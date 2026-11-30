@@ -4,91 +4,138 @@
 
 # ISS (Iced Style Sheet)
 
-ISS is a styling library for Iced 0.13 that gives you Tailwind CSS v4 utility classes and typed Rust builders over one shared style IR. The `tw!()` macro parses and validates class strings at compile time, so bad class names fail during compilation instead of at runtime. The workspace contains no `unsafe` code.
+ISS is a styling library for Iced 0.13 that brings Tailwind CSS v4 utility classes and typed Rust builders over one shared style IR. The `tw!()` macro parses and validates class strings at compile time, so typos fail during compilation instead of at runtime. The workspace contains no `unsafe` code.
 
 ## Quick start
 
-### Tailwind classes with `tw!()`
+### Native Iced widgets with `.tw(tw!("..."))`
+
+Import `TwExt` and attach styles directly to native Iced widgets (`button`, `text`, `container`, `text_input`, `checkbox`, `scrollable`, `svg`, or any `Element`):
 
 ```rust
-use iss::{button_tw, col_tw, row_tw, text_tw, tw};
+use iced::widget::{button, container, text};
+use iss::{row_tw, tw, TwExt};
 
-let card = col_tw(
-    [row_tw(
-        [
-            text_tw("Vault", tw!("text-base font-bold text-white")).into(),
-            button_tw(
-                text_tw("Unlock", tw!("text-sm font-semibold text-zinc-950")),
-                tw!("px-4 py-2 bg-amber-400 hover:bg-amber-300 rounded-lg"),
-            )
+let card = container(row_tw(
+    [
+        text("Vault").tw(tw!("text-base font-bold text-white")),
+        button(text("Unlock").tw(tw!("text-sm font-semibold text-zinc-950")))
             .on_press(Message::Unlock)
-            .into(),
-        ],
-        tw!("w-full items-center justify-between gap-3"),
-    )],
-    tw!("w-full p-5 gap-4 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg"),
-);
+            .tw(tw!("px-4 py-2 bg-amber-400 hover:bg-amber-300 rounded-lg")),
+    ],
+    tw!("w-full items-center justify-between gap-3"),
+))
+.tw(tw!(
+    "w-full p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg"
+));
 ```
+
+For multi-child layout containers, use `row_tw`, `col_tw`, `flex_tw`, or `grid_tw`, because Iced keeps `Row` and `Column` children private so extension traits cannot inspect or restyle their child list.
 
 ### Typed Rust builders
 
-If you prefer rust-analyzer autocomplete without class strings, import `iss::typed::*` (or `iss::short::*` for `s()` and `hex(...)`). Both surfaces construct the exact same `IssStyle` representation and pass straight into `.tw(...)` or widget helpers like `col_tw` and `button_tw`.
+If you prefer rust-analyzer autocomplete without class strings, import `iss::typed::*` (or `iss::short::*` for `s()` and `hex(...)`). Both surfaces build the exact same `IssStyle` IR and pass straight into `.tw(...)` or layout helpers:
 
 ```rust
+use iced::widget::text;
 use iss::typed::*;
 
-let style = IssStyle::new()
-    .p(5)
-    .bg(palette::ZINC_900)
-    .border()
-    .border_color(palette::ZINC_800)
-    .rounded_2xl()
-    .hover(|s| s.bg(palette::ZINC_800));
-
-let view = iced::widget::text("Typed surface").tw(style);
-```
-
-### Responsive breakpoints, dark mode, and hover states
-
-Pass an `IssViewport` when resolving `sm:`, `md:`, `lg:`, `xl:`, `2xl:`, and `dark:` overrides:
-
-```rust
-use iss::{col_tw, text_tw, tw, IssViewport};
-
-let vp = IssViewport::with_theme(800.0, true);
-let banner = col_tw(
-    [text_tw(
-        "Dashboard",
-        vp.tw(tw!("text-sm md:text-lg font-semibold text-zinc-900 dark:text-white")),
-    )
-    .into()],
-    vp.tw(tw!(
-        "w-full p-3 md:p-6 bg-white dark:bg-zinc-900 \
-         hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded-xl border border-zinc-200 dark:border-zinc-800"
-    )),
+let badge = text("Typed surface").tw(
+    IssStyle::new()
+        .px(3)
+        .py(1.5)
+        .bg(palette::ZINC_900)
+        .border()
+        .border_color(palette::ZINC_800)
+        .rounded_xl()
+        .hover(|s| s.bg(palette::ZINC_800)),
 );
 ```
 
-Runnable Iced apps live in `crates/iss/examples/card_glass.rs` and `crates/iss/examples/typed_builders.rs`.
+### Core concepts: states, container queries, dark mode, and `@theme` variables
+
+Group/peer selectors, `@container` queries, and scoped dark subtrees work with the same `tw!()` and typed APIs:
+
+```rust
+use iced::widget::{container, text};
+use iss::{col_tw, dark_scope, flex_tw, tw, IssViewport, TwExt};
+
+let vp = IssViewport::with_theme(800.0, false);
+
+let panel = dark_scope(col_tw(
+    [flex_tw(
+        [
+            text("Dashboard").tw(tw!(
+                "text-sm @sm:text-lg font-semibold text-zinc-900 dark:text-white \
+                 group-hover:text-sky-400"
+            )),
+            container(text("Live").tw(tw!("text-xs font-medium text-emerald-300")))
+                .tw(tw!("px-2 py-0.5 rounded-md bg-emerald-500/15")),
+        ],
+        tw!("w-full flex-col @sm:flex-row items-start @sm:items-center justify-between gap-2"),
+    )],
+    vp.tw(tw!(
+        "@container group w-full p-4 md:max-xl:p-5 rounded-xl \
+         bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
+    )),
+));
+```
+
+For dynamic design tokens, define an `IssTheme` (with Rust methods or Tailwind CSS v4 `@theme` syntax via `theme!()`) and wrap any subtree in `theme_provider`. Swapping a theme resolves `(--var)`, `(--var)/alpha`, and `[var(--var, fallback)]` live at layout and draw time without recompiling or re-parsing classes:
+
+```rust
+use std::sync::Arc;
+use iced::widget::{button, text};
+use iss::{col_tw, theme, theme_provider, tw, TwExt};
+
+let cobalt = Arc::new(theme!(
+    r#"@theme {
+        --color-surface: #0f172a;
+        --color-primary: #38bdf8;
+        --color-fg: #f8fafc;
+        --color-border: #1e3a5f;
+        --spacing-card: 16px;
+        --radius-card: 14px;
+    }"#
+));
+
+let view = theme_provider(
+    cobalt,
+    col_tw(
+        [
+            text("Themed Card").tw(tw!("text-sm font-bold text-(--color-fg)")),
+            button(text("Action").tw(tw!("text-xs font-semibold text-zinc-950")))
+                .on_press(Message::Action)
+                .tw(tw!("px-3 py-1.5 rounded-lg bg-(--color-primary) hover:bg-(--color-primary)/85")),
+        ],
+        tw!(
+            "p-(--spacing-card) gap-3 rounded-(--radius-card) \
+             bg-(--color-surface) border border-(--color-border)"
+        ),
+    ),
+);
+```
+
+Runnable Iced examples live in `crates/iss/examples/card_glass.rs` and `crates/iss/examples/typed_builders.rs`.
 
 ## How it works
 
-`tw!("...")` evaluates at compile time and folds the base utility cascade into a static `CompiledStyle` in `.rodata`. At runtime, your view code only passes around a `Copy` `TwStyle` handle pointing to that static data, with conditional variants stored sparsely alongside it.
+`tw!("...")` evaluates at compile time and folds the base utility cascade into a static `CompiledStyle` in `.rodata`. At runtime, your view code passes a `Copy` `TwStyle` handle pointing to that static data, with conditional variants, selector chains, and dynamic theme-variable bindings stored sparsely out of line.
 
-Common containers and labels take a fast path that emits native Iced `Container` and `Text` widgets directly. When a style uses CSS features that native widgets do not support on their own (such as gradients, per-side borders, masks, backdrop filters, 2D/3D transforms, or CSS Grid), ISS switches automatically to its custom widgets (`IssBox`, `IssText`, `IssFlex`, `IssGrid`, `IssTable`, `IssSvg`).
+Plain containers and labels take a fast path that emits native Iced `Container` and `Text` widgets directly. When a style uses CSS features that native widgets do not support on their own (such as gradients, per-side borders, masks, backdrop filters, 2D/3D transforms, CSS Grid, pseudo-elements, `@container` queries, or live theme tokens), ISS switches automatically to its custom widgets (`IssBox`, `IssText`, `IssFlex`, `IssGrid`, `IssTable`, `IssSvg`, `IssSelectorBox`, `IssPseudoBox`).
 
-Because the Tailwind macro surface and the typed builder surface share one `StyleOp` schema, you can use either or mix both. With thin LTO enabled in release builds, whichever entrypoint you skip drops out of the binary.
+Because the `tw!()` macro and typed builders share one `StyleOp` schema, you can use either or mix both. With thin LTO in release builds, whichever surface you omit drops out of the binary.
 
 ## Workspace crates
 
-- `crates/iss`: Iced 0.13 integration (`wgpu` and `tiny-skia`), widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`, `table_tw`, `svg_tw`), `TwExt::tw`, and the `iss::typed` / `iss::short` preludes.
-- `crates/iss-core`: Zero-dependency style IR, Tailwind v4 parser, typed builders, color palette, and inline CSS emitter.
+- `crates/iss`: Iced 0.13 integration (`wgpu` and `tiny-skia`), `TwExt::tw`, scoped providers (`theme_provider`, `dark_scope`, `light_scope`, `dir_rtl`), widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`, `table_tw`, `svg_tw`), `theme!()`, and the `iss::typed` / `iss::short` preludes.
+- `crates/iss-core`: Zero-dependency style IR, `IssTheme` token registry, Tailwind CSS v4 parser, typed builders, color palette, and inline/rule CSS emitter.
 - `crates/iss-macros`: Zero-dependency `tw!()` proc-macro with compile-time validation and typo suggestions.
 - `crates/iss-parity`: Offscreen HTML (headless Chromium) vs Iced (`iced_tiny_skia`) pixel comparison harness.
 
 ## Benchmarks and parity
 
-Measurements below come from `cargo test --release -p iss --test perf_bench -- --test-threads=1 --nocapture` and the full Chromium parity suite in [PARITY.md](PARITY.md).
+Measurements below come from `cargo test --release -p iss --test perf_bench -- --test-threads=1 --nocapture` and the headless Chromium parity suite in [PARITY.md](PARITY.md).
 
 | Metric | Value |
 | :--- | ---: |
@@ -96,12 +143,17 @@ Measurements below come from `cargo test --release -p iss --test perf_bench -- -
 | `size_of::<StyleFlags>()` | 12 B |
 | `size_of::<HotStyle>()` | 128 B |
 | `size_of::<IssStyle>()` | 184 B |
-| `1000x` static `resolve()` | 14.82 us |
-| `1000x` responsive + dark `resolve()` | 62.63 us |
-| `1000-node` static card `view()` | 645.91 us |
-| `1000-node` responsive + dark `resolve + view()` | 602.72 us |
+| `1000x` static `resolve()` | 34.69 us |
+| `1000x` responsive + dark `resolve()` | 105.49 us |
+| `1000x` `group` / `peer` / structural `resolve()` | 135.50 us |
+| `1000x` `@container` + `max-*` + dark `resolve()` | 204.76 us |
+| `1000x` live `@theme` variable `resolve()` | 682.04 us |
+| `1000-node` static card `view()` | 650.78 us |
+| `1000-node` responsive + dark `resolve + view()` | 667.75 us |
+| `1000-node` native `.tw()` `button` + `text` + `container` `view()` | 721.93 us |
 | Tailwind CSS v4 utility reference coverage | 184 / 184 pages |
-| Headless Chromium vs Iced 1:1 parity | 54 / 54 runs (98.93% mean match) |
+| Tailwind CSS v4 Core Concepts coverage | Complete (states, responsive, `@container`, dark mode, `@theme`) |
+| Headless Chromium vs Iced 1:1 parity | 63 / 63 runs (98.92% mean match) |
 
 ## Development
 

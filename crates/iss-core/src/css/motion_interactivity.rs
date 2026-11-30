@@ -326,11 +326,17 @@ impl<'a> StyleRef<'a> {
                     AccentColor::Inherit => decls.push(String::from("accent-color: inherit")),
                     AccentColor::Current => decls.push(String::from("accent-color: currentColor")),
                     AccentColor::Color(c) => decls.push(format!("accent-color: {}", c.to_css())),
-                    AccentColor::Custom => {
+                    AccentColor::Custom
+                        if !super::theme_vars::has_base_binding(
+                            self,
+                            crate::style::ThemeVarTarget::AccentColor,
+                        ) =>
+                    {
                         if let Some(custom) = self.accent_color_custom() {
                             decls.push(format!("accent-color: {custom}"));
                         }
                     }
+                    AccentColor::Custom => {}
                 }
             }
             if let Some(ap) = ia.appearance() {

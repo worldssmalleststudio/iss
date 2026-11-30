@@ -26,7 +26,7 @@ pub use responsive_dark::*;
 pub use tables_motion_interactivity::*;
 pub use typography_bg_border::*;
 
-/// Returns all 62 Tailwind CSS v4 Docs parity fixture runs (Pages 1-61, with Page 13 tested at both 360px and 720px).
+/// Returns all 63 Tailwind CSS v4 Docs parity fixture runs (Pages 1-62, with Page 13 tested at both 360px and 720px).
 pub fn all_fixtures() -> Vec<ParityFixture> {
     vec![
         page_01_spacing(),
@@ -91,5 +91,6 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_59_rtl_ltr_media_prefs(),
         page_60_responsive_max_arbitrary_container(),
         page_61_scoped_dark_mode(),
+        page_62_theme_variables(),
     ]
 }

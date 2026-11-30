@@ -1,10 +1,9 @@
 //! Core scalar primitives, bitpacked flags, theme tokens, and variant keys for the ISS style IR.
 
 use crate::color::IssColor;
-use crate::palette;
 use super::{
     AlignContent, AlignItems, AlignSelf, Breakpoint, Display, FlexDirection, FlexWrap, FontFamily,
-    FontStyle, FontWeight, JustifyContent, JustifyItems, JustifySelf, Overflow, Position, StyleRef,
+    FontStyle, FontWeight, JustifyContent, JustifyItems, JustifySelf, Overflow, Position,
     WhiteSpace,
 };
 
@@ -163,76 +162,6 @@ pub enum TextAlign {
     Justify = 4,
     Start = 5,
     End = 6,
-}
-
-/// Semantic Light/Dark theme token set for ISS desktop applications.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct IssTheme {
-    pub is_dark: bool,
-    pub canvas: IssColor,
-    pub surface: IssColor,
-    pub surface_elevated: IssColor,
-    pub surface_muted: IssColor,
-    pub border: IssColor,
-    pub border_subtle: IssColor,
-    pub text_primary: IssColor,
-    pub text_secondary: IssColor,
-    pub text_muted: IssColor,
-    pub accent: IssColor,
-    pub accent_fg: IssColor,
-}
-
-impl IssTheme {
-    pub const DARK: Self = Self {
-        is_dark: true,
-        canvas: palette::ZINC_950,
-        surface: palette::ZINC_900,
-        surface_elevated: palette::ZINC_800,
-        surface_muted: IssColor::hex(0x141416),
-        border: palette::ZINC_800,
-        border_subtle: palette::ZINC_700,
-        text_primary: palette::ZINC_100,
-        text_secondary: palette::ZINC_300,
-        text_muted: palette::ZINC_400,
-        accent: IssColor::hex(0xF5E027),
-        accent_fg: IssColor::hex(0x141416),
-    };
-
-    pub const LIGHT: Self = Self {
-        is_dark: false,
-        canvas: palette::ZINC_50,
-        surface: palette::WHITE,
-        surface_elevated: palette::ZINC_100,
-        surface_muted: palette::ZINC_100,
-        border: palette::ZINC_200,
-        border_subtle: palette::ZINC_300,
-        text_primary: palette::ZINC_900,
-        text_secondary: palette::ZINC_700,
-        text_muted: palette::ZINC_500,
-        accent: IssColor::hex(0xF5E027),
-        accent_fg: IssColor::hex(0x141416),
-    };
-
-    #[inline]
-    pub const fn from_dark(is_dark: bool) -> Self {
-        if is_dark {
-            Self::DARK
-        } else {
-            Self::LIGHT
-        }
-    }
-
-    /// Resolves `dark:` overrides on a style according to this theme's mode.
-    #[inline]
-    pub fn resolve<'a>(&self, style: impl Into<StyleRef<'a>>) -> StyleRef<'a> {
-        style.into().resolve_dark(self.is_dark)
-    }
-
-    /// Resolves both responsive breakpoints and `dark:` overrides for a given viewport width.
-    #[inline]
-    pub fn resolve_at<'a>(&self, style: impl Into<StyleRef<'a>>, viewport_width: f32) -> StyleRef<'a> {
-        style.into().resolve(viewport_width, self.is_dark)
-    }
 }
 
 /// Tailwind v4 outer box-shadow scale (`shadow-2xs`..`shadow-2xl`, `shadow-none`, `shadow-[...]`).
@@ -967,6 +896,9 @@ impl FeatureFlags {
     /// Style carries unresolved `dark:*` variants that evaluate live against the nearest
     /// enclosing dark/light theme scope (`dark_scope`, `light_scope`, `.dark`, `data-theme="dark"`).
     pub const HAS_DARK_VARIANT: Self = Self(1 << 27);
+    /// Style carries unresolved Tailwind CSS v4 theme-variable bindings (`(--var)`, `[var(--var)]`)
+    /// resolved dynamically against [`crate::IssTheme`] / `theme_provider`.
+    pub const HAS_THEME_TOKENS: Self = Self(1 << 28);
 
     /// Container-affecting feature bits (simple boxes ignore typography/list/logical flags on LTR fast path).
     pub const CONTAINER_MASK: u32 =

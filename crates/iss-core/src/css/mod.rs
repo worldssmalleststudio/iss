@@ -3,6 +3,7 @@
 mod layout;
 mod motion_interactivity;
 mod selectors;
+mod theme_vars;
 mod typography;
 mod visual;
 
@@ -429,6 +430,7 @@ impl<'a> StyleRef<'a> {
         self.emit_typography_css(&mut decls);
         self.emit_effects_and_filters_css(&mut decls);
         self.emit_motion_and_interactivity_css(&mut decls);
+        self.emit_theme_var_css(&mut decls);
         decls.join("; ")
     }
 
@@ -450,7 +452,11 @@ impl<'a> StyleRef<'a> {
     ) -> Vec<String> {
         let vars = self.variants();
         let ext = self.extended_variants();
-        if vars.is_empty() && ext.is_empty() {
+        let tb = self.theme_bindings();
+        let has_cond_tb = tb
+            .iter()
+            .any(|b| b.key != crate::style::VariantKey::BASE || !b.chain.is_empty());
+        if vars.is_empty() && ext.is_empty() && !has_cond_tb {
             return Vec::new();
         }
         let mut groups: Vec<(crate::style::VariantKey, crate::style::SelectorChain)> = Vec::new();
@@ -469,6 +475,17 @@ impl<'a> StyleRef<'a> {
                 groups.push(pair);
             }
         }
+        if has_cond_tb {
+            for b in tb {
+                if b.key == crate::style::VariantKey::BASE && b.chain.is_empty() {
+                    continue;
+                }
+                let pair = (b.key, b.chain);
+                if !groups.contains(&pair) {
+                    groups.push(pair);
+                }
+            }
+        }
         groups.sort_by_key(|(k, c)| crate::style::query_cascade_key(*k, c));
         let mut rules = Vec::with_capacity(groups.len());
         for (key, chain) in groups {
@@ -484,6 +501,21 @@ impl<'a> StyleRef<'a> {
                     if e.key == key && e.chain == chain {
                         sub.apply_op_raw(e.op);
                     }
+                }
+            }
+            if has_cond_tb {
+                let mut added_tb = false;
+                for &b in tb {
+                    if b.key == key && b.chain == chain {
+                        sub.variants.push_theme_binding(b.with_variant(
+                            crate::style::VariantKey::BASE,
+                            crate::style::SelectorChain::EMPTY,
+                        ));
+                        added_tb = true;
+                    }
+                }
+                if added_tb {
+                    sub.recompute_features();
                 }
             }
             // If a conditional rule sets a border width without its own border color,

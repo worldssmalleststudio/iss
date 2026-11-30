@@ -122,6 +122,7 @@ pub fn query_cascade_key(key: VariantKey, chain: &SelectorChain) -> QueryCascade
 fn has_context_variants(
     variants: &[VariantEntry],
     extended: &[ExtendedVariantEntry],
+    theme_bindings: &[ThemeVarBinding],
     check_bp: bool,
     check_dark: bool,
     check_states: bool,
@@ -149,6 +150,14 @@ fn has_context_variants(
             return true;
         }
     }
+    for b in theme_bindings {
+        if (b.key.0 & mask) != 0 {
+            return true;
+        }
+        if check_bp && b.chain.contains_viewport_query() {
+            return true;
+        }
+    }
     false
 }
 
@@ -160,6 +169,7 @@ fn resolve_into_owned_storage(
     variants: &[VariantEntry],
     extended: &[ExtendedVariantEntry],
     markers: &SelectorMarkers,
+    theme_bindings: &[ThemeVarBinding],
     viewport_width: Option<f32>,
     is_dark: Option<bool>,
     active_states: Option<VariantKey>,
@@ -393,6 +403,44 @@ fn resolve_into_owned_storage(
         });
     }
 
+    if !theme_bindings.is_empty() {
+        let mut kept: Vec<(QueryCascadeKey, ThemeVarBinding)> = Vec::with_capacity(theme_bindings.len());
+        for &b in theme_bindings {
+            let mut rk = b.key;
+            let mut rc = b.chain;
+            if let Some(w) = viewport_width {
+                if !b.key.matches_width(w) || !b.chain.matches_viewport_width(w) {
+                    continue;
+                }
+                rk = VariantKey(rk.0 & !VariantKey::BREAKPOINT_MASK);
+                if rc.contains_viewport_query() {
+                    rc = rc.without_viewport_queries();
+                }
+            }
+            if let Some(dark) = is_dark {
+                if b.key.has_dark() && !dark {
+                    continue;
+                }
+                rk = rk.without(VariantKey::DARK);
+            }
+            if resolve_states {
+                if !b.key.matches_states(states) {
+                    continue;
+                }
+                rk = VariantKey(rk.0 & !VariantKey::STATE_MASK);
+            }
+            if rk == VariantKey::IMPORTANT && rc.is_empty() && (resolve_states || !any_state_entries) {
+                rk = VariantKey::BASE;
+            }
+            let ckey = query_cascade_key(b.key, &b.chain);
+            kept.push((ckey, ThemeVarBinding { key: rk, chain: rc, ..b }));
+        }
+        kept.sort_by_key(|(k, _)| *k);
+        for (_, b) in kept {
+            out.variants.push_theme_binding(b);
+        }
+    }
+
     out.recompute_features();
     out
 }
@@ -406,10 +454,12 @@ impl<'a> StyleRef<'a> {
     ) -> StyleRef<'a> {
         let variants = self.variants();
         let extended = self.extended_variants();
-        if (variants.is_empty() && extended.is_empty())
+        let tb = self.theme_bindings();
+        if (variants.is_empty() && extended.is_empty() && tb.is_empty())
             || !has_context_variants(
                 variants,
                 extended,
+                tb,
                 viewport_width.is_some(),
                 is_dark.is_some(),
                 active_states.is_some(),
@@ -428,6 +478,7 @@ impl<'a> StyleRef<'a> {
                     TwStyle(c).variants(),
                     TwStyle(c).extended_variants(),
                     markers,
+                    StyleRef::Static(c).theme_bindings(),
                     viewport_width,
                     is_dark,
                     active_states,
@@ -440,6 +491,7 @@ impl<'a> StyleRef<'a> {
                 s.variants.as_slice(),
                 s.variants.extended_slice(),
                 s.variants.markers(),
+                s.variants.theme_bindings_slice(),
                 viewport_width,
                 is_dark,
                 active_states,
@@ -451,6 +503,7 @@ impl<'a> StyleRef<'a> {
                 s.variants.as_slice(),
                 s.variants.extended_slice(),
                 s.variants.markers(),
+                s.variants.theme_bindings_slice(),
                 viewport_width,
                 is_dark,
                 active_states,
@@ -841,6 +894,7 @@ impl IssStyle {
         if !has_context_variants(
             self.variants.as_slice(),
             self.variants.extended_slice(),
+            self.variants.theme_bindings_slice(),
             true,
             false,
             false,
@@ -854,6 +908,7 @@ impl IssStyle {
             self.variants.as_slice(),
             self.variants.extended_slice(),
             self.variants.markers(),
+            self.variants.theme_bindings_slice(),
             Some(viewport_width),
             None,
             None,
@@ -865,6 +920,7 @@ impl IssStyle {
         if !has_context_variants(
             self.variants.as_slice(),
             self.variants.extended_slice(),
+            self.variants.theme_bindings_slice(),
             false,
             true,
             false,
@@ -878,6 +934,7 @@ impl IssStyle {
             self.variants.as_slice(),
             self.variants.extended_slice(),
             self.variants.markers(),
+            self.variants.theme_bindings_slice(),
             None,
             Some(is_dark),
             None,
@@ -889,6 +946,7 @@ impl IssStyle {
         if !has_context_variants(
             self.variants.as_slice(),
             self.variants.extended_slice(),
+            self.variants.theme_bindings_slice(),
             true,
             true,
             false,
@@ -902,6 +960,7 @@ impl IssStyle {
             self.variants.as_slice(),
             self.variants.extended_slice(),
             self.variants.markers(),
+            self.variants.theme_bindings_slice(),
             Some(viewport_width),
             Some(is_dark),
             None,
@@ -919,6 +978,7 @@ impl IssStyle {
         if !has_context_variants(
             self.variants.as_slice(),
             self.variants.extended_slice(),
+            self.variants.theme_bindings_slice(),
             true,
             true,
             true,
@@ -932,6 +992,7 @@ impl IssStyle {
             self.variants.as_slice(),
             self.variants.extended_slice(),
             self.variants.markers(),
+            self.variants.theme_bindings_slice(),
             Some(viewport_width),
             Some(is_dark),
             Some(active_states),

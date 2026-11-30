@@ -1,0 +1,812 @@
+//! Tailwind CSS v4 `@theme` design-token registry ([`IssTheme`], [`ThemeValue`]).
+//!
+//! Supports every official Tailwind CSS v4 `@theme` namespace (`--color-*`, `--spacing`,
+//! `--spacing-*`, `--radius-*`, `--font-*`, `--text-*`, `--shadow-*`, `--ease-*`,
+//! `--breakpoint-*`, `--container-*`) plus arbitrary custom CSS variables (`--*`),
+//! CSS `@theme { ... }` parsing via [`IssTheme::from_css_vars`], inheritance via
+//! [`IssTheme::merge`], and CSS custom property emission via [`IssTheme::to_css_vars`].
+
+use std::collections::BTreeMap;
+
+use crate::color::{parse_arbitrary_color, parse_color_token, IssColor};
+use crate::palette;
+use crate::style::{CompactShadow, StyleRef};
+
+/// Typed value stored for a CSS custom property inside [`IssTheme`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThemeValue {
+    /// RGBA color value (`--color-*` or any color custom property).
+    Color(IssColor),
+    /// Resolved CSS pixel length (`--spacing`, `--spacing-*`, `--radius-*`, `--text-*`, `--breakpoint-*`, `--container-*`).
+    LengthPx(f32),
+    /// Unitless CSS number (e.g. relative `--leading-*` multiplier or opacity).
+    Number(f32),
+    /// Font family stack (`--font-*`, e.g. `"Inter, sans-serif"`).
+    Font(String),
+    /// CSS box-shadow specification (`--shadow-*`, e.g. `"0 4px 16px rgba(0, 0, 0, 0.25)"`).
+    Shadow(String),
+    /// Cubic-bezier easing control points `[x1, y1, x2, y2]` (`--ease-*`).
+    Ease([f32; 4]),
+    /// Generic unparsed CSS string value.
+    Raw(String),
+}
+
+impl ThemeValue {
+    /// Formats this value as a standard CSS custom property value.
+    pub fn to_css(&self) -> String {
+        match self {
+            Self::Color(c) => c.to_css(),
+            Self::LengthPx(px) => format!("{}px", fmt_num(*px)),
+            Self::Number(n) => fmt_num(*n),
+            Self::Font(f) => f.clone(),
+            Self::Shadow(s) => s.clone(),
+            Self::Ease([x1, y1, x2, y2]) => format!(
+                "cubic-bezier({}, {}, {}, {})",
+                fmt_num(*x1),
+                fmt_num(*y1),
+                fmt_num(*x2),
+                fmt_num(*y2)
+            ),
+            Self::Raw(s) => s.clone(),
+        }
+    }
+
+    /// Attempts to interpret this token as an [`IssColor`].
+    pub fn as_color(&self) -> Option<IssColor> {
+        match self {
+            Self::Color(c) => Some(*c),
+            Self::Raw(s) => parse_theme_color_str(s),
+            _ => None,
+        }
+    }
+
+    /// Attempts to interpret this token as a CSS pixel length.
+    pub fn as_px(&self) -> Option<f32> {
+        match self {
+            Self::LengthPx(px) => Some(*px),
+            Self::Number(n) => Some(*n),
+            Self::Raw(s) => parse_theme_length_px(s),
+            _ => None,
+        }
+    }
+
+    /// Attempts to interpret this token as a unitless number (without forcing px conversion).
+    pub fn as_number(&self) -> Option<f32> {
+        match self {
+            Self::Number(n) => Some(*n),
+            Self::Raw(s) => s.trim().parse::<f32>().ok().filter(|v| v.is_finite()),
+            _ => None,
+        }
+    }
+
+    /// Attempts to interpret this token as a font family string.
+    pub fn as_font(&self) -> Option<&str> {
+        match self {
+            Self::Font(s) | Self::Raw(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Attempts to interpret this token as a parsed [`CompactShadow`].
+    pub fn as_shadow(&self) -> Option<CompactShadow> {
+        match self {
+            Self::Shadow(s) | Self::Raw(s) => parse_theme_shadow_str(s),
+            _ => None,
+        }
+    }
+
+    /// Attempts to interpret this token as cubic-bezier control points `[x1, y1, x2, y2]`.
+    pub fn as_ease(&self) -> Option<[f32; 4]> {
+        match self {
+            Self::Ease(pts) => Some(*pts),
+            Self::Raw(s) => parse_theme_cubic_bezier(s),
+            _ => None,
+        }
+    }
+}
+
+impl From<IssColor> for ThemeValue {
+    #[inline]
+    fn from(c: IssColor) -> Self {
+        Self::Color(c)
+    }
+}
+
+impl From<f32> for ThemeValue {
+    #[inline]
+    fn from(v: f32) -> Self {
+        Self::LengthPx(v)
+    }
+}
+
+impl From<f64> for ThemeValue {
+    #[inline]
+    fn from(v: f64) -> Self {
+        Self::LengthPx(v as f32)
+    }
+}
+
+impl From<i32> for ThemeValue {
+    #[inline]
+    fn from(v: i32) -> Self {
+        Self::LengthPx(v as f32)
+    }
+}
+
+impl From<[f32; 4]> for ThemeValue {
+    #[inline]
+    fn from(pts: [f32; 4]) -> Self {
+        Self::Ease(pts)
+    }
+}
+
+impl From<&str> for ThemeValue {
+    fn from(s: &str) -> Self {
+        parse_css_var_value(s, "")
+    }
+}
+
+impl From<String> for ThemeValue {
+    fn from(s: String) -> Self {
+        parse_css_var_value(&s, "")
+    }
+}
+
+/// Input accepted by [`IssTheme::ease`]: either `[x1, y1, x2, y2]` control points or a CSS
+/// `cubic-bezier(...)` string.
+pub trait IntoThemeEase {
+    fn into_theme_ease(self) -> ThemeValue;
+}
+
+impl IntoThemeEase for [f32; 4] {
+    #[inline]
+    fn into_theme_ease(self) -> ThemeValue {
+        ThemeValue::Ease(self)
+    }
+}
+
+impl IntoThemeEase for (f32, f32, f32, f32) {
+    #[inline]
+    fn into_theme_ease(self) -> ThemeValue {
+        ThemeValue::Ease([self.0, self.1, self.2, self.3])
+    }
+}
+
+impl IntoThemeEase for &str {
+    fn into_theme_ease(self) -> ThemeValue {
+        match parse_theme_cubic_bezier(self) {
+            Some(pts) => ThemeValue::Ease(pts),
+            None => ThemeValue::Raw(self.trim().to_owned()),
+        }
+    }
+}
+
+impl IntoThemeEase for String {
+    fn into_theme_ease(self) -> ThemeValue {
+        self.as_str().into_theme_ease()
+    }
+}
+
+/// Tailwind CSS v4 `@theme` design-token registry and semantic Light/Dark theme state.
+///
+/// Stores custom properties across all Tailwind CSS v4 `@theme` namespaces (`--color-*`,
+/// `--spacing`, `--spacing-*`, `--radius-*`, `--font-*`, `--text-*`, `--shadow-*`, `--ease-*`,
+/// `--breakpoint-*`, `--container-*`) plus arbitrary `--*` custom variables, and resolves
+/// `(--var)` / `[var(--var, fallback)]` token bindings dynamically at runtime.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IssTheme {
+    pub is_dark: bool,
+    pub canvas: IssColor,
+    pub surface: IssColor,
+    pub surface_elevated: IssColor,
+    pub surface_muted: IssColor,
+    pub border: IssColor,
+    pub border_subtle: IssColor,
+    pub text_primary: IssColor,
+    pub text_secondary: IssColor,
+    pub text_muted: IssColor,
+    pub accent: IssColor,
+    pub accent_fg: IssColor,
+    /// Base `--spacing` multiplier in px (Tailwind CSS v4 default is `4.0` px / `0.25rem`).
+    spacing_unit_px: f32,
+    /// Ordered custom CSS variable registry (`--name` -> [`ThemeValue`]).
+    tokens: BTreeMap<String, ThemeValue>,
+}
+
+impl Default for IssTheme {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IssTheme {
+    pub const DARK: Self = Self {
+        is_dark: true,
+        canvas: palette::ZINC_950,
+        surface: palette::ZINC_900,
+        surface_elevated: palette::ZINC_800,
+        surface_muted: IssColor::hex(0x141416),
+        border: palette::ZINC_800,
+        border_subtle: palette::ZINC_700,
+        text_primary: palette::ZINC_100,
+        text_secondary: palette::ZINC_300,
+        text_muted: palette::ZINC_400,
+        accent: IssColor::hex(0xF5E027),
+        accent_fg: IssColor::hex(0x141416),
+        spacing_unit_px: 4.0,
+        tokens: BTreeMap::new(),
+    };
+
+    pub const LIGHT: Self = Self {
+        is_dark: false,
+        canvas: palette::ZINC_50,
+        surface: palette::WHITE,
+        surface_elevated: palette::ZINC_100,
+        surface_muted: palette::ZINC_100,
+        border: palette::ZINC_200,
+        border_subtle: palette::ZINC_300,
+        text_primary: palette::ZINC_900,
+        text_secondary: palette::ZINC_700,
+        text_muted: palette::ZINC_500,
+        accent: IssColor::hex(0xF5E027),
+        accent_fg: IssColor::hex(0x141416),
+        spacing_unit_px: 4.0,
+        tokens: BTreeMap::new(),
+    };
+
+    /// Creates an empty light [`IssTheme`] token registry with default Tailwind v4 `--spacing` (`4px`).
+    #[inline]
+    pub const fn new() -> Self {
+        Self::LIGHT
+    }
+
+    /// Creates a light [`IssTheme`] token registry.
+    #[inline]
+    pub const fn light() -> Self {
+        Self::LIGHT
+    }
+
+    /// Creates a dark [`IssTheme`] token registry.
+    #[inline]
+    pub const fn dark() -> Self {
+        Self::DARK
+    }
+
+    #[inline]
+    pub const fn from_dark(is_dark: bool) -> Self {
+        if is_dark {
+            Self::DARK
+        } else {
+            Self::LIGHT
+        }
+    }
+
+    /// Sets whether `dark:*` variants activate when resolving with this theme.
+    #[inline]
+    pub fn with_dark(mut self, is_dark: bool) -> Self {
+        self.is_dark = is_dark;
+        self
+    }
+
+    /// Binds a color token in the `--color-*` namespace (accepts `"primary"` or `"--color-primary"`).
+    pub fn color(mut self, name: &str, color: IssColor) -> Self {
+        let key = normalize_var_name("--color-", name);
+        self.tokens.insert(key, ThemeValue::Color(color));
+        self
+    }
+
+    /// Overrides the foundational `--spacing` base unit in px (Tailwind CSS v4 default: `4.0`).
+    pub fn spacing_base(mut self, px: f32) -> Self {
+        self.spacing_unit_px = px;
+        self.tokens
+            .insert(String::from("--spacing"), ThemeValue::LengthPx(px));
+        self
+    }
+
+    /// Binds a spacing token in the `--spacing-*` namespace (accepts `"card"` or `"--spacing-card"`).
+    pub fn spacing(mut self, name: &str, px: f32) -> Self {
+        let key = normalize_var_name("--spacing-", name);
+        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self
+    }
+
+    /// Binds a border-radius token in the `--radius-*` namespace (accepts `"card"` or `"--radius-card"`).
+    pub fn radius(mut self, name: &str, px: f32) -> Self {
+        let key = normalize_var_name("--radius-", name);
+        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self
+    }
+
+    /// Binds a font-family token in the `--font-*` namespace (accepts `"display"` or `"--font-display"`).
+    pub fn font(mut self, name: &str, family: impl Into<String>) -> Self {
+        let key = normalize_var_name("--font-", name);
+        self.tokens.insert(key, ThemeValue::Font(family.into()));
+        self
+    }
+
+    /// Binds a font-size token in the `--text-*` namespace (accepts `"title"` or `"--text-title"`).
+    pub fn text_size(mut self, name: &str, px: f32) -> Self {
+        let key = normalize_var_name("--text-", name);
+        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self
+    }
+
+    /// Binds a box-shadow token in the `--shadow-*` namespace (accepts `"card"` or `"--shadow-card"`).
+    pub fn shadow(mut self, name: &str, shadow_spec: impl Into<String>) -> Self {
+        let key = normalize_var_name("--shadow-", name);
+        self.tokens
+            .insert(key, ThemeValue::Shadow(shadow_spec.into()));
+        self
+    }
+
+    /// Binds a transition easing token in the `--ease-*` namespace (accepts `"fluid"` or `"--ease-fluid"`).
+    pub fn ease(mut self, name: &str, easing: impl IntoThemeEase) -> Self {
+        let key = normalize_var_name("--ease-", name);
+        self.tokens.insert(key, easing.into_theme_ease());
+        self
+    }
+
+    /// Binds a responsive breakpoint token in the `--breakpoint-*` namespace (px).
+    pub fn breakpoint(mut self, name: &str, px: f32) -> Self {
+        let key = normalize_var_name("--breakpoint-", name);
+        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self
+    }
+
+    /// Binds a container-query breakpoint token in the `--container-*` namespace (px).
+    pub fn container_breakpoint(mut self, name: &str, px: f32) -> Self {
+        let key = normalize_var_name("--container-", name);
+        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self
+    }
+
+    /// Binds any generic CSS custom property `--<name>` (accepts `"--foo"` or `"foo"`).
+    pub fn var(mut self, raw_name: &str, value: impl Into<ThemeValue>) -> Self {
+        let key = normalize_var_name("--", raw_name);
+        let val = value.into();
+        if key == "--spacing" {
+            if let Some(px) = val.as_px() {
+                self.spacing_unit_px = px;
+            }
+        }
+        self.tokens.insert(key, val);
+        self
+    }
+
+    /// Parses Tailwind CSS v4 `@theme { --color-primary: #38bdf8; --radius-card: 16px; ... }`
+    /// or bare CSS custom property declarations into an [`IssTheme`].
+    pub fn from_css_vars(css: &str) -> Self {
+        Self::new().with_css_vars(css)
+    }
+
+    /// Parses CSS custom property declarations (`@theme { ... }`, `:root { ... }`, or bare
+    /// `--key: value;` lines) and overlays them onto `self`.
+    pub fn with_css_vars(mut self, css: &str) -> Self {
+        let stripped = strip_css_comments(css);
+        // Extract inner bodies if wrapped in `@theme { ... }` or `:root { ... }`, else scan all text.
+        let body = extract_css_decl_body(&stripped);
+        for decl in split_top_level_semicolons(&body) {
+            let trimmed = decl.trim();
+            if trimmed.is_empty() || !trimmed.starts_with("--") {
+                continue;
+            }
+            let Some((raw_key, raw_val)) = trimmed.split_once(':') else {
+                continue;
+            };
+            let key = raw_key.trim();
+            let val_str = raw_val.trim();
+            if key.len() <= 2 || val_str.is_empty() {
+                continue;
+            }
+            let val = parse_css_var_value(val_str, key);
+            if key == "--spacing" {
+                if let Some(px) = val.as_px() {
+                    self.spacing_unit_px = px;
+                }
+            }
+            self.tokens.insert(key.to_owned(), val);
+        }
+        self
+    }
+
+    /// Merges `child` overrides on top of `self` (CSS custom property inheritance) and returns a new [`IssTheme`].
+    pub fn merge(&self, child: &IssTheme) -> IssTheme {
+        let mut out = self.clone();
+        out.extend_from(child);
+        out
+    }
+
+    /// Mutably overlays all tokens from `child` onto `self`.
+    pub fn extend_from(&mut self, child: &IssTheme) {
+        if child.tokens.contains_key("--spacing") {
+            self.spacing_unit_px = child.spacing_unit_px;
+        }
+        for (k, v) in &child.tokens {
+            self.tokens.insert(k.clone(), v.clone());
+        }
+    }
+
+    /// Emits deterministic CSS custom property declarations (`--color-primary: #38bdf8; ...`)
+    /// suitable for inline `style="..."` or `:root { ... }` in 1:1 Chromium parity rendering.
+    pub fn to_css_vars(&self) -> String {
+        let mut parts: Vec<String> = Vec::with_capacity(self.tokens.len() + 1);
+        if (self.spacing_unit_px - 4.0).abs() > 1e-4 && !self.tokens.contains_key("--spacing") {
+            parts.push(format!("--spacing: {}px", fmt_num(self.spacing_unit_px)));
+        }
+        for (k, v) in &self.tokens {
+            parts.push(format!("{k}: {}", v.to_css()));
+        }
+        parts.join("; ")
+    }
+
+    /// Returns the active `--spacing` base unit in CSS pixels (default `4.0`).
+    #[inline]
+    pub fn spacing_base_px(&self) -> f32 {
+        self.spacing_unit_px
+    }
+
+    /// Looks up a raw [`ThemeValue`] by canonical `--name` (or bare `name`).
+    pub fn get(&self, var_name: &str) -> Option<&ThemeValue> {
+        if let Some(v) = self.tokens.get(var_name) {
+            return Some(v);
+        }
+        if !var_name.starts_with("--") {
+            let prefixed = format!("--{var_name}");
+            return self.tokens.get(&prefixed);
+        }
+        None
+    }
+
+    /// Looks up a color token (`--color-*` or custom `--*`).
+    pub fn get_color(&self, var_name: &str) -> Option<IssColor> {
+        self.get(var_name).and_then(ThemeValue::as_color)
+    }
+
+    /// Looks up a pixel-length token (`--spacing-*`, `--radius-*`, `--text-*`, etc.).
+    pub fn get_px(&self, var_name: &str) -> Option<f32> {
+        if var_name == "--spacing" {
+            return Some(self.spacing_unit_px);
+        }
+        self.get(var_name).and_then(ThemeValue::as_px)
+    }
+
+    /// Looks up a unitless number token (e.g. `--leading-body: 1.5`).
+    pub fn get_number(&self, var_name: &str) -> Option<f32> {
+        self.get(var_name).and_then(ThemeValue::as_number)
+    }
+
+    /// Looks up a font-family string token (`--font-*`).
+    pub fn get_font(&self, var_name: &str) -> Option<&str> {
+        self.get(var_name).and_then(ThemeValue::as_font)
+    }
+
+    /// Looks up a parsed box-shadow token (`--shadow-*`).
+    pub fn get_shadow(&self, var_name: &str) -> Option<CompactShadow> {
+        self.get(var_name).and_then(ThemeValue::as_shadow)
+    }
+
+    /// Looks up a cubic-bezier easing curve (`--ease-*`).
+    pub fn get_ease(&self, var_name: &str) -> Option<[f32; 4]> {
+        self.get(var_name).and_then(ThemeValue::as_ease)
+    }
+
+    /// Looks up a custom responsive breakpoint threshold in px (`--breakpoint-<name>`).
+    pub fn breakpoint_px(&self, name: &str) -> Option<f32> {
+        let key = normalize_var_name("--breakpoint-", name);
+        self.get_px(&key)
+    }
+
+    /// Looks up a custom container-query breakpoint threshold in px (`--container-<name>`).
+    pub fn container_breakpoint_px(&self, name: &str) -> Option<f32> {
+        let key = normalize_var_name("--container-", name);
+        self.get_px(&key)
+    }
+
+    /// Returns the number of registered custom variables in this theme.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.tokens.len()
+    }
+
+    /// Returns `true` when no custom variables have been registered.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
+    /// Iterates over all registered `(--name, &ThemeValue)` entries in deterministic order.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &ThemeValue)> {
+        self.tokens.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// Resolves both theme-variable tokens and `dark:` overrides on `style`.
+    #[inline]
+    pub fn resolve<'a>(&self, style: impl Into<StyleRef<'a>>) -> StyleRef<'a> {
+        let sref: StyleRef<'a> = style.into();
+        if sref.has_theme_tokens() {
+            let themed = sref.resolve_theme(self);
+            return StyleRef::Owned(themed.resolve_dark(self.is_dark));
+        }
+        sref.resolve_dark(self.is_dark)
+    }
+
+    /// Resolves theme-variable tokens, responsive breakpoints, and `dark:` overrides for `viewport_width`.
+    #[inline]
+    pub fn resolve_at<'a>(
+        &self,
+        style: impl Into<StyleRef<'a>>,
+        viewport_width: f32,
+    ) -> StyleRef<'a> {
+        let sref: StyleRef<'a> = style.into();
+        if sref.has_theme_tokens() {
+            let themed = sref.resolve_theme(self);
+            return StyleRef::Owned(themed.resolve(viewport_width, self.is_dark));
+        }
+        sref.resolve(viewport_width, self.is_dark)
+    }
+}
+
+fn normalize_var_name(prefix: &str, name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.starts_with("--") {
+        trimmed.to_owned()
+    } else {
+        format!("{prefix}{trimmed}")
+    }
+}
+
+fn fmt_num(v: f32) -> String {
+    if (v - v.round()).abs() < 1e-4 {
+        format!("{}", v.round() as i32)
+    } else {
+        let s = format!("{v:.4}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+fn strip_css_comments(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                i += 2;
+            }
+        } else {
+            out.push(bytes[i] as char);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn extract_css_decl_body(css: &str) -> String {
+    if !css.contains('{') {
+        return css.to_owned();
+    }
+    let mut out = String::new();
+    let mut depth: i32 = 0;
+    let mut in_block = false;
+    for ch in css.chars() {
+        match ch {
+            '{' => {
+                depth += 1;
+                in_block = true;
+            }
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    in_block = false;
+                    out.push(';');
+                }
+            }
+            c if in_block => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn split_top_level_semicolons(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth: i32 = 0;
+    let mut quote: Option<u8> = None;
+    let mut start = 0usize;
+    let bytes = s.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b),
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b';' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
+/// Parses a CSS value string (from `from_css_vars` or a `var(--x, fallback)` fallback)
+/// into a typed [`ThemeValue`], using `var_key` namespace hints when available.
+pub(crate) fn parse_css_var_value(raw: &str, var_key: &str) -> ThemeValue {
+    let trimmed = raw.trim();
+    if var_key.starts_with("--font-") {
+        return ThemeValue::Font(unquote_font_stack(trimmed));
+    }
+    if var_key.starts_with("--shadow-") {
+        return ThemeValue::Shadow(trimmed.to_owned());
+    }
+    if var_key.starts_with("--ease-") {
+        if let Some(pts) = parse_theme_cubic_bezier(trimmed) {
+            return ThemeValue::Ease(pts);
+        }
+        return ThemeValue::Raw(trimmed.to_owned());
+    }
+    if var_key.starts_with("--color-") {
+        if let Some(c) = parse_theme_color_str(trimmed) {
+            return ThemeValue::Color(c);
+        }
+    }
+    if let Some(pts) = parse_theme_cubic_bezier(trimmed) {
+        return ThemeValue::Ease(pts);
+    }
+    if let Some(c) = parse_theme_color_str(trimmed) {
+        return ThemeValue::Color(c);
+    }
+    if !(trimmed.ends_with("em") && !trimmed.ends_with("rem")) {
+        if let Some(px) = parse_theme_length_px_strict(trimmed) {
+            return ThemeValue::LengthPx(px);
+        }
+    }
+    if let Ok(n) = trimmed.parse::<f32>() {
+        if n.is_finite() {
+            return ThemeValue::Number(n);
+        }
+    }
+    ThemeValue::Raw(trimmed.to_owned())
+}
+
+fn unquote_font_stack(s: &str) -> String {
+    let trimmed = s.trim();
+    if trimmed.len() >= 2
+        && !trimmed.contains(',')
+        && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
+            || (trimmed.starts_with('"') && trimmed.ends_with('"')))
+    {
+        return trimmed[1..trimmed.len() - 1].to_owned();
+    }
+    trimmed.to_owned()
+}
+
+/// Parses a CSS color string (`#hex`, `rgb(...)`, `hsl(...)`, `oklch(...)`, or Tailwind named color).
+pub(crate) fn parse_theme_color_str(raw: &str) -> Option<IssColor> {
+    let trimmed = raw.trim();
+    parse_arbitrary_color(trimmed).or_else(|| parse_color_token(trimmed))
+}
+
+/// Parses a CSS length (`16px`, `1rem`, `0.5em`, `0`) into CSS pixels (`1rem = 16px`).
+pub(crate) fn parse_theme_length_px_strict(raw: &str) -> Option<f32> {
+    let t = raw.trim();
+    if t == "0" {
+        return Some(0.0);
+    }
+    if let Some(s) = t.strip_suffix("px") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(v);
+    }
+    if let Some(s) = t.strip_suffix("rem") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(v * 16.0);
+    }
+    if let Some(s) = t.strip_suffix("em") {
+        let v: f32 = s.trim().parse().ok()?;
+        return v.is_finite().then_some(v * 16.0);
+    }
+    None
+}
+
+/// Parses a CSS length or bare numeric value into CSS pixels.
+pub(crate) fn parse_theme_length_px(raw: &str) -> Option<f32> {
+    parse_theme_length_px_strict(raw).or_else(|| {
+        let v: f32 = raw.trim().parse().ok()?;
+        v.is_finite().then_some(v)
+    })
+}
+
+/// Parses a CSS `cubic-bezier(x1, y1, x2, y2)` string into `[f32; 4]`.
+pub(crate) fn parse_theme_cubic_bezier(raw: &str) -> Option<[f32; 4]> {
+    let trimmed = raw.trim();
+    let body = trimmed
+        .strip_prefix("cubic-bezier(")
+        .and_then(|s| s.strip_suffix(')'))?;
+    let mut vals = [0.0f32; 4];
+    let mut count = 0usize;
+    for part in body.split(',') {
+        if count >= 4 {
+            return None;
+        }
+        let v: f32 = part.trim().parse().ok()?;
+        if !v.is_finite() {
+            return None;
+        }
+        vals[count] = v;
+        count += 1;
+    }
+    if count != 4 || !(0.0..=1.0).contains(&vals[0]) || !(0.0..=1.0).contains(&vals[2]) {
+        return None;
+    }
+    Some(vals)
+}
+
+/// Parses a single-layer CSS box-shadow specification (`0 4px 16px -2px rgba(0, 0, 0, 0.25)`)
+/// into a [`CompactShadow`].
+pub(crate) fn parse_theme_shadow_str(raw: &str) -> Option<CompactShadow> {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut depth: i32 = 0;
+    let mut start: Option<usize> = None;
+    for (i, b) in raw.bytes().enumerate() {
+        match b {
+            b'(' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b')' => depth = depth.saturating_sub(1),
+            b' ' | b'\t' | b'\n' | b'\r' if depth == 0 => {
+                if let Some(st) = start.take() {
+                    parts.push(&raw[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        parts.push(&raw[st..]);
+    }
+    parts.retain(|p| *p != "inset");
+    if parts.len() < 2 {
+        return None;
+    }
+    let mut lengths: Vec<f32> = Vec::new();
+    let mut color: Option<IssColor> = None;
+    for p in parts {
+        if let Some(px) = parse_theme_length_px_strict(p) {
+            lengths.push(px);
+        } else if color.is_none() {
+            color = parse_theme_color_str(p);
+        } else {
+            return None;
+        }
+    }
+    if lengths.len() < 2 || lengths.len() > 4 {
+        return None;
+    }
+    let dx = lengths[0];
+    let dy = lengths[1];
+    let blur = lengths.get(2).copied().unwrap_or(0.0).max(0.0);
+    let spread = lengths.get(3).copied().unwrap_or(0.0);
+    let col = color.unwrap_or(IssColor::rgba(0, 0, 0, 255));
+    Some(CompactShadow::from_px(dx, dy, blur, spread, col))
+}

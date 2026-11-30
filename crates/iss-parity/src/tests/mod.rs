@@ -11,6 +11,7 @@ mod typed_m14_m15;
 mod typed_m17;
 mod typed_m18;
 mod typed_m19;
+mod typed_m20;
 
 use std::path::PathBuf;
 

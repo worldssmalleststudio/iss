@@ -587,6 +587,35 @@ fn benchmark_core_style_and_view_construction() {
         m19_eval_us
     );
 
+    // Benchmark 23: 1,000x Milestone 20 theme-var resolve()
+    let m20_theme = std::sync::Arc::new(
+        iss::IssTheme::new()
+            .color("surface", iss::IssColor::hex(0x0F172A))
+            .color("surface-dark", iss::IssColor::hex(0x020617))
+            .color("primary", iss::IssColor::hex(0x38BDF8))
+            .color("fg", iss::IssColor::hex(0xF8FAFC))
+            .color("border", iss::IssColor::hex(0x1E3A5F))
+            .spacing("card", 16.0)
+            .spacing("gap", 12.0)
+            .radius("card", 14.0),
+    );
+    let vp_m20 = IssViewport::with_theme(800.0, true).with_theme_tokens(m20_theme);
+    let m20_style = tw!(
+        "p-(--spacing-card) gap-(--spacing-gap) rounded-(--radius-card) \
+         bg-(--color-surface) dark:bg-(--color-surface-dark) \
+         text-(--color-fg) border border-(--color-border) \
+         hover:bg-(--color-primary)/20"
+    );
+    let t24 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..1000 {
+            let r = vp_m20.resolve(black_box(m20_style));
+            black_box(r);
+        }
+    }
+    let m20_resolve_us = t24.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000x M20 theme-var resolve() = {:.2} us", m20_resolve_us);
+
     assert!(size_of::<ColdLayout>() <= 256);
     assert!(size_of::<ColdGrid>() <= 208);
     assert!(size_of::<ColdEffects>() <= 128);

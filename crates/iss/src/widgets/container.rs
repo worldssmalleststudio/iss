@@ -532,6 +532,20 @@ where
         return build_hot_native_container(content, style, content_is_layout_delegate);
     }
 
+    if style.has_theme_tokens() && crate::theme_scope::has_active_iss_theme() {
+        let resolved = crate::theme_scope::resolve_with_active_theme(&style.clone().into_owned());
+        return wrap_in_styled_container_with_state(
+            content,
+            &resolved.as_style_ref(),
+            align_x_override,
+            align_y_override,
+            skip_user_padding,
+            force_iss_box,
+            forced_state,
+            content_is_layout_delegate,
+        );
+    }
+
     if style.has_before_or_after() {
         return wrap_in_pseudo_box(
             content,
@@ -546,6 +560,7 @@ where
 
     if style.has_selector_features()
         || style.has_unresolved_dark()
+        || style.has_theme_tokens()
         || !forced_state.is_empty()
         || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
     {

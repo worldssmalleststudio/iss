@@ -1101,12 +1101,14 @@ pub struct ExtendedVariantEntry {
     pub op: StyleOp,
 }
 
-/// Static `.rodata` bundle storing standard variants, extended selector variants, and group/peer markers.
+/// Static `.rodata` bundle storing standard variants, extended selector variants, theme-variable
+/// bindings, and group/peer/container markers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StaticExtendedVariants {
     pub variants: &'static [VariantEntry],
     pub extended: &'static [ExtendedVariantEntry],
     pub markers: SelectorMarkers,
+    pub theme_bindings: &'static [super::ThemeVarBinding],
     /// Bitmask of `PseudoElement` variants present (`1u16 << (pseudo as u8)`).
     pub pseudo_mask: u16,
     /// Minimum index of any pseudo-element entry in `extended` (or `extended.len()` when none).
@@ -1115,10 +1117,12 @@ pub struct StaticExtendedVariants {
     pub last_non_pseudo: u16,
 }
 
-/// Owned runtime bundle storing standard variants, extended selector variants, and group/peer markers.
+/// Owned runtime bundle storing standard variants, extended selector variants, theme-variable
+/// bindings, and group/peer/container markers.
 #[derive(Debug, Clone, Default)]
 pub struct OwnedExtendedVariants {
     pub variants: Vec<VariantEntry>,
     pub extended: Vec<ExtendedVariantEntry>,
     pub markers: SelectorMarkers,
+    pub theme_bindings: Vec<super::ThemeVarBinding>,
 }

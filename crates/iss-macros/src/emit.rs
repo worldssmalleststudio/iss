@@ -909,6 +909,29 @@ fn emit_selector_markers(m: &SelectorMarkers) -> String {
     )
 }
 
+fn emit_theme_bindings(bindings: &[ThemeVarBinding]) -> String {
+    if bindings.is_empty() {
+        return String::from("&[]");
+    }
+    let items: Vec<String> = bindings
+        .iter()
+        .map(|b| {
+            format!(
+                "_i::ThemeVarBinding{{key:_i::VariantKey({}),chain:{},target:_i::ThemeVarTarget::{:?},mask:{},negate:{},alpha:{},var_name:_i::InlineStr::<40>::from_str({:?}),fallback:_i::InlineStr::<32>::from_str({:?})}}",
+                b.key.0,
+                emit_selector_chain(b.chain),
+                b.target,
+                b.mask,
+                b.negate,
+                emit_opt_f32(b.alpha),
+                b.var_name.as_str(),
+                b.fallback.as_str(),
+            )
+        })
+        .collect();
+    format!("&[{}]", items.join(","))
+}
+
 fn emit_extended_variants(entries: &[ExtendedVariantEntry]) -> String {
     let items: Vec<String> = entries
         .iter()
@@ -1101,10 +1124,11 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
             }
         }
         fields.push(format!(
-            "ext_variants:Some(&_i::StaticExtendedVariants{{variants:{},extended:{},markers:{},pseudo_mask:{pseudo_mask},first_pseudo:{first_pseudo},last_non_pseudo:{last_non_pseudo}}})",
+            "ext_variants:Some(&_i::StaticExtendedVariants{{variants:{},extended:{},markers:{},theme_bindings:{},pseudo_mask:{pseudo_mask},first_pseudo:{first_pseudo},last_non_pseudo:{last_non_pseudo}}})",
             emit_variants(&sorted_variants),
             emit_extended_variants(&ext_sorted),
             emit_selector_markers(s.variants.markers()),
+            emit_theme_bindings(s.variants.theme_bindings_slice()),
         ));
     }
     if !s.hot.features.is_none() {
