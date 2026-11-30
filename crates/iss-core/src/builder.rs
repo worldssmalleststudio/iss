@@ -7,22 +7,24 @@
 use crate::color::IssColor;
 use crate::parser::{apply_glass_preset_sink, StyleSink};
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BackfaceVisibility, BgAttachment,
-    BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim,
-    BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing,
-    BreakEdge, BreakInside, CaptionSide, Clear, Columns, CompactGridTrack, CompactShadow,
-    ContentValue, DecorationColor, Display, DropShadowPreset, FlexDirection, FlexWrap, Float,
-    FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
-    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength, IssOffset, IssStyle,
-    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
-    MaskOrigin, MaskRepeat, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OutlineColor,
-    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape,
-    ShadowColor, ShadowPreset, StyleOp, TableLayout, TextAlign, TextColorKeyword,
-    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-    TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, TransformStyle,
-    VariantEntry, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+    AlignContent, AlignItems, AlignSelf, AnimationPreset, AspectRatio, BackfaceVisibility,
+    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset,
+    BgRepeat, BgSizeDim, BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle,
+    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, CaptionSide, Clear, Columns,
+    CompactGridTrack, CompactShadow, ContentValue, DecorationColor, Display, DropShadowPreset,
+    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    FontVariantNumeric, FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp,
+    GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset,
+    Isolation, IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf,
+    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskType, MixBlendMode, ObjectFit,
+    ObjectPosition, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
+    Position, RadialExtent, RadialShape, ShadowColor, ShadowPreset, StepPosition, StyleOp,
+    SvgPaint, TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot, TextTransform,
+    TextUnderlineOffset, TextWrap, TransformStyle, TransitionBehavior, TransitionProperty,
+    TransitionTiming, VariantEntry, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    ZIndex,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -1584,6 +1586,88 @@ macro_rules! impl_style_builders {
             #[inline] pub fn translate_z_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::TranslateZ(px.to_px_raw())); self }
             #[inline] pub fn zoom(mut self, pct: impl Px) -> Self { self.push_op(StyleOp::Zoom(pct.to_px_raw() / 100.0)); self }
             #[inline] pub fn zoom_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::Zoom(factor)); self }
+
+            // Section 11: Transitions & Animation (#144..#149)
+            op_fns! {
+                transition           => StyleOp::TransitionProperty(TransitionProperty::Default);
+                transition_all       => StyleOp::TransitionProperty(TransitionProperty::All);
+                transition_colors    => StyleOp::TransitionProperty(TransitionProperty::Colors);
+                transition_opacity   => StyleOp::TransitionProperty(TransitionProperty::Opacity);
+                transition_shadow    => StyleOp::TransitionProperty(TransitionProperty::Shadow);
+                transition_transform => StyleOp::TransitionProperty(TransitionProperty::Transform);
+                transition_none      => StyleOp::TransitionProperty(TransitionProperty::None);
+                transition_normal    => StyleOp::TransitionBehavior(TransitionBehavior::Normal);
+                transition_discrete  => StyleOp::TransitionBehavior(TransitionBehavior::Discrete);
+                duration_0           => StyleOp::TransitionDuration(0.0);
+                duration_75          => StyleOp::TransitionDuration(75.0);
+                duration_100         => StyleOp::TransitionDuration(100.0);
+                duration_150         => StyleOp::TransitionDuration(150.0);
+                duration_200         => StyleOp::TransitionDuration(200.0);
+                duration_300         => StyleOp::TransitionDuration(300.0);
+                duration_500         => StyleOp::TransitionDuration(500.0);
+                duration_700         => StyleOp::TransitionDuration(700.0);
+                duration_1000        => StyleOp::TransitionDuration(1000.0);
+                duration_initial     => StyleOp::TransitionDurationInitial;
+                ease_linear          => StyleOp::TransitionTiming(TransitionTiming::Linear);
+                ease_in              => StyleOp::TransitionTiming(TransitionTiming::In);
+                ease_out             => StyleOp::TransitionTiming(TransitionTiming::Out);
+                ease_in_out          => StyleOp::TransitionTiming(TransitionTiming::InOut);
+                ease_initial         => StyleOp::TransitionTiming(TransitionTiming::Initial);
+                delay_0              => StyleOp::TransitionDelay(0.0);
+                delay_75             => StyleOp::TransitionDelay(75.0);
+                delay_100            => StyleOp::TransitionDelay(100.0);
+                delay_150            => StyleOp::TransitionDelay(150.0);
+                delay_200            => StyleOp::TransitionDelay(200.0);
+                delay_300            => StyleOp::TransitionDelay(300.0);
+                delay_500            => StyleOp::TransitionDelay(500.0);
+                delay_700            => StyleOp::TransitionDelay(700.0);
+                delay_1000           => StyleOp::TransitionDelay(1000.0);
+                animate_none         => StyleOp::Animation(AnimationPreset::None);
+                animate_spin         => StyleOp::Animation(AnimationPreset::Spin);
+                animate_ping         => StyleOp::Animation(AnimationPreset::Ping);
+                animate_pulse        => StyleOp::Animation(AnimationPreset::Pulse);
+                animate_bounce       => StyleOp::Animation(AnimationPreset::Bounce);
+            }
+            #[inline] pub fn transition_property_custom(mut self, props: &str) -> Self { self.set_text_str(TextStrSlot::TransitionPropertyCustom, props); self }
+            #[inline] pub fn duration(mut self, ms: impl Px) -> Self { self.push_op(StyleOp::TransitionDuration(ms.to_px_raw())); self }
+            #[inline] pub fn duration_custom(mut self, value: &str) -> Self { self.set_text_str(TextStrSlot::DurationCustom, value); self }
+            #[inline] pub fn ease_cubic_bezier(mut self, x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
+                self.push_op(StyleOp::TransitionBezierP1(x1, y1));
+                self.push_op(StyleOp::TransitionBezierP2(x2, y2));
+                self
+            }
+            #[inline] pub fn ease_steps(mut self, count: u16, pos: StepPosition) -> Self { self.push_op(StyleOp::TransitionSteps { count: count.max(1), pos }); self }
+            #[inline] pub fn ease_custom(mut self, value: &str) -> Self { self.set_text_str(TextStrSlot::EaseCustom, value); self }
+            #[inline] pub fn delay(mut self, ms: impl Px) -> Self { self.push_op(StyleOp::TransitionDelay(ms.to_px_raw())); self }
+            #[inline] pub fn delay_custom(mut self, value: &str) -> Self { self.set_text_str(TextStrSlot::DelayCustom, value); self }
+            #[inline] pub fn animate_custom(mut self, value: &str) -> Self { self.set_text_str(TextStrSlot::AnimationCustom, value); self }
+
+            // Section 14: SVG (#181..#183)
+            op_fns! {
+                fill_none          => StyleOp::SvgFill(SvgPaint::None);
+                fill_inherit       => StyleOp::SvgFill(SvgPaint::Inherit);
+                fill_current       => StyleOp::SvgFill(SvgPaint::Current);
+                fill_transparent   => StyleOp::SvgFill(SvgPaint::Color(IssColor::TRANSPARENT));
+                stroke_none        => StyleOp::SvgStroke(SvgPaint::None);
+                stroke_inherit     => StyleOp::SvgStroke(SvgPaint::Inherit);
+                stroke_current     => StyleOp::SvgStroke(SvgPaint::Current);
+                stroke_transparent => StyleOp::SvgStroke(SvgPaint::Color(IssColor::TRANSPARENT));
+                stroke_0           => StyleOp::SvgStrokeWidth { val: 0.0, is_px: false };
+                stroke_1           => StyleOp::SvgStrokeWidth { val: 1.0, is_px: false };
+                stroke_2           => StyleOp::SvgStrokeWidth { val: 2.0, is_px: false };
+            }
+            #[inline] pub fn fill(mut self, c: IssColor) -> Self { self.push_op(StyleOp::SvgFill(SvgPaint::Color(c))); self }
+            #[inline] pub fn stroke(mut self, c: IssColor) -> Self { self.push_op(StyleOp::SvgStroke(SvgPaint::Color(c))); self }
+            #[inline] pub fn stroke_width(mut self, n: impl Px) -> Self { self.push_op(StyleOp::SvgStrokeWidth { val: n.to_px_raw(), is_px: false }); self }
+            #[inline] pub fn stroke_width_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::SvgStrokeWidth { val: px.to_px_raw(), is_px: true }); self }
+
+            // Section 15: Accessibility (#184 + sr-only / not-sr-only)
+            op_fns! {
+                forced_color_adjust_auto => StyleOp::ForcedColorAdjust(ForcedColorAdjust::Auto);
+                forced_color_adjust_none => StyleOp::ForcedColorAdjust(ForcedColorAdjust::None);
+                sr_only                  => StyleOp::SrOnly(true);
+                not_sr_only              => StyleOp::SrOnly(false);
+            }
 
             // Glass presets
             #[inline] pub fn glass_sheet_dark(mut self) -> Self { let _ = apply_glass_preset_sink(&mut self, "glass-sheet-dark"); self }

@@ -1135,10 +1135,15 @@ pub enum TextStrSlot {
     BackdropFilterCustom = 7,
     BgImageCustom = 8,
     TransformCustom = 9,
+    TransitionPropertyCustom = 10,
+    DurationCustom = 11,
+    EaseCustom = 12,
+    DelayCustom = 13,
+    AnimationCustom = 14,
 }
 
 impl TextStrSlot {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 15] = [
         Self::FontFamilyCustom,
         Self::FontFeatureSettings,
         Self::ListStyleTypeCustom,
@@ -1149,6 +1154,11 @@ impl TextStrSlot {
         Self::BackdropFilterCustom,
         Self::BgImageCustom,
         Self::TransformCustom,
+        Self::TransitionPropertyCustom,
+        Self::DurationCustom,
+        Self::EaseCustom,
+        Self::DelayCustom,
+        Self::AnimationCustom,
     ];
 }
 
@@ -2701,6 +2711,9 @@ impl FeatureFlags {
     /// Section 12 Transforms & Zoom requiring `IssBox` + `transforms.rs` (2D/3D transforms,
     /// perspective, `transform-3d`, `backface-hidden`, and CSS `zoom`).
     pub const HAS_TRANSFORMS: Self = Self(1 << 21);
+    /// Section 11 Active keyframe animations (`animate-spin`, `animate-ping`, `animate-pulse`,
+    /// `animate-bounce`) evaluated against the active animation clock.
+    pub const HAS_ANIMATION: Self = Self(1 << 22);
 
     /// Container-affecting feature bits (simple boxes ignore typography/list flags on fast path).
     pub const CONTAINER_MASK: u32 = !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0);
@@ -6556,8 +6569,520 @@ impl ColdTransforms {
     }
 }
 
+/// CSS `transition-property` preset (`#144`: `transition`, `transition-all`, `transition-colors`,
+/// `transition-opacity`, `transition-shadow`, `transition-transform`, `transition-none`, `transition-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TransitionProperty {
+    Default = 1,
+    All = 2,
+    Colors = 3,
+    Opacity = 4,
+    Shadow = 5,
+    Transform = 6,
+    None = 7,
+    Custom = 8,
+}
+
+/// CSS `transition-behavior` (`#145`: `transition-normal`, `transition-discrete`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TransitionBehavior {
+    Normal = 1,
+    Discrete = 2,
+}
+
+/// CSS `transition-timing-function` (`#147`: `ease-linear`, `ease-in`, `ease-out`, `ease-in-out`,
+/// `ease-initial`, `ease-[cubic-bezier(...)]`, `ease-[steps(...)]`, or custom arbitrary string).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TransitionTiming {
+    Linear = 1,
+    In = 2,
+    Out = 3,
+    InOut = 4,
+    Initial = 5,
+    CubicBezier = 6,
+    Steps = 7,
+    Custom = 8,
+}
+
+/// Step position keyword for CSS `steps(count, position)` easing functions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum StepPosition {
+    #[default]
+    JumpEnd = 0,
+    JumpStart = 1,
+    JumpNone = 2,
+    JumpBoth = 3,
+}
+
+/// CSS `animation` preset (`#149`: `animate-none`, `animate-spin`, `animate-ping`, `animate-pulse`,
+/// `animate-bounce`, or arbitrary `animate-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AnimationPreset {
+    None = 1,
+    Spin = 2,
+    Ping = 3,
+    Pulse = 4,
+    Bounce = 5,
+    Custom = 6,
+}
+
+/// CSS SVG `fill` / `stroke` paint value (`#181`, `#182`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SvgPaint {
+    None,
+    Inherit,
+    Current,
+    Color(IssColor),
+}
+
+/// CSS `forced-color-adjust` (`#184`: `forced-color-adjust-auto`, `forced-color-adjust-none`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ForcedColorAdjust {
+    Auto = 1,
+    None = 2,
+}
+
+/// Compact out-of-line storage (`44 B`, single CPU cache line, hard budget `<= 64 B`) for
+/// Section 11 Transitions & Animation (`#144..#149`), Section 14 SVG (`#181..#183`), and
+/// Section 15 Accessibility (`#184` + `sr-only` / `not-sr-only`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdMotionSvg {
+    /// Bitpacked transition, animation, SVG paint, stroke-width, forced-color-adjust, and sr-only flags.
+    pub flags: u32,
+    /// Transition duration in milliseconds (when `DURATION_MODE == 1`).
+    pub duration_ms: f32,
+    /// Transition delay in milliseconds (when `DELAY_MODE == 1`).
+    pub delay_ms: f32,
+    /// Arbitrary cubic-bezier control points `[x1, y1, x2, y2]` (when `TIMING == CubicBezier`).
+    pub bezier: [f32; 4],
+    /// SVG `fill` RGBA color (when `FILL_MODE == 4`).
+    pub fill_color: IssColor,
+    /// SVG `stroke` RGBA color (when `STROKE_MODE == 4`).
+    pub stroke_color: IssColor,
+    /// SVG `stroke-width` numeric value (when `HAS_STROKE_WIDTH` is set).
+    pub stroke_width: f32,
+    /// Step count for `steps(n, pos)` easing (when `TIMING == Steps`).
+    pub steps_count: u16,
+    /// Explicit zero padding for deterministic layout (`44 B <= 64 B`).
+    pub _pad: u16,
+}
+
+impl Default for ColdMotionSvg {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdMotionSvg {
+    const TRANS_PROP_SHIFT: u32 = 0;
+    const TRANS_PROP_MASK: u32 = 0xF << Self::TRANS_PROP_SHIFT;
+    const TRANS_BEHAVIOR_SHIFT: u32 = 4;
+    const TRANS_BEHAVIOR_MASK: u32 = 0x3 << Self::TRANS_BEHAVIOR_SHIFT;
+    const DURATION_MODE_SHIFT: u32 = 6;
+    const DURATION_MODE_MASK: u32 = 0x3 << Self::DURATION_MODE_SHIFT;
+    const DELAY_MODE_SHIFT: u32 = 8;
+    const DELAY_MODE_MASK: u32 = 0x3 << Self::DELAY_MODE_SHIFT;
+    const TIMING_MODE_SHIFT: u32 = 10;
+    const TIMING_MODE_MASK: u32 = 0xF << Self::TIMING_MODE_SHIFT;
+    const STEP_POS_SHIFT: u32 = 14;
+    const STEP_POS_MASK: u32 = 0x3 << Self::STEP_POS_SHIFT;
+    const ANIMATION_SHIFT: u32 = 16;
+    const ANIMATION_MASK: u32 = 0x7 << Self::ANIMATION_SHIFT;
+    const FILL_MODE_SHIFT: u32 = 19;
+    const FILL_MODE_MASK: u32 = 0x7 << Self::FILL_MODE_SHIFT;
+    const STROKE_MODE_SHIFT: u32 = 22;
+    const STROKE_MODE_MASK: u32 = 0x7 << Self::STROKE_MODE_SHIFT;
+    pub const HAS_STROKE_WIDTH: u32 = 1 << 25;
+    pub const STROKE_WIDTH_IS_PX: u32 = 1 << 26;
+    const FORCED_COLOR_SHIFT: u32 = 27;
+    const FORCED_COLOR_MASK: u32 = 0x3 << Self::FORCED_COLOR_SHIFT;
+    const SR_ONLY_SHIFT: u32 = 29;
+    const SR_ONLY_MASK: u32 = 0x3 << Self::SR_ONLY_SHIFT;
+
+    pub const EMPTY: Self = Self {
+        flags: 0,
+        duration_ms: 0.0,
+        delay_ms: 0.0,
+        bezier: [0.0; 4],
+        fill_color: IssColor::TRANSPARENT,
+        stroke_color: IssColor::TRANSPARENT,
+        stroke_width: 0.0,
+        steps_count: 1,
+        _pad: 0,
+    };
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.flags == 0
+    }
+
+    #[inline]
+    pub const fn transition_property(&self) -> Option<TransitionProperty> {
+        match (self.flags & Self::TRANS_PROP_MASK) >> Self::TRANS_PROP_SHIFT {
+            1 => Some(TransitionProperty::Default),
+            2 => Some(TransitionProperty::All),
+            3 => Some(TransitionProperty::Colors),
+            4 => Some(TransitionProperty::Opacity),
+            5 => Some(TransitionProperty::Shadow),
+            6 => Some(TransitionProperty::Transform),
+            7 => Some(TransitionProperty::None),
+            8 => Some(TransitionProperty::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_transition_property(&mut self, v: Option<TransitionProperty>) {
+        let code = match v {
+            Some(x) => x as u32,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::TRANS_PROP_MASK) | (code << Self::TRANS_PROP_SHIFT);
+    }
+
+    #[inline]
+    pub const fn transition_behavior(&self) -> Option<TransitionBehavior> {
+        match (self.flags & Self::TRANS_BEHAVIOR_MASK) >> Self::TRANS_BEHAVIOR_SHIFT {
+            1 => Some(TransitionBehavior::Normal),
+            2 => Some(TransitionBehavior::Discrete),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_transition_behavior(&mut self, v: Option<TransitionBehavior>) {
+        let code = match v {
+            Some(x) => x as u32,
+            None => 0,
+        };
+        self.flags =
+            (self.flags & !Self::TRANS_BEHAVIOR_MASK) | (code << Self::TRANS_BEHAVIOR_SHIFT);
+    }
+
+    #[inline]
+    pub const fn duration_mode(&self) -> u8 {
+        ((self.flags & Self::DURATION_MODE_MASK) >> Self::DURATION_MODE_SHIFT) as u8
+    }
+
+    #[inline]
+    pub const fn duration_ms(&self) -> Option<f32> {
+        if self.duration_mode() == 1 {
+            Some(self.duration_ms)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn duration_initial(&self) -> bool {
+        self.duration_mode() == 2
+    }
+
+    #[inline]
+    pub const fn duration_is_custom(&self) -> bool {
+        self.duration_mode() == 3
+    }
+
+    #[inline]
+    pub fn set_duration_ms(&mut self, ms: f32) {
+        self.flags = (self.flags & !Self::DURATION_MODE_MASK) | (1 << Self::DURATION_MODE_SHIFT);
+        self.duration_ms = ms.max(0.0);
+    }
+
+    #[inline]
+    pub fn set_duration_initial(&mut self) {
+        self.flags = (self.flags & !Self::DURATION_MODE_MASK) | (2 << Self::DURATION_MODE_SHIFT);
+        self.duration_ms = 0.0;
+    }
+
+    #[inline]
+    pub fn set_duration_custom(&mut self) {
+        self.flags = (self.flags & !Self::DURATION_MODE_MASK) | (3 << Self::DURATION_MODE_SHIFT);
+        self.duration_ms = 0.0;
+    }
+
+    #[inline]
+    pub const fn delay_mode(&self) -> u8 {
+        ((self.flags & Self::DELAY_MODE_MASK) >> Self::DELAY_MODE_SHIFT) as u8
+    }
+
+    #[inline]
+    pub const fn delay_ms(&self) -> Option<f32> {
+        if self.delay_mode() == 1 {
+            Some(self.delay_ms)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn delay_is_custom(&self) -> bool {
+        self.delay_mode() == 2
+    }
+
+    #[inline]
+    pub fn set_delay_ms(&mut self, ms: f32) {
+        self.flags = (self.flags & !Self::DELAY_MODE_MASK) | (1 << Self::DELAY_MODE_SHIFT);
+        self.delay_ms = ms;
+    }
+
+    #[inline]
+    pub fn set_delay_custom(&mut self) {
+        self.flags = (self.flags & !Self::DELAY_MODE_MASK) | (2 << Self::DELAY_MODE_SHIFT);
+        self.delay_ms = 0.0;
+    }
+
+    #[inline]
+    pub const fn timing(&self) -> Option<TransitionTiming> {
+        match (self.flags & Self::TIMING_MODE_MASK) >> Self::TIMING_MODE_SHIFT {
+            1 => Some(TransitionTiming::Linear),
+            2 => Some(TransitionTiming::In),
+            3 => Some(TransitionTiming::Out),
+            4 => Some(TransitionTiming::InOut),
+            5 => Some(TransitionTiming::Initial),
+            6 => Some(TransitionTiming::CubicBezier),
+            7 => Some(TransitionTiming::Steps),
+            8 => Some(TransitionTiming::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn timing_bezier(&self) -> Option<[f32; 4]> {
+        match self.timing() {
+            Some(TransitionTiming::In) => Some([0.4, 0.0, 1.0, 1.0]),
+            Some(TransitionTiming::Out) => Some([0.0, 0.0, 0.2, 1.0]),
+            Some(TransitionTiming::InOut) => Some([0.4, 0.0, 0.2, 1.0]),
+            Some(TransitionTiming::CubicBezier) => Some(self.bezier),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn timing_steps(&self) -> Option<(u16, StepPosition)> {
+        if matches!(self.timing(), Some(TransitionTiming::Steps)) {
+            let pos = match (self.flags & Self::STEP_POS_MASK) >> Self::STEP_POS_SHIFT {
+                1 => StepPosition::JumpStart,
+                2 => StepPosition::JumpNone,
+                3 => StepPosition::JumpBoth,
+                _ => StepPosition::JumpEnd,
+            };
+            Some((self.steps_count, pos))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_timing(&mut self, v: Option<TransitionTiming>) {
+        let code = match v {
+            Some(x) => x as u32,
+            None => 0,
+        };
+        self.flags = (self.flags & !(Self::TIMING_MODE_MASK | Self::STEP_POS_MASK))
+            | (code << Self::TIMING_MODE_SHIFT);
+        if !matches!(v, Some(TransitionTiming::CubicBezier)) {
+            self.bezier = [0.0; 4];
+        }
+        if !matches!(v, Some(TransitionTiming::Steps)) {
+            self.steps_count = 1;
+        }
+    }
+
+    #[inline]
+    pub fn set_timing_bezier_p1(&mut self, x1: f32, y1: f32) {
+        self.flags = (self.flags & !(Self::TIMING_MODE_MASK | Self::STEP_POS_MASK))
+            | ((TransitionTiming::CubicBezier as u32) << Self::TIMING_MODE_SHIFT);
+        self.bezier[0] = x1;
+        self.bezier[1] = y1;
+        self.steps_count = 1;
+    }
+
+    #[inline]
+    pub fn set_timing_bezier_p2(&mut self, x2: f32, y2: f32) {
+        self.flags = (self.flags & !(Self::TIMING_MODE_MASK | Self::STEP_POS_MASK))
+            | ((TransitionTiming::CubicBezier as u32) << Self::TIMING_MODE_SHIFT);
+        self.bezier[2] = x2;
+        self.bezier[3] = y2;
+        self.steps_count = 1;
+    }
+
+    #[inline]
+    pub fn set_timing_steps(&mut self, count: u16, pos: StepPosition) {
+        self.flags = (self.flags & !(Self::TIMING_MODE_MASK | Self::STEP_POS_MASK))
+            | ((TransitionTiming::Steps as u32) << Self::TIMING_MODE_SHIFT)
+            | ((pos as u32) << Self::STEP_POS_SHIFT);
+        self.bezier = [0.0; 4];
+        self.steps_count = count.max(1);
+    }
+
+    #[inline]
+    pub const fn animation(&self) -> Option<AnimationPreset> {
+        match (self.flags & Self::ANIMATION_MASK) >> Self::ANIMATION_SHIFT {
+            1 => Some(AnimationPreset::None),
+            2 => Some(AnimationPreset::Spin),
+            3 => Some(AnimationPreset::Ping),
+            4 => Some(AnimationPreset::Pulse),
+            5 => Some(AnimationPreset::Bounce),
+            6 => Some(AnimationPreset::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_animation(&mut self, v: Option<AnimationPreset>) {
+        let code = match v {
+            Some(x) => x as u32,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::ANIMATION_MASK) | (code << Self::ANIMATION_SHIFT);
+    }
+
+    #[inline]
+    pub const fn has_active_animation(&self) -> bool {
+        matches!(
+            self.animation(),
+            Some(
+                AnimationPreset::Spin
+                    | AnimationPreset::Ping
+                    | AnimationPreset::Pulse
+                    | AnimationPreset::Bounce
+                    | AnimationPreset::Custom
+            )
+        )
+    }
+
+    #[inline]
+    pub const fn fill(&self) -> Option<SvgPaint> {
+        match (self.flags & Self::FILL_MODE_MASK) >> Self::FILL_MODE_SHIFT {
+            1 => Some(SvgPaint::None),
+            2 => Some(SvgPaint::Inherit),
+            3 => Some(SvgPaint::Current),
+            4 => Some(SvgPaint::Color(self.fill_color)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_fill(&mut self, v: Option<SvgPaint>) {
+        let (code, col) = match v {
+            None => (0, IssColor::TRANSPARENT),
+            Some(SvgPaint::None) => (1, IssColor::TRANSPARENT),
+            Some(SvgPaint::Inherit) => (2, IssColor::TRANSPARENT),
+            Some(SvgPaint::Current) => (3, IssColor::TRANSPARENT),
+            Some(SvgPaint::Color(c)) => (4, c),
+        };
+        self.flags = (self.flags & !Self::FILL_MODE_MASK) | (code << Self::FILL_MODE_SHIFT);
+        self.fill_color = col;
+    }
+
+    #[inline]
+    pub const fn stroke(&self) -> Option<SvgPaint> {
+        match (self.flags & Self::STROKE_MODE_MASK) >> Self::STROKE_MODE_SHIFT {
+            1 => Some(SvgPaint::None),
+            2 => Some(SvgPaint::Inherit),
+            3 => Some(SvgPaint::Current),
+            4 => Some(SvgPaint::Color(self.stroke_color)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_stroke(&mut self, v: Option<SvgPaint>) {
+        let (code, col) = match v {
+            None => (0, IssColor::TRANSPARENT),
+            Some(SvgPaint::None) => (1, IssColor::TRANSPARENT),
+            Some(SvgPaint::Inherit) => (2, IssColor::TRANSPARENT),
+            Some(SvgPaint::Current) => (3, IssColor::TRANSPARENT),
+            Some(SvgPaint::Color(c)) => (4, c),
+        };
+        self.flags = (self.flags & !Self::STROKE_MODE_MASK) | (code << Self::STROKE_MODE_SHIFT);
+        self.stroke_color = col;
+    }
+
+    #[inline]
+    pub const fn stroke_width(&self) -> Option<f32> {
+        if (self.flags & Self::HAS_STROKE_WIDTH) != 0 {
+            Some(self.stroke_width)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn stroke_width_is_px(&self) -> bool {
+        (self.flags & Self::STROKE_WIDTH_IS_PX) != 0
+    }
+
+    #[inline]
+    pub fn set_stroke_width(&mut self, val: f32, is_px: bool) {
+        self.flags |= Self::HAS_STROKE_WIDTH;
+        if is_px {
+            self.flags |= Self::STROKE_WIDTH_IS_PX;
+        } else {
+            self.flags &= !Self::STROKE_WIDTH_IS_PX;
+        }
+        self.stroke_width = val.max(0.0);
+    }
+
+    #[inline]
+    pub const fn forced_color_adjust(&self) -> Option<ForcedColorAdjust> {
+        match (self.flags & Self::FORCED_COLOR_MASK) >> Self::FORCED_COLOR_SHIFT {
+            1 => Some(ForcedColorAdjust::Auto),
+            2 => Some(ForcedColorAdjust::None),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_forced_color_adjust(&mut self, v: Option<ForcedColorAdjust>) {
+        let code = match v {
+            Some(x) => x as u32,
+            None => 0,
+        };
+        self.flags =
+            (self.flags & !Self::FORCED_COLOR_MASK) | (code << Self::FORCED_COLOR_SHIFT);
+    }
+
+    #[inline]
+    pub const fn sr_only_opt(&self) -> Option<bool> {
+        match (self.flags & Self::SR_ONLY_MASK) >> Self::SR_ONLY_SHIFT {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn is_sr_only(&self) -> bool {
+        ((self.flags & Self::SR_ONLY_MASK) >> Self::SR_ONLY_SHIFT) == 1
+    }
+
+    #[inline]
+    pub const fn is_not_sr_only(&self) -> bool {
+        ((self.flags & Self::SR_ONLY_MASK) >> Self::SR_ONLY_SHIFT) == 2
+    }
+
+    #[inline]
+    pub fn set_sr_only(&mut self, v: Option<bool>) {
+        let code = match v {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        };
+        self.flags = (self.flags & !Self::SR_ONLY_MASK) | (code << Self::SR_ONLY_SHIFT);
+    }
+}
+
 /// Combined cold bundle allocated only when a widget combines multiple cold families
-/// (e.g. cold layout + gradient background + custom border/outline + effects + filters + transforms).
+/// (e.g. cold layout + gradient background + custom border/outline + effects + filters + transforms + motion/svg).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdFull {
     pub layout: ColdLayout,
@@ -6566,6 +7091,7 @@ pub struct ColdFull {
     pub effects: ColdEffects,
     pub filters: ColdFilters,
     pub transforms: ColdTransforms,
+    pub motion: ColdMotionSvg,
 }
 
 impl Default for ColdFull {
@@ -6583,6 +7109,7 @@ impl ColdFull {
         effects: ColdEffects::EMPTY,
         filters: ColdFilters::EMPTY,
         transforms: ColdTransforms::EMPTY,
+        motion: ColdMotionSvg::EMPTY,
     };
 }
 
@@ -6596,6 +7123,7 @@ pub enum StaticCold {
     Effects(&'static ColdEffects),
     Filters(&'static ColdFilters),
     Transforms(&'static ColdTransforms),
+    Motion(&'static ColdMotionSvg),
     Full(&'static ColdFull),
 }
 
@@ -6610,7 +7138,8 @@ impl StaticCold {
             | Self::Border(_)
             | Self::Effects(_)
             | Self::Filters(_)
-            | Self::Transforms(_) => None,
+            | Self::Transforms(_)
+            | Self::Motion(_) => None,
         }
     }
 
@@ -6624,7 +7153,8 @@ impl StaticCold {
             | Self::Border(_)
             | Self::Effects(_)
             | Self::Filters(_)
-            | Self::Transforms(_) => None,
+            | Self::Transforms(_)
+            | Self::Motion(_) => None,
         }
     }
 
@@ -6638,7 +7168,8 @@ impl StaticCold {
             | Self::Bg(_)
             | Self::Effects(_)
             | Self::Filters(_)
-            | Self::Transforms(_) => None,
+            | Self::Transforms(_)
+            | Self::Motion(_) => None,
         }
     }
 
@@ -6652,7 +7183,8 @@ impl StaticCold {
             | Self::Bg(_)
             | Self::Border(_)
             | Self::Filters(_)
-            | Self::Transforms(_) => None,
+            | Self::Transforms(_)
+            | Self::Motion(_) => None,
         }
     }
 
@@ -6666,7 +7198,8 @@ impl StaticCold {
             | Self::Bg(_)
             | Self::Border(_)
             | Self::Effects(_)
-            | Self::Transforms(_) => None,
+            | Self::Transforms(_)
+            | Self::Motion(_) => None,
         }
     }
 
@@ -6680,7 +7213,23 @@ impl StaticCold {
             | Self::Bg(_)
             | Self::Border(_)
             | Self::Effects(_)
-            | Self::Filters(_) => None,
+            | Self::Filters(_)
+            | Self::Motion(_) => None,
+        }
+    }
+
+    #[inline]
+    pub const fn motion(self) -> Option<&'static ColdMotionSvg> {
+        match self {
+            Self::Motion(m) => Some(m),
+            Self::Full(f) => Some(&f.motion),
+            Self::None
+            | Self::Layout(_)
+            | Self::Bg(_)
+            | Self::Border(_)
+            | Self::Effects(_)
+            | Self::Filters(_)
+            | Self::Transforms(_) => None,
         }
     }
 }
@@ -6691,7 +7240,7 @@ pub const fn compute_features(
     cold: Option<&ColdLayout>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_all(hot, cold, None, None, None, None, None, typo)
+    compute_features_all(hot, cold, None, None, None, None, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot, cold layout, cold background,
@@ -6704,11 +7253,11 @@ pub const fn compute_features_full(
     effects: Option<&ColdEffects>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_all(hot, cold, bg, border, effects, None, None, typo)
+    compute_features_all(hot, cold, bg, border, effects, None, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot and ALL cold storage families
-/// (layout, background, border/outline, effects, filters, transforms, and typography).
+/// (layout, background, border/outline, effects, filters, transforms, motion/svg, and typography).
 #[allow(clippy::too_many_arguments)]
 pub const fn compute_features_all(
     hot: &HotStyle,
@@ -6718,6 +7267,7 @@ pub const fn compute_features_all(
     effects: Option<&ColdEffects>,
     filters: Option<&ColdFilters>,
     transforms: Option<&ColdTransforms>,
+    motion: Option<&ColdMotionSvg>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
     let mut bits: u32 = 0;
@@ -6940,11 +7490,20 @@ pub const fn compute_features_all(
         }
     }
 
+    if let Some(m) = motion {
+        if m.has_active_animation() {
+            bits |= FeatureFlags::HAS_ANIMATION.0;
+        }
+        if m.is_sr_only() {
+            bits |= FeatureFlags::HAS_VISIBILITY_OR_HIDDEN.0;
+        }
+    }
+
     FeatureFlags(bits)
 }
 
 /// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdBackground`], [`ColdBorderOutline`],
-/// [`ColdEffects`], [`ColdFilters`], and [`ColdTransforms`].
+/// [`ColdEffects`], [`ColdFilters`], [`ColdTransforms`], and [`ColdMotionSvg`].
 /// Single-pointer payload variants keep `size_of::<ColdStorage>() == 16 B` and `size_of::<IssStyle>() <= 192 B`.
 #[derive(Debug, Clone, Default)]
 pub enum ColdStorage {
@@ -6956,6 +7515,7 @@ pub enum ColdStorage {
     StaticEffects(&'static ColdEffects),
     StaticFilters(&'static ColdFilters),
     StaticTransforms(&'static ColdTransforms),
+    StaticMotion(&'static ColdMotionSvg),
     StaticFull(&'static ColdFull),
     Owned(Box<ColdLayout>),
     OwnedBg(Box<ColdBackground>),
@@ -6963,6 +7523,7 @@ pub enum ColdStorage {
     OwnedEffects(Box<ColdEffects>),
     OwnedFilters(Box<ColdFilters>),
     OwnedTransforms(Box<ColdTransforms>),
+    OwnedMotion(Box<ColdMotionSvg>),
     OwnedFull(Box<ColdFull>),
 }
 
@@ -6980,11 +7541,13 @@ impl ColdStorage {
             | Self::StaticEffects(_)
             | Self::StaticFilters(_)
             | Self::StaticTransforms(_)
+            | Self::StaticMotion(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
             | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_) => None,
+            | Self::OwnedTransforms(_)
+            | Self::OwnedMotion(_) => None,
         }
     }
 
@@ -7001,11 +7564,13 @@ impl ColdStorage {
             | Self::StaticEffects(_)
             | Self::StaticFilters(_)
             | Self::StaticTransforms(_)
+            | Self::StaticMotion(_)
             | Self::Owned(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
             | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_) => None,
+            | Self::OwnedTransforms(_)
+            | Self::OwnedMotion(_) => None,
         }
     }
 
@@ -7022,11 +7587,13 @@ impl ColdStorage {
             | Self::StaticEffects(_)
             | Self::StaticFilters(_)
             | Self::StaticTransforms(_)
+            | Self::StaticMotion(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedEffects(_)
             | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_) => None,
+            | Self::OwnedTransforms(_)
+            | Self::OwnedMotion(_) => None,
         }
     }
 
@@ -7043,11 +7610,13 @@ impl ColdStorage {
             | Self::StaticBorder(_)
             | Self::StaticFilters(_)
             | Self::StaticTransforms(_)
+            | Self::StaticMotion(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_) => None,
+            | Self::OwnedTransforms(_)
+            | Self::OwnedMotion(_) => None,
         }
     }
 
@@ -7064,11 +7633,13 @@ impl ColdStorage {
             | Self::StaticBorder(_)
             | Self::StaticEffects(_)
             | Self::StaticTransforms(_)
+            | Self::StaticMotion(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
-            | Self::OwnedTransforms(_) => None,
+            | Self::OwnedTransforms(_)
+            | Self::OwnedMotion(_) => None,
         }
     }
 
@@ -7085,11 +7656,36 @@ impl ColdStorage {
             | Self::StaticBorder(_)
             | Self::StaticEffects(_)
             | Self::StaticFilters(_)
+            | Self::StaticMotion(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_) => None,
+            | Self::OwnedFilters(_)
+            | Self::OwnedMotion(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn motion_ref(&self) -> Option<&ColdMotionSvg> {
+        match self {
+            Self::StaticMotion(m) => Some(m),
+            Self::OwnedMotion(m) => Some(m),
+            Self::StaticFull(f) => Some(&f.motion),
+            Self::OwnedFull(f) => Some(&f.motion),
+            Self::None
+            | Self::Static(_)
+            | Self::StaticBg(_)
+            | Self::StaticBorder(_)
+            | Self::StaticEffects(_)
+            | Self::StaticFilters(_)
+            | Self::StaticTransforms(_)
+            | Self::Owned(_)
+            | Self::OwnedBg(_)
+            | Self::OwnedBorder(_)
+            | Self::OwnedEffects(_)
+            | Self::OwnedFilters(_)
+            | Self::OwnedTransforms(_) => None,
         }
     }
 
@@ -7101,6 +7697,7 @@ impl ColdStorage {
             effects: self.effects_ref().copied().unwrap_or(ColdEffects::EMPTY),
             filters: self.filters_ref().copied().unwrap_or(ColdFilters::EMPTY),
             transforms: self.transforms_ref().copied().unwrap_or(ColdTransforms::EMPTY),
+            motion: self.motion_ref().copied().unwrap_or(ColdMotionSvg::EMPTY),
         };
         *self = Self::OwnedFull(Box::new(full));
         match self {
@@ -7252,6 +7849,30 @@ impl ColdStorage {
             _ => &mut self.promote_to_full().transforms,
         }
     }
+
+    #[inline]
+    pub fn make_mut_motion(&mut self) -> &mut ColdMotionSvg {
+        match self {
+            Self::None => {
+                *self = Self::OwnedMotion(Box::new(ColdMotionSvg::EMPTY));
+                match self {
+                    Self::OwnedMotion(m) => m,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticMotion(s) => {
+                let copy = **s;
+                *self = Self::OwnedMotion(Box::new(copy));
+                match self {
+                    Self::OwnedMotion(m) => m,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedMotion(m) => m,
+            Self::OwnedFull(f) => &mut f.motion,
+            _ => &mut self.promote_to_full().motion,
+        }
+    }
 }
 
 impl PartialEq for ColdStorage {
@@ -7268,7 +7889,9 @@ impl PartialEq for ColdStorage {
         let fb = other.filters_ref().unwrap_or(&ColdFilters::EMPTY);
         let ta = self.transforms_ref().unwrap_or(&ColdTransforms::EMPTY);
         let tb = other.transforms_ref().unwrap_or(&ColdTransforms::EMPTY);
-        la == lb && ba == bb && boa == bob && ea == eb && fa == fb && ta == tb
+        let ma = self.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY);
+        let mb = other.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY);
+        la == lb && ba == bb && boa == bob && ea == eb && fa == fb && ta == tb && ma == mb
     }
 }
 
@@ -7677,6 +8300,27 @@ pub enum StyleOp {
     TranslateNone,
     Zoom(f32),
     ZoomNormal,
+
+    // Section 11: Transitions & Animation (#144..#149)
+    TransitionProperty(TransitionProperty),
+    TransitionBehavior(TransitionBehavior),
+    TransitionDuration(f32),
+    TransitionDurationInitial,
+    TransitionDelay(f32),
+    TransitionTiming(TransitionTiming),
+    TransitionBezierP1(f32, f32),
+    TransitionBezierP2(f32, f32),
+    TransitionSteps { count: u16, pos: StepPosition },
+    Animation(AnimationPreset),
+
+    // Section 14: SVG (#181..#183)
+    SvgFill(SvgPaint),
+    SvgStroke(SvgPaint),
+    SvgStrokeWidth { val: f32, is_px: bool },
+
+    // Section 15: Accessibility (#184 + sr-only / not-sr-only)
+    ForcedColorAdjust(ForcedColorAdjust),
+    SrOnly(bool),
 }
 
 /// One sparse conditional style override entry (`VariantKey` + [`StyleOp`]).
@@ -7888,6 +8532,11 @@ impl TwStyle {
     }
 
     #[inline]
+    pub const fn cold_motion(self) -> Option<&'static ColdMotionSvg> {
+        self.0.cold.motion()
+    }
+
+    #[inline]
     pub const fn typo(self) -> Option<&'static ColdTypography> {
         self.0.typo.typo()
     }
@@ -7925,6 +8574,7 @@ impl TwStyle {
                 StaticCold::Effects(e) => ColdStorage::StaticEffects(e),
                 StaticCold::Filters(fi) => ColdStorage::StaticFilters(fi),
                 StaticCold::Transforms(tr) => ColdStorage::StaticTransforms(tr),
+                StaticCold::Motion(m) => ColdStorage::StaticMotion(m),
                 StaticCold::Full(f) => ColdStorage::StaticFull(f),
             },
             typo: match self.0.typo {
@@ -8112,6 +8762,8 @@ impl PartialEq for TwStyle {
                 == other.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
             && self.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
                 == other.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
+            && self.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
+                == other.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8135,6 +8787,8 @@ impl PartialEq<IssStyle> for TwStyle {
                 == other.cold.filters_ref().unwrap_or(&ColdFilters::EMPTY)
             && self.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
                 == other.cold.transforms_ref().unwrap_or(&ColdTransforms::EMPTY)
+            && self.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
+                == other.cold.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8163,6 +8817,8 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
                 == other.cold.filters_ref().unwrap_or(&ColdFilters::EMPTY)
             && self.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
                 == other.cold.transforms_ref().unwrap_or(&ColdTransforms::EMPTY)
+            && self.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
+                == other.cold.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8186,6 +8842,8 @@ impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
                 == other.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
             && self.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
                 == other.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
+            && self.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
+                == other.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8208,6 +8866,8 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
                 == other.cold_filters().unwrap_or(&ColdFilters::EMPTY)
             && self.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
                 == other.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
+            && self.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
+                == other.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8241,6 +8901,7 @@ fn resolve_into_owned(
     cold_effects: Option<&ColdEffects>,
     cold_filters: Option<&ColdFilters>,
     cold_transforms: Option<&ColdTransforms>,
+    cold_motion: Option<&ColdMotionSvg>,
     typo: Option<&ColdTypography>,
     text_strings: Option<&ColdTextStrings>,
     variants: &[VariantEntry],
@@ -8266,21 +8927,24 @@ fn resolve_into_owned(
         cold_effects,
         cold_filters,
         cold_transforms,
+        cold_motion,
     ) {
-        (None, None, None, None, None, None) => ColdStorage::None,
-        (Some(l), None, None, None, None, None) => ColdStorage::Owned(Box::new(*l)),
-        (None, Some(b), None, None, None, None) => ColdStorage::OwnedBg(Box::new(*b)),
-        (None, None, Some(bo), None, None, None) => ColdStorage::OwnedBorder(Box::new(*bo)),
-        (None, None, None, Some(e), None, None) => ColdStorage::OwnedEffects(Box::new(*e)),
-        (None, None, None, None, Some(fi), None) => ColdStorage::OwnedFilters(Box::new(*fi)),
-        (None, None, None, None, None, Some(tr)) => ColdStorage::OwnedTransforms(Box::new(*tr)),
-        (l, b, bo, e, fi, tr) => ColdStorage::OwnedFull(Box::new(ColdFull {
+        (None, None, None, None, None, None, None) => ColdStorage::None,
+        (Some(l), None, None, None, None, None, None) => ColdStorage::Owned(Box::new(*l)),
+        (None, Some(b), None, None, None, None, None) => ColdStorage::OwnedBg(Box::new(*b)),
+        (None, None, Some(bo), None, None, None, None) => ColdStorage::OwnedBorder(Box::new(*bo)),
+        (None, None, None, Some(e), None, None, None) => ColdStorage::OwnedEffects(Box::new(*e)),
+        (None, None, None, None, Some(fi), None, None) => ColdStorage::OwnedFilters(Box::new(*fi)),
+        (None, None, None, None, None, Some(tr), None) => ColdStorage::OwnedTransforms(Box::new(*tr)),
+        (None, None, None, None, None, None, Some(m)) => ColdStorage::OwnedMotion(Box::new(*m)),
+        (l, b, bo, e, fi, tr, m) => ColdStorage::OwnedFull(Box::new(ColdFull {
             layout: l.copied().unwrap_or(ColdLayout::EMPTY),
             bg: b.copied().unwrap_or(ColdBackground::EMPTY),
             border: bo.copied().unwrap_or(ColdBorderOutline::EMPTY),
             effects: e.copied().unwrap_or(ColdEffects::EMPTY),
             filters: fi.copied().unwrap_or(ColdFilters::EMPTY),
             transforms: tr.copied().unwrap_or(ColdTransforms::EMPTY),
+            motion: m.copied().unwrap_or(ColdMotionSvg::EMPTY),
         })),
     };
     let mut out = IssStyle {
@@ -8406,6 +9070,15 @@ impl<'a> StyleRef<'a> {
     }
 
     #[inline]
+    pub fn cold_motion(&self) -> Option<&ColdMotionSvg> {
+        match self {
+            Self::Static(c) => c.cold.motion(),
+            Self::Borrowed(s) => s.cold.motion_ref(),
+            Self::Owned(s) => s.cold.motion_ref(),
+        }
+    }
+
+    #[inline]
     pub fn typo(&self) -> Option<&ColdTypography> {
         match self {
             Self::Static(c) => c.typo.typo(),
@@ -8465,6 +9138,7 @@ impl<'a> StyleRef<'a> {
             self.cold_effects(),
             self.cold_filters(),
             self.cold_transforms(),
+            self.cold_motion(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -8488,6 +9162,7 @@ impl<'a> StyleRef<'a> {
             self.cold_effects(),
             self.cold_filters(),
             self.cold_transforms(),
+            self.cold_motion(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -8511,6 +9186,7 @@ impl<'a> StyleRef<'a> {
             self.cold_effects(),
             self.cold_filters(),
             self.cold_transforms(),
+            self.cold_motion(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -9240,6 +9916,34 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn translate_none(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::translate_none) }
     #[inline] pub fn zoom(&self) -> Option<f32> { self.cold_transforms().and_then(ColdTransforms::zoom) }
     #[inline] pub fn zoom_normal(&self) -> bool { self.cold_transforms().is_some_and(ColdTransforms::zoom_normal) }
+
+    // Section 11: Transitions & Animation (#144..#149)
+    #[inline] pub fn transition_property(&self) -> Option<TransitionProperty> { self.cold_motion().and_then(ColdMotionSvg::transition_property) }
+    #[inline] pub fn transition_property_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::TransitionPropertyCustom)) }
+    #[inline] pub fn transition_behavior(&self) -> Option<TransitionBehavior> { self.cold_motion().and_then(ColdMotionSvg::transition_behavior) }
+    #[inline] pub fn transition_duration_ms(&self) -> Option<f32> { self.cold_motion().and_then(ColdMotionSvg::duration_ms) }
+    #[inline] pub fn transition_duration_initial(&self) -> bool { self.cold_motion().is_some_and(ColdMotionSvg::duration_initial) }
+    #[inline] pub fn transition_duration_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::DurationCustom)) }
+    #[inline] pub fn transition_delay_ms(&self) -> Option<f32> { self.cold_motion().and_then(ColdMotionSvg::delay_ms) }
+    #[inline] pub fn transition_delay_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::DelayCustom)) }
+    #[inline] pub fn transition_timing(&self) -> Option<TransitionTiming> { self.cold_motion().and_then(ColdMotionSvg::timing) }
+    #[inline] pub fn transition_bezier(&self) -> Option<[f32; 4]> { self.cold_motion().and_then(ColdMotionSvg::timing_bezier) }
+    #[inline] pub fn transition_steps(&self) -> Option<(u16, StepPosition)> { self.cold_motion().and_then(ColdMotionSvg::timing_steps) }
+    #[inline] pub fn transition_timing_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::EaseCustom)) }
+    #[inline] pub fn animation(&self) -> Option<AnimationPreset> { self.cold_motion().and_then(ColdMotionSvg::animation) }
+    #[inline] pub fn animation_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::AnimationCustom)) }
+
+    // Section 14: SVG (#181..#183)
+    #[inline] pub fn svg_fill(&self) -> Option<SvgPaint> { self.cold_motion().and_then(ColdMotionSvg::fill) }
+    #[inline] pub fn svg_stroke(&self) -> Option<SvgPaint> { self.cold_motion().and_then(ColdMotionSvg::stroke) }
+    #[inline] pub fn svg_stroke_width(&self) -> Option<f32> { self.cold_motion().and_then(ColdMotionSvg::stroke_width) }
+    #[inline] pub fn svg_stroke_width_is_px(&self) -> bool { self.cold_motion().is_some_and(ColdMotionSvg::stroke_width_is_px) }
+
+    // Section 15: Accessibility (#184 + sr-only / not-sr-only)
+    #[inline] pub fn forced_color_adjust(&self) -> Option<ForcedColorAdjust> { self.cold_motion().and_then(ColdMotionSvg::forced_color_adjust) }
+    #[inline] pub fn sr_only_opt(&self) -> Option<bool> { self.cold_motion().and_then(ColdMotionSvg::sr_only_opt) }
+    #[inline] pub fn is_sr_only(&self) -> bool { self.cold_motion().is_some_and(ColdMotionSvg::is_sr_only) }
+    #[inline] pub fn is_not_sr_only(&self) -> bool { self.cold_motion().is_some_and(ColdMotionSvg::is_not_sr_only) }
 }
 
 impl IssStyle {
@@ -9272,6 +9976,7 @@ impl IssStyle {
             self.cold.effects_ref(),
             self.cold.filters_ref(),
             self.cold.transforms_ref(),
+            self.cold.motion_ref(),
             self.typo.as_ref(),
         );
     }
@@ -9815,6 +10520,27 @@ impl IssStyle {
                         tr.flags &= !ColdTransforms::TRANSFORM_NONE;
                         tr.flags2 |= ColdTransforms::HAS_ARBITRARY_TRANSFORM;
                     }
+                    TextStrSlot::TransitionPropertyCustom => {
+                        self.cold
+                            .make_mut_motion()
+                            .set_transition_property(Some(TransitionProperty::Custom));
+                    }
+                    TextStrSlot::DurationCustom => {
+                        self.cold.make_mut_motion().set_duration_custom();
+                    }
+                    TextStrSlot::EaseCustom => {
+                        self.cold
+                            .make_mut_motion()
+                            .set_timing(Some(TransitionTiming::Custom));
+                    }
+                    TextStrSlot::DelayCustom => {
+                        self.cold.make_mut_motion().set_delay_custom();
+                    }
+                    TextStrSlot::AnimationCustom => {
+                        self.cold
+                            .make_mut_motion()
+                            .set_animation(Some(AnimationPreset::Custom));
+                    }
                 }
                 s.clear_slot(slot);
             }
@@ -10244,6 +10970,72 @@ impl IssStyle {
             }
             StyleOp::ZoomNormal => {
                 self.cold.make_mut_transforms().set_zoom_normal();
+            }
+
+            // Section 11: Transitions & Animation (#144..#149)
+            StyleOp::TransitionProperty(tp) => {
+                self.cold.make_mut_motion().set_transition_property(Some(tp));
+                if tp != TransitionProperty::Custom {
+                    self.clear_text_str_slot(TextStrSlot::TransitionPropertyCustom);
+                }
+            }
+            StyleOp::TransitionBehavior(tb) => {
+                self.cold.make_mut_motion().set_transition_behavior(Some(tb));
+            }
+            StyleOp::TransitionDuration(ms) => {
+                self.cold.make_mut_motion().set_duration_ms(ms);
+                self.clear_text_str_slot(TextStrSlot::DurationCustom);
+            }
+            StyleOp::TransitionDurationInitial => {
+                self.cold.make_mut_motion().set_duration_initial();
+                self.clear_text_str_slot(TextStrSlot::DurationCustom);
+            }
+            StyleOp::TransitionDelay(ms) => {
+                self.cold.make_mut_motion().set_delay_ms(ms);
+                self.clear_text_str_slot(TextStrSlot::DelayCustom);
+            }
+            StyleOp::TransitionTiming(tt) => {
+                self.cold.make_mut_motion().set_timing(Some(tt));
+                if tt != TransitionTiming::Custom {
+                    self.clear_text_str_slot(TextStrSlot::EaseCustom);
+                }
+            }
+            StyleOp::TransitionBezierP1(x1, y1) => {
+                self.cold.make_mut_motion().set_timing_bezier_p1(x1, y1);
+                self.clear_text_str_slot(TextStrSlot::EaseCustom);
+            }
+            StyleOp::TransitionBezierP2(x2, y2) => {
+                self.cold.make_mut_motion().set_timing_bezier_p2(x2, y2);
+                self.clear_text_str_slot(TextStrSlot::EaseCustom);
+            }
+            StyleOp::TransitionSteps { count, pos } => {
+                self.cold.make_mut_motion().set_timing_steps(count, pos);
+                self.clear_text_str_slot(TextStrSlot::EaseCustom);
+            }
+            StyleOp::Animation(anim) => {
+                self.cold.make_mut_motion().set_animation(Some(anim));
+                if anim != AnimationPreset::Custom {
+                    self.clear_text_str_slot(TextStrSlot::AnimationCustom);
+                }
+            }
+
+            // Section 14: SVG (#181..#183)
+            StyleOp::SvgFill(p) => {
+                self.cold.make_mut_motion().set_fill(Some(p));
+            }
+            StyleOp::SvgStroke(p) => {
+                self.cold.make_mut_motion().set_stroke(Some(p));
+            }
+            StyleOp::SvgStrokeWidth { val, is_px } => {
+                self.cold.make_mut_motion().set_stroke_width(val, is_px);
+            }
+
+            // Section 15: Accessibility (#184 + sr-only / not-sr-only)
+            StyleOp::ForcedColorAdjust(fca) => {
+                self.cold.make_mut_motion().set_forced_color_adjust(Some(fca));
+            }
+            StyleOp::SrOnly(v) => {
+                self.cold.make_mut_motion().set_sr_only(Some(v));
             }
         }
         self.recompute_features();
@@ -10675,6 +11467,83 @@ impl IssStyle {
             }
         }
 
+        if let Some(om) = other.cold_motion() {
+            if !om.is_empty() {
+                let m = self.cold.make_mut_motion();
+                if let Some(tp) = om.transition_property() {
+                    m.set_transition_property(Some(tp));
+                    if tp != TransitionProperty::Custom {
+                        self.clear_text_str_slot(TextStrSlot::TransitionPropertyCustom);
+                    }
+                }
+                if let Some(tb) = om.transition_behavior() {
+                    self.cold.make_mut_motion().set_transition_behavior(Some(tb));
+                }
+                if let Some(ms) = om.duration_ms() {
+                    self.cold.make_mut_motion().set_duration_ms(ms);
+                    self.clear_text_str_slot(TextStrSlot::DurationCustom);
+                } else if om.duration_initial() {
+                    self.cold.make_mut_motion().set_duration_initial();
+                    self.clear_text_str_slot(TextStrSlot::DurationCustom);
+                } else if om.duration_is_custom() {
+                    self.cold.make_mut_motion().set_duration_custom();
+                }
+                if let Some(ms) = om.delay_ms() {
+                    self.cold.make_mut_motion().set_delay_ms(ms);
+                    self.clear_text_str_slot(TextStrSlot::DelayCustom);
+                } else if om.delay_is_custom() {
+                    self.cold.make_mut_motion().set_delay_custom();
+                }
+                if let Some(tt) = om.timing() {
+                    match tt {
+                        TransitionTiming::CubicBezier => {
+                            let m = self.cold.make_mut_motion();
+                            m.set_timing_bezier_p1(om.bezier[0], om.bezier[1]);
+                            m.set_timing_bezier_p2(om.bezier[2], om.bezier[3]);
+                            self.clear_text_str_slot(TextStrSlot::EaseCustom);
+                        }
+                        TransitionTiming::Steps => {
+                            if let Some((cnt, pos)) = om.timing_steps() {
+                                self.cold.make_mut_motion().set_timing_steps(cnt, pos);
+                            }
+                            self.clear_text_str_slot(TextStrSlot::EaseCustom);
+                        }
+                        other_tt => {
+                            self.cold.make_mut_motion().set_timing(Some(other_tt));
+                            if other_tt != TransitionTiming::Custom {
+                                self.clear_text_str_slot(TextStrSlot::EaseCustom);
+                            }
+                        }
+                    }
+                }
+                if let Some(anim) = om.animation() {
+                    self.cold.make_mut_motion().set_animation(Some(anim));
+                    if anim != AnimationPreset::Custom {
+                        self.clear_text_str_slot(TextStrSlot::AnimationCustom);
+                    }
+                }
+                if let Some(fill) = om.fill() {
+                    self.cold.make_mut_motion().set_fill(Some(fill));
+                }
+                if let Some(stroke) = om.stroke() {
+                    self.cold.make_mut_motion().set_stroke(Some(stroke));
+                }
+                if let Some(sw) = om.stroke_width() {
+                    self.cold
+                        .make_mut_motion()
+                        .set_stroke_width(sw, om.stroke_width_is_px());
+                }
+                if let Some(fca) = om.forced_color_adjust() {
+                    self.cold
+                        .make_mut_motion()
+                        .set_forced_color_adjust(Some(fca));
+                }
+                if let Some(sr) = om.sr_only_opt() {
+                    self.cold.make_mut_motion().set_sr_only(Some(sr));
+                }
+            }
+        }
+
         if let Some(ot) = other.typo() {
             let t = self.typo.make_mut();
             if ot.font_weight_custom.is_some() { t.font_weight_custom = ot.font_weight_custom; }
@@ -10754,6 +11623,7 @@ impl IssStyle {
             self.cold.effects_ref(),
             self.cold.filters_ref(),
             self.cold.transforms_ref(),
+            self.cold.motion_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -10775,6 +11645,7 @@ impl IssStyle {
             self.cold.effects_ref(),
             self.cold.filters_ref(),
             self.cold.transforms_ref(),
+            self.cold.motion_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -10796,6 +11667,7 @@ impl IssStyle {
             self.cold.effects_ref(),
             self.cold.filters_ref(),
             self.cold.transforms_ref(),
+            self.cold.motion_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -10962,6 +11834,20 @@ impl IssStyle {
     #[inline] pub fn get_translate_y(&self) -> Option<BgCoord> { self.as_style_ref().translate_y() }
     #[inline] pub fn get_translate_z(&self) -> Option<f32> { self.as_style_ref().translate_z() }
     #[inline] pub fn get_zoom(&self) -> Option<f32> { self.as_style_ref().zoom() }
+    #[inline] pub fn get_transition_property(&self) -> Option<TransitionProperty> { self.as_style_ref().transition_property() }
+    #[inline] pub fn get_transition_behavior(&self) -> Option<TransitionBehavior> { self.as_style_ref().transition_behavior() }
+    #[inline] pub fn get_transition_duration_ms(&self) -> Option<f32> { self.as_style_ref().transition_duration_ms() }
+    #[inline] pub fn get_transition_delay_ms(&self) -> Option<f32> { self.as_style_ref().transition_delay_ms() }
+    #[inline] pub fn get_transition_timing(&self) -> Option<TransitionTiming> { self.as_style_ref().transition_timing() }
+    #[inline] pub fn get_transition_bezier(&self) -> Option<[f32; 4]> { self.as_style_ref().transition_bezier() }
+    #[inline] pub fn get_transition_steps(&self) -> Option<(u16, StepPosition)> { self.as_style_ref().transition_steps() }
+    #[inline] pub fn get_animation(&self) -> Option<AnimationPreset> { self.as_style_ref().animation() }
+    #[inline] pub fn get_svg_fill(&self) -> Option<SvgPaint> { self.as_style_ref().svg_fill() }
+    #[inline] pub fn get_svg_stroke(&self) -> Option<SvgPaint> { self.as_style_ref().svg_stroke() }
+    #[inline] pub fn get_svg_stroke_width(&self) -> Option<f32> { self.as_style_ref().svg_stroke_width() }
+    #[inline] pub fn get_forced_color_adjust(&self) -> Option<ForcedColorAdjust> { self.as_style_ref().forced_color_adjust() }
+    #[inline] pub fn is_sr_only(&self) -> bool { self.as_style_ref().is_sr_only() }
+    #[inline] pub fn is_not_sr_only(&self) -> bool { self.as_style_ref().is_not_sr_only() }
 }
 
 // Ladybird-style hard compile-time memory-budget assertions.
@@ -10980,5 +11866,6 @@ const _: () = assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);
 const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdTransforms>() <= 64);
+const _: () = assert!(core::mem::size_of::<ColdMotionSvg>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

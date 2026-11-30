@@ -5,14 +5,20 @@
 //! - an Iced widget tree (`iss::box_tw`, `iss::row_tw`, `iss::col_tw`, `iss::flex_tw`, `iss::grid_tw`, `iss::columns_tw`, `iss::inline_box_tw`, `iss::stack_tw`, `iss::text_tw`, `iss::button_tw`)
 //! - an HTML document using `iss_core::parse_classes(classes).unwrap().resolve(width, is_dark).to_inline_css()`
 
+use std::cell::RefCell;
 use std::sync::OnceLock;
+
+thread_local! {
+    static EXTRA_KEYFRAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
 use iced::widget::{image as iced_image, Space};
 use iced::{Element, Theme};
 use iss::{
     box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-    list_item_tw, list_tw, row_tw, stack_tw, table_caption_tw, table_cell_tw, table_header_cell_tw,
-    table_row_tw, table_tw, table_with_caption_tw, text_tw, IssColor,
+    interpolate_styles, list_item_tw, list_tw, row_tw, stack_tw, svg_tw, table_caption_tw,
+    table_cell_tw, table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw, text_tw,
+    IssColor, IssContext, SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene,
 };
 
 pub type ParityElement = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
@@ -106,6 +112,29 @@ pub enum ParityNode {
         classes: &'static str,
         caption: Option<(&'static str, Box<ParityNode>)>,
         rows: Vec<ParityTableRow>,
+    },
+    /// Deterministic mid-frame keyframe animation snapshot (`animate-spin/ping/pulse/bounce`).
+    AnimatedBox {
+        classes: &'static str,
+        time_secs: f32,
+        child: Option<Box<ParityNode>>,
+    },
+    /// Deterministic mid-frame CSS transition snapshot (`interpolate_styles` vs paused Chromium transition keyframes).
+    TransitionBox {
+        from_classes: &'static str,
+        to_classes: &'static str,
+        elapsed_ms: f32,
+        child: Option<Box<ParityNode>>,
+    },
+    /// Vector `<svg>` scene (`svg_tw`) testing `fill-*`, `stroke-*`, and `stroke-<n>`.
+    Svg {
+        scene: SvgScene,
+        classes: &'static str,
+    },
+    /// Scopes responsive breakpoint viewport width for its subtree without altering layout geometry.
+    ViewportScope {
+        width: f32,
+        child: Box<ParityNode>,
     },
 }
 
@@ -228,6 +257,39 @@ impl ParityNode {
             classes,
             is_header: true,
             child,
+        }
+    }
+
+    pub fn animated_box(classes: &'static str, time_secs: f32, child: Option<ParityNode>) -> Self {
+        Self::AnimatedBox {
+            classes,
+            time_secs,
+            child: child.map(Box::new),
+        }
+    }
+
+    pub fn transition_box(
+        from_classes: &'static str,
+        to_classes: &'static str,
+        elapsed_ms: f32,
+        child: Option<ParityNode>,
+    ) -> Self {
+        Self::TransitionBox {
+            from_classes,
+            to_classes,
+            elapsed_ms,
+            child: child.map(Box::new),
+        }
+    }
+
+    pub fn svg(scene: SvgScene, classes: &'static str) -> Self {
+        Self::Svg { scene, classes }
+    }
+
+    pub fn viewport_scope(width: f32, child: ParityNode) -> Self {
+        Self::ViewportScope {
+            width,
+            child: Box::new(child),
         }
     }
 
@@ -397,6 +459,46 @@ impl ParityNode {
                     table_tw(iced_rows, style)
                 }
             }
+            Self::AnimatedBox {
+                classes,
+                time_secs,
+                child,
+            } => {
+                let ctx = IssContext::with_theme(viewport_width, is_dark)
+                    .with_animation_time(*time_secs);
+                let style = ctx.resolve(*classes);
+                let inner: ParityElement = match child {
+                    Some(c) => c.to_iced_with(viewport_width, is_dark),
+                    None => Space::new(0, 0).into(),
+                };
+                box_tw(inner, style)
+            }
+            Self::TransitionBox {
+                from_classes,
+                to_classes,
+                elapsed_ms,
+                child,
+            } => {
+                let from_s = iss_core::parse_classes(from_classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let to_s = iss_core::parse_classes(to_classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let style = interpolate_styles(from_s, to_s, *elapsed_ms);
+                let inner: ParityElement = match child {
+                    Some(c) => c.to_iced_with(viewport_width, is_dark),
+                    None => Space::new(0, 0).into(),
+                };
+                box_tw(inner, style)
+            }
+            Self::Svg { scene, classes } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                svg_tw(scene.clone(), style)
+            }
+            Self::ViewportScope { width, child } => child.to_iced_with(*width, is_dark),
         }
     }
 
@@ -864,13 +966,155 @@ impl ParityNode {
                 inner.push_str("</tbody>");
                 format!(r#"<table style="{tcss}">{inner}</table>"#)
             }
+            Self::AnimatedBox {
+                classes,
+                time_secs,
+                child,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let mut css = String::from(
+                    "display: flex; align-items: flex-start; justify-content: flex-start;",
+                );
+                if style.effective_width().is_none() {
+                    css.push_str(" width: fit-content;");
+                }
+                if style.effective_height().is_none() {
+                    css.push_str(" height: fit-content;");
+                }
+                let inline = style.to_inline_css();
+                if !inline.is_empty() {
+                    css.push(' ');
+                    css.push_str(&inline);
+                    css.push(';');
+                }
+                css.push_str(&format!(
+                    " animation-delay: -{time_secs}s; animation-play-state: paused;"
+                ));
+                let inner = child
+                    .as_deref()
+                    .map_or_else(String::new, |c| c.to_html_with(viewport_width, is_dark));
+                format!(r#"<div style="{css}">{inner}</div>"#)
+            }
+            Self::TransitionBox {
+                from_classes,
+                to_classes,
+                elapsed_ms,
+                child,
+            } => {
+                let from_s = iss_core::parse_classes(from_classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let to_s = iss_core::parse_classes(to_classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let dur = to_s
+                    .get_transition_duration_ms()
+                    .or_else(|| from_s.get_transition_duration_ms())
+                    .unwrap_or(150.0);
+                let delay = to_s
+                    .get_transition_delay_ms()
+                    .or_else(|| from_s.get_transition_delay_ms())
+                    .unwrap_or(0.0);
+                let timing_css = match to_s
+                    .get_transition_timing()
+                    .or_else(|| from_s.get_transition_timing())
+                {
+                    Some(iss_core::TransitionTiming::Linear) => String::from("linear"),
+                    Some(iss_core::TransitionTiming::In) => {
+                        String::from("cubic-bezier(0.4, 0, 1, 1)")
+                    }
+                    Some(iss_core::TransitionTiming::Out) => {
+                        String::from("cubic-bezier(0, 0, 0.2, 1)")
+                    }
+                    Some(iss_core::TransitionTiming::InOut) | None => {
+                        String::from("cubic-bezier(0.4, 0, 0.2, 1)")
+                    }
+                    Some(iss_core::TransitionTiming::Initial) => String::from("ease"),
+                    Some(iss_core::TransitionTiming::CubicBezier) => {
+                        let [x1, y1, x2, y2] = to_s
+                            .get_transition_bezier()
+                            .or_else(|| from_s.get_transition_bezier())
+                            .unwrap_or([0.4, 0.0, 0.2, 1.0]);
+                        format!("cubic-bezier({x1}, {y1}, {x2}, {y2})")
+                    }
+                    Some(iss_core::TransitionTiming::Steps) => {
+                        let (cnt, pos) = to_s
+                            .get_transition_steps()
+                            .or_else(|| from_s.get_transition_steps())
+                            .unwrap_or((1, iss_core::StepPosition::JumpEnd));
+                        let ps = match pos {
+                            iss_core::StepPosition::JumpEnd => "jump-end",
+                            iss_core::StepPosition::JumpStart => "jump-start",
+                            iss_core::StepPosition::JumpNone => "jump-none",
+                            iss_core::StepPosition::JumpBoth => "jump-both",
+                        };
+                        format!("steps({cnt}, {ps})")
+                    }
+                    Some(iss_core::TransitionTiming::Custom) => String::from("linear"),
+                };
+                let from_css = from_s.to_inline_css();
+                let to_css = to_s.to_inline_css();
+                let anim_name = EXTRA_KEYFRAMES.with(|kf| {
+                    let mut list = kf.borrow_mut();
+                    let name = format!("iss_tr_{}", list.len());
+                    list.push(format!(
+                        "@keyframes {name} {{ from {{ {from_css}; }} to {{ {to_css}; }} }}"
+                    ));
+                    name
+                });
+                let eff_delay = delay - elapsed_ms;
+                let css = format!(
+                    "display: flex; align-items: flex-start; justify-content: flex-start; {from_css}; \
+                     animation: {anim_name} {dur}ms {timing_css} {eff_delay}ms 1 both paused;"
+                );
+                let inner = child
+                    .as_deref()
+                    .map_or_else(String::new, |c| c.to_html_with(viewport_width, is_dark));
+                format!(r#"<div style="{css}">{inner}</div>"#)
+            }
+            Self::Svg { scene, classes } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let (vx, vy, vw, vh) = scene.view_box;
+                let cap = match scene.line_cap {
+                    SvgLineCap::Butt => "butt",
+                    SvgLineCap::Round => "round",
+                    SvgLineCap::Square => "square",
+                };
+                let join = match scene.line_join {
+                    SvgLineJoin::Miter => "miter",
+                    SvgLineJoin::Round => "round",
+                    SvgLineJoin::Bevel => "bevel",
+                };
+                let rule = match scene.fill_rule {
+                    SvgFillRule::NonZero => "nonzero",
+                    SvgFillRule::EvenOdd => "evenodd",
+                };
+                let mut css = String::from("display: block;");
+                let inline = style.to_inline_css();
+                if !inline.is_empty() {
+                    css.push(' ');
+                    css.push_str(&inline);
+                    css.push(';');
+                }
+                let shapes = scene.shapes_html();
+                format!(
+                    r#"<svg viewBox="{vx} {vy} {vw} {vh}" stroke-linecap="{cap}" stroke-linejoin="{join}" fill-rule="{rule}" style="{css}">{shapes}</svg>"#
+                )
+            }
+            Self::ViewportScope { width, child } => child.to_html_ctx(*width, is_dark, parent_stretch_x, parent_stretch_y),
         }
     }
 
     /// Wraps the rendered fixture HTML in a full deterministic document at `width x height`
     /// using the exact same pinned SIL OFL `Inter` and `Liberation Mono` fonts loaded into `iced_tiny_skia`.
     pub fn to_html_document_sized(&self, width: u32, height: u32, is_dark: bool) -> String {
+        EXTRA_KEYFRAMES.with(|kf| kf.borrow_mut().clear());
         let body = self.to_html_with(width as f32, is_dark);
+        let extra_kf = EXTRA_KEYFRAMES.with(|kf| kf.borrow().join("\n"));
         let bg = CANVAS_BG.to_css();
         format!(
             r#"<!doctype html>
@@ -955,6 +1199,20 @@ html, body {{
   text-rendering: geometricPrecision;
   -webkit-font-smoothing: antialiased;
 }}
+@keyframes spin {{
+  to {{ transform: rotate(360deg); }}
+}}
+@keyframes ping {{
+  75%, 100% {{ transform: scale(2); opacity: 0; }}
+}}
+@keyframes pulse {{
+  50% {{ opacity: 0.5; }}
+}}
+@keyframes bounce {{
+  0%, 100% {{ transform: translateY(-25%); animation-timing-function: cubic-bezier(0.8, 0, 1, 1); }}
+  50% {{ transform: none; animation-timing-function: cubic-bezier(0, 0, 0.2, 1); }}
+}}
+{extra_kf}
 </style>
 </head>
 <body>{body}</body>
@@ -1115,6 +1373,9 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_44_tables(),
         page_45_transforms_2d(),
         page_46_transforms_3d_zoom(),
+        page_47_animations_transitions(),
+        page_48_svg_fill_stroke(),
+        page_49_accessibility_sr_only(),
     ]
 }
 
@@ -5289,6 +5550,361 @@ pub fn page_46_transforms_3d_zoom() -> ParityFixture {
                                 ParityNode::box_with(
                                     "w-12 h-10 bg-amber-500 rounded-md items-center justify-center zoom-125",
                                     ParityNode::text("125", "text-xs font-bold text-zinc-950"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 47: Section 11 Transitions & Animation (`#144..#149`: `animate-spin`, `animate-pulse`,
+/// `animate-ping`, `animate-bounce`, plus cubic-bezier interpolated `transition-all duration-400 ease-in-out`).
+pub fn page_47_animations_transitions() -> ParityFixture {
+    ParityFixture::standard(
+        "page_47_animations_transitions",
+        "Page 47: Keyframe Animations (Spin/Pulse/Ping/Bounce) & Cubic-Bezier Transitions",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: animate-spin mid-frame snapshots at t=0.125s (45deg) & t=0.25s (90deg)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("animate-spin (0.125s / 0.25s)", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-6 px-2 items-center justify-around",
+                            vec![
+                                ParityNode::animated_box(
+                                    "w-12 h-12 bg-sky-500 border-t-4 border-white rounded-lg items-center justify-center animate-spin",
+                                    0.125,
+                                    Some(ParityNode::text("45", "text-xs font-bold text-white")),
+                                ),
+                                ParityNode::animated_box(
+                                    "w-12 h-12 bg-violet-500 border-t-4 border-amber-300 rounded-lg items-center justify-center animate-spin",
+                                    0.25,
+                                    Some(ParityNode::text("90", "text-xs font-bold text-white")),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: animate-pulse (t=1.0s) & animate-ping (t=0.5s)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("animate-pulse & animate-ping", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-4 px-2 items-center justify-around",
+                            vec![
+                                ParityNode::animated_box(
+                                    "w-16 h-12 bg-emerald-500 rounded-lg items-center justify-center animate-pulse",
+                                    1.0,
+                                    Some(ParityNode::text("50%", "text-xs font-bold text-white")),
+                                ),
+                                ParityNode::animated_box(
+                                    "w-10 h-10 bg-sky-400 rounded-full animate-ping",
+                                    0.5,
+                                    None,
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: animate-bounce (t=0.25s) alongside static reference
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("animate-bounce (0.25s)", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-5 px-2 items-center justify-around",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-12 h-12 bg-zinc-800 border border-zinc-700 rounded-lg items-center justify-center animate-none",
+                                    ParityNode::text("REF", "text-xs font-bold text-zinc-400"),
+                                ),
+                                ParityNode::animated_box(
+                                    "w-12 h-12 bg-amber-500 rounded-lg items-center justify-center animate-bounce",
+                                    0.25,
+                                    Some(ParityNode::text("BNC", "text-xs font-bold text-zinc-950")),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: cubic-bezier interpolated transition cards (`transition-all duration-400 ease-in-out` at t=200ms)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("transition-all (200ms / 400ms)", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::col(
+                            "w-full flex-1 gap-2 justify-center",
+                            vec![
+                                ParityNode::transition_box(
+                                    "w-16 h-8 bg-sky-500 rounded-sm opacity-100 transition-all duration-400 ease-in-out",
+                                    "w-44 h-8 bg-emerald-500 rounded-xl opacity-75 transition-all duration-400 ease-in-out",
+                                    200.0,
+                                    None,
+                                ),
+                                ParityNode::transition_box(
+                                    "w-20 h-8 bg-rose-500 rounded-md transition-all duration-400 ease-out",
+                                    "w-44 h-8 bg-amber-400 rounded-2xl transition-all duration-400 ease-out",
+                                    200.0,
+                                    None,
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 48: Section 14 SVG (`#181..#183`: `fill-*`, `stroke-*`, `stroke-<n>` / `stroke-[3px]`).
+pub fn page_48_svg_fill_stroke() -> ParityFixture {
+    let circle_scene = SvgScene::new(24.0, 24.0).circle(12.0, 12.0, 9.0);
+    let rrect_scene = SvgScene::new(24.0, 24.0).rounded_rect(3.0, 4.0, 18.0, 16.0, 3.0, 3.0);
+    let star_scene = SvgScene::new(24.0, 24.0).polygon(vec![
+        (12.0, 2.0),
+        (15.0, 9.0),
+        (22.0, 9.0),
+        (16.5, 13.5),
+        (18.5, 21.0),
+        (12.0, 16.5),
+        (5.5, 21.0),
+        (7.5, 13.5),
+        (2.0, 9.0),
+        (9.0, 9.0),
+    ]);
+    let check_path = SvgScene::new(24.0, 24.0)
+        .line_cap(SvgLineCap::Round)
+        .line_join(SvgLineJoin::Round)
+        .path("M4 12 L10 18 L20 6");
+    let wave_path = SvgScene::new(24.0, 24.0)
+        .line_cap(SvgLineCap::Round)
+        .path("M3 16 C7 4, 11 4, 12 12 Q16 20, 21 8");
+    let diamond_scene = SvgScene::new(24.0, 24.0)
+        .line_join(SvgLineJoin::Miter)
+        .polygon(vec![(12.0, 3.0), (21.0, 12.0), (12.0, 21.0), (3.0, 12.0)]);
+    let shield_path = SvgScene::new(24.0, 24.0)
+        .line_join(SvgLineJoin::Round)
+        .path("M12 3 L20 6 V12 C20 16.8 16.4 20.2 12 21.5 C7.6 20.2 4 16.8 4 12 V6 Z");
+    let tri_scene = SvgScene::new(24.0, 24.0)
+        .line_join(SvgLineJoin::Round)
+        .polygon(vec![(12.0, 3.0), (21.0, 19.0), (3.0, 19.0)]);
+    let spark_scene = SvgScene::new(24.0, 24.0)
+        .line_cap(SvgLineCap::Round)
+        .line_join(SvgLineJoin::Round)
+        .polyline(vec![
+            (2.0, 18.0),
+            (7.0, 11.0),
+            (12.0, 15.0),
+            (17.0, 6.0),
+            (22.0, 9.0),
+        ]);
+    let ring_path = SvgScene::new(24.0, 24.0)
+        .fill_rule(SvgFillRule::EvenOdd)
+        .circle(12.0, 12.0, 9.0)
+        .line(7.0, 12.0, 17.0, 12.0);
+
+    ParityFixture::standard(
+        "page_48_svg_fill_stroke",
+        "Page 48: SVG Fill, Stroke Color & Stroke Width",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: Fill utilities (`fill-sky-500`, `fill-amber-400/70`, `fill-current`, `stroke-none`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("SVG Fill & Alpha", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-3 px-1 items-center justify-around",
+                            vec![
+                                ParityNode::svg(circle_scene.clone(), "w-12 h-12 fill-sky-500 stroke-none"),
+                                ParityNode::svg(rrect_scene.clone(), "w-12 h-12 fill-amber-400/70 stroke-slate-900 stroke-2"),
+                                ParityNode::svg(star_scene.clone(), "w-12 h-12 text-rose-400 fill-current stroke-none"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: Stroke-only icons (`fill-none`, `stroke-emerald-500`, `stroke-1`, `stroke-2`, `stroke-[3px]`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Stroke Widths (1 / 2 / 3px)", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-3 px-1 items-center justify-around",
+                            vec![
+                                ParityNode::svg(check_path, "w-12 h-12 fill-none stroke-emerald-500 stroke-1"),
+                                ParityNode::svg(wave_path, "w-12 h-12 fill-none stroke-sky-400 stroke-2"),
+                                ParityNode::svg(diamond_scene, "w-12 h-12 fill-none stroke-amber-400 stroke-[3px]"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: Simultaneous fill + stroke + polyline
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Combined Fill + Stroke", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-3 px-1 items-center justify-around",
+                            vec![
+                                ParityNode::svg(shield_path, "w-12 h-12 fill-violet-500 stroke-white stroke-2"),
+                                ParityNode::svg(tri_scene, "w-12 h-12 fill-emerald-500/80 stroke-slate-900 stroke-[3px]"),
+                                ParityNode::svg(spark_scene, "w-12 h-12 fill-none stroke-rose-400 stroke-2"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: Inherited `fill-current`, `fill-transparent`, arbitrary hex fill/stroke
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Current, Transparent & Hex", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-3 px-1 items-center justify-around text-cyan-400",
+                            vec![
+                                ParityNode::svg(ring_path, "w-12 h-12 fill-current stroke-slate-900 stroke-1"),
+                                ParityNode::svg(circle_scene, "w-12 h-12 fill-transparent stroke-indigo-400 stroke-2"),
+                                ParityNode::svg(rrect_scene, "w-12 h-12 fill-[#f59e0b] stroke-[#0f172a] stroke-2"),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 49: Section 15 Accessibility (`#184` `forced-color-adjust-*` + `sr-only` / `not-sr-only`
+/// + responsive `sr-only sm:not-sr-only`).
+pub fn page_49_accessibility_sr_only() -> ParityFixture {
+    ParityFixture::standard(
+        "page_49_accessibility_sr_only",
+        "Page 49: Accessibility (sr-only, not-sr-only, sm:not-sr-only & forced-color-adjust)",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: `sr-only` leaves zero visible pixels and zero layout shift between A & B
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("sr-only Zero Footprint", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2 items-center",
+                            vec![
+                                ParityNode::box_with(
+                                    "px-3 py-1.5 bg-sky-500 rounded-md",
+                                    ParityNode::text("Left", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::text("Hidden screen reader label", "sr-only"),
+                                ParityNode::box_with(
+                                    "w-20 h-10 bg-rose-500 sr-only",
+                                    ParityNode::text("Secret", "text-xs text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "px-3 py-1.5 bg-emerald-500 rounded-md",
+                                    ParityNode::text("Right", "text-xs font-bold text-white"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: `not-sr-only` restores visibility cleanly
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("not-sr-only Restored", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2 items-center",
+                            vec![
+                                ParityNode::box_with(
+                                    "sr-only not-sr-only px-3 py-1.5 bg-violet-500 rounded-md",
+                                    ParityNode::text("Shown", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::text(
+                                    "Visible Text",
+                                    "sr-only not-sr-only text-xs font-semibold text-sky-300",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: Responsive `sr-only sm:not-sr-only` (480px hidden vs 720px visible)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("sr-only sm:not-sr-only", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::col(
+                            "w-full flex-1 gap-2 justify-center",
+                            vec![
+                                ParityNode::viewport_scope(
+                                    480.0,
+                                    ParityNode::row(
+                                        "w-full gap-2 items-center",
+                                        vec![
+                                            ParityNode::box_with(
+                                                "px-2 py-1 bg-zinc-800 border border-zinc-700 rounded-md",
+                                                ParityNode::text("Base", "text-xs font-semibold text-zinc-300"),
+                                            ),
+                                            ParityNode::text(
+                                                "Settings",
+                                                "sr-only sm:not-sr-only text-xs font-semibold text-amber-300",
+                                            ),
+                                            ParityNode::box_with(
+                                                "w-3 h-3 bg-sky-400 rounded-full",
+                                                ParityNode::text("", "text-xs"),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                                ParityNode::viewport_scope(
+                                    720.0,
+                                    ParityNode::row(
+                                        "w-full gap-2 items-center",
+                                        vec![
+                                            ParityNode::box_with(
+                                                "px-2 py-1 bg-zinc-800 border border-zinc-700 rounded-md",
+                                                ParityNode::text("SM+", "text-xs font-semibold text-zinc-300"),
+                                            ),
+                                            ParityNode::text(
+                                                "Settings",
+                                                "sr-only sm:not-sr-only text-xs font-semibold text-emerald-400",
+                                            ),
+                                            ParityNode::box_with(
+                                                "w-3 h-3 bg-emerald-400 rounded-full",
+                                                ParityNode::text("", "text-xs"),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: `forced-color-adjust-none` & `forced-color-adjust-auto`
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("forced-color-adjust", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2.5 items-center justify-around",
+                            vec![
+                                ParityNode::box_with(
+                                    "px-3 py-2 bg-amber-500 border-2 border-amber-300 rounded-lg forced-color-adjust-none",
+                                    ParityNode::text("None", "text-xs font-bold text-zinc-950"),
+                                ),
+                                ParityNode::box_with(
+                                    "px-3 py-2 bg-indigo-500 border-2 border-indigo-300 rounded-lg forced-color-adjust-auto",
+                                    ParityNode::text("Auto", "text-xs font-bold text-white"),
                                 ),
                             ],
                         ),

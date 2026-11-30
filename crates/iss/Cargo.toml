@@ -14,7 +14,7 @@ tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:iced_graphics", "dep:t
 [dependencies]
 iss-core = { path = "../iss-core" }
 iss-macros = { path = "../iss-macros" }
-iced = { version = "0.13", default-features = false, features = ["advanced", "image-without-codecs"] }
-iced_tiny_skia = { version = "0.13", default-features = false, features = ["image"], optional = true }
+iced = { version = "0.13", default-features = false, features = ["advanced", "image-without-codecs", "svg"] }
+iced_tiny_skia = { version = "0.13", default-features = false, features = ["image", "svg"], optional = true }
 iced_graphics = { version = "0.13", optional = true }
 tiny-skia = { version = "0.11", optional = true }

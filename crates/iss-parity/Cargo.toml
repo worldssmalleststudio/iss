@@ -9,9 +9,9 @@ description = "1:1 HTML (headless Chromium) vs Iced (tiny-skia) pixel parity har
 [dependencies]
 iss = { path = "../iss", default-features = false, features = ["tiny-skia"] }
 iss-core = { path = "../iss-core" }
-iced = { version = "0.13", default-features = false, features = ["tiny-skia", "advanced", "image-without-codecs"] }
+iced = { version = "0.13", default-features = false, features = ["tiny-skia", "advanced", "image-without-codecs", "svg"] }
 iced_runtime = "0.13"
 iced_graphics = "0.13"
-iced_tiny_skia = { version = "0.13", default-features = false, features = ["image"] }
+iced_tiny_skia = { version = "0.13", default-features = false, features = ["image", "svg"] }
 tiny-skia = "0.11"
 png = "0.17"

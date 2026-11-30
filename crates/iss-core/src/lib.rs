@@ -13,26 +13,28 @@ pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
     compute_features, compute_features_all, compute_features_full, AlignContent, AlignItems,
-    AlignSelf, AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
-    BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
-    BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
-    BreakInside, Breakpoint, CaptionSide, Clear, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdFilters, ColdFull, ColdLayout, ColdStorage, ColdTextStrings, ColdTransforms,
-    ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns, CompactGridTrack, CompactShadow,
-    CompiledStyle, ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags,
-    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
-    FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
-    GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset,
-    Isolation, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
-    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
-    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
-    OverscrollBehavior, Position, RadialExtent, RadialShape, ResolvedStyle, ShadowColor,
-    ShadowPreset, StateStyle, StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef, TableLayout,
-    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    AlignSelf, AnimationPreset, AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip,
+    BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
+    BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing,
+    BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear, ColdBackground, ColdBorderOutline,
+    ColdEffects, ColdFilters, ColdFull, ColdLayout, ColdMotionSvg, ColdStorage, ColdTextStrings,
+    ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns,
+    CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, DecorationColor, Display,
+    DropShadowPreset, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
+    FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust, GradientDirection,
+    GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle,
+    Hyphens, InlineStr, InsetShadowPreset, Isolation, IssLength, IssOffset, IssStyle, IssTheme,
+    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
+    MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OptF32,
+    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent,
+    RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle, StaticCold, StaticTypo,
+    StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint, TableLayout, TextAlign,
+    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
     TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
-    TransformStyle, TwStyle, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility,
-    WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle,
+    VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
 #[cfg(test)]
@@ -56,13 +58,14 @@ mod tests {
             assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
             assert!(core::mem::size_of::<ColdEffects>() <= 128);
             assert!(core::mem::size_of::<ColdFilters>() <= 64);
-            assert!(core::mem::size_of::<ColdTransforms>() <= 96);
+            assert!(core::mem::size_of::<ColdTransforms>() <= 64);
+            assert!(core::mem::size_of::<ColdMotionSvg>() <= 64);
             assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
             assert!(core::mem::size_of::<ColdTypography>() <= 96);
             assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
         }
         println!(
-            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdFilters={} ColdTransforms={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
+            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdFilters={} ColdTransforms={} ColdMotionSvg={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
             core::mem::size_of::<TwStyle>(),
             core::mem::size_of::<HotStyle>(),
             core::mem::size_of::<IssStyle>(),
@@ -74,6 +77,7 @@ mod tests {
             core::mem::size_of::<ColdEffects>(),
             core::mem::size_of::<ColdFilters>(),
             core::mem::size_of::<ColdTransforms>(),
+            core::mem::size_of::<ColdMotionSvg>(),
             core::mem::size_of::<ColdTypography>(),
             core::mem::size_of::<ColdTextStrings>(),
             core::mem::size_of::<CompiledStyle>(),
@@ -2019,5 +2023,169 @@ mod tests {
         assert!(!mixed_active.as_style_ref().transform_none());
         assert!((mixed_active.get_zoom().unwrap() - 0.75).abs() < 0.002);
         assert!(!mixed_active.as_style_ref().zoom_normal());
+    }
+
+    #[test]
+    fn milestone13_transitions_animation_svg_and_accessibility_full_coverage() {
+        // 1. Section 11 Transitions & Animation (#144..#149): parser == typed builders + CSS
+        let tr = parse_classes(
+            "transition-all transition-discrete duration-300 ease-in-out delay-150 animate-spin",
+        )
+        .unwrap();
+        let tr_typed = IssStyle::new()
+            .transition_all()
+            .transition_discrete()
+            .duration_300()
+            .ease_in_out()
+            .delay_150()
+            .animate_spin();
+        assert_eq!(tr, tr_typed);
+        assert_eq!(tr.get_transition_property(), Some(TransitionProperty::All));
+        assert_eq!(tr.get_transition_behavior(), Some(TransitionBehavior::Discrete));
+        assert_eq!(tr.get_transition_duration_ms(), Some(300.0));
+        assert_eq!(tr.get_transition_timing(), Some(TransitionTiming::InOut));
+        assert_eq!(tr.get_transition_delay_ms(), Some(150.0));
+        assert_eq!(tr.get_animation(), Some(AnimationPreset::Spin));
+        let tr_css = tr.to_inline_css();
+        assert!(tr_css.contains("transition-property: all"));
+        assert!(tr_css.contains("transition-behavior: allow-discrete"));
+        assert!(tr_css.contains("transition-duration: 300ms"));
+        assert!(tr_css.contains("transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)"));
+        assert!(tr_css.contains("transition-delay: 150ms"));
+        assert!(tr_css.contains("animation: spin 1s linear infinite"));
+
+        // Dynamic ms, duration-initial, ease-initial, cubic-bezier, steps, arbitrary values
+        let dyn_tr = parse_classes(
+            "transition-[color,transform] duration-[0.45s] delay-[250ms] \
+             ease-[cubic-bezier(0.95,0.05,0.795,0.035)] animate-[wiggle_1s_ease-in-out_infinite]",
+        )
+        .unwrap();
+        let dyn_typed = IssStyle::new()
+            .transition_property_custom("color,transform")
+            .duration(450)
+            .delay(250)
+            .ease_cubic_bezier(0.95, 0.05, 0.795, 0.035)
+            .animate_custom("wiggle 1s ease-in-out infinite");
+        assert_eq!(dyn_tr, dyn_typed);
+        let dyn_css = dyn_tr.to_inline_css();
+        assert!(dyn_css.contains("transition-property: color,transform"));
+        assert!(dyn_css.contains("transition-duration: 450ms"));
+        assert!(dyn_css.contains("transition-delay: 250ms"));
+        assert!(dyn_css.contains("cubic-bezier(0.95, 0.05, 0.795, 0.035)"));
+        assert!(dyn_css.contains("animation: wiggle 1s ease-in-out infinite"));
+
+        let steps = parse_classes("transition duration-400 ease-[steps(4,jump-start)]").unwrap();
+        assert_eq!(steps.get_transition_steps(), Some((4, StepPosition::JumpStart)));
+        assert!(steps.to_inline_css().contains("steps(4, jump-start)"));
+        assert_eq!(
+            steps,
+            IssStyle::new()
+                .transition()
+                .duration(400)
+                .ease_steps(4, StepPosition::JumpStart)
+        );
+
+        let initials = parse_classes("transition-colors duration-initial ease-initial").unwrap();
+        assert!(initials.as_style_ref().transition_duration_initial());
+        assert_eq!(initials.get_transition_timing(), Some(TransitionTiming::Initial));
+        let init_css = initials.to_inline_css();
+        assert!(init_css.contains("transition-duration: initial"));
+        assert!(init_css.contains("transition-timing-function: initial"));
+
+        // Default `transition` emits default 150ms & ease-in-out in CSS
+        let def_tr = parse_classes("transition").unwrap();
+        let def_css = def_tr.to_inline_css();
+        assert!(def_css.contains("transition-duration: 150ms"));
+        assert!(def_css.contains("transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)"));
+        assert!(def_css.contains("outline-color"));
+        assert!(def_css.contains("translate, scale, rotate"));
+
+        // All 4 built-in animation keyframes CSS
+        assert!(parse_classes("animate-ping").unwrap().to_inline_css().contains("ping 1s cubic-bezier(0, 0, 0.2, 1) infinite"));
+        assert!(parse_classes("animate-pulse").unwrap().to_inline_css().contains("pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite"));
+        assert!(parse_classes("animate-bounce").unwrap().to_inline_css().contains("bounce 1s infinite"));
+        assert!(parse_classes("animate-none").unwrap().to_inline_css().contains("animation: none"));
+
+        // 2. Section 14 SVG (#181..#183): fill, stroke, stroke-width
+        let svg_s = parse_classes("fill-amber-400/70 stroke-emerald-500 stroke-[3px]").unwrap();
+        let svg_typed = IssStyle::new()
+            .fill(palette::AMBER_400.alpha(70))
+            .stroke(palette::EMERALD_500)
+            .stroke_width_px(3);
+        assert_eq!(svg_s, svg_typed);
+        let svg_css = svg_s.to_inline_css();
+        assert!(svg_css.contains("fill: rgba("));
+        assert!(svg_css.contains("stroke: #10b981"));
+        assert!(svg_css.contains("stroke-width: 3px"));
+
+        let svg_kw = parse_classes("fill-current stroke-none stroke-2").unwrap();
+        assert_eq!(svg_kw.get_svg_fill(), Some(SvgPaint::Current));
+        assert_eq!(svg_kw.get_svg_stroke(), Some(SvgPaint::None));
+        assert_eq!(svg_kw.get_svg_stroke_width(), Some(2.0));
+        let kw_css = svg_kw.to_inline_css();
+        assert!(kw_css.contains("fill: currentColor"));
+        assert!(kw_css.contains("stroke: none"));
+        assert!(kw_css.contains("stroke-width: 2"));
+
+        let svg_dyn = parse_classes("fill-[#123456] stroke-inherit stroke-4").unwrap();
+        assert_eq!(svg_dyn.get_svg_fill(), Some(SvgPaint::Color(IssColor::hex(0x123456))));
+        assert_eq!(svg_dyn.get_svg_stroke(), Some(SvgPaint::Inherit));
+        assert_eq!(svg_dyn.get_svg_stroke_width(), Some(4.0));
+
+        // 3. Section 15 Accessibility (#184 + sr-only / not-sr-only)
+        let a11y = parse_classes("forced-color-adjust-none sr-only sm:not-sr-only dark:forced-color-adjust-auto").unwrap();
+        let a11y_typed = IssStyle::new()
+            .forced_color_adjust_none()
+            .sr_only()
+            .sm(|s| s.not_sr_only())
+            .dark(|s| s.forced_color_adjust_auto());
+        assert_eq!(a11y, a11y_typed);
+        assert!(a11y.is_sr_only());
+        assert!(a11y.hot.features.contains(FeatureFlags::HAS_VISIBILITY_OR_HIDDEN));
+        let sr_css = a11y.to_inline_css();
+        assert!(sr_css.contains("forced-color-adjust: none"));
+        assert!(sr_css.contains("clip-path: inset(50%)"));
+        assert!(sr_css.contains("margin: -1px"));
+
+        let a11y_wide_dark = a11y.resolve(720.0, true);
+        assert!(!a11y_wide_dark.is_sr_only());
+        assert!(a11y_wide_dark.is_not_sr_only());
+        assert_eq!(a11y_wide_dark.get_forced_color_adjust(), Some(ForcedColorAdjust::Auto));
+        assert!(!a11y_wide_dark.hot.features.contains(FeatureFlags::HAS_VISIBILITY_OR_HIDDEN));
+        let nsr_css = a11y_wide_dark.to_inline_css();
+        assert!(nsr_css.contains("forced-color-adjust: auto"));
+        assert!(nsr_css.contains("clip-path: none"));
+        assert!(nsr_css.contains("position: static"));
+
+        // 4. Variant resets & IssStyle::mix() parity
+        let resets = parse_classes(
+            "animate-spin transition-all duration-500 ease-in fill-sky-500 stroke-emerald-500 \
+             dark:animate-none md:transition-none dark:fill-none dark:stroke-none md:duration-initial md:ease-initial",
+        )
+        .unwrap();
+        let resolved = resets.resolve(800.0, true);
+        assert_eq!(resolved.get_animation(), Some(AnimationPreset::None));
+        assert_eq!(resolved.get_transition_property(), Some(TransitionProperty::None));
+        assert_eq!(resolved.get_svg_fill(), Some(SvgPaint::None));
+        assert_eq!(resolved.get_svg_stroke(), Some(SvgPaint::None));
+        assert!(resolved.as_style_ref().transition_duration_initial());
+        assert_eq!(resolved.get_transition_timing(), Some(TransitionTiming::Initial));
+        assert!(!resolved.hot.features.contains(FeatureFlags::HAS_ANIMATION));
+
+        let mixed = parse_classes("animate-bounce fill-sky-500 stroke-rose-500 sr-only")
+            .unwrap()
+            .mix(IssStyle::new().animate_none().fill_none().stroke_none().not_sr_only());
+        assert_eq!(mixed.get_animation(), Some(AnimationPreset::None));
+        assert_eq!(mixed.get_svg_fill(), Some(SvgPaint::None));
+        assert_eq!(mixed.get_svg_stroke(), Some(SvgPaint::None));
+        assert!(!mixed.is_sr_only());
+        assert!(mixed.is_not_sr_only());
+
+        // Malformed inputs rejected cleanly
+        assert!(parse_classes("duration--100").is_err());
+        assert!(parse_classes("duration-abc").is_err());
+        assert!(parse_classes("delay-abc").is_err());
+        assert!(parse_classes("fill-banana-500").is_err());
+        assert!(parse_classes("stroke-banana-500").is_err());
     }
 }

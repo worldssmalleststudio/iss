@@ -530,7 +530,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-46).\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-49).\n",
         results.len()
     ));
 
@@ -822,6 +822,21 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         ));
     }
 
+    md.push_str("\n## Tailwind CSS v4 Transitions & Animation Docs Sidebar Progress (6/6 DONE)\n\n");
+    for (name, page_id) in [
+        ("transition-property", "page_47_animations_transitions"),
+        ("transition-behavior", "page_47_animations_transitions"),
+        ("transition-duration", "page_47_animations_transitions"),
+        ("transition-timing-function", "page_47_animations_transitions"),
+        ("transition-delay", "page_47_animations_transitions"),
+        ("animation", "page_47_animations_transitions"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
     md.push_str("\n## Tailwind CSS v4 Transforms Docs Sidebar Progress (11/11 DONE)\n\n");
     for (name, page_id) in [
         ("backface-visibility", "page_46_transforms_3d_zoom"),
@@ -835,6 +850,29 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         ("transform-style", "page_46_transforms_3d_zoom"),
         ("translate", "page_45_transforms_2d"),
         ("zoom", "page_46_transforms_3d_zoom"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
+    md.push_str("\n## Tailwind CSS v4 SVG Docs Sidebar Progress (3/3 DONE)\n\n");
+    for (name, page_id) in [
+        ("fill", "page_48_svg_fill_stroke"),
+        ("stroke", "page_48_svg_fill_stroke"),
+        ("stroke-width", "page_48_svg_fill_stroke"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
+    md.push_str("\n## Tailwind CSS v4 Accessibility Docs Sidebar Progress (1/1 DONE + `sr-only`)\n\n");
+    for (name, page_id) in [
+        ("forced-color-adjust", "page_49_accessibility_sr_only"),
+        ("sr-only / not-sr-only", "page_49_accessibility_sr_only"),
     ] {
         md.push_str(&format!(
             "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",

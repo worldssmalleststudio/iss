@@ -55,8 +55,11 @@
 | `page_44_tables` | Page 44: Tables (Fixed/Auto Layout, Collapse/Separate Borders, Border Spacing & Captions) | `480x320` | **98.86%** | 93.97% | 0.376 | >= 98.5% | PASS |
 | `page_45_transforms_2d` | Page 45: 2D Transforms (Translate, Rotate, Scale, Skew, Origins & Composition) | `480x320` | **99.39%** | 97.57% | 0.121 | >= 98.5% | PASS |
 | `page_46_transforms_3d_zoom` | Page 46: 3D Perspective, Rotate-X/Y, Backface Culling & CSS Zoom | `480x320` | **98.75%** | 96.50% | 0.330 | >= 98.0% | PASS |
+| `page_47_animations_transitions` | Page 47: Keyframe Animations (Spin/Pulse/Ping/Bounce) & Cubic-Bezier Transitions | `480x320` | **98.90%** | 88.38% | 0.378 | >= 98.5% | PASS |
+| `page_48_svg_fill_stroke` | Page 48: SVG Fill, Stroke Color & Stroke Width | `480x320` | **98.56%** | 96.23% | 0.523 | >= 98.5% | PASS |
+| `page_49_accessibility_sr_only` | Page 49: Accessibility (sr-only, not-sr-only, sm:not-sr-only & forced-color-adjust) | `480x320` | **98.76%** | 96.52% | 0.277 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `98.93%` (tolerance match) / `91.76%` (exact 0-diff match) / `0.358` RGB MAE across all 47 fixture runs (Pages 1-46).
+**Overall Mean Parity:** `98.92%` (tolerance match) / `91.87%` (exact 0-diff match) / `0.360` RGB MAE across all 50 fixture runs (Pages 1-49).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -228,6 +231,15 @@
 - [x] `table-layout` (`page_44_tables`) - **98.86%** (DONE)
 - [x] `caption-side` (`page_44_tables`) - **98.86%** (DONE)
 
+## Tailwind CSS v4 Transitions & Animation Docs Sidebar Progress (6/6 DONE)
+
+- [x] `transition-property` (`page_47_animations_transitions`) - **98.90%** (DONE)
+- [x] `transition-behavior` (`page_47_animations_transitions`) - **98.90%** (DONE)
+- [x] `transition-duration` (`page_47_animations_transitions`) - **98.90%** (DONE)
+- [x] `transition-timing-function` (`page_47_animations_transitions`) - **98.90%** (DONE)
+- [x] `transition-delay` (`page_47_animations_transitions`) - **98.90%** (DONE)
+- [x] `animation` (`page_47_animations_transitions`) - **98.90%** (DONE)
+
 ## Tailwind CSS v4 Transforms Docs Sidebar Progress (11/11 DONE)
 
 - [x] `backface-visibility` (`page_46_transforms_3d_zoom`) - **98.75%** (DONE)
@@ -241,3 +253,14 @@
 - [x] `transform-style` (`page_46_transforms_3d_zoom`) - **98.75%** (DONE)
 - [x] `translate` (`page_45_transforms_2d`) - **99.39%** (DONE)
 - [x] `zoom` (`page_46_transforms_3d_zoom`) - **98.75%** (DONE)
+
+## Tailwind CSS v4 SVG Docs Sidebar Progress (3/3 DONE)
+
+- [x] `fill` (`page_48_svg_fill_stroke`) - **98.56%** (DONE)
+- [x] `stroke` (`page_48_svg_fill_stroke`) - **98.56%** (DONE)
+- [x] `stroke-width` (`page_48_svg_fill_stroke`) - **98.56%** (DONE)
+
+## Tailwind CSS v4 Accessibility Docs Sidebar Progress (1/1 DONE + `sr-only`)
+
+- [x] `forced-color-adjust` (`page_49_accessibility_sr_only`) - **98.76%** (DONE)
+- [x] `sr-only / not-sr-only` (`page_49_accessibility_sr_only`) - **98.76%** (DONE)

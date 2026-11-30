@@ -1468,7 +1468,7 @@ where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return crate::layout_m5::IssHidden::new().into();
     }
     let table: Element<'a, Message, Theme, Renderer> = IssTable::new(rows, &style).into();
@@ -1509,7 +1509,7 @@ where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return crate::layout_m5::IssHidden::new().into();
     }
     IssTable::new(rows, &style).with_caption(caption).into()

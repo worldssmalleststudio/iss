@@ -2,20 +2,21 @@
 
 use crate::color::IssColor;
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgClip, BgColorKeyword,
-    BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim, BorderColorKeyword, BorderStyle,
-    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects,
-    Columns, ContentValue, DecorationColor, Display, DropShadowPreset, FlexDirection, FlexWrap,
-    Float, FontFamily,
-    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, GradientInterp, GridAutoFlow,
-    GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation,
-    IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing,
-    LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType, ObjectFit,
-    ObjectPosition, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
-    Position, RadialExtent, RadialShape, ShadowColor, ShadowPreset, StyleRef, TextAlign,
-    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
-    TextOverflow, TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
+    AlignContent, AlignItems, AlignSelf, AnimationPreset, AspectRatio, BgAttachment, BgClip,
+    BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim,
+    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear,
+    ColdBackground, ColdEffects, Columns, ContentValue, DecorationColor, Display, DropShadowPreset,
+    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    FontVariantNumeric, ForcedColorAdjust, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
+    GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength, IssOffset,
+    IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OutlineColor,
+    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape,
+    ShadowColor, ShadowPreset, StepPosition, StyleRef, SvgPaint, TextAlign, TextColorKeyword,
+    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
+    TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TransitionBehavior,
+    TransitionProperty, TransitionTiming, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+    DEFAULT_BORDER_COLOR,
 };
 
 fn fmt_num(v: f32) -> String {
@@ -400,6 +401,19 @@ impl<'a> StyleRef<'a> {
     /// Emits exact standard CSS declarations matching Tailwind CSS v4 specifications.
     pub fn to_inline_css(&self) -> String {
         let mut decls: Vec<String> = Vec::new();
+
+        // Emit `not-sr-only` reset declarations first so explicit spacing/sizing/position
+        // utilities on the same element are preserved identically to Iced.
+        if self.is_not_sr_only() {
+            decls.push(String::from("position: static"));
+            decls.push(String::from("width: auto"));
+            decls.push(String::from("height: auto"));
+            decls.push(String::from("padding: 0"));
+            decls.push(String::from("margin: 0"));
+            decls.push(String::from("overflow: visible"));
+            decls.push(String::from("clip-path: none"));
+            decls.push(String::from("white-space: normal"));
+        }
 
         // Box Sizing, Visibility, Float, Clear, Isolation, Object Fit & Object Position
         if let Some(bs) = self.box_sizing() {
@@ -1856,6 +1870,171 @@ impl<'a> StyleRef<'a> {
                 decls.push(String::from("zoom: normal"));
             } else if let Some(z) = tr.zoom() {
                 decls.push(format!("zoom: {}%", fmt_num(z * 100.0)));
+            }
+        }
+
+        // Section 11 Transitions & Animation (#144..#149), Section 14 SVG (#181..#183), Section 15 A11y (#184 + sr-only)
+        if let Some(m) = self.cold_motion() {
+            let mut has_active_transition = false;
+            if let Some(tp) = m.transition_property() {
+                match tp {
+                    TransitionProperty::Default => {
+                        decls.push(String::from(
+                            "transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to, opacity, box-shadow, transform, translate, scale, rotate, filter, -webkit-backdrop-filter, backdrop-filter",
+                        ));
+                        has_active_transition = true;
+                    }
+                    TransitionProperty::All => {
+                        decls.push(String::from("transition-property: all"));
+                        has_active_transition = true;
+                    }
+                    TransitionProperty::Colors => {
+                        decls.push(String::from(
+                            "transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to",
+                        ));
+                        has_active_transition = true;
+                    }
+                    TransitionProperty::Opacity => {
+                        decls.push(String::from("transition-property: opacity"));
+                        has_active_transition = true;
+                    }
+                    TransitionProperty::Shadow => {
+                        decls.push(String::from("transition-property: box-shadow"));
+                        has_active_transition = true;
+                    }
+                    TransitionProperty::Transform => {
+                        decls.push(String::from("transition-property: transform, translate, scale, rotate"));
+                        has_active_transition = true;
+                    }
+                    TransitionProperty::None => {
+                        decls.push(String::from("transition-property: none"));
+                    }
+                    TransitionProperty::Custom => {
+                        if let Some(custom) = self.transition_property_custom() {
+                            decls.push(format!("transition-property: {custom}"));
+                            has_active_transition = true;
+                        }
+                    }
+                }
+            }
+            if let Some(tb) = m.transition_behavior() {
+                let s = match tb {
+                    TransitionBehavior::Normal => "normal",
+                    TransitionBehavior::Discrete => "allow-discrete",
+                };
+                decls.push(format!("transition-behavior: {s}"));
+            }
+            if let Some(tt) = m.timing() {
+                match tt {
+                    TransitionTiming::Linear => decls.push(String::from("transition-timing-function: linear")),
+                    TransitionTiming::In => decls.push(String::from("transition-timing-function: cubic-bezier(0.4, 0, 1, 1)")),
+                    TransitionTiming::Out => decls.push(String::from("transition-timing-function: cubic-bezier(0, 0, 0.2, 1)")),
+                    TransitionTiming::InOut => decls.push(String::from("transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)")),
+                    TransitionTiming::Initial => decls.push(String::from("transition-timing-function: initial")),
+                    TransitionTiming::CubicBezier => {
+                        let [x1, y1, x2, y2] = m.bezier;
+                        decls.push(format!(
+                            "transition-timing-function: cubic-bezier({}, {}, {}, {})",
+                            fmt_num(x1),
+                            fmt_num(y1),
+                            fmt_num(x2),
+                            fmt_num(y2)
+                        ));
+                    }
+                    TransitionTiming::Steps => {
+                        if let Some((cnt, pos)) = m.timing_steps() {
+                            let pos_str = match pos {
+                                StepPosition::JumpEnd => "jump-end",
+                                StepPosition::JumpStart => "jump-start",
+                                StepPosition::JumpNone => "jump-none",
+                                StepPosition::JumpBoth => "jump-both",
+                            };
+                            decls.push(format!("transition-timing-function: steps({cnt}, {pos_str})"));
+                        }
+                    }
+                    TransitionTiming::Custom => {
+                        if let Some(custom) = self.transition_timing_custom() {
+                            decls.push(format!("transition-timing-function: {custom}"));
+                        }
+                    }
+                }
+            } else if has_active_transition {
+                decls.push(String::from(
+                    "transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)",
+                ));
+            }
+            if let Some(ms) = m.duration_ms() {
+                decls.push(format!("transition-duration: {}ms", fmt_num(ms)));
+            } else if m.duration_initial() {
+                decls.push(String::from("transition-duration: initial"));
+            } else if m.duration_is_custom() {
+                if let Some(custom) = self.transition_duration_custom() {
+                    decls.push(format!("transition-duration: {custom}"));
+                }
+            } else if has_active_transition {
+                decls.push(String::from("transition-duration: 150ms"));
+            }
+            if let Some(ms) = m.delay_ms() {
+                decls.push(format!("transition-delay: {}ms", fmt_num(ms)));
+            } else if m.delay_is_custom() {
+                if let Some(custom) = self.transition_delay_custom() {
+                    decls.push(format!("transition-delay: {custom}"));
+                }
+            }
+            if let Some(anim) = m.animation() {
+                match anim {
+                    AnimationPreset::None => decls.push(String::from("animation: none")),
+                    AnimationPreset::Spin => decls.push(String::from("animation: spin 1s linear infinite")),
+                    AnimationPreset::Ping => decls.push(String::from("animation: ping 1s cubic-bezier(0, 0, 0.2, 1) infinite")),
+                    AnimationPreset::Pulse => decls.push(String::from("animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite")),
+                    AnimationPreset::Bounce => decls.push(String::from("animation: bounce 1s infinite")),
+                    AnimationPreset::Custom => {
+                        if let Some(custom) = self.animation_custom() {
+                            decls.push(format!("animation: {custom}"));
+                        }
+                    }
+                }
+            }
+            if let Some(fill) = m.fill() {
+                match fill {
+                    SvgPaint::None => decls.push(String::from("fill: none")),
+                    SvgPaint::Inherit => decls.push(String::from("fill: inherit")),
+                    SvgPaint::Current => decls.push(String::from("fill: currentColor")),
+                    SvgPaint::Color(c) => decls.push(format!("fill: {}", c.to_css())),
+                }
+            }
+            if let Some(stroke) = m.stroke() {
+                match stroke {
+                    SvgPaint::None => decls.push(String::from("stroke: none")),
+                    SvgPaint::Inherit => decls.push(String::from("stroke: inherit")),
+                    SvgPaint::Current => decls.push(String::from("stroke: currentColor")),
+                    SvgPaint::Color(c) => decls.push(format!("stroke: {}", c.to_css())),
+                }
+            }
+            if let Some(sw) = m.stroke_width() {
+                if m.stroke_width_is_px() {
+                    decls.push(format!("stroke-width: {}px", fmt_num(sw)));
+                } else {
+                    decls.push(format!("stroke-width: {}", fmt_num(sw)));
+                }
+            }
+            if let Some(fca) = m.forced_color_adjust() {
+                let s = match fca {
+                    ForcedColorAdjust::Auto => "auto",
+                    ForcedColorAdjust::None => "none",
+                };
+                decls.push(format!("forced-color-adjust: {s}"));
+            }
+            if m.is_sr_only() {
+                decls.push(String::from("position: absolute"));
+                decls.push(String::from("width: 1px"));
+                decls.push(String::from("height: 1px"));
+                decls.push(String::from("padding: 0"));
+                decls.push(String::from("margin: -1px"));
+                decls.push(String::from("overflow: hidden"));
+                decls.push(String::from("clip-path: inset(50%)"));
+                decls.push(String::from("white-space: nowrap"));
+                decls.push(String::from("border-width: 0"));
             }
         }
 

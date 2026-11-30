@@ -1646,6 +1646,7 @@ where
 {
     Fast(Text<'a, Theme, Renderer>),
     Extended(ExtendedText<'a, Theme, Renderer>),
+    Hidden(crate::layout_m5::IssHidden),
 }
 
 /// Dual-path ISS text widget returned by [`crate::text_tw`].
@@ -1694,6 +1695,12 @@ where
         style: &StyleRef<'_>,
         force_extended: bool,
     ) -> Self {
+        if style.is_hidden() || style.is_sr_only() {
+            return Self {
+                inner: IssTextInner::Hidden(crate::layout_m5::IssHidden::new()),
+            };
+        }
+
         let needs_extended = force_extended
             || style.features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY)
             || style.truncate();
@@ -1888,6 +1895,7 @@ where
         match &self.inner {
             IssTextInner::Fast(t) => <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(t),
             IssTextInner::Extended(e) => <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(e),
+            IssTextInner::Hidden(h) => <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::tag(h),
         }
     }
 
@@ -1895,6 +1903,7 @@ where
         match &self.inner {
             IssTextInner::Fast(t) => <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(t),
             IssTextInner::Extended(e) => <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(e),
+            IssTextInner::Hidden(h) => <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::state(h),
         }
     }
 
@@ -1902,6 +1911,7 @@ where
         match &self.inner {
             IssTextInner::Fast(t) => <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size(t),
             IssTextInner::Extended(e) => <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size(e),
+            IssTextInner::Hidden(h) => <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::size(h),
         }
     }
 
@@ -1920,6 +1930,11 @@ where
             IssTextInner::Extended(e) => {
                 <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
                     e, tree, renderer, limits,
+                )
+            }
+            IssTextInner::Hidden(h) => {
+                <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::layout(
+                    h, tree, renderer, limits,
                 )
             }
         }
@@ -1946,6 +1961,7 @@ where
                     e, tree, renderer, theme, style, layout, cursor, viewport,
                 )
             }
+            IssTextInner::Hidden(_) => {}
         }
     }
 }

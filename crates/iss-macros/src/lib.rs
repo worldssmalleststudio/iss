@@ -8,10 +8,10 @@ use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
     parse_classes, AspectRatio, BgCoord, BgSizeDim, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdFilters, ColdLayout, ColdTextStrings, ColdTransforms, ColdTypography, Columns,
-    CompactGridTrack, CompactShadow, DecorationColor, FontStretch, FontWeight, GridLine,
+    ColdFilters, ColdLayout, ColdMotionSvg, ColdTextStrings, ColdTransforms, ColdTypography,
+    Columns, CompactGridTrack, CompactShadow, DecorationColor, FontStretch, FontWeight, GridLine,
     GridTemplate, GridTrack, GridTrackBound, HotStyle, IssColor, IssLength, IssOffset, IssStyle,
-    LetterSpacing, LineClamp, LineHeight, OptF32, OutlineColor, ShadowColor, StyleOp,
+    LetterSpacing, LineClamp, LineHeight, OptF32, OutlineColor, ShadowColor, StyleOp, SvgPaint,
     TextDecorationThickness, TextStrSlot, TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
 };
 
@@ -578,6 +578,41 @@ fn emit_cold_transforms(tr: &ColdTransforms) -> String {
     }
 }
 
+fn emit_svg_paint(p: SvgPaint) -> String {
+    match p {
+        SvgPaint::None => String::from("_i::SvgPaint::None"),
+        SvgPaint::Inherit => String::from("_i::SvgPaint::Inherit"),
+        SvgPaint::Current => String::from("_i::SvgPaint::Current"),
+        SvgPaint::Color(c) => format!("_i::SvgPaint::Color({})", emit_color(c)),
+    }
+}
+
+fn emit_cold_motion(m: &ColdMotionSvg) -> String {
+    let mut f: Vec<String> = Vec::new();
+    if m.flags != 0 { f.push(format!("flags:{}", m.flags)); }
+    if m.duration_ms != 0.0 { f.push(format!("duration_ms:{:?}", m.duration_ms)); }
+    if m.delay_ms != 0.0 { f.push(format!("delay_ms:{:?}", m.delay_ms)); }
+    if m.bezier != [0.0; 4] {
+        f.push(format!(
+            "bezier:[{:?},{:?},{:?},{:?}]",
+            m.bezier[0], m.bezier[1], m.bezier[2], m.bezier[3]
+        ));
+    }
+    if m.fill_color != IssColor::TRANSPARENT {
+        f.push(format!("fill_color:{}", emit_color(m.fill_color)));
+    }
+    if m.stroke_color != IssColor::TRANSPARENT {
+        f.push(format!("stroke_color:{}", emit_color(m.stroke_color)));
+    }
+    if m.stroke_width != 0.0 { f.push(format!("stroke_width:{:?}", m.stroke_width)); }
+    if m.steps_count != 1 { f.push(format!("steps_count:{}", m.steps_count)); }
+    if f.is_empty() {
+        String::from("_i::ColdMotionSvg::EMPTY")
+    } else {
+        format!("_i::ColdMotionSvg{{{},.._i::ColdMotionSvg::EMPTY}}", f.join(","))
+    }
+}
+
 fn emit_bg_coord(c: BgCoord) -> String {
     match c {
         BgCoord::Percent(p) => format!("_i::BgCoord::Percent({p:?})"),
@@ -1033,6 +1068,27 @@ fn emit_op(op: StyleOp) -> String {
         StyleOp::TranslateNone => String::from("_i::StyleOp::TranslateNone"),
         StyleOp::Zoom(v) => format!("_i::StyleOp::Zoom({v:?})"),
         StyleOp::ZoomNormal => String::from("_i::StyleOp::ZoomNormal"),
+        StyleOp::TransitionProperty(v) => format!("_i::StyleOp::TransitionProperty(_i::TransitionProperty::{v:?})"),
+        StyleOp::TransitionBehavior(v) => format!("_i::StyleOp::TransitionBehavior(_i::TransitionBehavior::{v:?})"),
+        StyleOp::TransitionDuration(ms) => format!("_i::StyleOp::TransitionDuration({ms:?})"),
+        StyleOp::TransitionDurationInitial => String::from("_i::StyleOp::TransitionDurationInitial"),
+        StyleOp::TransitionDelay(ms) => format!("_i::StyleOp::TransitionDelay({ms:?})"),
+        StyleOp::TransitionTiming(v) => format!("_i::StyleOp::TransitionTiming(_i::TransitionTiming::{v:?})"),
+        StyleOp::TransitionBezierP1(x1, y1) => format!("_i::StyleOp::TransitionBezierP1({x1:?},{y1:?})"),
+        StyleOp::TransitionBezierP2(x2, y2) => format!("_i::StyleOp::TransitionBezierP2({x2:?},{y2:?})"),
+        StyleOp::TransitionSteps { count, pos } => {
+            format!("_i::StyleOp::TransitionSteps{{count:{count},pos:_i::StepPosition::{pos:?}}}")
+        }
+        StyleOp::Animation(v) => format!("_i::StyleOp::Animation(_i::AnimationPreset::{v:?})"),
+        StyleOp::SvgFill(p) => format!("_i::StyleOp::SvgFill({})", emit_svg_paint(p)),
+        StyleOp::SvgStroke(p) => format!("_i::StyleOp::SvgStroke({})", emit_svg_paint(p)),
+        StyleOp::SvgStrokeWidth { val, is_px } => {
+            format!("_i::StyleOp::SvgStrokeWidth{{val:{val:?},is_px:{is_px}}}")
+        }
+        StyleOp::ForcedColorAdjust(v) => {
+            format!("_i::StyleOp::ForcedColorAdjust(_i::ForcedColorAdjust::{v:?})")
+        }
+        StyleOp::SrOnly(v) => format!("_i::StyleOp::SrOnly({v})"),
     }
 }
 
@@ -1051,6 +1107,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     let effects_opt = s.cold.effects_ref().filter(|e| !e.is_empty());
     let filters_opt = s.cold.filters_ref().filter(|fi| !fi.is_empty());
     let transforms_opt = s.cold.transforms_ref().filter(|tr| !tr.is_empty());
+    let motion_opt = s.cold.motion_ref().filter(|m| !m.is_empty());
     let typo_opt = s.typo.as_ref().filter(|t| !t.is_empty());
     let strs_opt = s.typo.strings_ref().filter(|st| !st.is_empty());
     let variants = s.variants.as_slice();
@@ -1061,6 +1118,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
         && effects_opt.is_none()
         && filters_opt.is_none()
         && transforms_opt.is_none()
+        && motion_opt.is_none()
         && typo_opt.is_none()
         && strs_opt.is_none()
         && variants.is_empty()
@@ -1072,35 +1130,47 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     if s.hot != HotStyle::EMPTY {
         fields.push(format!("hot:{}", emit_hot(&s.hot)));
     }
-    match (cold_opt, bg_opt, border_opt, effects_opt, filters_opt, transforms_opt) {
-        (None, None, None, None, None, None) => {}
-        (Some(c), None, None, None, None, None) => {
+    match (
+        cold_opt,
+        bg_opt,
+        border_opt,
+        effects_opt,
+        filters_opt,
+        transforms_opt,
+        motion_opt,
+    ) {
+        (None, None, None, None, None, None, None) => {}
+        (Some(c), None, None, None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Layout(&{})", emit_cold_layout_val(c)));
         }
-        (None, Some(b), None, None, None, None) => {
+        (None, Some(b), None, None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Bg(&{})", emit_cold_bg(b)));
         }
-        (None, None, Some(bo), None, None, None) => {
+        (None, None, Some(bo), None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Border(&{})", emit_cold_border(bo)));
         }
-        (None, None, None, Some(e), None, None) => {
+        (None, None, None, Some(e), None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Effects(&{})", emit_cold_effects(e)));
         }
-        (None, None, None, None, Some(fi), None) => {
+        (None, None, None, None, Some(fi), None, None) => {
             fields.push(format!("cold:_i::StaticCold::Filters(&{})", emit_cold_filters(fi)));
         }
-        (None, None, None, None, None, Some(tr)) => {
+        (None, None, None, None, None, Some(tr), None) => {
             fields.push(format!("cold:_i::StaticCold::Transforms(&{})", emit_cold_transforms(tr)));
         }
-        (l, b, bo, e, fi, tr) => {
+        (None, None, None, None, None, None, Some(m)) => {
+            fields.push(format!("cold:_i::StaticCold::Motion(&{})", emit_cold_motion(m)));
+        }
+        (l, b, bo, e, fi, tr, m) => {
             let l_expr = l.map_or_else(|| String::from("_i::ColdLayout::EMPTY"), emit_cold_layout_val);
             let b_expr = b.map_or_else(|| String::from("_i::ColdBackground::EMPTY"), emit_cold_bg);
             let bo_expr = bo.map_or_else(|| String::from("_i::ColdBorderOutline::EMPTY"), emit_cold_border);
             let e_expr = e.map_or_else(|| String::from("_i::ColdEffects::EMPTY"), emit_cold_effects);
             let fi_expr = fi.map_or_else(|| String::from("_i::ColdFilters::EMPTY"), emit_cold_filters);
             let tr_expr = tr.map_or_else(|| String::from("_i::ColdTransforms::EMPTY"), emit_cold_transforms);
+            let m_expr = m.map_or_else(|| String::from("_i::ColdMotionSvg::EMPTY"), emit_cold_motion);
             fields.push(format!(
-                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr},effects:{e_expr},filters:{fi_expr},transforms:{tr_expr}}})"
+                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr},effects:{e_expr},filters:{fi_expr},transforms:{tr_expr},motion:{m_expr}}})"
             ));
         }
     }

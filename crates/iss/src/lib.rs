@@ -33,6 +33,7 @@
 
 extern crate self as iss;
 
+mod animations;
 mod backgrounds;
 mod borders;
 mod decorators;
@@ -42,6 +43,7 @@ mod flex_grid;
 mod iss_box;
 mod layout_m5;
 mod layout_widgets;
+mod svg;
 mod tables;
 mod transforms;
 mod typography;
@@ -55,11 +57,18 @@ use iced::widget::{
 };
 use iced::{Background, Color, Element, Length, Padding, Pixels, Shadow, Size, Vector};
 
+pub use crate::animations::{
+    eval_animation, eval_animation_frame, eval_cubic_bezier, eval_steps, eval_timing,
+    interpolate_styles, AnimationFrame, IssContext,
+};
 pub use crate::decorators::IssRoundedClip;
 pub use crate::flex_grid::{IssFlex, IssGrid};
 pub use crate::iss_box::IssBox;
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
+pub use crate::svg::{
+    svg_handle_tw, svg_tw, IssSvg, SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape,
+};
 pub use crate::tables::{
     table_caption_tw, table_cell_tw, table_header_cell_tw, table_row_tw, table_tw,
     table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,
@@ -72,15 +81,16 @@ pub use crate::typography::{
 pub use iss_core as __private_core;
 pub use iss_core::{
     compute_features, compute_features_all, compute_features_full, palette, parse_classes,
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BackfaceVisibility, BgAttachment,
-    BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
-    BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle,
-    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear,
-    ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdFull, ColdLayout, ColdStorage,
-    ColdTextStrings, ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns,
-    CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, DecorationColor, Display,
-    DropShadowPreset, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
-    FontStretch, FontStyle, FontVariantNumeric, FontWeight, GradientDirection, GradientInterp,
+    AlignContent, AlignItems, AlignSelf, AnimationPreset, AspectRatio, BackfaceVisibility,
+    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
+    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
+    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
+    Breakpoint, CaptionSide, Clear, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters,
+    ColdFull, ColdLayout, ColdMotionSvg, ColdStorage, ColdTextStrings, ColdTransforms,
+    ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns, CompactGridTrack, CompactShadow,
+    CompiledStyle, ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags,
+    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    FontVariantNumeric, FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp,
     GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr,
     InsetShadowPreset, Isolation, IssColor, IssLength, IssOffset, IssStyle, IssTheme,
     JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
@@ -88,12 +98,12 @@ pub use iss_core::{
     MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OptF32,
     OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, ParseError, Position,
     Px, RadialExtent, RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle,
-    StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef, TableLayout, TextAlign,
-    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    StaticCold, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint, TableLayout,
+    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
     TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
-    TransformStyle, TwStyle, TwUnit, VariantBuilder, VariantEntry, VariantKey, VariantStorage,
-    VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
-    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle, TwUnit,
+    VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility,
+    WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -102,29 +112,33 @@ pub use iss_macros::tw;
 /// Unused surfaces tree-shake cleanly to 0 bytes with `lto = "thin"`.
 pub mod typed {
     pub use crate::{
-        box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-        input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, table_caption_tw,
-        table_cell_tw, table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw,
-        text_tw, tw_resolve, tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf,
+        box_tw, button_tw, col_tw, columns_tw, eval_animation, eval_animation_frame,
+        eval_cubic_bezier, eval_steps, eval_timing, flex_tw, flow_tw, grid_tw, image_tw,
+        inline_box_tw, input_tw, interpolate_styles, list_item_tw, list_tw, palette, row_tw,
+        stack_tw, svg_handle_tw, svg_tw, table_caption_tw, table_cell_tw, table_header_cell_tw,
+        table_row_tw, table_tw, table_with_caption_tw, text_tw, tw_resolve, tw_responsive,
+        tw_themed, AlignContent, AlignItems, AlignSelf, AnimationFrame, AnimationPreset,
         AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
         BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
         BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak,
         BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear, Columns, CompactShadow,
         ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags, FlexDirection,
         FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
-        FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
-        GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation, IssAspectRatio,
-        IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow, IssGrid, IssHidden,
-        IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable, IssStyle, IssTable,
-        IssTableCaption, IssTableCell, IssTableRow, IssText, IssTheme, IssViewport, IssVisibility,
-        JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-        ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
-        MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition,
-        OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position,
-        Px, RadialExtent, RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle,
-        StyleRef, TableLayout, TextAlign, TextColorKeyword, TextDecorationLine,
-        TextDecorationStyle, TextDecorationThickness, TextOverflow, TextShadowPreset,
-        TextTransform, TextUnderlineOffset, TextWrap, TransformStyle, TwExt, TwStyle, TwUnit,
+        FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
+        GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation,
+        IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns, IssContext, IssFlex,
+        IssFloatFlow, IssGrid, IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip,
+        IssScrollable, IssStyle, IssSvg, IssTable, IssTableCaption, IssTableCell, IssTableRow,
+        IssText, IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf,
+        LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+        MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType,
+        MixBlendMode, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
+        OverflowWrap, OverscrollBehavior, Position, Px, RadialExtent, RadialShape, ResolvedStyle,
+        ShadowColor, ShadowPreset, StateStyle, StepPosition, StyleRef, SvgFillRule, SvgLineCap,
+        SvgLineJoin, SvgPaint, SvgScene, SvgShape, TableLayout, TextAlign, TextColorKeyword,
+        TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
+        TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TransformStyle,
+        TransitionBehavior, TransitionProperty, TransitionTiming, TwExt, TwStyle, TwUnit,
         VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
     };
 
@@ -139,29 +153,33 @@ pub mod typed {
 /// `tw!`, and widget constructors over the single [`IssStyle`] IR.
 pub mod short {
     pub use crate::{
-        box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-        input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, table_caption_tw,
-        table_cell_tw, table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw,
-        text_tw, tw, tw_resolve, tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf,
+        box_tw, button_tw, col_tw, columns_tw, eval_animation, eval_animation_frame,
+        eval_cubic_bezier, eval_steps, eval_timing, flex_tw, flow_tw, grid_tw, image_tw,
+        inline_box_tw, input_tw, interpolate_styles, list_item_tw, list_tw, palette, row_tw,
+        stack_tw, svg_handle_tw, svg_tw, table_caption_tw, table_cell_tw, table_header_cell_tw,
+        table_row_tw, table_tw, table_with_caption_tw, text_tw, tw, tw_resolve, tw_responsive,
+        tw_themed, AlignContent, AlignItems, AlignSelf, AnimationFrame, AnimationPreset,
         AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
         BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
         BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak,
         BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear, Columns, CompactShadow,
         ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags, FlexDirection,
         FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
-        FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
-        GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation, IssAspectRatio,
-        IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow, IssGrid, IssHidden,
-        IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable, IssStyle, IssTable,
-        IssTableCaption, IssTableCell, IssTableRow, IssText, IssTheme, IssViewport, IssVisibility,
-        JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-        ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
-        MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition,
-        OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position,
-        Px, RadialExtent, RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle,
-        StyleRef, TableLayout, TextAlign, TextColorKeyword, TextDecorationLine,
-        TextDecorationStyle, TextDecorationThickness, TextOverflow, TextShadowPreset,
-        TextTransform, TextUnderlineOffset, TextWrap, TransformStyle, TwExt, TwStyle, TwUnit,
+        FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
+        GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation,
+        IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns, IssContext, IssFlex,
+        IssFloatFlow, IssGrid, IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip,
+        IssScrollable, IssStyle, IssSvg, IssTable, IssTableCaption, IssTableCell, IssTableRow,
+        IssText, IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf,
+        LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+        MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType,
+        MixBlendMode, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
+        OverflowWrap, OverscrollBehavior, Position, Px, RadialExtent, RadialShape, ResolvedStyle,
+        ShadowColor, ShadowPreset, StateStyle, StepPosition, StyleRef, SvgFillRule, SvgLineCap,
+        SvgLineJoin, SvgPaint, SvgScene, SvgShape, TableLayout, TextAlign, TextColorKeyword,
+        TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
+        TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TransformStyle,
+        TransitionBehavior, TransitionProperty, TransitionTiming, TwExt, TwStyle, TwUnit,
         VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
     };
 
@@ -326,6 +344,12 @@ impl IssViewport {
     #[inline]
     pub fn tw<'s>(&self, classes: impl IntoIss<'s>) -> StyleRef<'s> {
         self.resolve(classes)
+    }
+
+    /// Promotes this viewport into an [`IssContext`] pinned at animation timestamp `secs`.
+    #[inline]
+    pub const fn with_animation_time(self, secs: f32) -> IssContext {
+        IssContext::from_viewport(self).with_animation_time(secs)
     }
 }
 
@@ -611,7 +635,7 @@ fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
     }
 }
 
-fn wrap_in_styled_container<'a, Message, Theme, Renderer>(
+pub(crate) fn wrap_in_styled_container<'a, Message, Theme, Renderer>(
     content: Element<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
     align_x_override: Option<alignment::Horizontal>,
@@ -626,7 +650,7 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
 
@@ -1095,7 +1119,7 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -1255,7 +1279,7 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -1440,7 +1464,7 @@ where
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let layers_vec: Vec<Element<'a, Message, Theme, Renderer>> = layers
@@ -1478,7 +1502,7 @@ where
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -1508,7 +1532,7 @@ where
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let (box_w, box_h, _) = resolve_box_lengths(&style);
@@ -1549,7 +1573,7 @@ where
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -1612,7 +1636,7 @@ where
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
@@ -1647,7 +1671,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let mode = style
@@ -1869,7 +1893,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let items_vec: Vec<Element<'a, Message, Theme, Renderer>> = items
@@ -1933,7 +1957,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.is_hidden() {
+    if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
     let txt: Element<'a, Message, Theme, Renderer> =
@@ -2893,5 +2917,85 @@ mod tests {
         assert!(r_md_dark_tw.rotate_none());
         assert!(r_md_dark_tw.scale_none());
         assert!(r_md_dark_tw.zoom_normal());
+    }
+
+    #[test]
+    fn milestone13_macro_animations_transitions_svg_and_a11y() {
+        // 1. Compile-time tw!() == parse_classes == typed builders across Sections 11, 14, 15
+        const TW_M13: TwStyle = tw!(
+            "transition-all transition-discrete duration-400 ease-in-out delay-100 animate-spin \
+             fill-amber-400/70 stroke-emerald-500 stroke-[3px] forced-color-adjust-none sr-only \
+             sm:not-sr-only md:transition-none dark:animate-none dark:fill-none dark:stroke-none"
+        );
+        let runtime = parse_classes(
+            "transition-all transition-discrete duration-400 ease-in-out delay-100 animate-spin \
+             fill-amber-400/70 stroke-emerald-500 stroke-[3px] forced-color-adjust-none sr-only \
+             sm:not-sr-only md:transition-none dark:animate-none dark:fill-none dark:stroke-none",
+        )
+        .unwrap();
+        let typed_s = IssStyle::new()
+            .transition_all()
+            .transition_discrete()
+            .duration(400)
+            .ease_in_out()
+            .delay_100()
+            .animate_spin()
+            .fill(palette::AMBER_400.alpha(70))
+            .stroke(palette::EMERALD_500)
+            .stroke_width_px(3)
+            .forced_color_adjust_none()
+            .sr_only()
+            .sm(|s| s.not_sr_only())
+            .md(|s| s.transition_none())
+            .dark(|s| s.animate_none().fill_none().stroke_none());
+        assert_eq!(TW_M13.into_iss().into_owned(), runtime);
+        assert_eq!(runtime, typed_s);
+
+        // 2. Cubic-bezier & steps math checks
+        assert!((eval_cubic_bezier(0.4, 0.0, 0.2, 1.0, 0.0) - 0.0).abs() < 1e-6);
+        assert!((eval_cubic_bezier(0.4, 0.0, 0.2, 1.0, 1.0) - 1.0).abs() < 1e-6);
+        let mid_eio = eval_cubic_bezier(0.4, 0.0, 0.2, 1.0, 0.5);
+        assert!(mid_eio > 0.7 && mid_eio < 0.85, "ease-in-out(0.5) should be ~0.80, got {mid_eio}");
+        assert!((eval_steps(4, StepPosition::JumpEnd, 0.3) - 0.25).abs() < 1e-5);
+        assert!((eval_steps(4, StepPosition::JumpStart, 0.3) - 0.5).abs() < 1e-5);
+
+        // 3. Keyframe evaluations (spin, pulse, ping, bounce) + IssContext::with_animation_time
+        let ctx_spin = IssContext::new(480.0).with_animation_time(0.25);
+        let spun = ctx_spin.resolve(tw!("w-10 h-10 bg-sky-500 animate-spin"));
+        assert!((spun.rotate().unwrap() - 90.0).abs() < 0.1);
+
+        let pulsed = eval_animation(tw!("w-10 h-10 bg-sky-500 animate-pulse"), 1.0);
+        assert!((pulsed.get_opacity().unwrap() - 0.5).abs() < 0.01);
+
+        let pinged = eval_animation(tw!("w-10 h-10 bg-sky-500 animate-ping"), 0.75);
+        assert!((pinged.get_scale_x().unwrap() - 2.0).abs() < 0.01);
+        assert!(pinged.get_opacity().unwrap() < 0.01);
+
+        let bounced = eval_animation(tw!("w-10 h-10 bg-sky-500 animate-bounce"), 0.0);
+        assert_eq!(bounced.get_translate_y(), Some(BgCoord::Percent(-25.0)));
+        let bounced_mid = eval_animation(tw!("w-10 h-10 bg-sky-500 animate-bounce"), 0.5);
+        assert_eq!(bounced_mid.get_translate_y(), Some(BgCoord::Percent(0.0)));
+
+        // 4. Transition interpolation honors duration, delay, ease, and transition-property
+        let from_s = tw!("w-16 h-10 bg-sky-500 opacity-100 transition-all duration-400 ease-in-out");
+        let to_s = tw!("w-32 h-10 bg-emerald-500 opacity-50 transition-all duration-400 ease-in-out");
+        let mid_s = interpolate_styles(from_s, to_s, 200.0);
+        assert!(matches!(mid_s.width(), Some(IssLength::Px(w)) if w > 100.0 && w < 125.0));
+        assert!(mid_s.get_opacity().unwrap() < 0.7 && mid_s.get_opacity().unwrap() > 0.52);
+
+        // `transition-colors` must NOT interpolate width
+        let from_c = tw!("w-16 bg-sky-500 transition-colors duration-400 ease-linear");
+        let to_c = tw!("w-32 bg-emerald-500 transition-colors duration-400 ease-linear");
+        let mid_c = interpolate_styles(from_c, to_c, 200.0);
+        assert_eq!(mid_c.width(), Some(IssLength::Px(128.0)));
+        assert_ne!(mid_c.get_bg(), from_c.bg());
+        assert_ne!(mid_c.get_bg(), to_c.bg());
+
+        // 5. Simple widgets remain on FeatureFlags::NONE fast path when using transition-* / forced-color-adjust-*
+        assert_eq!(
+            tw!("p-4 bg-zinc-900 rounded-xl transition duration-300 ease-out forced-color-adjust-none")
+                .features(),
+            FeatureFlags::NONE
+        );
     }
 }

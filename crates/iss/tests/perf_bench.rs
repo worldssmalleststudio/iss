@@ -5,10 +5,11 @@ use std::time::Instant;
 use iced::widget::Space;
 use iced::Element;
 use iss::{
-    box_tw, col_tw, row_tw, table_caption_tw, table_cell_tw, table_row_tw, table_with_caption_tw,
-    text_tw, tw, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdLayout,
-    ColdTextStrings, ColdTransforms, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport,
-    OptF32, ResolvedStyle, StyleFlags, StyleOp, TwStyle,
+    box_tw, col_tw, eval_animation, interpolate_styles, row_tw, svg_tw, table_caption_tw,
+    table_cell_tw, table_row_tw, table_with_caption_tw, text_tw, tw, ColdBackground,
+    ColdBorderOutline, ColdEffects, ColdFilters, ColdLayout, ColdMotionSvg, ColdTextStrings,
+    ColdTransforms, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport, OptF32,
+    ResolvedStyle, StyleFlags, StyleOp, SvgScene, TwStyle,
 };
 
 #[test]
@@ -33,6 +34,7 @@ fn benchmark_core_style_and_view_construction() {
     println!("size_of::<ColdEffects>() = {} B", size_of::<ColdEffects>());
     println!("size_of::<ColdFilters>() = {} B", size_of::<ColdFilters>());
     println!("size_of::<ColdTransforms>() = {} B", size_of::<ColdTransforms>());
+    println!("size_of::<ColdMotionSvg>() = {} B", size_of::<ColdMotionSvg>());
     println!("size_of::<ColdTypography>() = {} B", size_of::<ColdTypography>());
     println!("size_of::<ColdTextStrings>() = {} B", size_of::<ColdTextStrings>());
 
@@ -386,8 +388,41 @@ fn benchmark_core_style_and_view_construction() {
     let m12_table_us = t15.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
     println!("200-node M12 table_with_caption_tw() = {:.2} us", m12_table_us);
 
+    // Benchmark 16: 1,000x Milestone 13 animation eval + transition interpolation
+    let m13_anim = tw!("w-12 h-12 bg-sky-500 rounded-lg animate-spin");
+    let m13_tr_a = tw!("w-16 h-10 bg-sky-500 opacity-100 rounded-md transition-all duration-400 ease-in-out");
+    let m13_tr_b = tw!("w-32 h-10 bg-emerald-500 opacity-60 rounded-xl transition-all duration-400 ease-in-out");
+    let t16 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..500 {
+            black_box(eval_animation(black_box(m13_anim), 0.25));
+            black_box(interpolate_styles(black_box(m13_tr_a), black_box(m13_tr_b), 200.0));
+        }
+    }
+    let m13_motion_us = t16.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000x M13 eval_animation+interpolate_styles() = {:.2} us", m13_motion_us);
+
+    // Benchmark 17: 500x Milestone 13 vector svg_tw() + sr-only view() construction
+    let icon_scene = SvgScene::new(24.0, 24.0)
+        .circle(12.0, 12.0, 9.0)
+        .path("M8 12l3 3 5-6");
+    let m13_svg_style = tw!("size-10 fill-sky-500/30 stroke-sky-400 stroke-2");
+    let m13_sr_style = tw!("sr-only");
+    let t17 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..500 {
+            nodes.push(svg_tw(icon_scene.clone(), m13_svg_style));
+            nodes.push(text_tw("Hidden label", m13_sr_style).into());
+        }
+        black_box(nodes);
+    }
+    let m13_svg_sr_us = t17.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000-node M13 svg_tw+sr-only view() = {:.2} us", m13_svg_sr_us);
+
     assert!(size_of::<ColdEffects>() <= 128);
     assert!(size_of::<ColdFilters>() <= 64);
     assert!(size_of::<ColdTransforms>() <= 64);
+    assert!(size_of::<ColdMotionSvg>() <= 64);
     assert!(size_of::<ColdTextStrings>() <= 160);
 }
