@@ -305,6 +305,9 @@ macro_rules! impl_style_builders {
                 w_max => StyleOp::Width(IssLength::MaxContent);
                 w_fit => StyleOp::Width(IssLength::FitContent);
                 w_screen => StyleOp::Width(IssLength::Screen);
+                w_svw => StyleOp::Width(IssLength::Svw);
+                w_lvw => StyleOp::Width(IssLength::Lvw);
+                w_dvw => StyleOp::Width(IssLength::Dvw);
                 w_3xs => StyleOp::Width(IssLength::Px(256.0));
                 w_2xs => StyleOp::Width(IssLength::Px(288.0));
                 w_xs => StyleOp::Width(IssLength::Px(320.0));
@@ -329,9 +332,18 @@ macro_rules! impl_style_builders {
                 h_max => StyleOp::Height(IssLength::MaxContent);
                 h_fit => StyleOp::Height(IssLength::FitContent);
                 h_screen => StyleOp::Height(IssLength::Screen);
+                h_svh => StyleOp::Height(IssLength::Svh);
+                h_lvh => StyleOp::Height(IssLength::Lvh);
+                h_dvh => StyleOp::Height(IssLength::Dvh);
                 min_w_full => StyleOp::MinWidth(IssLength::Full);
+                min_w_min => StyleOp::MinWidth(IssLength::MinContent);
+                min_w_max => StyleOp::MinWidth(IssLength::MaxContent);
+                min_w_fit => StyleOp::MinWidth(IssLength::FitContent);
                 max_w_full => StyleOp::MaxWidth(IssLength::Full);
                 max_w_none => StyleOp::MaxWidth(IssLength::Auto);
+                max_w_min => StyleOp::MaxWidth(IssLength::MinContent);
+                max_w_max => StyleOp::MaxWidth(IssLength::MaxContent);
+                max_w_fit => StyleOp::MaxWidth(IssLength::FitContent);
                 max_w_3xs => StyleOp::MaxWidth(IssLength::Px(256.0));
                 max_w_2xs => StyleOp::MaxWidth(IssLength::Px(288.0));
                 max_w_xs => StyleOp::MaxWidth(IssLength::Px(320.0));
@@ -347,25 +359,82 @@ macro_rules! impl_style_builders {
                 max_w_7xl => StyleOp::MaxWidth(IssLength::Px(1280.0));
                 max_w_prose => StyleOp::MaxWidth(IssLength::Ch(65.0));
                 min_h_full => StyleOp::MinHeight(IssLength::Full);
+                min_h_screen => StyleOp::MinHeight(IssLength::Screen);
+                min_h_min => StyleOp::MinHeight(IssLength::MinContent);
+                min_h_max => StyleOp::MinHeight(IssLength::MaxContent);
+                min_h_fit => StyleOp::MinHeight(IssLength::FitContent);
                 max_h_full => StyleOp::MaxHeight(IssLength::Full);
                 max_h_none => StyleOp::MaxHeight(IssLength::Auto);
+                max_h_screen => StyleOp::MaxHeight(IssLength::Screen);
+                max_h_min => StyleOp::MaxHeight(IssLength::MinContent);
+                max_h_max => StyleOp::MaxHeight(IssLength::MaxContent);
+                max_h_fit => StyleOp::MaxHeight(IssLength::FitContent);
                 inline_full => StyleOp::InlineSize(IssLength::Full);
                 inline_auto => StyleOp::InlineSize(IssLength::Auto);
                 inline_half => StyleOp::InlineSize(IssLength::Fraction(1, 2));
                 inline_min => StyleOp::InlineSize(IssLength::MinContent);
                 inline_max => StyleOp::InlineSize(IssLength::MaxContent);
                 inline_fit => StyleOp::InlineSize(IssLength::FitContent);
+                inline_screen => StyleOp::InlineSize(IssLength::Screen);
+                inline_svw => StyleOp::InlineSize(IssLength::Svw);
+                inline_lvw => StyleOp::InlineSize(IssLength::Lvw);
+                inline_dvw => StyleOp::InlineSize(IssLength::Dvw);
+                inline_3xs => StyleOp::InlineSize(IssLength::Px(256.0));
+                inline_2xs => StyleOp::InlineSize(IssLength::Px(288.0));
+                inline_xs => StyleOp::InlineSize(IssLength::Px(320.0));
+                inline_sm => StyleOp::InlineSize(IssLength::Px(384.0));
+                inline_md => StyleOp::InlineSize(IssLength::Px(448.0));
+                inline_lg => StyleOp::InlineSize(IssLength::Px(512.0));
+                inline_xl => StyleOp::InlineSize(IssLength::Px(576.0));
+                inline_2xl => StyleOp::InlineSize(IssLength::Px(672.0));
+                inline_3xl => StyleOp::InlineSize(IssLength::Px(768.0));
+                inline_4xl => StyleOp::InlineSize(IssLength::Px(896.0));
+                inline_5xl => StyleOp::InlineSize(IssLength::Px(1024.0));
+                inline_6xl => StyleOp::InlineSize(IssLength::Px(1152.0));
+                inline_7xl => StyleOp::InlineSize(IssLength::Px(1280.0));
                 min_inline_full => StyleOp::MinInlineSize(IssLength::Full);
+                min_inline_min => StyleOp::MinInlineSize(IssLength::MinContent);
+                min_inline_max => StyleOp::MinInlineSize(IssLength::MaxContent);
+                min_inline_fit => StyleOp::MinInlineSize(IssLength::FitContent);
                 max_inline_full => StyleOp::MaxInlineSize(IssLength::Full);
                 max_inline_none => StyleOp::MaxInlineSize(IssLength::Auto);
+                max_inline_min => StyleOp::MaxInlineSize(IssLength::MinContent);
+                max_inline_max => StyleOp::MaxInlineSize(IssLength::MaxContent);
+                max_inline_fit => StyleOp::MaxInlineSize(IssLength::FitContent);
+                max_inline_3xs => StyleOp::MaxInlineSize(IssLength::Px(256.0));
+                max_inline_2xs => StyleOp::MaxInlineSize(IssLength::Px(288.0));
+                max_inline_xs => StyleOp::MaxInlineSize(IssLength::Px(320.0));
+                max_inline_sm => StyleOp::MaxInlineSize(IssLength::Px(384.0));
+                max_inline_md => StyleOp::MaxInlineSize(IssLength::Px(448.0));
+                max_inline_lg => StyleOp::MaxInlineSize(IssLength::Px(512.0));
+                max_inline_xl => StyleOp::MaxInlineSize(IssLength::Px(576.0));
+                max_inline_2xl => StyleOp::MaxInlineSize(IssLength::Px(672.0));
+                max_inline_3xl => StyleOp::MaxInlineSize(IssLength::Px(768.0));
+                max_inline_4xl => StyleOp::MaxInlineSize(IssLength::Px(896.0));
+                max_inline_5xl => StyleOp::MaxInlineSize(IssLength::Px(1024.0));
+                max_inline_6xl => StyleOp::MaxInlineSize(IssLength::Px(1152.0));
+                max_inline_7xl => StyleOp::MaxInlineSize(IssLength::Px(1280.0));
+                max_inline_prose => StyleOp::MaxInlineSize(IssLength::Ch(65.0));
                 block_full => StyleOp::BlockSize(IssLength::Full);
                 block_auto => StyleOp::BlockSize(IssLength::Auto);
                 block_min => StyleOp::BlockSize(IssLength::MinContent);
                 block_max => StyleOp::BlockSize(IssLength::MaxContent);
                 block_fit => StyleOp::BlockSize(IssLength::FitContent);
+                block_screen => StyleOp::BlockSize(IssLength::Screen);
+                block_svh => StyleOp::BlockSize(IssLength::Svh);
+                block_lvh => StyleOp::BlockSize(IssLength::Lvh);
+                block_dvh => StyleOp::BlockSize(IssLength::Dvh);
                 min_block_full => StyleOp::MinBlockSize(IssLength::Full);
+                min_block_screen => StyleOp::MinBlockSize(IssLength::Screen);
+                min_block_min => StyleOp::MinBlockSize(IssLength::MinContent);
+                min_block_max => StyleOp::MinBlockSize(IssLength::MaxContent);
+                min_block_fit => StyleOp::MinBlockSize(IssLength::FitContent);
                 max_block_full => StyleOp::MaxBlockSize(IssLength::Full);
                 max_block_none => StyleOp::MaxBlockSize(IssLength::Auto);
+                max_block_screen => StyleOp::MaxBlockSize(IssLength::Screen);
+                max_block_min => StyleOp::MaxBlockSize(IssLength::MinContent);
+                max_block_max => StyleOp::MaxBlockSize(IssLength::MaxContent);
+                max_block_fit => StyleOp::MaxBlockSize(IssLength::FitContent);
 
                 // Aspect Ratio
                 aspect_square => StyleOp::AspectRatio(AspectRatio::Ratio(1.0, 1.0));
@@ -756,6 +825,7 @@ macro_rules! impl_style_builders {
                 whitespace_pre_wrap => StyleOp::WhiteSpace(WhiteSpace::PreWrap);
                 whitespace_break_spaces => StyleOp::WhiteSpace(WhiteSpace::BreakSpaces);
                 truncate => StyleOp::Truncate;
+                text_truncate => StyleOp::Truncate;
                 break_normal => StyleOp::WordBreak(WordBreak::Normal);
                 break_all => StyleOp::WordBreak(WordBreak::All);
                 break_keep => StyleOp::WordBreak(WordBreak::Keep);
@@ -978,6 +1048,7 @@ macro_rules! impl_style_builders {
             #[inline] pub fn indent(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::TextIndent(u.to_px())); self }
             #[inline] pub fn indent_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::TextIndent(px.to_px_raw())); self }
             #[inline] pub fn tab_size(mut self, n: u8) -> Self { self.push_op(StyleOp::TabSize(n)); self }
+            #[inline] pub fn tab(mut self, n: u8) -> Self { self.push_op(StyleOp::TabSize(n)); self }
             #[inline] pub fn align_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::VerticalAlign(VerticalAlign::Px(px.to_px_raw()))); self }
             #[inline] pub fn content_str(mut self, s: &str) -> Self { self.set_text_str(TextStrSlot::Content, s); self }
 

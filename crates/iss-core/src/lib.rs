@@ -13,18 +13,19 @@ pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
     compute_features, AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak,
-    BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdLayout, ColdStorage, ColdTypography,
-    Columns, CompactGridTrack, CompiledStyle, ContentValue, DecorationColor, Display, FeatureFlags,
+    BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdLayout, ColdStorage,
+    ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns,
+    CompactGridTrack, CompiledStyle, ContentValue, DecorationColor, Display, FeatureFlags,
     FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
     FontVariantNumeric, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation, IssLength, IssOffset, IssStyle,
-    IssTheme, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OptF32, Overflow,
-    OverflowWrap, OverscrollBehavior, Position, ResolvedStyle, ShadowPreset, StateStyle,
-    StyleFlags, StyleOp, StyleRef, TextAlign, TextColorKeyword, TextDecorationLine,
-    TextDecorationStyle, TextDecorationThickness, TextOverflow, TextStrSlot, TextTransform,
-    TextUnderlineOffset, TextWrap, TwStyle, VariantEntry, VariantKey, VariantStorage,
-    VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
+    GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation, IssLength, IssOffset,
+    IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
+    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition,
+    OptF32, Overflow, OverflowWrap, OverscrollBehavior, Position, ResolvedStyle, ShadowPreset,
+    StateStyle, StaticTypo, StyleFlags, StyleOp, StyleRef, TextAlign, TextColorKeyword,
+    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow, TextStrSlot,
+    TextTransform, TextUnderlineOffset, TextWrap, TwStyle, VariantEntry, VariantKey,
+    VariantStorage, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
     DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
@@ -34,13 +35,31 @@ mod tests {
 
     #[test]
     fn memory_budgets_and_opt_f32_invariants() {
-        assert_eq!(core::mem::size_of::<TwStyle>(), 8);
-        assert_eq!(core::mem::size_of::<OptF32>(), 4);
-        assert_eq!(core::mem::size_of::<StyleFlags>(), 12);
-        assert_eq!(core::mem::size_of::<FeatureFlags>(), 4);
-        assert!(core::mem::size_of::<StyleOp>() <= 16);
-        assert!(core::mem::size_of::<HotStyle>() <= 128);
-        assert!(core::mem::size_of::<IssStyle>() <= 192);
+        const {
+            assert!(core::mem::size_of::<TwStyle>() == 8);
+            assert!(core::mem::size_of::<OptF32>() == 4);
+            assert!(core::mem::size_of::<StyleFlags>() == 12);
+            assert!(StyleFlags::FREE_BITS >= 20);
+            assert!(core::mem::size_of::<FeatureFlags>() == 4);
+            assert!(core::mem::size_of::<StyleOp>() <= 16);
+            assert!(core::mem::size_of::<HotStyle>() <= 128);
+            assert!(core::mem::size_of::<IssStyle>() <= 192);
+            assert!(core::mem::size_of::<ColdLayout>() <= 480);
+            assert!(core::mem::size_of::<ColdTypography>() <= 96);
+            assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
+        }
+        println!(
+            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
+            core::mem::size_of::<TwStyle>(),
+            core::mem::size_of::<HotStyle>(),
+            core::mem::size_of::<IssStyle>(),
+            core::mem::size_of::<StyleFlags>(),
+            StyleFlags::FREE_BITS,
+            core::mem::size_of::<ColdLayout>(),
+            core::mem::size_of::<ColdTypography>(),
+            core::mem::size_of::<ColdTextStrings>(),
+            core::mem::size_of::<CompiledStyle>(),
+        );
 
         assert!(OptF32::NONE.is_none());
         assert!(!OptF32::NONE.is_some());
@@ -920,5 +939,124 @@ mod tests {
         assert_tw_eq("hyphens-manual", IssStyle::new().hyphens_manual());
         assert_tw_eq("content-none", IssStyle::new().content_none());
         assert_tw_eq("content-['Hi_ISS']", IssStyle::new().content_str("Hi ISS"));
+        assert_tw_eq("tab-4", IssStyle::new().tab(4));
+        assert_tw_eq("tab-[6]", IssStyle::new().tab_size(6));
+        assert_tw_eq("font-stretch-62.5%", IssStyle::new().font_stretch_extra_condensed());
+        assert_tw_eq("font-stretch-87.5%", IssStyle::new().font_stretch_semi_condensed());
+        assert_tw_eq("font-stretch-112.5%", IssStyle::new().font_stretch_semi_expanded());
+        assert_tw_eq("font-stretch-[62.5%]", IssStyle::new().font_stretch_extra_condensed());
+        assert_tw_eq("decoration-3", IssStyle::new().decoration_thickness_px(3));
+        assert_tw_eq("decoration-[0.25rem]", IssStyle::new().decoration_thickness_px(4));
+        assert_tw_eq("underline-offset-3", IssStyle::new().underline_offset_px(3));
+        assert_tw_eq("-underline-offset-6", IssStyle::new().underline_offset_px(-6));
+        assert_tw_eq("text-truncate", IssStyle::new().text_truncate());
+        assert_tw_eq("inline-md max-inline-prose block-screen", IssStyle::new().inline_md().max_inline_prose().block_screen());
+        assert_tw_eq("w-svw h-dvh inline-lvw block-svh", IssStyle::new().w_svw().h_dvh().inline_lvw().block_svh());
+    }
+
+    #[test]
+    fn milestone8_opt_variant_overrides_resets_and_cold_storage_isolation() {
+        // 1. StyleFlags headroom and three-tier cold storage isolation
+        assert_eq!(StyleFlags::FREE_BITS, 26);
+
+        // Simple hot-only widget allocates neither ColdLayout nor ColdTypography
+        let hot_only = parse_classes("flex flex-row items-center justify-between p-4 bg-slate-800 rounded-lg text-sm font-bold text-white").unwrap();
+        assert!(matches!(hot_only.cold, ColdStorage::None));
+        assert!(matches!(hot_only.typo, ColdTypoStorage::None));
+
+        // Layout-only cold widget allocates ColdLayout ONLY (0 bytes ColdTypography)
+        let layout_cold = parse_classes("flex-1 min-w-0 z-10 aspect-video box-content").unwrap();
+        assert!(matches!(layout_cold.cold, ColdStorage::Owned(_)));
+        assert!(matches!(layout_cold.typo, ColdTypoStorage::None));
+
+        // Everyday typography allocates ColdTypography ONLY (0 bytes ColdLayout, 0 bytes ColdTextStrings)
+        let typo_cold = parse_classes("underline tracking-wide line-clamp-2 uppercase tabular-nums").unwrap();
+        assert!(matches!(typo_cold.cold, ColdStorage::None));
+        assert!(matches!(typo_cold.typo, ColdTypoStorage::Owned(_)));
+        assert!(typo_cold.typo.strings_ref().is_none());
+
+        // Custom string typography allocates ColdTypoWithStrings ONLY (0 bytes ColdLayout)
+        let typo_str = parse_classes("content-['Hello_World'] font-['Liberation_Mono']").unwrap();
+        assert!(matches!(typo_str.cold, ColdStorage::None));
+        assert!(matches!(typo_str.typo, ColdTypoStorage::OwnedWithStrings(_)));
+        assert_eq!(typo_str.get_content_str(), Some("Hello World"));
+        assert_eq!(typo_str.get_font_family_custom(), Some("Liberation Mono"));
+
+        // 2. Responsive (`sm:`, `md:`, `lg:`), `dark:`, and combined (`md:dark:`) overrides on M8 sizing + typography
+        let responsive = parse_classes(
+            "inline-16 sm:inline-24 md:inline-32 lg:inline-48 block-8 md:block-12 \
+             underline dark:no-underline \
+             tabular-nums slashed-zero dark:normal-nums \
+             line-clamp-2 md:line-clamp-none \
+             uppercase dark:normal-case \
+             truncate md:text-clip \
+             tab-2 md:tab-4 \
+             tracking-tight md:dark:tracking-widest",
+        )
+        .unwrap();
+
+        let base_res = responsive.resolve(320.0, false);
+        assert_eq!(base_res.get_inline_size(), Some(IssLength::Px(64.0)));
+        assert_eq!(base_res.get_block_size(), Some(IssLength::Px(32.0)));
+        assert!(base_res.get_decoration_line().contains(TextDecorationLine::UNDERLINE));
+        assert!(base_res.get_font_variant_numeric().contains(FontVariantNumeric::TABULAR_NUMS));
+        assert!(base_res.get_font_variant_numeric().contains(FontVariantNumeric::SLASHED_ZERO));
+        assert_eq!(base_res.get_line_clamp(), Some(LineClamp::Lines(2)));
+        assert_eq!(base_res.get_text_transform(), Some(TextTransform::Uppercase));
+        assert!(base_res.is_truncate());
+        assert_eq!(base_res.get_tab_size(), Some(2));
+        assert_eq!(base_res.get_letter_spacing(), Some(LetterSpacing::Em(-0.025)));
+
+        let md_dark = responsive.resolve(800.0, true);
+        assert_eq!(md_dark.get_inline_size(), Some(IssLength::Px(128.0)));
+        assert_eq!(md_dark.get_block_size(), Some(IssLength::Px(48.0)));
+        assert!(!md_dark.get_decoration_line().has_any_line());
+        assert!(md_dark.get_decoration_line().contains(TextDecorationLine::NONE));
+        assert!(md_dark.get_font_variant_numeric().contains(FontVariantNumeric::NORMAL));
+        assert!(!md_dark.get_font_variant_numeric().contains(FontVariantNumeric::TABULAR_NUMS));
+        assert_eq!(md_dark.get_line_clamp(), Some(LineClamp::None));
+        assert_eq!(md_dark.get_text_transform(), Some(TextTransform::None));
+        assert!(!md_dark.is_truncate(), "md:text-clip must clear truncate");
+        assert_eq!(md_dark.get_text_overflow(), Some(TextOverflow::Clip));
+        assert_eq!(md_dark.get_tab_size(), Some(4));
+        assert_eq!(md_dark.get_letter_spacing(), Some(LetterSpacing::Em(0.1)));
+
+        let lg_light = responsive.resolve(1100.0, false);
+        assert_eq!(lg_light.get_inline_size(), Some(IssLength::Px(192.0)));
+        assert_eq!(lg_light.get_letter_spacing(), Some(LetterSpacing::Em(-0.025)));
+
+        // 3. Truncate reset via whitespace-normal variant
+        let tr_ws = parse_classes("truncate md:whitespace-normal").unwrap();
+        assert!(tr_ws.resolve(400.0, false).is_truncate());
+        let tr_ws_md = tr_ws.resolve(800.0, false);
+        assert!(!tr_ws_md.is_truncate());
+        assert_eq!(tr_ws_md.get_white_space(), Some(WhiteSpace::Normal));
+
+        // 4. String-backed cold fields under variants (`dark:content-['...']`, `md:font-['...']`, `sm:list-['->']`)
+        let str_variants = parse_classes(
+            "content-['Day'] dark:content-['Night'] md:dark:content-none \
+             font-sans md:font-['Liberation_Mono'] \
+             list-disc sm:list-['->']",
+        )
+        .unwrap();
+        let sv_base = str_variants.resolve(400.0, false);
+        assert_eq!(sv_base.get_content_value(), Some(ContentValue::Text));
+        assert_eq!(sv_base.get_content_str(), Some("Day"));
+        assert_eq!(sv_base.font_family(), Some(FontFamily::Sans));
+        assert_eq!(sv_base.get_font_family_custom(), None);
+        assert_eq!(sv_base.get_list_style_type(), Some(ListStyleType::Disc));
+
+        let sv_sm_dark = str_variants.resolve(660.0, true);
+        assert_eq!(sv_sm_dark.get_content_value(), Some(ContentValue::Text));
+        assert_eq!(sv_sm_dark.get_content_str(), Some("Night"));
+        assert_eq!(sv_sm_dark.get_list_style_type(), Some(ListStyleType::Custom));
+        assert_eq!(sv_sm_dark.get_list_style_type_custom(), Some("'->'"));
+
+        let sv_md_dark = str_variants.resolve(800.0, true);
+        assert_eq!(sv_md_dark.get_content_value(), Some(ContentValue::None));
+        assert_eq!(sv_md_dark.get_content_str(), None);
+        assert!(sv_md_dark.to_inline_css().contains("content: none"));
+        assert_eq!(sv_md_dark.get_font_family_custom(), Some("Liberation Mono"));
+        assert_eq!(sv_md_dark.font_family(), None);
     }
 }

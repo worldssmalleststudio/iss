@@ -1658,7 +1658,7 @@ fn apply_base_token<T: StyleSink>(
             style.set_white_space(WhiteSpace::BreakSpaces);
             return Ok(());
         }
-        "truncate" => {
+        "truncate" | "text-truncate" => {
             style.set_truncate();
             return Ok(());
         }
@@ -2399,8 +2399,11 @@ fn apply_base_token<T: StyleSink>(
         return Err(ParseError::unknown(raw_token));
     }
 
-    // Tab size: tab-size-0, tab-size-2, tab-size-4, tab-size-8, tab-size-<n>, tab-size-[<n>]
-    if let Some(rest) = token.strip_prefix("tab-size-") {
+    // Tab size: canonical Tailwind v4 `tab-<n>` / `tab-[<n>]` and `tab-size-<n>` / `tab-size-[<n>]` alias
+    if let Some(rest) = token
+        .strip_prefix("tab-size-")
+        .or_else(|| token.strip_prefix("tab-"))
+    {
         let n = parse_u8_or_arbitrary(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_tab_size(n);
         return Ok(());
@@ -2846,9 +2849,18 @@ fn parse_font_stretch(token: &str) -> Option<FontStretch> {
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(token);
     if let Some(pct_str) = inner.strip_suffix('%') {
-        let pct: u16 = pct_str.parse().ok()?;
-        if (50..=200).contains(&pct) {
-            return Some(FontStretch::Percent(pct));
+        let pct: f32 = pct_str.parse().ok()?;
+        if pct.is_finite() && (50.0..=200.0).contains(&pct) {
+            if (pct - 62.5).abs() < 1e-3 {
+                return Some(FontStretch::ExtraCondensed);
+            }
+            if (pct - 87.5).abs() < 1e-3 {
+                return Some(FontStretch::SemiCondensed);
+            }
+            if (pct - 112.5).abs() < 1e-3 {
+                return Some(FontStretch::SemiExpanded);
+            }
+            return Some(FontStretch::Percent(pct.round() as u16));
         }
     }
     None
@@ -2884,14 +2896,14 @@ fn parse_decoration_thickness(token: &str) -> Option<TextDecorationThickness> {
     if let Some(px) = parse_arbitrary_px(token) {
         return Some(TextDecorationThickness::Px(px));
     }
-    match token {
-        "0" => Some(TextDecorationThickness::Px(0.0)),
-        "1" => Some(TextDecorationThickness::Px(1.0)),
-        "2" => Some(TextDecorationThickness::Px(2.0)),
-        "4" => Some(TextDecorationThickness::Px(4.0)),
-        "8" => Some(TextDecorationThickness::Px(8.0)),
-        _ => None,
+    if let Some(rem) = parse_arbitrary_rem(token) {
+        return Some(TextDecorationThickness::Px(rem * 16.0));
     }
+    if token.bytes().all(|b| b.is_ascii_digit()) && !token.is_empty() {
+        let n: u8 = token.parse().ok()?;
+        return Some(TextDecorationThickness::Px(f32::from(n)));
+    }
+    None
 }
 
 fn parse_underline_offset(token: &str, negated: bool) -> Option<TextUnderlineOffset> {
@@ -2901,15 +2913,12 @@ fn parse_underline_offset(token: &str, negated: bool) -> Option<TextUnderlineOff
     if let Some(px) = parse_signed_arbitrary_length_px(token) {
         return Some(TextUnderlineOffset::Px(if negated { -px } else { px }));
     }
-    let base = match token {
-        "0" => 0.0_f32,
-        "1" => 1.0_f32,
-        "2" => 2.0_f32,
-        "4" => 4.0_f32,
-        "8" => 8.0_f32,
-        _ => return None,
-    };
-    Some(TextUnderlineOffset::Px(if negated { -base } else { base }))
+    if token.bytes().all(|b| b.is_ascii_digit()) && !token.is_empty() {
+        let n: u8 = token.parse().ok()?;
+        let base = f32::from(n);
+        return Some(TextUnderlineOffset::Px(if negated { -base } else { base }));
+    }
+    None
 }
 
 fn parse_u8_or_arbitrary(token: &str) -> Option<u8> {

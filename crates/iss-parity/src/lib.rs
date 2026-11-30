@@ -3422,6 +3422,63 @@ mod tests {
     }
 
     #[test]
+    fn differential_fast_path_text_is_bit_identical_to_forced_extended_text() {
+        use iss::{col_tw, row_tw, text_tw, text_tw_force_extended, tw};
+
+        let s_title = tw!("w-full text-lg font-bold text-white");
+        let s_center = tw!("w-full text-sm font-semibold text-center text-sky-300 leading-5");
+        let s_right = tw!("w-full text-xs font-mono text-right text-emerald-400");
+        let s_serif = tw!("w-full text-base font-serif italic text-amber-300 leading-6");
+        let s_wrap = tw!("w-full text-xs leading-4 text-zinc-200");
+        let s_nowrap = tw!("text-xs font-medium whitespace-nowrap text-violet-300");
+
+        let build_scene = |force_ext: bool| -> crate::fixtures::ParityElement {
+            let mk_text = |txt: &'static str, s: iss::TwStyle| -> crate::fixtures::ParityElement {
+                let widget = if force_ext {
+                    text_tw_force_extended(txt, s)
+                } else {
+                    text_tw(txt, s)
+                };
+                assert_eq!(
+                    widget.is_fast_path(),
+                    !force_ext,
+                    "text_tw must take Fast path and text_tw_force_extended must take Extended path"
+                );
+                widget.into()
+            };
+
+            let card = col_tw(
+                vec![
+                    mk_text("Fast vs Extended Text Parity", s_title),
+                    mk_text("Centered medium line height 20px", s_center),
+                    mk_text("Right-aligned mono 0123456789", s_right),
+                    mk_text("Serif italic typography check", s_serif),
+                    mk_text(
+                        "Multi-line word wrapping across a constrained container width must match bit for bit between native Iced Text and ExtendedText.",
+                        s_wrap,
+                    ),
+                    row_tw(
+                        vec![
+                            mk_text("Nowrap Left", s_nowrap),
+                            mk_text("Nowrap Right", s_nowrap),
+                        ],
+                        tw!("w-full justify-between items-center"),
+                    ),
+                ],
+                tw!("w-full h-full p-4 gap-2.5 bg-zinc-900 border border-zinc-800 rounded-2xl"),
+            );
+            col_tw(vec![card], tw!("w-full h-full p-3 bg-zinc-950"))
+        };
+
+        let fast_img = crate::harness::render_iced_element(build_scene(false));
+        let ext_img = crate::harness::render_iced_element(build_scene(true));
+        assert_eq!(
+            fast_img.data, ext_img.data,
+            "Native Iced Text fast path and forced ExtendedText path MUST render 100.00% bit-for-bit identical RGBA output"
+        );
+    }
+
+    #[test]
     fn generate_parity_summary_when_requested() {
         if std::env::var("ISS_WRITE_PARITY_MD").ok().as_deref() != Some("1") {
             return;

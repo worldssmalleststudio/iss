@@ -8,6 +8,7 @@
 //! - [`IssList`]: CSS list container (`list_tw`) supporting `list-disc`, `list-decimal`, `list-none`,
 //!   `list-[...]`, `list-inside`, and `list-outside` markers matching Chromium.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::{Mutex, OnceLock};
 
@@ -367,10 +368,63 @@ pub fn normalize_whitespace(input: &str, ws: WhiteSpace, tab_size: u8) -> String
     }
 }
 
+fn apply_text_transform_cow<'a>(
+    input: Cow<'a, str>,
+    transform: Option<TextTransform>,
+) -> Cow<'a, str> {
+    match transform {
+        None | Some(TextTransform::None) => input,
+        _ => Cow::Owned(apply_text_transform(&input, transform)),
+    }
+}
+
+fn normalize_whitespace_cow<'a>(
+    input: Cow<'a, str>,
+    ws: WhiteSpace,
+    tab_size: u8,
+) -> Cow<'a, str> {
+    match ws {
+        WhiteSpace::Normal | WhiteSpace::Nowrap => {
+            let bytes = input.as_bytes();
+            let mut needs_norm = bytes.first() == Some(&b' ') || bytes.last() == Some(&b' ');
+            if !needs_norm {
+                let mut prev_sp = false;
+                for &b in bytes {
+                    if b == b'\t' || b == b'\n' || b == b'\r' {
+                        needs_norm = true;
+                        break;
+                    }
+                    if b == b' ' {
+                        if prev_sp {
+                            needs_norm = true;
+                            break;
+                        }
+                        prev_sp = true;
+                    } else {
+                        prev_sp = false;
+                    }
+                }
+            }
+            if !needs_norm {
+                return input;
+            }
+            Cow::Owned(normalize_whitespace(&input, ws, tab_size))
+        }
+        WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => {
+            if !input.as_bytes().iter().any(|&b| b == b'\r' || b == b'\t') {
+                return input;
+            }
+            Cow::Owned(normalize_whitespace(&input, ws, tab_size))
+        }
+        WhiteSpace::PreLine => Cow::Owned(normalize_whitespace(&input, ws, tab_size)),
+    }
+}
+
 #[derive(Debug, Clone)]
-struct ExtendedConfig {
-    content: String,
+struct ExtendedConfig<'a> {
+    content: Cow<'a, str>,
     width: Length,
+    fast_width: Length,
     height: Length,
     font_size: Option<f32>,
     line_height: Option<LineHeight>,
@@ -394,17 +448,22 @@ struct ExtendedConfig {
     decoration_thickness: TextDecorationThickness,
     underline_offset: TextUnderlineOffset,
     clip_overflow: bool,
+    fast_wrapping: text::Wrapping,
+}
+
+struct PlacedSpan<P: Paragraph> {
+    x_offset: f32,
+    para: P,
 }
 
 struct MeasuredLine<P: Paragraph> {
-    text: String,
     width: f32,
     indent: f32,
-    is_last_in_paragraph: bool,
-    para: Option<P>,
+    spans: Vec<PlacedSpan<P>>,
 }
 
 struct ExtendedState<P: Paragraph> {
+    native_para: Option<P>,
     lines: Vec<MeasuredLine<P>>,
     total_size: Size,
     line_h_px: f32,
@@ -419,6 +478,7 @@ struct ExtendedState<P: Paragraph> {
 impl<P: Paragraph> Default for ExtendedState<P> {
     fn default() -> Self {
         Self {
+            native_para: None,
             lines: Vec::new(),
             total_size: Size::ZERO,
             line_h_px: 20.8,
@@ -432,7 +492,7 @@ impl<P: Paragraph> Default for ExtendedState<P> {
     }
 }
 
-fn quick_hash(s: &str, cfg: &ExtendedConfig) -> u64 {
+fn quick_hash(s: &str, cfg: &ExtendedConfig<'_>) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in s.as_bytes() {
         h ^= u64::from(*b);
@@ -802,9 +862,155 @@ where
     Theme: text::Catalog,
     Renderer: adv_text::Renderer<Font = Font>,
 {
-    cfg: ExtendedConfig,
+    cfg: ExtendedConfig<'a>,
     class: Theme::Class<'a>,
     _marker: std::marker::PhantomData<Renderer>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_tracked_spans<P: Paragraph<Font = Font>>(
+    segment: &str,
+    font: Font,
+    font_sz: f32,
+    iced_lh: adv_text::LineHeight,
+    tracking_px: f32,
+    cx: &mut f32,
+    out: &mut Vec<PlacedSpan<P>>,
+) {
+    let mut prev_prefix_w = 0.0_f32;
+    let mut byte_end = 0usize;
+    let total_chars = segment.chars().count();
+    for (idx, ch) in segment.chars().enumerate() {
+        byte_end += ch.len_utf8();
+        let (prefix_w, prefix_para) =
+            measure_str_plain::<P>(&segment[..byte_end], font, font_sz, iced_lh);
+        let adv = (prefix_w - prev_prefix_w).max(0.0);
+        prev_prefix_w = prefix_w;
+
+        let char_para = if idx == 0 {
+            prefix_para
+        } else {
+            let mut buf = [0u8; 4];
+            let cs = ch.encode_utf8(&mut buf);
+            measure_str_plain::<P>(cs, font, font_sz, iced_lh).1
+        };
+        out.push(PlacedSpan {
+            x_offset: *cx,
+            para: char_para,
+        });
+        *cx += adv;
+        if idx + 1 < total_chars {
+            *cx += tracking_px;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_line_spans<P: Paragraph<Font = Font>>(
+    line_text: &str,
+    is_last_in_paragraph: bool,
+    avail_w: f32,
+    text_align: TextAlign,
+    tabular_nums: bool,
+    max_digit_w: f32,
+    tracking_px: f32,
+    font: Font,
+    font_sz: f32,
+    iced_lh: adv_text::LineHeight,
+) -> Vec<PlacedSpan<P>> {
+    if line_text.is_empty() {
+        return Vec::new();
+    }
+
+    // 1. Justified multi-word non-final line (each word pre-shaped once during layout)
+    if text_align == TextAlign::Justify
+        && !is_last_in_paragraph
+        && tracking_px.abs() < 1e-4
+        && !tabular_nums
+    {
+        let words: Vec<&str> = line_text.split_whitespace().collect();
+        if words.len() >= 2 {
+            let mut shaped: Vec<(f32, P)> = Vec::with_capacity(words.len());
+            let mut sum_w = 0.0_f32;
+            for w_str in &words {
+                let (ww, wp) = measure_str_plain::<P>(w_str, font, font_sz, iced_lh);
+                sum_w += ww;
+                shaped.push((ww, wp));
+            }
+            let gap = ((avail_w - sum_w) / ((words.len() - 1) as f32)).max(0.0);
+            let mut spans = Vec::with_capacity(shaped.len());
+            let mut cx = 0.0_f32;
+            for (ww, wp) in shaped {
+                spans.push(PlacedSpan {
+                    x_offset: cx,
+                    para: wp,
+                });
+                cx += ww + gap;
+            }
+            return spans;
+        }
+    }
+
+    // 2. Fast single-paragraph line (decorations, clamp, transform, whitespace, indent, etc.)
+    if !tabular_nums && tracking_px.abs() < 1e-4 {
+        let (_, p) = measure_str_plain::<P>(line_text, font, font_sz, iced_lh);
+        return vec![PlacedSpan {
+            x_offset: 0.0,
+            para: p,
+        }];
+    }
+
+    // 3. Tabular numerals (fixed-width digit cells + optional tracking, pre-shaped once)
+    if tabular_nums {
+        let mut spans: Vec<PlacedSpan<P>> = Vec::new();
+        let mut cx = 0.0_f32;
+        let mut run = String::new();
+        let flush_run = |run: &mut String, cx: &mut f32, spans: &mut Vec<PlacedSpan<P>>| {
+            if run.is_empty() {
+                return;
+            }
+            if tracking_px.abs() < 1e-4 {
+                let (rw, rp) = measure_str_plain::<P>(run, font, font_sz, iced_lh);
+                spans.push(PlacedSpan {
+                    x_offset: *cx,
+                    para: rp,
+                });
+                *cx += rw;
+            } else {
+                push_tracked_spans::<P>(run, font, font_sz, iced_lh, tracking_px, cx, spans);
+            }
+            run.clear();
+        };
+
+        let chars: Vec<char> = line_text.chars().collect();
+        for (idx, &ch) in chars.iter().enumerate() {
+            if ch.is_ascii_digit() {
+                flush_run(&mut run, &mut cx, &mut spans);
+                let mut buf = [0u8; 4];
+                let ds = ch.encode_utf8(&mut buf);
+                let (dw, dp) = measure_str_plain::<P>(ds, font, font_sz, iced_lh);
+                let dx = ((max_digit_w - dw) * 0.5).max(0.0);
+                spans.push(PlacedSpan {
+                    x_offset: cx + dx,
+                    para: dp,
+                });
+                cx += max_digit_w;
+                if idx + 1 < chars.len() {
+                    cx += tracking_px;
+                }
+            } else {
+                run.push(ch);
+            }
+        }
+        flush_run(&mut run, &mut cx, &mut spans);
+        return spans;
+    }
+
+    // 4. Letter-spacing (tracking) per-grapheme pre-shaped spans preserving kerning advances
+    let mut spans = Vec::with_capacity(line_text.chars().count());
+    let mut cx = 0.0_f32;
+    push_tracked_spans::<P>(line_text, font, font_sz, iced_lh, tracking_px, &mut cx, &mut spans);
+    spans
 }
 
 impl<'a, Theme, Renderer> ExtendedText<'a, Theme, Renderer>
@@ -812,19 +1018,76 @@ where
     Theme: text::Catalog,
     Renderer: adv_text::Renderer<Font = Font>,
 {
+    #[inline]
+    fn can_use_native_paragraph(&self, inside_indent: f32) -> bool {
+        !self.cfg.decoration_line.has_any_line()
+            && self.cfg.letter_spacing.is_none()
+            && !self.cfg.tabular_nums
+            && self.cfg.text_align != TextAlign::Justify
+            && self.cfg.line_clamp.is_none()
+            && !self.cfg.truncate
+            && self.cfg.text_overflow.is_none()
+            && self.cfg.text_indent == 0.0
+            && inside_indent == 0.0
+            && !matches!(self.cfg.text_wrap, Some(TextWrap::Balance | TextWrap::Pretty))
+            && !matches!(self.cfg.hyphens, Some(Hyphens::Manual | Hyphens::Auto))
+            && matches!(self.cfg.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
+            && !self.cfg.clip_overflow
+    }
+
     fn layout_lines(
         &self,
         state: &mut ExtendedState<Renderer::Paragraph>,
         renderer: &Renderer,
-        max_w: f32,
+        limits: &layout::Limits,
         inside_indent: f32,
-    ) {
+    ) -> layout::Node {
+        if self.can_use_native_paragraph(inside_indent) {
+            let eff_w = self.cfg.fast_width;
+            let eff_h = self.cfg.height;
+            let iced_lh = match (self.cfg.line_height, self.cfg.font_size) {
+                (Some(LineHeight::Relative(r)), Some(sz)) => {
+                    adv_text::LineHeight::Absolute(Pixels((sz * r).round()))
+                }
+                (Some(lh), _) => crate::to_iced_line_height(lh),
+                (None, _) => adv_text::LineHeight::default(),
+            };
+            let h_align = resolve_horizontal_align(Some(self.cfg.text_align));
+            let resolved_size = self.cfg.font_size.map(Pixels).unwrap_or_else(|| renderer.default_size());
+            let resolved_font = self.cfg.font.unwrap_or_else(|| renderer.default_font());
+
+            return layout::sized(limits, eff_w, eff_h, |inner_limits| {
+                let bounds = inner_limits.max();
+                let para = Renderer::Paragraph::with_text(adv_text::Text {
+                    content: &self.cfg.content,
+                    bounds,
+                    size: resolved_size,
+                    line_height: iced_lh,
+                    font: resolved_font,
+                    horizontal_alignment: h_align,
+                    vertical_alignment: alignment::Vertical::Top,
+                    shaping: adv_text::Shaping::Advanced,
+                    wrapping: self.cfg.fast_wrapping,
+                });
+                let min_b = para.min_bounds();
+                state.native_para = Some(para);
+                state.lines.clear();
+                state.total_size = min_b;
+                min_b
+            });
+        }
+
+        state.native_para = None;
+        let limits = limits.width(self.cfg.width).height(self.cfg.height);
+        let max_w = limits.max().width;
+
         let content_hash = quick_hash(&self.cfg.content, &self.cfg);
         if (state.cached_max_w - max_w).abs() < 0.05
             && (state.cached_inside_indent - inside_indent).abs() < 0.05
             && state.cached_content_hash == content_hash
         {
-            return;
+            let resolved = limits.resolve(self.cfg.width, self.cfg.height, state.total_size);
+            return layout::Node::new(resolved);
         }
 
         let font_sz = self
@@ -991,36 +1254,41 @@ where
             }
         }
 
-        let needs_custom_draw = tracking_px.abs() >= 1e-4
-            || self.cfg.tabular_nums
-            || self.cfg.text_align == TextAlign::Justify;
-
         let mut max_line_w: f32 = 0.0;
-        let mut measured: Vec<MeasuredLine<Renderer::Paragraph>> =
-            Vec::with_capacity(raw_lines.len());
-        for (txt, w, ind, is_last) in raw_lines {
-            max_line_w = max_line_w.max((w + ind).max(0.0));
-            let para = if !needs_custom_draw {
-                let (_, p) = measure_str_plain::<Renderer::Paragraph>(&txt, resolved_font, font_sz, iced_lh);
-                Some(p)
-            } else {
-                None
-            };
-            measured.push(MeasuredLine {
-                text: txt,
-                width: w,
-                indent: ind,
-                is_last_in_paragraph: is_last,
-                para,
-            });
+        for (_, w, ind, _) in &raw_lines {
+            max_line_w = max_line_w.max((*w + *ind).max(0.0));
         }
 
-        let total_h = (measured.len().max(1) as f32) * line_h_px;
+        let total_h = (raw_lines.len().max(1) as f32) * line_h_px;
         let final_w = if max_w.is_finite() && (self.cfg.clip_overflow || self.cfg.truncate) {
             max_line_w.min(max_w)
         } else {
             max_line_w
         };
+        let resolved = limits.resolve(self.cfg.width, self.cfg.height, Size::new(final_w, total_h));
+
+        let mut measured: Vec<MeasuredLine<Renderer::Paragraph>> =
+            Vec::with_capacity(raw_lines.len());
+        for (txt, w, ind, is_last) in raw_lines {
+            let avail_w = (resolved.width - ind).max(0.0);
+            let spans = build_line_spans::<Renderer::Paragraph>(
+                &txt,
+                is_last,
+                avail_w,
+                self.cfg.text_align,
+                self.cfg.tabular_nums,
+                max_digit_w,
+                tracking_px,
+                resolved_font,
+                font_sz,
+                iced_lh,
+            );
+            measured.push(MeasuredLine {
+                width: w,
+                indent: ind,
+                spans,
+            });
+        }
 
         state.lines = measured;
         state.total_size = Size::new(final_w, total_h);
@@ -1031,181 +1299,7 @@ where
         state.cached_max_w = max_w;
         state.cached_inside_indent = inside_indent;
         state.cached_content_hash = content_hash;
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_line_text(
-        &self,
-        line: &MeasuredLine<Renderer::Paragraph>,
-        state: &ExtendedState<Renderer::Paragraph>,
-        renderer: &mut Renderer,
-        x: f32,
-        y: f32,
-        avail_w: f32,
-        color: Color,
-        clip_bounds: Rectangle,
-    ) {
-        if line.text.is_empty() {
-            return;
-        }
-        let iced_lh = adv_text::LineHeight::Absolute(Pixels(state.line_h_px));
-        let tracking_px = self
-            .cfg
-            .letter_spacing
-            .map_or(0.0, |ls| ls.resolve_px(state.font_sz_px));
-
-        // 1. Justified multi-word non-final line
-        if self.cfg.text_align == TextAlign::Justify
-            && !line.is_last_in_paragraph
-            && tracking_px.abs() < 1e-4
-            && !self.cfg.tabular_nums
-        {
-            let words: Vec<&str> = line.text.split_whitespace().collect();
-            if words.len() >= 2 {
-                let mut widths: Vec<f32> = Vec::with_capacity(words.len());
-                let mut sum_w = 0.0_f32;
-                for w_str in &words {
-                    let (ww, _) = measure_str_plain::<Renderer::Paragraph>(
-                        w_str,
-                        state.resolved_font,
-                        state.font_sz_px,
-                        iced_lh,
-                    );
-                    widths.push(ww);
-                    sum_w += ww;
-                }
-                let gap = ((avail_w - sum_w) / ((words.len() - 1) as f32)).max(0.0);
-                let mut cx = x;
-                for (w_str, ww) in words.iter().zip(widths.iter()) {
-                    fill_owned_text(
-                        renderer,
-                        w_str,
-                        state.resolved_font,
-                        state.font_sz_px,
-                        iced_lh,
-                        Point::new(cx, y),
-                        color,
-                        clip_bounds,
-                    );
-                    cx += ww + gap;
-                }
-                return;
-            }
-        }
-
-        // 2. Fast single-paragraph line draw
-        if let Some(ref para) = line.para {
-            renderer.fill_paragraph(para, Point::new(x, y), color, clip_bounds);
-            return;
-        }
-
-        // 3. Tabular numerals (fixed-width digit cells)
-        if self.cfg.tabular_nums {
-            let mut cx = x;
-            let mut run = String::new();
-            let flush_run = |run: &mut String, cx: &mut f32, renderer: &mut Renderer| {
-                if run.is_empty() {
-                    return;
-                }
-                if tracking_px.abs() < 1e-4 {
-                    let (rw, _) = measure_str_plain::<Renderer::Paragraph>(
-                        run,
-                        state.resolved_font,
-                        state.font_sz_px,
-                        iced_lh,
-                    );
-                    fill_owned_text(
-                        renderer,
-                        run,
-                        state.resolved_font,
-                        state.font_sz_px,
-                        iced_lh,
-                        Point::new(*cx, y),
-                        color,
-                        clip_bounds,
-                    );
-                    *cx += rw;
-                } else {
-                    draw_tracked_segment::<Renderer>(
-                        run,
-                        state.resolved_font,
-                        state.font_sz_px,
-                        iced_lh,
-                        tracking_px,
-                        cx,
-                        y,
-                        color,
-                        clip_bounds,
-                        renderer,
-                    );
-                }
-                run.clear();
-            };
-
-            let chars: Vec<char> = line.text.chars().collect();
-            for (idx, &ch) in chars.iter().enumerate() {
-                if ch.is_ascii_digit() {
-                    flush_run(&mut run, &mut cx, renderer);
-                    let mut buf = [0u8; 4];
-                    let ds = ch.encode_utf8(&mut buf);
-                    let (dw, _) = measure_str_plain::<Renderer::Paragraph>(
-                        ds,
-                        state.resolved_font,
-                        state.font_sz_px,
-                        iced_lh,
-                    );
-                    let dx = ((state.max_digit_w - dw) * 0.5).max(0.0);
-                    fill_owned_text(
-                        renderer,
-                        ds,
-                        state.resolved_font,
-                        state.font_sz_px,
-                        iced_lh,
-                        Point::new(cx + dx, y),
-                        color,
-                        clip_bounds,
-                    );
-                    cx += state.max_digit_w;
-                    if idx + 1 < chars.len() {
-                        cx += tracking_px;
-                    }
-                } else {
-                    run.push(ch);
-                }
-            }
-            flush_run(&mut run, &mut cx, renderer);
-            return;
-        }
-
-        // 4. Letter-spacing (tracking) per-grapheme draw preserving shaped kerning advances
-        if tracking_px.abs() >= 1e-4 {
-            let mut cx = x;
-            draw_tracked_segment::<Renderer>(
-                &line.text,
-                state.resolved_font,
-                state.font_sz_px,
-                iced_lh,
-                tracking_px,
-                &mut cx,
-                y,
-                color,
-                clip_bounds,
-                renderer,
-            );
-            return;
-        }
-
-        // Fallback single line draw
-        fill_owned_text(
-            renderer,
-            &line.text,
-            state.resolved_font,
-            state.font_sz_px,
-            iced_lh,
-            Point::new(x, y),
-            color,
-            clip_bounds,
-        );
+        layout::Node::new(resolved)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1240,7 +1334,7 @@ where
         }
 
         let half_leading = ((line_h - font_sz * 1.21) * 0.5).max(0.0);
-        let baseline_y = line_y + half_leading + font_sz * 0.82;
+        let baseline_y = line_y + half_leading + font_sz * 0.835;
 
         let draw_stroke = |renderer: &mut Renderer, y: f32| {
             draw_styled_line(renderer, x, y, width, thickness, self.cfg.decoration_style, color);
@@ -1248,80 +1342,18 @@ where
 
         if self.cfg.decoration_line.contains(TextDecorationLine::UNDERLINE) {
             let offset = match self.cfg.underline_offset {
-                TextUnderlineOffset::Px(px) => px + 1.6,
-                TextUnderlineOffset::Auto => (font_sz * 0.14).max(1.5),
+                TextUnderlineOffset::Px(px) => px + 1.5,
+                TextUnderlineOffset::Auto => 2.0,
             };
             draw_stroke(renderer, (baseline_y + offset).round());
         }
         if self.cfg.decoration_line.contains(TextDecorationLine::OVERLINE) {
-            let oy = (line_y + half_leading - font_sz * 0.12).max(line_y).round();
+            let oy = (line_y + half_leading - font_sz * 0.12 - (thickness - 1.0)).round();
             draw_stroke(renderer, oy);
         }
         if self.cfg.decoration_line.contains(TextDecorationLine::LINE_THROUGH) {
             let sy = (baseline_y - font_sz * 0.30).round();
             draw_stroke(renderer, sy);
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn fill_owned_text<Renderer: adv_text::Renderer<Font = Font>>(
-    renderer: &mut Renderer,
-    content: &str,
-    font: Font,
-    font_sz: f32,
-    line_height: adv_text::LineHeight,
-    pos: Point,
-    color: Color,
-    clip_bounds: Rectangle,
-) {
-    renderer.fill_text(
-        adv_text::Text {
-            content: content.to_owned(),
-            bounds: Size::new(f32::INFINITY, f32::INFINITY),
-            size: Pixels(font_sz),
-            line_height,
-            font,
-            horizontal_alignment: alignment::Horizontal::Left,
-            vertical_alignment: alignment::Vertical::Top,
-            shaping: adv_text::Shaping::Advanced,
-            wrapping: adv_text::Wrapping::None,
-        },
-        pos,
-        color,
-        clip_bounds,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_tracked_segment<Renderer: adv_text::Renderer<Font = Font>>(
-    segment: &str,
-    font: Font,
-    font_sz: f32,
-    iced_lh: adv_text::LineHeight,
-    tracking_px: f32,
-    cx: &mut f32,
-    y: f32,
-    color: Color,
-    clip_bounds: Rectangle,
-    renderer: &mut Renderer,
-) {
-    let mut prev_prefix_w = 0.0_f32;
-    let mut byte_end = 0usize;
-    let total_chars = segment.chars().count();
-    for (idx, ch) in segment.chars().enumerate() {
-        byte_end += ch.len_utf8();
-        let (prefix_w, _) =
-            measure_str_plain::<Renderer::Paragraph>(&segment[..byte_end], font, font_sz, iced_lh);
-        let adv = (prefix_w - prev_prefix_w).max(0.0);
-        prev_prefix_w = prefix_w;
-
-        let mut buf = [0u8; 4];
-        let cs = ch.encode_utf8(&mut buf);
-        fill_owned_text(renderer, cs, font, font_sz, iced_lh, Point::new(*cx, y), color, clip_bounds);
-        *cx += adv;
-        if idx + 1 < total_chars {
-            *cx += tracking_px;
         }
     }
 }
@@ -1359,7 +1391,7 @@ fn draw_styled_line<Renderer: iced::advanced::Renderer>(
             fill_rect(renderer, x, y, width, thickness);
         }
         TextDecorationStyle::Double => {
-            let gap = (thickness * 0.85).max(1.5).round();
+            let gap = thickness.max(1.0).round();
             fill_rect(renderer, x, y, width, thickness);
             fill_rect(renderer, x, y + thickness + gap, width, thickness);
         }
@@ -1387,12 +1419,13 @@ fn draw_styled_line<Renderer: iced::advanced::Renderer>(
         TextDecorationStyle::Wavy => {
             let amp = (thickness * 0.95).clamp(1.2, 2.5);
             let period = (amp * 4.5).max(6.0);
+            let center_y = y + amp + 0.5;
             let mut offset = 0.0_f32;
             while offset < width {
                 let phase = (offset / period) * core::f32::consts::TAU;
                 let dy = phase.sin() * amp;
                 let sw = 1.0_f32.min(width - offset);
-                fill_rect(renderer, x + offset, y + dy, sw, thickness.max(1.0));
+                fill_rect(renderer, x + offset, center_y + dy, sw, thickness.max(1.0));
                 offset += 1.0;
             }
         }
@@ -1414,7 +1447,12 @@ where
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(self.cfg.width, self.cfg.height)
+        let w = if self.can_use_native_paragraph(0.0) {
+            self.cfg.fast_width
+        } else {
+            self.cfg.width
+        };
+        Size::new(w, self.cfg.height)
     }
 
     fn layout(
@@ -1423,15 +1461,11 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let limits = limits.width(self.cfg.width).height(self.cfg.height);
-        let max_w = limits.max().width;
         let inside_indent = current_list_inside_indent();
         let state = tree
             .state
             .downcast_mut::<ExtendedState<Renderer::Paragraph>>();
-        self.layout_lines(state, renderer, max_w, inside_indent);
-        let resolved = limits.resolve(self.cfg.width, self.cfg.height, state.total_size);
-        layout::Node::new(resolved)
+        self.layout_lines(state, renderer, limits, inside_indent)
     }
 
     fn draw(
@@ -1445,6 +1479,28 @@ where
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
+        let state = tree
+            .state
+            .downcast_ref::<ExtendedState<Renderer::Paragraph>>();
+        let tstyle = theme.style(&self.class);
+        let color = self.cfg.color.or(tstyle.color).unwrap_or(defaults.text_color);
+
+        // Native single-paragraph fast mode (100.00% bit-identical to `iced::widget::Text::draw`).
+        if let Some(ref para) = state.native_para {
+            let x = match para.horizontal_alignment() {
+                alignment::Horizontal::Left => bounds.x,
+                alignment::Horizontal::Center => bounds.center_x(),
+                alignment::Horizontal::Right => bounds.x + bounds.width,
+            };
+            let y = match para.vertical_alignment() {
+                alignment::Vertical::Top => bounds.y,
+                alignment::Vertical::Center => bounds.center_y(),
+                alignment::Vertical::Bottom => bounds.y + bounds.height,
+            };
+            renderer.fill_paragraph(para, Point::new(x, y), color, *viewport);
+            return;
+        }
+
         let clip_bounds = if self.cfg.clip_overflow || self.cfg.truncate {
             match bounds.intersection(viewport) {
                 Some(r) => r,
@@ -1453,12 +1509,6 @@ where
         } else {
             *viewport
         };
-
-        let state = tree
-            .state
-            .downcast_ref::<ExtendedState<Renderer::Paragraph>>();
-        let tstyle = theme.style(&self.class);
-        let color = self.cfg.color.or(tstyle.color).unwrap_or(defaults.text_color);
 
         let text_y_cal = if state.line_h_px - state.font_sz_px * 1.21 >= 2.5 {
             -1.0
@@ -1476,16 +1526,15 @@ where
                 };
                 let lx = bounds.x + line.indent + align_x;
                 let ly = bounds.y + (idx as f32) * state.line_h_px;
-                self.draw_line_text(
-                    line,
-                    state,
-                    renderer,
-                    lx,
-                    ly + text_y_cal,
-                    avail_w,
-                    color,
-                    clip,
-                );
+                let ty = ly + text_y_cal;
+                for span in &line.spans {
+                    renderer.fill_paragraph(
+                        &span.para,
+                        Point::new(lx + span.x_offset, ty),
+                        color,
+                        clip,
+                    );
+                }
                 self.draw_decorations(
                     renderer,
                     lx,
@@ -1551,6 +1600,13 @@ where
         Self::from_style_opts(content, style, true)
     }
 
+    pub(crate) fn from_style_forced_extended(
+        content: impl text::IntoFragment<'a>,
+        style: &StyleRef<'_>,
+    ) -> Self {
+        Self::from_style_opts(content, style, true)
+    }
+
     fn from_style_opts(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
@@ -1559,6 +1615,8 @@ where
         let needs_extended = force_extended
             || style.features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY)
             || style.truncate();
+
+        let fast_wrapping = resolve_fast_wrapping(style);
 
         if !needs_extended {
             let mut t = Text::new(content).shaping(text::Shaping::Advanced);
@@ -1583,12 +1641,11 @@ where
             if let Some(align) = style.text_align() {
                 t = t.align_x(resolve_horizontal_align(Some(align)));
             }
-            let wrapping = resolve_fast_wrapping(style);
-            if wrapping != text::Wrapping::Word {
-                t = t.wrapping(wrapping);
+            if fast_wrapping != text::Wrapping::Word {
+                t = t.wrapping(fast_wrapping);
             }
             if let Some(w) = style.effective_width() {
-                if wrapping != text::Wrapping::None {
+                if fast_wrapping != text::Wrapping::None {
                     t = t.width(length_for_text(w));
                 }
             }
@@ -1601,10 +1658,10 @@ where
         }
 
         let frag = content.into_fragment();
-        let raw_content: String = match style.content_value() {
-            Some(ContentValue::None) => String::new(),
-            Some(ContentValue::Text) => style.content_str().unwrap_or("").to_owned(),
-            None => frag.into_owned(),
+        let raw_content: Cow<'a, str> = match style.content_value() {
+            Some(ContentValue::None) => Cow::Borrowed(""),
+            Some(ContentValue::Text) => Cow::Owned(style.content_str().unwrap_or("").to_owned()),
+            None => frag,
         };
 
         let ws = if style.truncate() {
@@ -1613,8 +1670,8 @@ where
             style.white_space().unwrap_or(WhiteSpace::Normal)
         };
         let tab_size = style.tab_size().unwrap_or(8);
-        let normalized = normalize_whitespace(&raw_content, ws, tab_size);
-        let transformed = apply_text_transform(&normalized, style.text_transform());
+        let normalized = normalize_whitespace_cow(raw_content, ws, tab_size);
+        let transformed = apply_text_transform_cow(normalized, style.text_transform());
 
         let clamp_n = match style.line_clamp() {
             Some(LineClamp::Lines(n)) if n >= 1 => Some(n),
@@ -1624,6 +1681,11 @@ where
             Some(w) => length_for_text(w),
             None => Length::Shrink,
         };
+        let fast_width = if fast_wrapping == text::Wrapping::None {
+            Length::Shrink
+        } else {
+            width
+        };
         let height = match style.effective_height() {
             Some(h) => length_for_text(h),
             None => Length::Shrink,
@@ -1632,6 +1694,7 @@ where
         let cfg = ExtendedConfig {
             content: transformed,
             width,
+            fast_width,
             height,
             font_size: style.font_size(),
             line_height: style.resolved_line_height(),
@@ -1666,6 +1729,7 @@ where
                     style.text_overflow(),
                     Some(TextOverflow::Clip | TextOverflow::Ellipsis)
                 ),
+            fast_wrapping,
         };
 
         Self {
@@ -1858,25 +1922,6 @@ impl<'a, Message, Theme, Renderer> IssList<'a, Message, Theme, Renderer> {
             }
         }
     }
-
-    fn inside_marker_indent<P: Paragraph<Font = Font>>(&self, idx: usize) -> f32 {
-        if self.position != ListStylePosition::Inside {
-            return 0.0;
-        }
-        match self.list_type {
-            ListStyleType::None => 0.0,
-            ListStyleType::Disc => (self.font_size * 1.45).round(),
-            ListStyleType::Decimal | ListStyleType::Custom => {
-                if let Some(m) = self.marker_text(idx) {
-                    let lh = adv_text::LineHeight::Absolute(Pixels(self.line_height));
-                    let (mw, _) = measure_str_plain::<P>(&m, self.font, self.font_size, lh);
-                    (mw + self.font_size * 0.35).ceil()
-                } else {
-                    0.0
-                }
-            }
-        }
-    }
 }
 
 fn to_roman(mut n: usize) -> String {
@@ -1905,11 +1950,31 @@ fn to_roman(mut n: usize) -> String {
     out
 }
 
+struct IssListState<P: Paragraph> {
+    markers: Vec<Option<(f32, P)>>,
+}
+
+impl<P: Paragraph> Default for IssListState<P> {
+    fn default() -> Self {
+        Self {
+            markers: Vec::new(),
+        }
+    }
+}
+
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssList<'a, Message, Theme, Renderer>
 where
     Renderer: adv_text::Renderer<Font = Font>,
 {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<IssListState<Renderer::Paragraph>>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(IssListState::<Renderer::Paragraph>::default())
+    }
+
     fn children(&self) -> Vec<Tree> {
         self.items.iter().map(Tree::new).collect()
     }
@@ -1931,13 +1996,40 @@ where
         let limits = limits.width(self.width).height(self.height);
         let max_w = limits.max().width;
         let child_limits = layout::Limits::new(Size::ZERO, Size::new(max_w, f32::INFINITY));
+        let lh = adv_text::LineHeight::Absolute(Pixels(self.line_height));
+
+        // Pre-shape and cache decimal/custom list marker paragraphs once in layout
+        // so `draw()` performs zero allocations and zero `font_system` locks.
+        let list_state = tree
+            .state
+            .downcast_mut::<IssListState<Renderer::Paragraph>>();
+        list_state.markers.clear();
+        list_state.markers.reserve(self.items.len());
 
         let mut nodes: Vec<layout::Node> = Vec::with_capacity(self.items.len());
         let mut cur_y: f32 = 0.0;
         let mut max_child_w: f32 = 0.0;
 
         for (i, child) in self.items.iter().enumerate() {
-            let inside_ind = self.inside_marker_indent::<Renderer::Paragraph>(i);
+            let shaped_marker = match self.list_type {
+                ListStyleType::Decimal | ListStyleType::Custom => self.marker_text(i).map(|m| {
+                    measure_str_plain::<Renderer::Paragraph>(&m, self.font, self.font_size, lh)
+                }),
+                _ => None,
+            };
+            let inside_ind = if self.position == ListStylePosition::Inside {
+                match self.list_type {
+                    ListStyleType::None => 0.0,
+                    ListStyleType::Disc => (self.font_size * 1.45).round(),
+                    ListStyleType::Decimal | ListStyleType::Custom => shaped_marker
+                        .as_ref()
+                        .map_or(0.0, |(mw, _)| (*mw + self.font_size * 0.35).ceil()),
+                }
+            } else {
+                0.0
+            };
+            list_state.markers.push(shaped_marker);
+
             let _guard = if inside_ind > 0.0 {
                 Some(ListInsideIndentGuard::push(inside_ind))
             } else {
@@ -1970,7 +2062,9 @@ where
         viewport: &Rectangle,
     ) {
         let marker_col = self.marker_color.unwrap_or(style.text_color);
-        let lh = adv_text::LineHeight::Absolute(Pixels(self.line_height));
+        let list_state = tree
+            .state
+            .downcast_ref::<IssListState<Renderer::Paragraph>>();
 
         for (i, ((child, child_tree), child_layout)) in self
             .items
@@ -1980,14 +2074,8 @@ where
             .enumerate()
         {
             let cb = child_layout.bounds();
-            let inside_ind = self.inside_marker_indent::<Renderer::Paragraph>(i);
-            let _guard = if inside_ind > 0.0 {
-                Some(ListInsideIndentGuard::push(inside_ind))
-            } else {
-                None
-            };
 
-            // Draw list marker (`disc`, `decimal`, or custom string)
+            // Draw list marker (`disc`, `decimal`, or custom string) with zero per-frame allocations
             match self.list_type {
                 ListStyleType::None => {}
                 ListStyleType::Disc => {
@@ -2016,23 +2104,13 @@ where
                     );
                 }
                 ListStyleType::Decimal | ListStyleType::Custom => {
-                    if let Some(m) = self.marker_text(i) {
-                        let (mw, _) = measure_str_plain::<Renderer::Paragraph>(
-                            &m,
-                            self.font,
-                            self.font_size,
-                            lh,
-                        );
+                    if let Some(Some((mw, ref para))) = list_state.markers.get(i) {
                         let mx = match self.position {
-                            ListStylePosition::Outside => (cb.x - mw - self.font_size * 0.45).round(),
+                            ListStylePosition::Outside => (cb.x - *mw - self.font_size * 0.45).round(),
                             ListStylePosition::Inside => cb.x,
                         };
-                        fill_owned_text(
-                            renderer,
-                            &m,
-                            self.font,
-                            self.font_size,
-                            lh,
+                        renderer.fill_paragraph(
+                            para,
                             Point::new(mx, cb.y),
                             marker_col,
                             *viewport,

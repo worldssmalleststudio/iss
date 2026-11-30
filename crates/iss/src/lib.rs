@@ -63,15 +63,16 @@ pub use iss_core as __private_core;
 pub use iss_core::{
     compute_features, palette, parse_classes, AlignContent, AlignItems, AlignSelf, AspectRatio,
     BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdLayout,
-    ColdStorage, ColdTypography, Columns, CompactGridTrack, CompiledStyle, ContentValue,
-    DecorationColor, Display, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily,
-    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, GridAutoFlow, GridLine,
-    GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation, IssColor,
-    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
-    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-    ObjectFit, ObjectPosition, OptF32, Overflow, OverflowWrap, OverscrollBehavior, ParseError,
-    Position, Px, ResolvedStyle, ShadowPreset, StateStyle, StyleFlags, StyleOp, StyleRef,
-    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    ColdStorage, ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns,
+    CompactGridTrack, CompiledStyle, ContentValue, DecorationColor, Display, FeatureFlags,
+    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    FontVariantNumeric, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation, IssColor, IssLength, IssOffset,
+    IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
+    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition,
+    OptF32, Overflow, OverflowWrap, OverscrollBehavior, ParseError, Position, Px, ResolvedStyle,
+    ShadowPreset, StateStyle, StaticTypo, StyleFlags, StyleOp, StyleRef, TextAlign,
+    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
     TextOverflow, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, TwStyle, TwUnit,
     VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility,
     WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
@@ -532,14 +533,23 @@ fn slim_scrollable_style(status: scrollable::Status) -> scrollable::Style {
 
 fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
     let baseline_hint = style.font_size().map(|sz| {
-        let [pt, _, _, _] = style.resolved_padding();
-        let [bt, _, _, _] = style.resolved_border_widths();
+        let [pt, _, pb, _] = style.resolved_padding();
+        let [bt, _, bb, _] = style.resolved_border_widths();
         let lh = match style.resolved_line_height() {
             Some(LineHeight::Absolute(px)) => px,
             Some(LineHeight::Relative(r)) => (sz * r).round(),
             None => (sz * 1.3).round(),
         };
-        bt + pt + lh * 0.5 + sz * 0.35
+        let content_offset = match (style.align_items(), style.effective_height()) {
+            (Some(AlignItems::Center), Some(IssLength::Px(h))) => {
+                ((h - bt - bb - pt - pb - lh) * 0.5).max(0.0)
+            }
+            (Some(AlignItems::End), Some(IssLength::Px(h))) => {
+                (h - bt - bb - pt - pb - lh).max(0.0)
+            }
+            _ => 0.0,
+        };
+        bt + pt + content_offset + lh * 0.5 + sz * 0.35
     });
     FlexGridItemMeta {
         flex_basis: style.flex_basis(),
@@ -560,7 +570,7 @@ fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
         max_height: style.effective_max_height(),
         baseline_hint,
         vertical_align: style.vertical_align(),
-        font_size: style.font_size().unwrap_or(14.0),
+        font_size: style.font_size().unwrap_or(16.0),
     }
 }
 
@@ -1657,6 +1667,21 @@ where
 {
     let style = classes.into_iss();
     IssText::from_style(content, &style)
+}
+
+/// Differential-testing helper forcing the `ExtendedText` path even for plain styles.
+#[doc(hidden)]
+pub fn text_tw_force_extended<'a, 's, Theme, Renderer>(
+    content: impl text::IntoFragment<'a>,
+    classes: impl IntoIss<'s>,
+) -> IssText<'a, Theme, Renderer>
+where
+    Theme: text::Catalog + 'a,
+    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>,
+{
+    let style = classes.into_iss();
+    IssText::from_style_forced_extended(content, &style)
 }
 
 /// Creates a Tailwind-styled list container (`ul` / `ol`) supporting `list-disc`, `list-decimal`,

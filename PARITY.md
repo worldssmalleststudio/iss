@@ -38,11 +38,11 @@
 | `page_27_place_alignment` | Page 27: 2D Alignment & Place Shorthands (`justify-items-*`, `justify-self-*`, `place-content-*`, `place-items-*`, `place-self-*`) | `480x320` | **98.91%** | 98.26% | 0.228 | >= 98.5% | PASS |
 | `page_28_sizing_spacing_logical` | Page 28: Logical Sizing, Container Stops, Logical Spacing & Negative Margins | `480x320` | **98.62%** | 96.88% | 0.292 | >= 98.5% | PASS |
 | `page_29_font_style_tracking_transform` | Page 29: Font Family, Style, Weight, Stretch, Tracking, Transform & Tabular Nums | `480x320` | **98.08%** | 95.49% | 0.519 | >= 97.5% | PASS |
-| `page_30_text_decoration` | Page 30: Text Decoration Line, Color, Style, Thickness & Underline Offset | `480x320` | **97.87%** | 95.90% | 0.822 | >= 97.5% | PASS |
+| `page_30_text_decoration` | Page 30: Text Decoration Line, Color, Style, Thickness & Underline Offset | `480x320` | **98.06%** | 96.09% | 0.538 | >= 97.5% | PASS |
 | `page_31_clamp_whitespace_wrap` | Page 31: Line Clamp, Truncate, Overflow, Whitespace, Word Break & Tab Size | `480x320` | **97.52%** | 93.71% | 0.469 | >= 97.5% | PASS |
-| `page_32_lists_indent_align` | Page 32: Lists, Text Indent, Vertical Align, Content & Hyphens | `480x320` | **98.04%** | 95.68% | 0.816 | >= 97.5% | PASS |
+| `page_32_lists_indent_align` | Page 32: Lists, Text Indent, Vertical Align, Content & Hyphens | `480x320` | **98.43%** | 96.03% | 0.384 | >= 97.5% | PASS |
 
-**Overall Mean Parity:** `98.87%` (tolerance match) / `94.85%` (exact 0-diff match) / `0.374` RGB MAE across all 33 fixture runs (Pages 1-32).
+**Overall Mean Parity:** `98.88%` (tolerance match) / `94.87%` (exact 0-diff match) / `0.352` RGB MAE across all 33 fixture runs (Pages 1-32).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -95,14 +95,14 @@
 
 ## Tailwind CSS v4 Spacing & Sizing Docs Sidebar Progress (14/14 DONE)
 
-- [x] `padding` (`page_01_spacing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
-- [x] `margin` (`page_07_margins` + `page_28_sizing_spacing_logical`) - **99.82%** / **98.62%** (DONE)
-- [x] `width` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
-- [x] `min-width` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
-- [x] `max-width` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
-- [x] `height` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
-- [x] `min-height` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
-- [x] `max-height` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
+- [x] `padding` (`page_01_spacing`) - **100.00%** (DONE)
+- [x] `margin` (`page_07_margins`) - **99.82%** (DONE)
+- [x] `width` (`page_02_sizing`) - **100.00%** (DONE)
+- [x] `min-width` (`page_02_sizing`) - **100.00%** (DONE)
+- [x] `max-width` (`page_02_sizing`) - **100.00%** (DONE)
+- [x] `height` (`page_02_sizing`) - **100.00%** (DONE)
+- [x] `min-height` (`page_02_sizing`) - **100.00%** (DONE)
+- [x] `max-height` (`page_02_sizing`) - **100.00%** (DONE)
 - [x] `inline-size` (`page_28_sizing_spacing_logical`) - **98.62%** (DONE)
 - [x] `min-inline-size` (`page_28_sizing_spacing_logical`) - **98.62%** (DONE)
 - [x] `max-inline-size` (`page_28_sizing_spacing_logical`) - **98.62%** (DONE)
@@ -123,24 +123,24 @@
 - [x] `letter-spacing` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
 - [x] `line-clamp` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
 - [x] `line-height` (`page_08_typography`) - **97.63%** (DONE)
-- [x] `list-style-image` (`page_32_lists_indent_align`) - **98.04%** (DONE)
-- [x] `list-style-position` (`page_32_lists_indent_align`) - **98.04%** (DONE)
-- [x] `list-style-type` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `list-style-image` (`page_32_lists_indent_align`) - **98.43%** (DONE)
+- [x] `list-style-position` (`page_32_lists_indent_align`) - **98.43%** (DONE)
+- [x] `list-style-type` (`page_32_lists_indent_align`) - **98.43%** (DONE)
 - [x] `text-align` (`page_08_typography`) - **97.63%** (DONE)
 - [x] `color` (`page_08_typography`) - **97.63%** (DONE)
-- [x] `text-decoration-line` (`page_30_text_decoration`) - **97.87%** (DONE)
-- [x] `text-decoration-color` (`page_30_text_decoration`) - **97.87%** (DONE)
-- [x] `text-decoration-style` (`page_30_text_decoration`) - **97.87%** (DONE)
-- [x] `text-decoration-thickness` (`page_30_text_decoration`) - **97.87%** (DONE)
-- [x] `text-underline-offset` (`page_30_text_decoration`) - **97.87%** (DONE)
+- [x] `text-decoration-line` (`page_30_text_decoration`) - **98.06%** (DONE)
+- [x] `text-decoration-color` (`page_30_text_decoration`) - **98.06%** (DONE)
+- [x] `text-decoration-style` (`page_30_text_decoration`) - **98.06%** (DONE)
+- [x] `text-decoration-thickness` (`page_30_text_decoration`) - **98.06%** (DONE)
+- [x] `text-underline-offset` (`page_30_text_decoration`) - **98.06%** (DONE)
 - [x] `text-transform` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
 - [x] `text-overflow` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
 - [x] `text-wrap` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
-- [x] `text-indent` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `text-indent` (`page_32_lists_indent_align`) - **98.43%** (DONE)
 - [x] `tab-size` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
-- [x] `vertical-align` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `vertical-align` (`page_32_lists_indent_align`) - **98.43%** (DONE)
 - [x] `white-space` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
 - [x] `word-break` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
 - [x] `overflow-wrap` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
-- [x] `hyphens` (`page_32_lists_indent_align`) - **98.04%** (DONE)
-- [x] `content` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `hyphens` (`page_32_lists_indent_align`) - **98.43%** (DONE)
+- [x] `content` (`page_32_lists_indent_align`) - **98.43%** (DONE)

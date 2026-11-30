@@ -775,6 +775,32 @@ where
             let (lead_main, between_main) =
                 compute_distribution(free_main, k, justify_to_distribution(self.justify_content));
 
+            // Precompute effective CSS line-box bottom when vertical-align items (e.g. `align-sub`)
+            // extend below the nominal line cross size `lc`.
+            let mut effective_lc = lc;
+            if is_row {
+                let base_y = if line_max_baseline > 0.0 {
+                    line_max_baseline
+                } else {
+                    lc * 0.72
+                };
+                for &idx in line {
+                    let m = metas[idx];
+                    if let Some(va) = m.vertical_align {
+                        if let Some(ref nd) = nodes[idx] {
+                            let h = nd.size().height;
+                            let off = match va {
+                                VerticalAlign::Sub => (base_y - item_baseline[idx] + 4.0).round(),
+                                VerticalAlign::Baseline => (base_y - item_baseline[idx]).round().max(0.0),
+                                VerticalAlign::Px(px) => (base_y - item_baseline[idx] - px).round(),
+                                _ => 0.0,
+                            };
+                            effective_lc = effective_lc.max(off + h);
+                        }
+                    }
+                }
+            }
+
             let mut cur_main = lead_main;
             for &i in line {
                 let m = metas[i];
@@ -819,7 +845,7 @@ where
                     let base_y = if line_max_baseline > 0.0 {
                         line_max_baseline
                     } else {
-                        lc * 0.72
+                        effective_lc * 0.72
                     };
                     match va {
                         VerticalAlign::Top | VerticalAlign::TextTop => 0.0,
@@ -827,13 +853,13 @@ where
                             if line_max_baseline > 0.0 {
                                 (base_y - ref_fs * 0.25 - actual_cross * 0.5).round().max(0.0)
                             } else {
-                                ((lc - actual_cross) * 0.5).round()
+                                ((effective_lc - actual_cross) * 0.5).round()
                             }
                         }
-                        VerticalAlign::Bottom | VerticalAlign::TextBottom => (lc - actual_cross).max(0.0),
-                        VerticalAlign::Baseline => (base_y - item_baseline[i]).max(0.0),
-                        VerticalAlign::Sub => (base_y - item_baseline[i] + ref_fs * 0.25).round(),
-                        VerticalAlign::Super => (base_y - item_baseline[i] - ref_fs * 0.35).round(),
+                        VerticalAlign::Bottom | VerticalAlign::TextBottom => (effective_lc - actual_cross).max(0.0),
+                        VerticalAlign::Baseline => (base_y - item_baseline[i]).round().max(0.0),
+                        VerticalAlign::Sub => (base_y - item_baseline[i] + 4.0).round(),
+                        VerticalAlign::Super => (base_y - item_baseline[i] - 6.0).round(),
                         VerticalAlign::Px(px) => (base_y - item_baseline[i] - px).round(),
                     }
                 } else {

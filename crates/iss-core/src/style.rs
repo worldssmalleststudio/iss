@@ -1401,6 +1401,11 @@ pub struct StyleFlags {
 impl StyleFlags {
     pub const EMPTY: Self = Self { w0: 0, w1: 0, w2: 0 };
 
+    /// Total number of active flag bits across `w0` (26b) + `w1` (15b) + `w2` (29b).
+    pub const USED_BITS: u32 = 26 + 15 + 29;
+    /// Free headroom bits remaining inside the 12-byte (`96-bit`) `StyleFlags` block.
+    pub const FREE_BITS: u32 = 96 - Self::USED_BITS;
+
     #[inline]
     pub const fn from_raw(w0: u32, w1: u32, w2: u32) -> Self {
         Self { w0, w1, w2 }
@@ -1421,18 +1426,16 @@ impl StyleFlags {
         (word & !(mask << shift)) | (((val as u32) & mask) << shift)
     }
 
-    // --- Word 0 layout (32 bits exact) ---
+    // --- Word 0 layout (26 bits used, 6 spare) ---
     // 0..4   (4b): display
-    // 4..6   (2b): box_sizing
-    // 6..8   (2b): visibility
-    // 8..10  (2b): isolation
-    // 10..13 (3b): flex_direction
-    // 13..15 (2b): flex_wrap
-    // 15..18 (3b): align_items
-    // 18..21 (3b): align_self
-    // 21..25 (4b): align_content
-    // 25..29 (4b): justify_content
-    // 29..32 (3b): justify_items
+    // 4..7   (3b): flex_direction
+    // 7..9   (2b): flex_wrap
+    // 9..12  (3b): align_items
+    // 12..15 (3b): align_self
+    // 15..19 (4b): align_content
+    // 19..23 (4b): justify_content
+    // 23..26 (3b): justify_items
+    // 26..32 (6b): spare headroom
 
     #[inline]
     pub const fn display(self) -> Option<Display> {
@@ -1456,51 +1459,8 @@ impl StyleFlags {
     }
 
     #[inline]
-    pub const fn box_sizing(self) -> Option<BoxSizing> {
-        match Self::get_u32(self.w0, 4, 0x3) {
-            1 => Some(BoxSizing::Border),
-            2 => Some(BoxSizing::Content),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_box_sizing(&mut self, v: Option<BoxSizing>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 4, 0x3, code);
-    }
-
-    #[inline]
-    pub const fn visibility(self) -> Option<Visibility> {
-        match Self::get_u32(self.w0, 6, 0x3) {
-            1 => Some(Visibility::Visible),
-            2 => Some(Visibility::Hidden),
-            3 => Some(Visibility::Collapse),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_visibility(&mut self, v: Option<Visibility>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 6, 0x3, code);
-    }
-
-    #[inline]
-    pub const fn isolation(self) -> Option<Isolation> {
-        match Self::get_u32(self.w0, 8, 0x3) {
-            1 => Some(Isolation::Auto),
-            2 => Some(Isolation::Isolate),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_isolation(&mut self, v: Option<Isolation>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 8, 0x3, code);
-    }
-
-    #[inline]
     pub const fn flex_direction(self) -> Option<FlexDirection> {
-        match Self::get_u32(self.w0, 10, 0x7) {
+        match Self::get_u32(self.w0, 4, 0x7) {
             1 => Some(FlexDirection::Row),
             2 => Some(FlexDirection::RowReverse),
             3 => Some(FlexDirection::Col),
@@ -1511,12 +1471,12 @@ impl StyleFlags {
     #[inline]
     pub const fn set_flex_direction(&mut self, v: Option<FlexDirection>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 10, 0x7, code);
+        self.w0 = Self::set_u32(self.w0, 4, 0x7, code);
     }
 
     #[inline]
     pub const fn flex_wrap(self) -> Option<FlexWrap> {
-        match Self::get_u32(self.w0, 13, 0x3) {
+        match Self::get_u32(self.w0, 7, 0x3) {
             1 => Some(FlexWrap::Nowrap),
             2 => Some(FlexWrap::Wrap),
             3 => Some(FlexWrap::WrapReverse),
@@ -1526,12 +1486,12 @@ impl StyleFlags {
     #[inline]
     pub const fn set_flex_wrap(&mut self, v: Option<FlexWrap>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 13, 0x3, code);
+        self.w0 = Self::set_u32(self.w0, 7, 0x3, code);
     }
 
     #[inline]
     pub const fn align_items(self) -> Option<AlignItems> {
-        match Self::get_u32(self.w0, 15, 0x7) {
+        match Self::get_u32(self.w0, 9, 0x7) {
             1 => Some(AlignItems::Start),
             2 => Some(AlignItems::End),
             3 => Some(AlignItems::Center),
@@ -1543,12 +1503,12 @@ impl StyleFlags {
     #[inline]
     pub const fn set_align_items(&mut self, v: Option<AlignItems>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 15, 0x7, code);
+        self.w0 = Self::set_u32(self.w0, 9, 0x7, code);
     }
 
     #[inline]
     pub const fn align_self(self) -> Option<AlignSelf> {
-        match Self::get_u32(self.w0, 18, 0x7) {
+        match Self::get_u32(self.w0, 12, 0x7) {
             1 => Some(AlignSelf::Auto),
             2 => Some(AlignSelf::Start),
             3 => Some(AlignSelf::End),
@@ -1561,12 +1521,12 @@ impl StyleFlags {
     #[inline]
     pub const fn set_align_self(&mut self, v: Option<AlignSelf>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 18, 0x7, code);
+        self.w0 = Self::set_u32(self.w0, 12, 0x7, code);
     }
 
     #[inline]
     pub const fn align_content(self) -> Option<AlignContent> {
-        match Self::get_u32(self.w0, 21, 0xF) {
+        match Self::get_u32(self.w0, 15, 0xF) {
             1 => Some(AlignContent::Normal),
             2 => Some(AlignContent::Center),
             3 => Some(AlignContent::Start),
@@ -1582,12 +1542,12 @@ impl StyleFlags {
     #[inline]
     pub const fn set_align_content(&mut self, v: Option<AlignContent>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 21, 0xF, code);
+        self.w0 = Self::set_u32(self.w0, 15, 0xF, code);
     }
 
     #[inline]
     pub const fn justify_content(self) -> Option<JustifyContent> {
-        match Self::get_u32(self.w0, 25, 0xF) {
+        match Self::get_u32(self.w0, 19, 0xF) {
             1 => Some(JustifyContent::Normal),
             2 => Some(JustifyContent::Start),
             3 => Some(JustifyContent::End),
@@ -1602,12 +1562,12 @@ impl StyleFlags {
     #[inline]
     pub const fn set_justify_content(&mut self, v: Option<JustifyContent>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 25, 0xF, code);
+        self.w0 = Self::set_u32(self.w0, 19, 0xF, code);
     }
 
     #[inline]
     pub const fn justify_items(self) -> Option<JustifyItems> {
-        match Self::get_u32(self.w0, 29, 0x7) {
+        match Self::get_u32(self.w0, 23, 0x7) {
             1 => Some(JustifyItems::Start),
             2 => Some(JustifyItems::End),
             3 => Some(JustifyItems::Center),
@@ -1619,22 +1579,17 @@ impl StyleFlags {
     #[inline]
     pub const fn set_justify_items(&mut self, v: Option<JustifyItems>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w0 = Self::set_u32(self.w0, 29, 0x7, code);
+        self.w0 = Self::set_u32(self.w0, 23, 0x7, code);
     }
 
-    // --- Word 1 layout (32 bits exact) ---
+    // --- Word 1 layout (15 bits used, 17 spare) ---
     // 0..3   (3b): justify_self
     // 3..6   (3b): overflow_x
     // 6..9   (3b): overflow_y
-    // 9..11  (2b): overscroll_x
-    // 11..13 (2b): overscroll_y
-    // 13..16 (3b): position
-    // 16..19 (3b): float
-    // 19..22 (3b): clear
-    // 22..25 (3b): object_fit
-    // 25..29 (4b): object_position
-    // 29..31 (2b): font_family
-    // 31     (1b): line_height_is_relative
+    // 9..12  (3b): position
+    // 12..14 (2b): font_family
+    // 14     (1b): line_height_is_relative
+    // 15..32 (17b): spare headroom
 
     #[inline]
     pub const fn justify_self(self) -> Option<JustifySelf> {
@@ -1688,38 +1643,8 @@ impl StyleFlags {
     }
 
     #[inline]
-    pub const fn overscroll_x(self) -> Option<OverscrollBehavior> {
-        match Self::get_u32(self.w1, 9, 0x3) {
-            1 => Some(OverscrollBehavior::Auto),
-            2 => Some(OverscrollBehavior::Contain),
-            3 => Some(OverscrollBehavior::None),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_overscroll_x(&mut self, v: Option<OverscrollBehavior>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w1 = Self::set_u32(self.w1, 9, 0x3, code);
-    }
-
-    #[inline]
-    pub const fn overscroll_y(self) -> Option<OverscrollBehavior> {
-        match Self::get_u32(self.w1, 11, 0x3) {
-            1 => Some(OverscrollBehavior::Auto),
-            2 => Some(OverscrollBehavior::Contain),
-            3 => Some(OverscrollBehavior::None),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_overscroll_y(&mut self, v: Option<OverscrollBehavior>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w1 = Self::set_u32(self.w1, 11, 0x3, code);
-    }
-
-    #[inline]
     pub const fn position(self) -> Option<Position> {
-        match Self::get_u32(self.w1, 13, 0x7) {
+        match Self::get_u32(self.w1, 9, 0x7) {
             1 => Some(Position::Static),
             2 => Some(Position::Relative),
             3 => Some(Position::Absolute),
@@ -1731,85 +1656,12 @@ impl StyleFlags {
     #[inline]
     pub const fn set_position(&mut self, v: Option<Position>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w1 = Self::set_u32(self.w1, 13, 0x7, code);
-    }
-
-    #[inline]
-    pub const fn float(self) -> Option<Float> {
-        match Self::get_u32(self.w1, 16, 0x7) {
-            1 => Some(Float::None),
-            2 => Some(Float::Left),
-            3 => Some(Float::Right),
-            4 => Some(Float::Start),
-            5 => Some(Float::End),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_float(&mut self, v: Option<Float>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w1 = Self::set_u32(self.w1, 16, 0x7, code);
-    }
-
-    #[inline]
-    pub const fn clear(self) -> Option<Clear> {
-        match Self::get_u32(self.w1, 19, 0x7) {
-            1 => Some(Clear::None),
-            2 => Some(Clear::Left),
-            3 => Some(Clear::Right),
-            4 => Some(Clear::Both),
-            5 => Some(Clear::Start),
-            6 => Some(Clear::End),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_clear(&mut self, v: Option<Clear>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w1 = Self::set_u32(self.w1, 19, 0x7, code);
-    }
-
-    #[inline]
-    pub const fn object_fit(self) -> Option<ObjectFit> {
-        match Self::get_u32(self.w1, 22, 0x7) {
-            1 => Some(ObjectFit::Contain),
-            2 => Some(ObjectFit::Cover),
-            3 => Some(ObjectFit::Fill),
-            4 => Some(ObjectFit::None),
-            5 => Some(ObjectFit::ScaleDown),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_object_fit(&mut self, v: Option<ObjectFit>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w1 = Self::set_u32(self.w1, 22, 0x7, code);
-    }
-
-    #[inline]
-    pub const fn object_position(self) -> Option<ObjectPosition> {
-        match Self::get_u32(self.w1, 25, 0xF) {
-            1 => Some(ObjectPosition::Center),
-            2 => Some(ObjectPosition::Top),
-            3 => Some(ObjectPosition::Bottom),
-            4 => Some(ObjectPosition::Left),
-            5 => Some(ObjectPosition::Right),
-            6 => Some(ObjectPosition::TopLeft),
-            7 => Some(ObjectPosition::TopRight),
-            8 => Some(ObjectPosition::BottomLeft),
-            9 => Some(ObjectPosition::BottomRight),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_object_position(&mut self, v: Option<ObjectPosition>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w1 = Self::set_u32(self.w1, 25, 0xF, code);
+        self.w1 = Self::set_u32(self.w1, 9, 0x7, code);
     }
 
     #[inline]
     pub const fn font_family(self) -> Option<FontFamily> {
-        match Self::get_u32(self.w1, 29, 0x3) {
+        match Self::get_u32(self.w1, 12, 0x3) {
             1 => Some(FontFamily::Sans),
             2 => Some(FontFamily::Mono),
             3 => Some(FontFamily::Serif),
@@ -1819,33 +1671,33 @@ impl StyleFlags {
     #[inline]
     pub const fn set_font_family(&mut self, v: Option<FontFamily>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w1 = Self::set_u32(self.w1, 29, 0x3, code);
+        self.w1 = Self::set_u32(self.w1, 12, 0x3, code);
     }
 
     #[inline]
     pub const fn line_height_is_relative(self) -> bool {
-        (self.w1 >> 31) != 0
+        ((self.w1 >> 14) & 1) != 0
     }
     #[inline]
     pub const fn set_line_height_is_relative(&mut self, rel: bool) {
-        self.w1 = Self::set_u32(self.w1, 31, 1, rel as u8);
+        self.w1 = Self::set_u32(self.w1, 14, 1, rel as u8);
     }
 
-    // --- Word 2 layout (31 bits used, 1 spare) ---
+    // --- Word 2 layout (29 bits used, 3 spare) ---
     // 0..4   (4b): font_weight_code (0=None, 1..=9=Thin..Black, 10=Custom)
     // 4..7   (3b): text_align (1..=6)
-    // 7..9   (2b): box_decoration_break
-    // 9..12  (3b): shadow
-    // 12..16 (4b): paired_line_height_idx (0..=8)
-    // 16..19 (3b): white_space (1..=6)
-    // 19..21 (2b): font_style (1=Normal, 2=Italic)
-    // 21..25 (4b): margin_auto_mask (bit0=top, bit1=right, bit2=bottom, bit3=left)
-    // 25     (1b): truncate
-    // 26     (1b): display_flex
-    // 27     (1b): display_grid
-    // 28     (1b): has_bg
-    // 29     (1b): has_border_color
-    // 30     (1b): has_text_color
+    // 7..10  (3b): shadow
+    // 10..14 (4b): paired_line_height_idx (0..=8)
+    // 14..17 (3b): white_space (1..=6)
+    // 17..19 (2b): font_style (1=Normal, 2=Italic)
+    // 19..23 (4b): margin_auto_mask (bit0=top, bit1=right, bit2=bottom, bit3=left)
+    // 23     (1b): truncate
+    // 24     (1b): display_flex
+    // 25     (1b): display_grid
+    // 26     (1b): has_bg
+    // 27     (1b): has_border_color
+    // 28     (1b): has_text_color
+    // 29..32 (3b): spare headroom
 
     #[inline]
     pub const fn font_weight_code(self) -> u8 {
@@ -1908,22 +1760,8 @@ impl StyleFlags {
     }
 
     #[inline]
-    pub const fn box_decoration_break(self) -> Option<BoxDecorationBreak> {
-        match Self::get_u32(self.w2, 7, 0x3) {
-            1 => Some(BoxDecorationBreak::Clone),
-            2 => Some(BoxDecorationBreak::Slice),
-            _ => None,
-        }
-    }
-    #[inline]
-    pub const fn set_box_decoration_break(&mut self, v: Option<BoxDecorationBreak>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w2 = Self::set_u32(self.w2, 7, 0x3, code);
-    }
-
-    #[inline]
     pub const fn shadow(self) -> Option<ShadowPreset> {
-        match Self::get_u32(self.w2, 9, 0x7) {
+        match Self::get_u32(self.w2, 7, 0x7) {
             1 => Some(ShadowPreset::None),
             2 => Some(ShadowPreset::Xs),
             3 => Some(ShadowPreset::Sm),
@@ -1936,21 +1774,21 @@ impl StyleFlags {
     #[inline]
     pub const fn set_shadow(&mut self, v: Option<ShadowPreset>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w2 = Self::set_u32(self.w2, 9, 0x7, code);
+        self.w2 = Self::set_u32(self.w2, 7, 0x7, code);
     }
 
     #[inline]
     pub const fn paired_line_height_idx(self) -> u8 {
-        Self::get_u32(self.w2, 12, 0xF)
+        Self::get_u32(self.w2, 10, 0xF)
     }
     #[inline]
     pub const fn set_paired_line_height_idx(&mut self, idx: u8) {
-        self.w2 = Self::set_u32(self.w2, 12, 0xF, idx);
+        self.w2 = Self::set_u32(self.w2, 10, 0xF, idx);
     }
 
     #[inline]
     pub const fn white_space(self) -> Option<WhiteSpace> {
-        match Self::get_u32(self.w2, 16, 0x7) {
+        match Self::get_u32(self.w2, 14, 0x7) {
             1 => Some(WhiteSpace::Normal),
             2 => Some(WhiteSpace::Nowrap),
             3 => Some(WhiteSpace::Pre),
@@ -1963,12 +1801,12 @@ impl StyleFlags {
     #[inline]
     pub const fn set_white_space(&mut self, v: Option<WhiteSpace>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w2 = Self::set_u32(self.w2, 16, 0x7, code);
+        self.w2 = Self::set_u32(self.w2, 14, 0x7, code);
     }
 
     #[inline]
     pub const fn font_style(self) -> Option<FontStyle> {
-        match Self::get_u32(self.w2, 19, 0x3) {
+        match Self::get_u32(self.w2, 17, 0x3) {
             1 => Some(FontStyle::Normal),
             2 => Some(FontStyle::Italic),
             _ => None,
@@ -1977,17 +1815,17 @@ impl StyleFlags {
     #[inline]
     pub const fn set_font_style(&mut self, v: Option<FontStyle>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w2 = Self::set_u32(self.w2, 19, 0x3, code);
+        self.w2 = Self::set_u32(self.w2, 17, 0x3, code);
     }
 
     /// 4-bit auto-margin mask: bit0=top, bit1=right, bit2=bottom, bit3=left.
     #[inline]
     pub const fn margin_auto_mask(self) -> u8 {
-        Self::get_u32(self.w2, 21, 0xF)
+        Self::get_u32(self.w2, 19, 0xF)
     }
     #[inline]
     pub const fn set_margin_auto_mask(&mut self, mask: u8) {
-        self.w2 = Self::set_u32(self.w2, 21, 0xF, mask);
+        self.w2 = Self::set_u32(self.w2, 19, 0xF, mask);
     }
 
     #[inline]
@@ -2016,56 +1854,56 @@ impl StyleFlags {
 
     #[inline]
     pub const fn truncate(self) -> bool {
-        ((self.w2 >> 25) & 1) != 0
+        ((self.w2 >> 23) & 1) != 0
     }
     #[inline]
     pub const fn set_truncate(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 25, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 23, 1, v as u8);
     }
 
     #[inline]
     pub const fn display_flex(self) -> bool {
-        ((self.w2 >> 26) & 1) != 0
+        ((self.w2 >> 24) & 1) != 0
     }
     #[inline]
     pub const fn set_display_flex(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 26, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 24, 1, v as u8);
     }
 
     #[inline]
     pub const fn display_grid(self) -> bool {
-        ((self.w2 >> 27) & 1) != 0
+        ((self.w2 >> 25) & 1) != 0
     }
     #[inline]
     pub const fn set_display_grid(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 27, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 25, 1, v as u8);
     }
 
     #[inline]
     pub const fn has_bg(self) -> bool {
-        ((self.w2 >> 28) & 1) != 0
+        ((self.w2 >> 26) & 1) != 0
     }
     #[inline]
     pub const fn set_has_bg(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 28, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 26, 1, v as u8);
     }
 
     #[inline]
     pub const fn has_border_color(self) -> bool {
-        ((self.w2 >> 29) & 1) != 0
+        ((self.w2 >> 27) & 1) != 0
     }
     #[inline]
     pub const fn set_has_border_color(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 29, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 27, 1, v as u8);
     }
 
     #[inline]
     pub const fn has_text_color(self) -> bool {
-        ((self.w2 >> 30) & 1) != 0
+        ((self.w2 >> 28) & 1) != 0
     }
     #[inline]
     pub const fn set_has_text_color(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 30, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 28, 1, v as u8);
     }
 }
 
@@ -2353,7 +2191,8 @@ impl HotStyle {
     }
 }
 
-/// Out-of-line extended typography storage nested inside [`ColdLayout`] (0 bytes on simple widgets).
+/// Out-of-line extended typography storage (0 bytes on layout-only or simple widgets;
+/// rare custom string payloads live separately in [`ColdTextStrings`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdTypography {
     pub font_weight_custom: Option<u16>,
@@ -2381,11 +2220,6 @@ pub struct ColdTypography {
     pub overflow_wrap: Option<OverflowWrap>,
     pub hyphens: Option<Hyphens>,
     pub content: Option<ContentValue>,
-    pub font_family_custom: InlineStr<48>,
-    pub font_feature_settings: InlineStr<48>,
-    pub list_style_type_custom: InlineStr<32>,
-    pub list_style_image_custom: InlineStr<64>,
-    pub content_str: InlineStr<64>,
 }
 
 impl Default for ColdTypography {
@@ -2422,11 +2256,6 @@ impl ColdTypography {
         overflow_wrap: None,
         hyphens: None,
         content: None,
-        font_family_custom: InlineStr::EMPTY,
-        font_feature_settings: InlineStr::EMPTY,
-        list_style_type_custom: InlineStr::EMPTY,
-        list_style_image_custom: InlineStr::EMPTY,
-        content_str: InlineStr::EMPTY,
     };
 
     pub const fn is_empty(&self) -> bool {
@@ -2455,11 +2284,6 @@ impl ColdTypography {
             && self.overflow_wrap.is_none()
             && self.hyphens.is_none()
             && self.content.is_none()
-            && self.font_family_custom.is_empty()
-            && self.font_feature_settings.is_empty()
-            && self.list_style_type_custom.is_empty()
-            && self.list_style_image_custom.is_empty()
-            && self.content_str.is_empty()
     }
 
     /// Returns `true` if any feature requires the extended `IssText` rendering path
@@ -2479,11 +2303,214 @@ impl ColdTypography {
             || matches!(self.text_overflow, Some(TextOverflow::Ellipsis | TextOverflow::Clip))
             || matches!(self.text_wrap, Some(TextWrap::Balance | TextWrap::Pretty))
             || matches!(self.hyphens, Some(Hyphens::Manual | Hyphens::Auto))
-            || self.content.is_some()
+            || matches!(self.content, Some(ContentValue::None | ContentValue::Text))
     }
 }
 
-/// Out-of-line cold layout & decoration storage (0 bytes on simple widgets).
+/// Rare arbitrary inline UTF-8 string payloads for custom font families, OpenType feature settings,
+/// custom list markers/images, and `content-['...']` (0 bytes unless explicitly set).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColdTextStrings {
+    pub font_family_custom: InlineStr<48>,
+    pub font_feature_settings: InlineStr<48>,
+    pub list_style_type_custom: InlineStr<32>,
+    pub list_style_image_custom: InlineStr<64>,
+    pub content_str: InlineStr<64>,
+}
+
+impl Default for ColdTextStrings {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdTextStrings {
+    pub const EMPTY: Self = Self {
+        font_family_custom: InlineStr::EMPTY,
+        font_feature_settings: InlineStr::EMPTY,
+        list_style_type_custom: InlineStr::EMPTY,
+        list_style_image_custom: InlineStr::EMPTY,
+        content_str: InlineStr::EMPTY,
+    };
+
+    pub const fn is_empty(&self) -> bool {
+        self.font_family_custom.is_empty()
+            && self.font_feature_settings.is_empty()
+            && self.list_style_type_custom.is_empty()
+            && self.list_style_image_custom.is_empty()
+            && self.content_str.is_empty()
+    }
+}
+
+/// Combined cold typography + rare string payload bundle allocated only when custom text strings are used.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdTypoWithStrings {
+    pub typo: ColdTypography,
+    pub strings: ColdTextStrings,
+}
+
+impl Default for ColdTypoWithStrings {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdTypoWithStrings {
+    pub const EMPTY: Self = Self {
+        typo: ColdTypography::EMPTY,
+        strings: ColdTextStrings::EMPTY,
+    };
+}
+
+/// Static `.rodata` typography handle stored inside [`CompiledStyle`] (`Copy`, `const`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StaticTypo {
+    None,
+    Basic(&'static ColdTypography),
+    WithStrings(&'static ColdTypoWithStrings),
+}
+
+impl StaticTypo {
+    #[inline]
+    pub const fn typo(self) -> Option<&'static ColdTypography> {
+        match self {
+            Self::None => None,
+            Self::Basic(t) => Some(t),
+            Self::WithStrings(w) => Some(&w.typo),
+        }
+    }
+
+    #[inline]
+    pub const fn strings(self) -> Option<&'static ColdTextStrings> {
+        match self {
+            Self::None | Self::Basic(_) => None,
+            Self::WithStrings(w) => Some(&w.strings),
+        }
+    }
+}
+
+/// Zero-copy storage for out-of-line [`ColdTypography`] (and optional rare [`ColdTextStrings`]).
+/// Single-pointer payload variants keep `size_of::<ColdTypoStorage>() == 16 B`.
+#[derive(Debug, Clone, Default)]
+pub enum ColdTypoStorage {
+    #[default]
+    None,
+    Static(&'static ColdTypography),
+    StaticWithStrings(&'static ColdTypoWithStrings),
+    Owned(Box<ColdTypography>),
+    OwnedWithStrings(Box<ColdTypoWithStrings>),
+}
+
+impl ColdTypoStorage {
+    #[inline]
+    pub fn as_ref(&self) -> Option<&ColdTypography> {
+        match self {
+            Self::None => None,
+            Self::Static(t) => Some(t),
+            Self::StaticWithStrings(w) => Some(&w.typo),
+            Self::Owned(b) => Some(b),
+            Self::OwnedWithStrings(b) => Some(&b.typo),
+        }
+    }
+
+    #[inline]
+    pub fn strings_ref(&self) -> Option<&ColdTextStrings> {
+        match self {
+            Self::None | Self::Static(_) | Self::Owned(_) => None,
+            Self::StaticWithStrings(w) => Some(&w.strings),
+            Self::OwnedWithStrings(b) => Some(&b.strings),
+        }
+    }
+
+    #[inline]
+    pub fn make_mut(&mut self) -> &mut ColdTypography {
+        match self {
+            Self::None => {
+                *self = Self::Owned(Box::new(ColdTypography::EMPTY));
+                match self {
+                    Self::Owned(b) => b,
+                    _ => unreachable!(),
+                }
+            }
+            Self::Static(s) => {
+                let copy = **s;
+                *self = Self::Owned(Box::new(copy));
+                match self {
+                    Self::Owned(b) => b,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticWithStrings(w) => {
+                let copy = **w;
+                *self = Self::OwnedWithStrings(Box::new(copy));
+                match self {
+                    Self::OwnedWithStrings(b) => &mut b.typo,
+                    _ => unreachable!(),
+                }
+            }
+            Self::Owned(b) => b,
+            Self::OwnedWithStrings(b) => &mut b.typo,
+        }
+    }
+
+    #[inline]
+    pub fn make_mut_with_strings(&mut self) -> (&mut ColdTypography, &mut ColdTextStrings) {
+        match self {
+            Self::None => {
+                *self = Self::OwnedWithStrings(Box::new(ColdTypoWithStrings::EMPTY));
+                match self {
+                    Self::OwnedWithStrings(b) => (&mut b.typo, &mut b.strings),
+                    _ => unreachable!(),
+                }
+            }
+            Self::Static(s) => {
+                let typo = **s;
+                *self = Self::OwnedWithStrings(Box::new(ColdTypoWithStrings {
+                    typo,
+                    strings: ColdTextStrings::EMPTY,
+                }));
+                match self {
+                    Self::OwnedWithStrings(b) => (&mut b.typo, &mut b.strings),
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticWithStrings(w) => {
+                let copy = **w;
+                *self = Self::OwnedWithStrings(Box::new(copy));
+                match self {
+                    Self::OwnedWithStrings(b) => (&mut b.typo, &mut b.strings),
+                    _ => unreachable!(),
+                }
+            }
+            Self::Owned(b) => {
+                let typo = **b;
+                *self = Self::OwnedWithStrings(Box::new(ColdTypoWithStrings {
+                    typo,
+                    strings: ColdTextStrings::EMPTY,
+                }));
+                match self {
+                    Self::OwnedWithStrings(bw) => (&mut bw.typo, &mut bw.strings),
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedWithStrings(b) => (&mut b.typo, &mut b.strings),
+        }
+    }
+}
+
+impl PartialEq for ColdTypoStorage {
+    fn eq(&self, other: &Self) -> bool {
+        let ta = self.as_ref().unwrap_or(&ColdTypography::EMPTY);
+        let tb = other.as_ref().unwrap_or(&ColdTypography::EMPTY);
+        let sa = self.strings_ref().unwrap_or(&ColdTextStrings::EMPTY);
+        let sb = other.strings_ref().unwrap_or(&ColdTextStrings::EMPTY);
+        ta == tb && sa == sb
+    }
+}
+
+/// Out-of-line cold layout & decoration storage (0 bytes on simple or typography-only widgets).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdLayout {
     pub min_width: Option<IssLength>,
@@ -2505,6 +2532,16 @@ pub struct ColdLayout {
     pub break_before: Option<BreakEdge>,
     pub break_after: Option<BreakEdge>,
     pub break_inside: Option<BreakInside>,
+    pub box_decoration_break: Option<BoxDecorationBreak>,
+    pub box_sizing: Option<BoxSizing>,
+    pub visibility: Option<Visibility>,
+    pub isolation: Option<Isolation>,
+    pub overscroll_x: Option<OverscrollBehavior>,
+    pub overscroll_y: Option<OverscrollBehavior>,
+    pub float: Option<Float>,
+    pub clear: Option<Clear>,
+    pub object_fit: Option<ObjectFit>,
+    pub object_position: Option<ObjectPosition>,
     pub flex_basis: Option<IssLength>,
     pub flex_grow: OptF32,
     pub flex_shrink: OptF32,
@@ -2528,7 +2565,6 @@ pub struct ColdLayout {
     pub divide_x: OptF32,
     pub divide_y: OptF32,
     pub divide_color: Option<IssColor>,
-    pub typo: ColdTypography,
 }
 
 impl Default for ColdLayout {
@@ -2559,6 +2595,16 @@ impl ColdLayout {
         break_before: None,
         break_after: None,
         break_inside: None,
+        box_decoration_break: None,
+        box_sizing: None,
+        visibility: None,
+        isolation: None,
+        overscroll_x: None,
+        overscroll_y: None,
+        float: None,
+        clear: None,
+        object_fit: None,
+        object_position: None,
         flex_basis: None,
         flex_grow: OptF32::NONE,
         flex_shrink: OptF32::NONE,
@@ -2582,7 +2628,6 @@ impl ColdLayout {
         divide_x: OptF32::NONE,
         divide_y: OptF32::NONE,
         divide_color: None,
-        typo: ColdTypography::EMPTY,
     };
 
     pub const fn is_empty(&self) -> bool {
@@ -2605,6 +2650,16 @@ impl ColdLayout {
             && self.break_before.is_none()
             && self.break_after.is_none()
             && self.break_inside.is_none()
+            && self.box_decoration_break.is_none()
+            && self.box_sizing.is_none()
+            && self.visibility.is_none()
+            && self.isolation.is_none()
+            && self.overscroll_x.is_none()
+            && self.overscroll_y.is_none()
+            && self.float.is_none()
+            && self.clear.is_none()
+            && self.object_fit.is_none()
+            && self.object_position.is_none()
             && self.flex_basis.is_none()
             && self.flex_grow.is_none()
             && self.flex_shrink.is_none()
@@ -2628,12 +2683,15 @@ impl ColdLayout {
             && self.divide_x.is_none()
             && self.divide_y.is_none()
             && self.divide_color.is_none()
-            && self.typo.is_empty()
     }
 }
 
-/// Computes the exact [`FeatureFlags`] bitmask for a `(HotStyle, Option<&ColdLayout>)` pair.
-pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> FeatureFlags {
+/// Computes the exact [`FeatureFlags`] bitmask for a `(HotStyle, Option<&ColdLayout>, Option<&ColdTypography>)` triple.
+pub const fn compute_features(
+    hot: &HotStyle,
+    cold: Option<&ColdLayout>,
+    typo: Option<&ColdTypography>,
+) -> FeatureFlags {
     let mut bits: u32 = 0;
 
     if hot.has_margin() || hot.flags.margin_auto_mask() != 0 {
@@ -2655,7 +2713,7 @@ pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> Feat
     ) || matches!(
         hot.height,
         Some(IssLength::Fraction(_, _) | IssLength::Percent(_))
-    ) || matches!(hot.flags.box_sizing(), Some(BoxSizing::Content));
+    );
 
     let cold_sized = match cold {
         Some(c) => {
@@ -2669,6 +2727,7 @@ pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> Feat
                 || c.block_size.is_some()
                 || c.min_block_size.is_some()
                 || c.max_block_size.is_some()
+                || matches!(c.box_sizing, Some(BoxSizing::Content))
                 || matches!(
                     c.max_width,
                     Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_))
@@ -2687,29 +2746,28 @@ pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> Feat
         if c.space_x.is_some() || c.space_y.is_some() || c.space_x_reverse || c.space_y_reverse {
             bits |= FeatureFlags::HAS_SPACE_BETWEEN.0;
         }
-        if c.typo.list_style_type.is_some()
-            || c.typo.list_style_position.is_some()
-            || c.typo.list_style_image.is_some()
-        {
-            bits |= FeatureFlags::HAS_LIST_STYLE.0;
+        if matches!(c.visibility, Some(Visibility::Hidden | Visibility::Collapse)) {
+            bits |= FeatureFlags::HAS_VISIBILITY_OR_HIDDEN.0;
+        }
+        if matches!(c.isolation, Some(Isolation::Isolate)) {
+            bits |= FeatureFlags::HAS_ISOLATION.0;
+        }
+        if c.float.is_some() || c.clear.is_some() {
+            bits |= FeatureFlags::HAS_FLOAT_OR_CLEAR.0;
         }
     }
 
-    if hot.is_hidden()
-        || matches!(
-            hot.flags.visibility(),
-            Some(Visibility::Hidden | Visibility::Collapse)
-        )
-    {
+    if hot.is_hidden() {
         bits |= FeatureFlags::HAS_VISIBILITY_OR_HIDDEN.0;
     }
 
-    if matches!(hot.flags.isolation(), Some(Isolation::Isolate)) {
-        bits |= FeatureFlags::HAS_ISOLATION.0;
-    }
-
-    if hot.flags.float().is_some() || hot.flags.clear().is_some() {
-        bits |= FeatureFlags::HAS_FLOAT_OR_CLEAR.0;
+    if let Some(t) = typo {
+        if t.list_style_type.is_some()
+            || t.list_style_position.is_some()
+            || t.list_style_image.is_some()
+        {
+            bits |= FeatureFlags::HAS_LIST_STYLE.0;
+        }
     }
 
     let cold_breaks = match cold {
@@ -2739,11 +2797,18 @@ pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> Feat
                 || c.max_inline_size.is_some()
                 || c.min_block_size.is_some()
                 || c.max_block_size.is_some()
-                || c.typo.vertical_align.is_some()
         }
         None => false,
     };
-    if cold_flex_grid || hot.flags.align_self().is_some() || hot.flags.justify_self().is_some() {
+    let typo_flex_grid = match typo {
+        Some(t) => t.vertical_align.is_some(),
+        None => false,
+    };
+    if cold_flex_grid
+        || typo_flex_grid
+        || hot.flags.align_self().is_some()
+        || hot.flags.justify_self().is_some()
+    {
         bits |= FeatureFlags::HAS_FLEX_GRID_META.0;
     }
 
@@ -2791,8 +2856,8 @@ pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> Feat
                 | WhiteSpace::BreakSpaces
         )
     ) || matches!(hot.flags.text_align(), Some(TextAlign::Justify));
-    let cold_ext_typo = match cold {
-        Some(c) => c.typo.needs_extended_text(),
+    let cold_ext_typo = match typo {
+        Some(t) => t.needs_extended_text(),
         None => false,
     };
     if hot_ext_typo || cold_ext_typo {
@@ -3248,6 +3313,7 @@ impl StateStyle {
 pub struct CompiledStyle {
     pub hot: HotStyle,
     pub cold: Option<&'static ColdLayout>,
+    pub typo: StaticTypo,
     pub variants: &'static [VariantEntry],
     pub features: FeatureFlags,
 }
@@ -3256,6 +3322,7 @@ impl CompiledStyle {
     pub const EMPTY: Self = Self {
         hot: HotStyle::EMPTY,
         cold: None,
+        typo: StaticTypo::None,
         variants: &[],
         features: FeatureFlags::NONE,
     };
@@ -3285,6 +3352,16 @@ impl TwStyle {
     }
 
     #[inline]
+    pub const fn typo(self) -> Option<&'static ColdTypography> {
+        self.0.typo.typo()
+    }
+
+    #[inline]
+    pub const fn text_strings(self) -> Option<&'static ColdTextStrings> {
+        self.0.typo.strings()
+    }
+
+    #[inline]
     pub const fn variants(self) -> &'static [VariantEntry] {
         self.0.variants
     }
@@ -3299,7 +3376,7 @@ impl TwStyle {
         StyleRef::Static(self.0)
     }
 
-    /// Converts into an owned [`IssStyle`] without allocating (cold & variants stay static pointers).
+    /// Converts into an owned [`IssStyle`] without allocating (cold, typo, and variants stay static pointers).
     #[inline]
     pub const fn to_style(self) -> IssStyle {
         IssStyle {
@@ -3307,6 +3384,11 @@ impl TwStyle {
             cold: match self.0.cold {
                 Some(c) => ColdStorage::Static(c),
                 None => ColdStorage::None,
+            },
+            typo: match self.0.typo {
+                StaticTypo::None => ColdTypoStorage::None,
+                StaticTypo::Basic(t) => ColdTypoStorage::Static(t),
+                StaticTypo::WithStrings(w) => ColdTypoStorage::StaticWithStrings(w),
             },
             variants: if self.0.variants.is_empty() {
                 VariantStorage::None
@@ -3409,11 +3491,12 @@ impl<'a> From<&'a IssStyle> for StyleRef<'a> {
     }
 }
 
-/// Compact runtime-mutable style (`<= 192 bytes`, Stylo-style hot/cold split + sparse variants).
+/// Compact runtime-mutable style (`<= 192 bytes`, Stylo-style hot/cold/typo split + sparse variants).
 #[derive(Debug, Clone)]
 pub struct IssStyle {
     pub hot: HotStyle,
     pub cold: ColdStorage,
+    pub typo: ColdTypoStorage,
     pub variants: VariantStorage,
 }
 
@@ -3453,7 +3536,7 @@ fn variants_semantically_equal(a: &[VariantEntry], b: &[VariantEntry]) -> bool {
                 sb.apply_op(e.op);
             }
         }
-        if sa.hot != sb.hot || sa.cold != sb.cold {
+        if sa.hot != sb.hot || sa.cold != sb.cold || sa.typo != sb.typo {
             return false;
         }
     }
@@ -3464,6 +3547,7 @@ impl PartialEq for IssStyle {
     fn eq(&self, other: &Self) -> bool {
         self.hot == other.hot
             && self.cold == other.cold
+            && self.typo == other.typo
             && variants_semantically_equal(self.variants.as_slice(), other.variants.as_slice())
     }
 }
@@ -3475,6 +3559,10 @@ impl PartialEq for TwStyle {
         }
         self.0.hot == other.0.hot
             && self.0.cold.unwrap_or(&ColdLayout::EMPTY) == other.0.cold.unwrap_or(&ColdLayout::EMPTY)
+            && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
+                == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
+            && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
+                == other.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
             && variants_semantically_equal(self.0.variants, other.0.variants)
     }
 }
@@ -3483,6 +3571,10 @@ impl PartialEq<IssStyle> for TwStyle {
     fn eq(&self, other: &IssStyle) -> bool {
         self.0.hot == other.hot
             && self.0.cold.unwrap_or(&ColdLayout::EMPTY) == other.cold.as_ref().unwrap_or(&ColdLayout::EMPTY)
+            && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
+                == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
+            && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
+                == other.typo.strings_ref().unwrap_or(&ColdTextStrings::EMPTY)
             && variants_semantically_equal(self.0.variants, other.variants.as_slice())
     }
 }
@@ -3497,6 +3589,10 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
     fn eq(&self, other: &IssStyle) -> bool {
         self.hot() == &other.hot
             && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.cold.as_ref().unwrap_or(&ColdLayout::EMPTY)
+            && self.typo().unwrap_or(&ColdTypography::EMPTY)
+                == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
+            && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
+                == other.typo.strings_ref().unwrap_or(&ColdTextStrings::EMPTY)
             && variants_semantically_equal(self.variants(), other.variants.as_slice())
     }
 }
@@ -3505,6 +3601,10 @@ impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
     fn eq(&self, other: &TwStyle) -> bool {
         self.hot() == &other.0.hot
             && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.0.cold.unwrap_or(&ColdLayout::EMPTY)
+            && self.typo().unwrap_or(&ColdTypography::EMPTY)
+                == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
+            && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
+                == other.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
             && variants_semantically_equal(self.variants(), other.0.variants)
     }
 }
@@ -3513,6 +3613,10 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
     fn eq(&self, other: &StyleRef<'b>) -> bool {
         self.hot() == other.hot()
             && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.cold().unwrap_or(&ColdLayout::EMPTY)
+            && self.typo().unwrap_or(&ColdTypography::EMPTY)
+                == other.typo().unwrap_or(&ColdTypography::EMPTY)
+            && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
+                == other.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
             && variants_semantically_equal(self.variants(), other.variants())
     }
 }
@@ -3536,16 +3640,31 @@ fn has_context_variants(variants: &[VariantEntry], check_bp: bool, check_dark: b
 fn resolve_into_owned(
     hot: &HotStyle,
     cold: Option<&ColdLayout>,
+    typo: Option<&ColdTypography>,
+    text_strings: Option<&ColdTextStrings>,
     variants: &[VariantEntry],
     viewport_width: Option<f32>,
     is_dark: Option<bool>,
 ) -> IssStyle {
+    let typo_storage = match (typo, text_strings) {
+        (Some(t), Some(s)) => ColdTypoStorage::OwnedWithStrings(Box::new(ColdTypoWithStrings {
+            typo: *t,
+            strings: *s,
+        })),
+        (None, Some(s)) => ColdTypoStorage::OwnedWithStrings(Box::new(ColdTypoWithStrings {
+            typo: ColdTypography::EMPTY,
+            strings: *s,
+        })),
+        (Some(t), None) => ColdTypoStorage::Owned(Box::new(*t)),
+        (None, None) => ColdTypoStorage::None,
+    };
     let mut out = IssStyle {
         hot: *hot,
         cold: match cold {
             Some(c) => ColdStorage::Owned(Box::new(*c)),
             None => ColdStorage::None,
         },
+        typo: typo_storage,
         variants: VariantStorage::None,
     };
 
@@ -3620,6 +3739,24 @@ impl<'a> StyleRef<'a> {
     }
 
     #[inline]
+    pub fn typo(&self) -> Option<&ColdTypography> {
+        match self {
+            Self::Static(c) => c.typo.typo(),
+            Self::Borrowed(s) => s.typo.as_ref(),
+            Self::Owned(s) => s.typo.as_ref(),
+        }
+    }
+
+    #[inline]
+    pub fn text_strings(&self) -> Option<&ColdTextStrings> {
+        match self {
+            Self::Static(c) => c.typo.strings(),
+            Self::Borrowed(s) => s.typo.strings_ref(),
+            Self::Owned(s) => s.typo.strings_ref(),
+        }
+    }
+
+    #[inline]
     pub fn variants(&self) -> &[VariantEntry] {
         match self {
             Self::Static(c) => c.variants,
@@ -3656,6 +3793,8 @@ impl<'a> StyleRef<'a> {
         StyleRef::Owned(resolve_into_owned(
             self.hot(),
             self.cold(),
+            self.typo(),
+            self.text_strings(),
             variants,
             Some(viewport_width),
             Some(is_dark),
@@ -3672,6 +3811,8 @@ impl<'a> StyleRef<'a> {
         StyleRef::Owned(resolve_into_owned(
             self.hot(),
             self.cold(),
+            self.typo(),
+            self.text_strings(),
             variants,
             Some(viewport_width),
             None,
@@ -3688,6 +3829,8 @@ impl<'a> StyleRef<'a> {
         StyleRef::Owned(resolve_into_owned(
             self.hot(),
             self.cold(),
+            self.typo(),
+            self.text_strings(),
             variants,
             None,
             Some(is_dark),
@@ -3793,23 +3936,23 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn break_inside(&self) -> Option<BreakInside> { self.cold().and_then(|c| c.break_inside) }
     #[inline]
-    pub fn box_decoration_break(&self) -> Option<BoxDecorationBreak> { self.hot().flags.box_decoration_break() }
+    pub fn box_decoration_break(&self) -> Option<BoxDecorationBreak> { self.cold().and_then(|c| c.box_decoration_break) }
     #[inline]
-    pub fn box_sizing(&self) -> Option<BoxSizing> { self.hot().flags.box_sizing() }
+    pub fn box_sizing(&self) -> Option<BoxSizing> { self.cold().and_then(|c| c.box_sizing) }
     #[inline]
     pub fn display(&self) -> Option<Display> { self.hot().flags.display() }
     #[inline]
-    pub fn visibility(&self) -> Option<Visibility> { self.hot().flags.visibility() }
+    pub fn visibility(&self) -> Option<Visibility> { self.cold().and_then(|c| c.visibility) }
     #[inline]
-    pub fn float(&self) -> Option<Float> { self.hot().flags.float() }
+    pub fn float(&self) -> Option<Float> { self.cold().and_then(|c| c.float) }
     #[inline]
-    pub fn clear(&self) -> Option<Clear> { self.hot().flags.clear() }
+    pub fn clear(&self) -> Option<Clear> { self.cold().and_then(|c| c.clear) }
     #[inline]
-    pub fn isolation(&self) -> Option<Isolation> { self.hot().flags.isolation() }
+    pub fn isolation(&self) -> Option<Isolation> { self.cold().and_then(|c| c.isolation) }
     #[inline]
-    pub fn object_fit(&self) -> Option<ObjectFit> { self.hot().flags.object_fit() }
+    pub fn object_fit(&self) -> Option<ObjectFit> { self.cold().and_then(|c| c.object_fit) }
     #[inline]
-    pub fn object_position(&self) -> Option<ObjectPosition> { self.hot().flags.object_position() }
+    pub fn object_position(&self) -> Option<ObjectPosition> { self.cold().and_then(|c| c.object_position) }
     #[inline]
     pub fn display_flex(&self) -> bool { self.hot().flags.display_flex() }
     #[inline]
@@ -3861,9 +4004,9 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn overflow_y(&self) -> Option<Overflow> { self.hot().flags.overflow_y() }
     #[inline]
-    pub fn overscroll_x(&self) -> Option<OverscrollBehavior> { self.hot().flags.overscroll_x() }
+    pub fn overscroll_x(&self) -> Option<OverscrollBehavior> { self.cold().and_then(|c| c.overscroll_x) }
     #[inline]
-    pub fn overscroll_y(&self) -> Option<OverscrollBehavior> { self.hot().flags.overscroll_y() }
+    pub fn overscroll_y(&self) -> Option<OverscrollBehavior> { self.cold().and_then(|c| c.overscroll_y) }
     #[inline]
     pub fn position(&self) -> Option<Position> { self.hot().flags.position() }
     #[inline]
@@ -3903,7 +4046,7 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn font_weight(&self) -> Option<FontWeight> {
         if self.hot().flags.font_weight_code() == 10 {
-            self.cold().and_then(|c| c.typo.font_weight_custom).map(FontWeight::Custom)
+            self.typo().and_then(|t| t.font_weight_custom).map(FontWeight::Custom)
         } else {
             self.hot().flags.font_weight()
         }
@@ -3912,78 +4055,78 @@ impl<'a> StyleRef<'a> {
     pub fn font_family(&self) -> Option<FontFamily> { self.hot().flags.font_family() }
     #[inline]
     pub fn font_family_custom(&self) -> Option<&str> {
-        self.cold()
-            .filter(|c| !c.typo.font_family_custom.is_empty())
-            .map(|c| c.typo.font_family_custom.as_str())
+        self.text_strings()
+            .filter(|s| !s.font_family_custom.is_empty())
+            .map(|s| s.font_family_custom.as_str())
     }
     #[inline]
     pub fn font_style(&self) -> Option<FontStyle> { self.hot().flags.font_style() }
     #[inline]
-    pub fn font_smoothing(&self) -> Option<FontSmoothing> { self.cold().and_then(|c| c.typo.font_smoothing) }
+    pub fn font_smoothing(&self) -> Option<FontSmoothing> { self.typo().and_then(|t| t.font_smoothing) }
     #[inline]
-    pub fn font_stretch(&self) -> Option<FontStretch> { self.cold().and_then(|c| c.typo.font_stretch) }
+    pub fn font_stretch(&self) -> Option<FontStretch> { self.typo().and_then(|t| t.font_stretch) }
     #[inline]
     pub fn font_variant_numeric(&self) -> FontVariantNumeric {
-        self.cold().map_or(FontVariantNumeric::EMPTY, |c| c.typo.font_variant_numeric)
+        self.typo().map_or(FontVariantNumeric::EMPTY, |t| t.font_variant_numeric)
     }
     #[inline]
     pub fn font_feature_settings(&self) -> Option<&str> {
-        self.cold()
-            .filter(|c| !c.typo.font_feature_settings.is_empty())
-            .map(|c| c.typo.font_feature_settings.as_str())
+        self.text_strings()
+            .filter(|s| !s.font_feature_settings.is_empty())
+            .map(|s| s.font_feature_settings.as_str())
     }
     #[inline]
-    pub fn letter_spacing(&self) -> Option<LetterSpacing> { self.cold().and_then(|c| c.typo.letter_spacing) }
+    pub fn letter_spacing(&self) -> Option<LetterSpacing> { self.typo().and_then(|t| t.letter_spacing) }
     #[inline]
-    pub fn line_clamp(&self) -> Option<LineClamp> { self.cold().and_then(|c| c.typo.line_clamp) }
+    pub fn line_clamp(&self) -> Option<LineClamp> { self.typo().and_then(|t| t.line_clamp) }
     #[inline]
-    pub fn list_style_type(&self) -> Option<ListStyleType> { self.cold().and_then(|c| c.typo.list_style_type) }
+    pub fn list_style_type(&self) -> Option<ListStyleType> { self.typo().and_then(|t| t.list_style_type) }
     #[inline]
     pub fn list_style_type_custom(&self) -> Option<&str> {
-        self.cold()
-            .filter(|c| !c.typo.list_style_type_custom.is_empty())
-            .map(|c| c.typo.list_style_type_custom.as_str())
+        self.text_strings()
+            .filter(|s| !s.list_style_type_custom.is_empty())
+            .map(|s| s.list_style_type_custom.as_str())
     }
     #[inline]
-    pub fn list_style_position(&self) -> Option<ListStylePosition> { self.cold().and_then(|c| c.typo.list_style_position) }
+    pub fn list_style_position(&self) -> Option<ListStylePosition> { self.typo().and_then(|t| t.list_style_position) }
     #[inline]
-    pub fn list_style_image(&self) -> Option<ListStyleImage> { self.cold().and_then(|c| c.typo.list_style_image) }
+    pub fn list_style_image(&self) -> Option<ListStyleImage> { self.typo().and_then(|t| t.list_style_image) }
     #[inline]
     pub fn list_style_image_custom(&self) -> Option<&str> {
-        self.cold()
-            .filter(|c| !c.typo.list_style_image_custom.is_empty())
-            .map(|c| c.typo.list_style_image_custom.as_str())
+        self.text_strings()
+            .filter(|s| !s.list_style_image_custom.is_empty())
+            .map(|s| s.list_style_image_custom.as_str())
     }
     #[inline]
     pub fn text_color(&self) -> Option<IssColor> { self.hot().text_color_opt() }
     #[inline]
-    pub fn text_color_keyword(&self) -> Option<TextColorKeyword> { self.cold().and_then(|c| c.typo.text_color_keyword) }
+    pub fn text_color_keyword(&self) -> Option<TextColorKeyword> { self.typo().and_then(|t| t.text_color_keyword) }
     #[inline]
     pub fn text_align(&self) -> Option<TextAlign> { self.hot().flags.text_align() }
     #[inline]
     pub fn decoration_line(&self) -> TextDecorationLine {
-        self.cold().map_or(TextDecorationLine::EMPTY, |c| c.typo.decoration_line)
+        self.typo().map_or(TextDecorationLine::EMPTY, |t| t.decoration_line)
     }
     #[inline]
-    pub fn decoration_color(&self) -> Option<DecorationColor> { self.cold().and_then(|c| c.typo.decoration_color) }
+    pub fn decoration_color(&self) -> Option<DecorationColor> { self.typo().and_then(|t| t.decoration_color) }
     #[inline]
-    pub fn decoration_style(&self) -> Option<TextDecorationStyle> { self.cold().and_then(|c| c.typo.decoration_style) }
+    pub fn decoration_style(&self) -> Option<TextDecorationStyle> { self.typo().and_then(|t| t.decoration_style) }
     #[inline]
-    pub fn decoration_thickness(&self) -> Option<TextDecorationThickness> { self.cold().and_then(|c| c.typo.decoration_thickness) }
+    pub fn decoration_thickness(&self) -> Option<TextDecorationThickness> { self.typo().and_then(|t| t.decoration_thickness) }
     #[inline]
-    pub fn underline_offset(&self) -> Option<TextUnderlineOffset> { self.cold().and_then(|c| c.typo.underline_offset) }
+    pub fn underline_offset(&self) -> Option<TextUnderlineOffset> { self.typo().and_then(|t| t.underline_offset) }
     #[inline]
-    pub fn text_transform(&self) -> Option<TextTransform> { self.cold().and_then(|c| c.typo.text_transform) }
+    pub fn text_transform(&self) -> Option<TextTransform> { self.typo().and_then(|t| t.text_transform) }
     #[inline]
-    pub fn text_overflow(&self) -> Option<TextOverflow> { self.cold().and_then(|c| c.typo.text_overflow) }
+    pub fn text_overflow(&self) -> Option<TextOverflow> { self.typo().and_then(|t| t.text_overflow) }
     #[inline]
-    pub fn text_wrap(&self) -> Option<TextWrap> { self.cold().and_then(|c| c.typo.text_wrap) }
+    pub fn text_wrap(&self) -> Option<TextWrap> { self.typo().and_then(|t| t.text_wrap) }
     #[inline]
-    pub fn text_indent(&self) -> Option<f32> { self.cold().and_then(|c| c.typo.text_indent.get()) }
+    pub fn text_indent(&self) -> Option<f32> { self.typo().and_then(|t| t.text_indent.get()) }
     #[inline]
-    pub fn tab_size(&self) -> Option<u8> { self.cold().and_then(|c| c.typo.tab_size) }
+    pub fn tab_size(&self) -> Option<u8> { self.typo().and_then(|t| t.tab_size) }
     #[inline]
-    pub fn vertical_align(&self) -> Option<VerticalAlign> { self.cold().and_then(|c| c.typo.vertical_align) }
+    pub fn vertical_align(&self) -> Option<VerticalAlign> { self.typo().and_then(|t| t.vertical_align) }
     #[inline]
     pub fn white_space(&self) -> Option<WhiteSpace> { self.hot().flags.white_space() }
     #[inline]
@@ -3991,18 +4134,20 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn truncate(&self) -> bool { self.hot().flags.truncate() }
     #[inline]
-    pub fn word_break(&self) -> Option<WordBreak> { self.cold().and_then(|c| c.typo.word_break) }
+    pub fn word_break(&self) -> Option<WordBreak> { self.typo().and_then(|t| t.word_break) }
     #[inline]
-    pub fn overflow_wrap(&self) -> Option<OverflowWrap> { self.cold().and_then(|c| c.typo.overflow_wrap) }
+    pub fn overflow_wrap(&self) -> Option<OverflowWrap> { self.typo().and_then(|t| t.overflow_wrap) }
     #[inline]
-    pub fn hyphens(&self) -> Option<Hyphens> { self.cold().and_then(|c| c.typo.hyphens) }
+    pub fn hyphens(&self) -> Option<Hyphens> { self.typo().and_then(|t| t.hyphens) }
     #[inline]
-    pub fn content_value(&self) -> Option<ContentValue> { self.cold().and_then(|c| c.typo.content) }
+    pub fn content_value(&self) -> Option<ContentValue> { self.typo().and_then(|t| t.content) }
     #[inline]
     pub fn content_str(&self) -> Option<&str> {
-        self.cold()
-            .filter(|c| matches!(c.typo.content, Some(ContentValue::Text)))
-            .map(|c| c.typo.content_str.as_str())
+        if matches!(self.content_value(), Some(ContentValue::Text)) {
+            Some(self.text_strings().map_or("", |s| s.content_str.as_str()))
+        } else {
+            None
+        }
     }
     #[inline]
     pub fn shadow(&self) -> Option<ShadowPreset> { self.hot().flags.shadow() }
@@ -4112,6 +4257,7 @@ impl IssStyle {
     pub const EMPTY: Self = Self {
         hot: HotStyle::EMPTY,
         cold: ColdStorage::None,
+        typo: ColdTypoStorage::None,
         variants: VariantStorage::None,
     };
 
@@ -4122,7 +4268,7 @@ impl IssStyle {
 
     #[inline]
     pub fn recompute_features(&mut self) {
-        self.hot.features = compute_features(&self.hot, self.cold.as_ref());
+        self.hot.features = compute_features(&self.hot, self.cold.as_ref(), self.typo.as_ref());
     }
 
     /// Applies one single-schema [`StyleOp`] onto this style's base hot/cold storage.
@@ -4186,20 +4332,20 @@ impl IssStyle {
             StyleOp::BreakBefore(b) => self.cold.make_mut().break_before = Some(b),
             StyleOp::BreakAfter(b) => self.cold.make_mut().break_after = Some(b),
             StyleOp::BreakInside(b) => self.cold.make_mut().break_inside = Some(b),
-            StyleOp::BoxDecorationBreak(b) => self.hot.flags.set_box_decoration_break(Some(b)),
+            StyleOp::BoxDecorationBreak(b) => self.cold.make_mut().box_decoration_break = Some(b),
 
-            StyleOp::BoxSizing(b) => self.hot.flags.set_box_sizing(Some(b)),
+            StyleOp::BoxSizing(b) => self.cold.make_mut().box_sizing = Some(b),
             StyleOp::Display(d) => {
                 self.hot.flags.set_display(Some(d));
                 self.hot.flags.set_display_flex(matches!(d, Display::Flex | Display::InlineFlex));
                 self.hot.flags.set_display_grid(matches!(d, Display::Grid | Display::InlineGrid));
             }
-            StyleOp::Visibility(v) => self.hot.flags.set_visibility(Some(v)),
-            StyleOp::Float(f) => self.hot.flags.set_float(Some(f)),
-            StyleOp::Clear(c) => self.hot.flags.set_clear(Some(c)),
-            StyleOp::Isolation(i) => self.hot.flags.set_isolation(Some(i)),
-            StyleOp::ObjectFit(f) => self.hot.flags.set_object_fit(Some(f)),
-            StyleOp::ObjectPosition(p) => self.hot.flags.set_object_position(Some(p)),
+            StyleOp::Visibility(v) => self.cold.make_mut().visibility = Some(v),
+            StyleOp::Float(f) => self.cold.make_mut().float = Some(f),
+            StyleOp::Clear(c) => self.cold.make_mut().clear = Some(c),
+            StyleOp::Isolation(i) => self.cold.make_mut().isolation = Some(i),
+            StyleOp::ObjectFit(f) => self.cold.make_mut().object_fit = Some(f),
+            StyleOp::ObjectPosition(p) => self.cold.make_mut().object_position = Some(p),
 
             StyleOp::FlexDirection(dir) => {
                 self.hot.flags.set_display_flex(true);
@@ -4293,8 +4439,8 @@ impl IssStyle {
 
             StyleOp::OverflowX(o) => self.hot.flags.set_overflow_x(Some(o)),
             StyleOp::OverflowY(o) => self.hot.flags.set_overflow_y(Some(o)),
-            StyleOp::OverscrollX(o) => self.hot.flags.set_overscroll_x(Some(o)),
-            StyleOp::OverscrollY(o) => self.hot.flags.set_overscroll_y(Some(o)),
+            StyleOp::OverscrollX(o) => self.cold.make_mut().overscroll_x = Some(o),
+            StyleOp::OverscrollY(o) => self.cold.make_mut().overscroll_y = Some(o),
 
             StyleOp::Position(p) => self.hot.flags.set_position(Some(p)),
             StyleOp::PosTop(o) => self.cold.make_mut().pos_top = Some(o),
@@ -4354,121 +4500,132 @@ impl IssStyle {
                 self.hot.flags.set_font_weight(Some(fw));
                 match fw {
                     FontWeight::Custom(w) => {
-                        self.cold.make_mut().typo.font_weight_custom = Some(w);
+                        self.typo.make_mut().font_weight_custom = Some(w);
                     }
                     _ => {
-                        if let ColdStorage::Owned(ref mut b) = self.cold {
-                            b.typo.font_weight_custom = None;
-                        } else if matches!(self.cold, ColdStorage::Static(s) if s.typo.font_weight_custom.is_some()) {
-                            self.cold.make_mut().typo.font_weight_custom = None;
+                        if self.typo.as_ref().is_some_and(|t| t.font_weight_custom.is_some()) {
+                            self.typo.make_mut().font_weight_custom = None;
                         }
                     }
                 }
             }
             StyleOp::FontFamily(ff) => {
                 self.hot.flags.set_font_family(Some(ff));
-                if self.cold.as_ref().is_some_and(|c| !c.typo.font_family_custom.is_empty()) {
-                    self.cold.make_mut().typo.font_family_custom.clear();
+                if self.typo.strings_ref().is_some_and(|s| !s.font_family_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.font_family_custom.clear();
                 }
             }
             StyleOp::FontStyle(fs) => self.hot.flags.set_font_style(Some(fs)),
-            StyleOp::FontSmoothing(fs) => self.cold.make_mut().typo.font_smoothing = Some(fs),
-            StyleOp::FontStretch(fs) => self.cold.make_mut().typo.font_stretch = Some(fs),
+            StyleOp::FontSmoothing(fs) => self.typo.make_mut().font_smoothing = Some(fs),
+            StyleOp::FontStretch(fs) => self.typo.make_mut().font_stretch = Some(fs),
             StyleOp::FontVariantNumeric(fvn) => {
-                let c = self.cold.make_mut();
-                c.typo.font_variant_numeric = c.typo.font_variant_numeric.apply(fvn);
+                let t = self.typo.make_mut();
+                t.font_variant_numeric = t.font_variant_numeric.apply(fvn);
             }
-            StyleOp::LetterSpacing(ls) => self.cold.make_mut().typo.letter_spacing = Some(ls),
-            StyleOp::LineClamp(lc) => self.cold.make_mut().typo.line_clamp = Some(lc),
+            StyleOp::LetterSpacing(ls) => self.typo.make_mut().letter_spacing = Some(ls),
+            StyleOp::LineClamp(lc) => self.typo.make_mut().line_clamp = Some(lc),
             StyleOp::ListStyleType(lst) => {
-                let c = self.cold.make_mut();
-                c.typo.list_style_type = Some(lst);
-                if lst != ListStyleType::Custom {
-                    c.typo.list_style_type_custom.clear();
+                self.typo.make_mut().list_style_type = Some(lst);
+                if lst != ListStyleType::Custom
+                    && self.typo.strings_ref().is_some_and(|s| !s.list_style_type_custom.is_empty())
+                {
+                    self.typo.make_mut_with_strings().1.list_style_type_custom.clear();
                 }
             }
-            StyleOp::ListStylePosition(lsp) => self.cold.make_mut().typo.list_style_position = Some(lsp),
+            StyleOp::ListStylePosition(lsp) => self.typo.make_mut().list_style_position = Some(lsp),
             StyleOp::ListStyleImage(lsi) => {
-                let c = self.cold.make_mut();
-                c.typo.list_style_image = Some(lsi);
-                if lsi != ListStyleImage::Custom {
-                    c.typo.list_style_image_custom.clear();
+                self.typo.make_mut().list_style_image = Some(lsi);
+                if lsi != ListStyleImage::Custom
+                    && self.typo.strings_ref().is_some_and(|s| !s.list_style_image_custom.is_empty())
+                {
+                    self.typo.make_mut_with_strings().1.list_style_image_custom.clear();
                 }
             }
             StyleOp::TextColor(c) => {
                 self.hot.text_color = c;
                 self.hot.flags.set_has_text_color(true);
-                if self.cold.as_ref().is_some_and(|cl| cl.typo.text_color_keyword.is_some()) {
-                    self.cold.make_mut().typo.text_color_keyword = None;
+                if self.typo.as_ref().is_some_and(|t| t.text_color_keyword.is_some()) {
+                    self.typo.make_mut().text_color_keyword = None;
                 }
             }
             StyleOp::TextColorKeyword(kw) => {
                 self.hot.flags.set_has_text_color(false);
                 self.hot.text_color = IssColor::TRANSPARENT;
-                self.cold.make_mut().typo.text_color_keyword = Some(kw);
+                self.typo.make_mut().text_color_keyword = Some(kw);
             }
             StyleOp::TextAlign(ta) => self.hot.flags.set_text_align(Some(ta)),
             StyleOp::TextDecorationLine(line) => {
-                let c = self.cold.make_mut();
-                c.typo.decoration_line = c.typo.decoration_line.apply(line);
+                let t = self.typo.make_mut();
+                t.decoration_line = t.decoration_line.apply(line);
             }
-            StyleOp::TextDecorationColor(dc) => self.cold.make_mut().typo.decoration_color = Some(dc),
-            StyleOp::TextDecorationStyle(ds) => self.cold.make_mut().typo.decoration_style = Some(ds),
-            StyleOp::TextDecorationThickness(dt) => self.cold.make_mut().typo.decoration_thickness = Some(dt),
-            StyleOp::TextUnderlineOffset(uo) => self.cold.make_mut().typo.underline_offset = Some(uo),
-            StyleOp::TextTransform(tt) => self.cold.make_mut().typo.text_transform = Some(tt),
-            StyleOp::TextOverflow(to) => self.cold.make_mut().typo.text_overflow = Some(to),
-            StyleOp::TextWrap(tw) => self.cold.make_mut().typo.text_wrap = Some(tw),
-            StyleOp::TextIndent(px) => self.cold.make_mut().typo.text_indent = OptF32::some(px),
-            StyleOp::TabSize(n) => self.cold.make_mut().typo.tab_size = Some(n),
-            StyleOp::VerticalAlign(va) => self.cold.make_mut().typo.vertical_align = Some(va),
-            StyleOp::WhiteSpace(ws) => self.hot.flags.set_white_space(Some(ws)),
+            StyleOp::TextDecorationColor(dc) => self.typo.make_mut().decoration_color = Some(dc),
+            StyleOp::TextDecorationStyle(ds) => self.typo.make_mut().decoration_style = Some(ds),
+            StyleOp::TextDecorationThickness(dt) => self.typo.make_mut().decoration_thickness = Some(dt),
+            StyleOp::TextUnderlineOffset(uo) => self.typo.make_mut().underline_offset = Some(uo),
+            StyleOp::TextTransform(tt) => self.typo.make_mut().text_transform = Some(tt),
+            StyleOp::TextOverflow(to) => {
+                self.typo.make_mut().text_overflow = Some(to);
+                if to == TextOverflow::Clip {
+                    self.hot.flags.set_truncate(false);
+                }
+            }
+            StyleOp::TextWrap(tw) => self.typo.make_mut().text_wrap = Some(tw),
+            StyleOp::TextIndent(px) => self.typo.make_mut().text_indent = OptF32::some(px),
+            StyleOp::TabSize(n) => self.typo.make_mut().tab_size = Some(n),
+            StyleOp::VerticalAlign(va) => self.typo.make_mut().vertical_align = Some(va),
+            StyleOp::WhiteSpace(ws) => {
+                self.hot.flags.set_white_space(Some(ws));
+                if ws != WhiteSpace::Nowrap {
+                    self.hot.flags.set_truncate(false);
+                }
+            }
             StyleOp::WhitespaceNowrap => self.hot.flags.set_white_space(Some(WhiteSpace::Nowrap)),
             StyleOp::Truncate => {
                 self.hot.flags.set_truncate(true);
                 self.hot.flags.set_white_space(Some(WhiteSpace::Nowrap));
             }
-            StyleOp::WordBreak(wb) => self.cold.make_mut().typo.word_break = Some(wb),
-            StyleOp::OverflowWrap(ow) => self.cold.make_mut().typo.overflow_wrap = Some(ow),
-            StyleOp::Hyphens(h) => self.cold.make_mut().typo.hyphens = Some(h),
+            StyleOp::WordBreak(wb) => self.typo.make_mut().word_break = Some(wb),
+            StyleOp::OverflowWrap(ow) => self.typo.make_mut().overflow_wrap = Some(ow),
+            StyleOp::Hyphens(h) => self.typo.make_mut().hyphens = Some(h),
             StyleOp::ContentValue(cv) => {
-                let c = self.cold.make_mut();
-                c.typo.content = Some(cv);
-                if cv == ContentValue::None {
-                    c.typo.content_str.clear();
+                self.typo.make_mut().content = Some(cv);
+                if cv != ContentValue::Text
+                    && self.typo.strings_ref().is_some_and(|s| !s.content_str.is_empty())
+                {
+                    self.typo.make_mut_with_strings().1.content_str.clear();
                 }
             }
             StyleOp::TextStrReset(slot) => {
-                let c = self.cold.make_mut();
+                let (t, s) = self.typo.make_mut_with_strings();
                 match slot {
                     TextStrSlot::FontFamilyCustom => {
                         self.hot.flags.set_font_family(None);
-                        c.typo.font_family_custom.clear();
+                        s.font_family_custom.clear();
                     }
-                    TextStrSlot::FontFeatureSettings => c.typo.font_feature_settings.clear(),
+                    TextStrSlot::FontFeatureSettings => s.font_feature_settings.clear(),
                     TextStrSlot::ListStyleTypeCustom => {
-                        c.typo.list_style_type = Some(ListStyleType::Custom);
-                        c.typo.list_style_type_custom.clear();
+                        t.list_style_type = Some(ListStyleType::Custom);
+                        s.list_style_type_custom.clear();
                     }
                     TextStrSlot::ListStyleImage => {
-                        c.typo.list_style_image = Some(ListStyleImage::Custom);
-                        c.typo.list_style_image_custom.clear();
+                        t.list_style_image = Some(ListStyleImage::Custom);
+                        s.list_style_image_custom.clear();
                     }
                     TextStrSlot::Content => {
-                        c.typo.content = Some(ContentValue::Text);
-                        c.typo.content_str.clear();
+                        t.content = Some(ContentValue::Text);
+                        s.content_str.clear();
                     }
                 }
             }
             StyleOp::TextStrChunk { slot, len, bytes } => {
                 let slice = &bytes[..(len as usize).min(bytes.len())];
-                let c = self.cold.make_mut();
+                let (_, s) = self.typo.make_mut_with_strings();
                 match slot {
-                    TextStrSlot::FontFamilyCustom => c.typo.font_family_custom.push_bytes(slice),
-                    TextStrSlot::FontFeatureSettings => c.typo.font_feature_settings.push_bytes(slice),
-                    TextStrSlot::ListStyleTypeCustom => c.typo.list_style_type_custom.push_bytes(slice),
-                    TextStrSlot::ListStyleImage => c.typo.list_style_image_custom.push_bytes(slice),
-                    TextStrSlot::Content => c.typo.content_str.push_bytes(slice),
+                    TextStrSlot::FontFamilyCustom => s.font_family_custom.push_bytes(slice),
+                    TextStrSlot::FontFeatureSettings => s.font_feature_settings.push_bytes(slice),
+                    TextStrSlot::ListStyleTypeCustom => s.list_style_type_custom.push_bytes(slice),
+                    TextStrSlot::ListStyleImage => s.list_style_image_custom.push_bytes(slice),
+                    TextStrSlot::Content => s.content_str.push_bytes(slice),
                 }
             }
             StyleOp::Shadow(sh) => self.hot.flags.set_shadow(Some(sh)),
@@ -4530,9 +4687,6 @@ impl IssStyle {
         if oh.opacity.is_some() { self.hot.opacity = oh.opacity; }
 
         if let Some(v) = oh.flags.display() { self.apply_op(StyleOp::Display(v)); }
-        if let Some(v) = oh.flags.box_sizing() { self.hot.flags.set_box_sizing(Some(v)); }
-        if let Some(v) = oh.flags.visibility() { self.hot.flags.set_visibility(Some(v)); }
-        if let Some(v) = oh.flags.isolation() { self.hot.flags.set_isolation(Some(v)); }
         if let Some(v) = oh.flags.flex_direction() { self.apply_op(StyleOp::FlexDirection(v)); }
         if let Some(v) = oh.flags.flex_wrap() { self.apply_op(StyleOp::FlexWrap(v)); }
         if let Some(v) = oh.flags.align_items() { self.hot.flags.set_align_items(Some(v)); }
@@ -4543,25 +4697,23 @@ impl IssStyle {
         if let Some(v) = oh.flags.justify_self() { self.hot.flags.set_justify_self(Some(v)); }
         if let Some(v) = oh.flags.overflow_x() { self.hot.flags.set_overflow_x(Some(v)); }
         if let Some(v) = oh.flags.overflow_y() { self.hot.flags.set_overflow_y(Some(v)); }
-        if let Some(v) = oh.flags.overscroll_x() { self.hot.flags.set_overscroll_x(Some(v)); }
-        if let Some(v) = oh.flags.overscroll_y() { self.hot.flags.set_overscroll_y(Some(v)); }
         if let Some(v) = oh.flags.position() { self.hot.flags.set_position(Some(v)); }
-        if let Some(v) = oh.flags.float() { self.hot.flags.set_float(Some(v)); }
-        if let Some(v) = oh.flags.clear() { self.hot.flags.set_clear(Some(v)); }
-        if let Some(v) = oh.flags.object_fit() { self.hot.flags.set_object_fit(Some(v)); }
-        if let Some(v) = oh.flags.object_position() { self.hot.flags.set_object_position(Some(v)); }
         if let Some(v) = oh.flags.font_family() {
             self.hot.flags.set_font_family(Some(v));
-            if self.cold.as_ref().is_some_and(|c| !c.typo.font_family_custom.is_empty()) {
-                self.cold.make_mut().typo.font_family_custom.clear();
+            if self.typo.strings_ref().is_some_and(|s| !s.font_family_custom.is_empty()) {
+                self.typo.make_mut_with_strings().1.font_family_custom.clear();
             }
         }
         if let Some(v) = other.font_weight() { self.apply_op(StyleOp::FontWeight(v)); }
         if let Some(v) = oh.flags.font_style() { self.hot.flags.set_font_style(Some(v)); }
         if let Some(v) = oh.flags.text_align() { self.hot.flags.set_text_align(Some(v)); }
-        if let Some(v) = oh.flags.box_decoration_break() { self.hot.flags.set_box_decoration_break(Some(v)); }
         if let Some(v) = oh.flags.shadow() { self.hot.flags.set_shadow(Some(v)); }
-        if let Some(v) = oh.flags.white_space() { self.hot.flags.set_white_space(Some(v)); }
+        if let Some(v) = oh.flags.white_space() {
+            self.hot.flags.set_white_space(Some(v));
+            if v != WhiteSpace::Nowrap {
+                self.hot.flags.set_truncate(false);
+            }
+        }
         if oh.flags.truncate() { self.hot.flags.set_truncate(true); }
         if oh.flags.display_flex() { self.hot.flags.set_display_flex(true); }
         if oh.flags.display_grid() { self.hot.flags.set_display_grid(true); }
@@ -4587,6 +4739,16 @@ impl IssStyle {
             if oc.break_before.is_some() { c.break_before = oc.break_before; }
             if oc.break_after.is_some() { c.break_after = oc.break_after; }
             if oc.break_inside.is_some() { c.break_inside = oc.break_inside; }
+            if oc.box_decoration_break.is_some() { c.box_decoration_break = oc.box_decoration_break; }
+            if oc.box_sizing.is_some() { c.box_sizing = oc.box_sizing; }
+            if oc.visibility.is_some() { c.visibility = oc.visibility; }
+            if oc.isolation.is_some() { c.isolation = oc.isolation; }
+            if oc.overscroll_x.is_some() { c.overscroll_x = oc.overscroll_x; }
+            if oc.overscroll_y.is_some() { c.overscroll_y = oc.overscroll_y; }
+            if oc.float.is_some() { c.float = oc.float; }
+            if oc.clear.is_some() { c.clear = oc.clear; }
+            if oc.object_fit.is_some() { c.object_fit = oc.object_fit; }
+            if oc.object_position.is_some() { c.object_position = oc.object_position; }
             if oc.flex_basis.is_some() { c.flex_basis = oc.flex_basis; }
             if oc.flex_grow.is_some() { c.flex_grow = oc.flex_grow; }
             if oc.flex_shrink.is_some() { c.flex_shrink = oc.flex_shrink; }
@@ -4610,48 +4772,61 @@ impl IssStyle {
             if oc.divide_x.is_some() { c.divide_x = oc.divide_x; }
             if oc.divide_y.is_some() { c.divide_y = oc.divide_y; }
             if oc.divide_color.is_some() { c.divide_color = oc.divide_color; }
+        }
 
-            let ot = &oc.typo;
-            if ot.font_weight_custom.is_some() { c.typo.font_weight_custom = ot.font_weight_custom; }
-            if ot.font_smoothing.is_some() { c.typo.font_smoothing = ot.font_smoothing; }
-            if ot.font_stretch.is_some() { c.typo.font_stretch = ot.font_stretch; }
+        if let Some(ot) = other.typo() {
+            let t = self.typo.make_mut();
+            if ot.font_weight_custom.is_some() { t.font_weight_custom = ot.font_weight_custom; }
+            if ot.font_smoothing.is_some() { t.font_smoothing = ot.font_smoothing; }
+            if ot.font_stretch.is_some() { t.font_stretch = ot.font_stretch; }
             if !ot.font_variant_numeric.is_empty() {
-                c.typo.font_variant_numeric = c.typo.font_variant_numeric.merge(ot.font_variant_numeric);
+                t.font_variant_numeric = t.font_variant_numeric.merge(ot.font_variant_numeric);
             }
-            if ot.letter_spacing.is_some() { c.typo.letter_spacing = ot.letter_spacing; }
-            if ot.line_clamp.is_some() { c.typo.line_clamp = ot.line_clamp; }
-            if ot.list_style_type.is_some() { c.typo.list_style_type = ot.list_style_type; }
-            if ot.list_style_position.is_some() { c.typo.list_style_position = ot.list_style_position; }
-            if ot.list_style_image.is_some() { c.typo.list_style_image = ot.list_style_image; }
+            if ot.letter_spacing.is_some() { t.letter_spacing = ot.letter_spacing; }
+            if ot.line_clamp.is_some() { t.line_clamp = ot.line_clamp; }
+            if ot.list_style_type.is_some() { t.list_style_type = ot.list_style_type; }
+            if ot.list_style_position.is_some() { t.list_style_position = ot.list_style_position; }
+            if ot.list_style_image.is_some() { t.list_style_image = ot.list_style_image; }
             if ot.text_color_keyword.is_some() {
-                c.typo.text_color_keyword = ot.text_color_keyword;
+                t.text_color_keyword = ot.text_color_keyword;
                 self.hot.flags.set_has_text_color(false);
             }
             if !ot.decoration_line.is_empty() {
-                c.typo.decoration_line = c.typo.decoration_line.apply(ot.decoration_line);
+                t.decoration_line = t.decoration_line.apply(ot.decoration_line);
             }
-            if ot.decoration_color.is_some() { c.typo.decoration_color = ot.decoration_color; }
-            if ot.decoration_style.is_some() { c.typo.decoration_style = ot.decoration_style; }
-            if ot.decoration_thickness.is_some() { c.typo.decoration_thickness = ot.decoration_thickness; }
-            if ot.underline_offset.is_some() { c.typo.underline_offset = ot.underline_offset; }
-            if ot.text_transform.is_some() { c.typo.text_transform = ot.text_transform; }
-            if ot.text_overflow.is_some() { c.typo.text_overflow = ot.text_overflow; }
-            if ot.text_wrap.is_some() { c.typo.text_wrap = ot.text_wrap; }
-            if ot.text_indent.is_some() { c.typo.text_indent = ot.text_indent; }
-            if ot.tab_size.is_some() { c.typo.tab_size = ot.tab_size; }
-            if ot.vertical_align.is_some() { c.typo.vertical_align = ot.vertical_align; }
-            if ot.word_break.is_some() { c.typo.word_break = ot.word_break; }
-            if ot.overflow_wrap.is_some() { c.typo.overflow_wrap = ot.overflow_wrap; }
-            if ot.hyphens.is_some() { c.typo.hyphens = ot.hyphens; }
-            if ot.content.is_some() { c.typo.content = ot.content; }
-            if !ot.font_family_custom.is_empty() {
-                c.typo.font_family_custom = ot.font_family_custom;
-                self.hot.flags.set_font_family(None);
+            if ot.decoration_color.is_some() { t.decoration_color = ot.decoration_color; }
+            if ot.decoration_style.is_some() { t.decoration_style = ot.decoration_style; }
+            if ot.decoration_thickness.is_some() { t.decoration_thickness = ot.decoration_thickness; }
+            if ot.underline_offset.is_some() { t.underline_offset = ot.underline_offset; }
+            if ot.text_transform.is_some() { t.text_transform = ot.text_transform; }
+            if let Some(to) = ot.text_overflow {
+                t.text_overflow = Some(to);
+                if to == TextOverflow::Clip {
+                    self.hot.flags.set_truncate(false);
+                }
             }
-            if !ot.font_feature_settings.is_empty() { c.typo.font_feature_settings = ot.font_feature_settings; }
-            if !ot.list_style_type_custom.is_empty() { c.typo.list_style_type_custom = ot.list_style_type_custom; }
-            if !ot.list_style_image_custom.is_empty() { c.typo.list_style_image_custom = ot.list_style_image_custom; }
-            if !ot.content_str.is_empty() { c.typo.content_str = ot.content_str; }
+            if ot.text_wrap.is_some() { t.text_wrap = ot.text_wrap; }
+            if ot.text_indent.is_some() { t.text_indent = ot.text_indent; }
+            if ot.tab_size.is_some() { t.tab_size = ot.tab_size; }
+            if ot.vertical_align.is_some() { t.vertical_align = ot.vertical_align; }
+            if ot.word_break.is_some() { t.word_break = ot.word_break; }
+            if ot.overflow_wrap.is_some() { t.overflow_wrap = ot.overflow_wrap; }
+            if ot.hyphens.is_some() { t.hyphens = ot.hyphens; }
+            if ot.content.is_some() { t.content = ot.content; }
+        }
+
+        if let Some(os) = other.text_strings() {
+            if !os.is_empty() {
+                let (_, s) = self.typo.make_mut_with_strings();
+                if !os.font_family_custom.is_empty() {
+                    s.font_family_custom = os.font_family_custom;
+                    self.hot.flags.set_font_family(None);
+                }
+                if !os.font_feature_settings.is_empty() { s.font_feature_settings = os.font_feature_settings; }
+                if !os.list_style_type_custom.is_empty() { s.list_style_type_custom = os.list_style_type_custom; }
+                if !os.list_style_image_custom.is_empty() { s.list_style_image_custom = os.list_style_image_custom; }
+                if !os.content_str.is_empty() { s.content_str = os.content_str; }
+            }
         }
 
         self.variants.extend_from_slice(other.variants());
@@ -4673,6 +4848,8 @@ impl IssStyle {
         resolve_into_owned(
             &self.hot,
             self.cold.as_ref(),
+            self.typo.as_ref(),
+            self.typo.strings_ref(),
             self.variants.as_slice(),
             Some(viewport_width),
             None,
@@ -4687,6 +4864,8 @@ impl IssStyle {
         resolve_into_owned(
             &self.hot,
             self.cold.as_ref(),
+            self.typo.as_ref(),
+            self.typo.strings_ref(),
             self.variants.as_slice(),
             None,
             Some(is_dark),
@@ -4701,6 +4880,8 @@ impl IssStyle {
         resolve_into_owned(
             &self.hot,
             self.cold.as_ref(),
+            self.typo.as_ref(),
+            self.typo.strings_ref(),
             self.variants.as_slice(),
             Some(viewport_width),
             Some(is_dark),
@@ -4778,7 +4959,17 @@ impl IssStyle {
     #[inline] pub fn resolved_line_height(&self) -> Option<LineHeight> { self.as_style_ref().resolved_line_height() }
     #[inline] pub fn font_weight(&self) -> Option<FontWeight> { self.as_style_ref().font_weight() }
     #[inline] pub fn font_family(&self) -> Option<FontFamily> { self.as_style_ref().font_family() }
-    #[inline] pub fn get_font_family_custom(&self) -> Option<&str> { self.cold.as_ref().filter(|c| !c.typo.font_family_custom.is_empty()).map(|c| c.typo.font_family_custom.as_str()) }
+    #[inline] pub fn get_font_family_custom(&self) -> Option<&str> { self.typo.strings_ref().filter(|s| !s.font_family_custom.is_empty()).map(|s| s.font_family_custom.as_str()) }
+    #[inline] pub fn get_font_feature_settings(&self) -> Option<&str> { self.typo.strings_ref().filter(|s| !s.font_feature_settings.is_empty()).map(|s| s.font_feature_settings.as_str()) }
+    #[inline] pub fn get_list_style_type_custom(&self) -> Option<&str> { self.typo.strings_ref().filter(|s| !s.list_style_type_custom.is_empty()).map(|s| s.list_style_type_custom.as_str()) }
+    #[inline] pub fn get_list_style_image_custom(&self) -> Option<&str> { self.typo.strings_ref().filter(|s| !s.list_style_image_custom.is_empty()).map(|s| s.list_style_image_custom.as_str()) }
+    #[inline] pub fn get_content_str(&self) -> Option<&str> {
+        if matches!(self.typo.as_ref().and_then(|t| t.content), Some(ContentValue::Text)) {
+            Some(self.typo.strings_ref().map_or("", |s| s.content_str.as_str()))
+        } else {
+            None
+        }
+    }
     #[inline] pub fn get_font_style(&self) -> Option<FontStyle> { self.as_style_ref().font_style() }
     #[inline] pub fn get_font_smoothing(&self) -> Option<FontSmoothing> { self.as_style_ref().font_smoothing() }
     #[inline] pub fn get_font_stretch(&self) -> Option<FontStretch> { self.as_style_ref().font_stretch() }

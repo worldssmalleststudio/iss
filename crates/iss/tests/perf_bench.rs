@@ -5,8 +5,9 @@ use std::time::Instant;
 use iced::widget::Space;
 use iced::Element;
 use iss::{
-    box_tw, col_tw, row_tw, text_tw, tw, FeatureFlags, HotStyle, IssStyle, IssViewport, OptF32,
-    ResolvedStyle, StyleFlags, StyleOp, TwStyle,
+    box_tw, col_tw, row_tw, text_tw, tw, ColdLayout, ColdTextStrings, ColdTypography,
+    FeatureFlags, HotStyle, IssStyle, IssViewport, OptF32, ResolvedStyle, StyleFlags, StyleOp,
+    TwStyle,
 };
 
 #[test]
@@ -14,12 +15,20 @@ fn benchmark_core_style_and_view_construction() {
     println!("=== AFTER OPTIMIZATION METRICS ===");
     println!("size_of::<TwStyle>() = {} B", size_of::<TwStyle>());
     println!("size_of::<OptF32>() = {} B", size_of::<OptF32>());
-    println!("size_of::<StyleFlags>() = {} B", size_of::<StyleFlags>());
+    println!(
+        "size_of::<StyleFlags>() = {} B (used={}b, free={}b)",
+        size_of::<StyleFlags>(),
+        StyleFlags::USED_BITS,
+        StyleFlags::FREE_BITS
+    );
     println!("size_of::<FeatureFlags>() = {} B", size_of::<FeatureFlags>());
     println!("size_of::<StyleOp>() = {} B", size_of::<StyleOp>());
     println!("size_of::<HotStyle>() = {} B", size_of::<HotStyle>());
     println!("size_of::<IssStyle>() = {} B", size_of::<IssStyle>());
     println!("size_of::<ResolvedStyle>() = {} B", size_of::<ResolvedStyle>());
+    println!("size_of::<ColdLayout>() = {} B", size_of::<ColdLayout>());
+    println!("size_of::<ColdTypography>() = {} B", size_of::<ColdTypography>());
+    println!("size_of::<ColdTextStrings>() = {} B", size_of::<ColdTextStrings>());
 
     // Benchmark 1: 1,000-node view() style construction + widget wrapping (typical card)
     let vp = IssViewport::with_theme(800.0, true);
@@ -136,4 +145,44 @@ fn benchmark_core_style_and_view_construction() {
     }
     let simple_box_us = t4.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
     println!("1000-node simple box_tw() = {:.2} us", simple_box_us);
+
+    // Benchmark 5: 1,000x plain text_tw (native Iced Text fast path)
+    let plain_text_style = tw!("text-sm font-semibold text-white");
+    for _ in 0..10 {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(text_tw("Plain fast-path label", plain_text_style).into());
+        }
+        black_box(nodes);
+    }
+    let t5 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(text_tw("Plain fast-path label", plain_text_style).into());
+        }
+        black_box(nodes);
+    }
+    let plain_text_us = t5.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000-node plain text_tw() [fast path] = {:.2} us", plain_text_us);
+
+    // Benchmark 6: 1,000x extended text_tw (decorations + tracking + tabular-nums + line-clamp)
+    let ext_text_style = tw!("text-sm underline decoration-2 decoration-sky-400 tracking-wide tabular-nums line-clamp-2 text-white");
+    for _ in 0..10 {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(text_tw("Extended typography 12345", ext_text_style).into());
+        }
+        black_box(nodes);
+    }
+    let t6 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(text_tw("Extended typography 12345", ext_text_style).into());
+        }
+        black_box(nodes);
+    }
+    let ext_text_us = t6.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000-node extended text_tw() [extended path] = {:.2} us", ext_text_us);
 }

@@ -362,7 +362,7 @@ impl ParityNode {
                 );
                 let is_block_fill = style.display() == Some(iss_core::Display::Block)
                     && !matches!(
-                        style.hot.flags.float(),
+                        style.as_style_ref().float(),
                         Some(
                             iss_core::Float::Left
                                 | iss_core::Float::Right
@@ -3512,7 +3512,7 @@ pub fn page_31_clamp_whitespace_wrap() -> ParityFixture {
                         ),
                     ],
                 ),
-                // Q3: whitespace-pre + tab-size-4, whitespace-pre-line, whitespace-pre-wrap
+                // Q3: whitespace-pre + tab-4, whitespace-pre-line, whitespace-pre-wrap
                 ParityNode::col(
                     "w-full h-full p-2.5 gap-1 bg-zinc-900 border border-zinc-800 rounded-xl",
                     vec![
@@ -3521,7 +3521,7 @@ pub fn page_31_clamp_whitespace_wrap() -> ParityFixture {
                             "w-36 bg-zinc-800 px-2 py-0.5 rounded-md",
                             ParityNode::text(
                                 "A\tB\n  pre",
-                                "w-full text-xs font-mono leading-4 whitespace-pre tab-size-4 text-sky-300",
+                                "w-full text-xs font-mono leading-4 whitespace-pre tab-4 text-sky-300",
                             ),
                         ),
                         ParityNode::text(

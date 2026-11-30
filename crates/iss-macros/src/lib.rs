@@ -7,11 +7,11 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AspectRatio, ColdLayout, ColdTypography, Columns, CompactGridTrack,
-    DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack, GridTrackBound,
-    HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp, LineHeight,
-    OptF32, StyleOp, TextDecorationThickness, TextUnderlineOffset, VariantEntry, VerticalAlign,
-    ZIndex,
+    parse_classes, AspectRatio, ColdLayout, ColdTextStrings, ColdTypography, Columns,
+    CompactGridTrack, DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp,
+    LineHeight, OptF32, StyleOp, TextDecorationThickness, TextUnderlineOffset, VariantEntry,
+    VerticalAlign, ZIndex,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -401,13 +401,23 @@ fn emit_cold_typo(t: &ColdTypography) -> String {
     if let Some(v) = t.overflow_wrap { f.push(format!("overflow_wrap:Some(_i::OverflowWrap::{v:?})")); }
     if let Some(v) = t.hyphens { f.push(format!("hyphens:Some(_i::Hyphens::{v:?})")); }
     if let Some(v) = t.content { f.push(format!("content:Some(_i::ContentValue::{v:?})")); }
-    if !t.font_family_custom.is_empty() { f.push(format!("font_family_custom:_i::InlineStr::from_str({:?})", t.font_family_custom.as_str())); }
-    if !t.font_feature_settings.is_empty() { f.push(format!("font_feature_settings:_i::InlineStr::from_str({:?})", t.font_feature_settings.as_str())); }
-    if !t.list_style_type_custom.is_empty() { f.push(format!("list_style_type_custom:_i::InlineStr::from_str({:?})", t.list_style_type_custom.as_str())); }
-    if !t.list_style_image_custom.is_empty() { f.push(format!("list_style_image_custom:_i::InlineStr::from_str({:?})", t.list_style_image_custom.as_str())); }
-    if !t.content_str.is_empty() { f.push(format!("content_str:_i::InlineStr::from_str({:?})", t.content_str.as_str())); }
 
-    format!("_i::ColdTypography{{{},.._i::ColdTypography::EMPTY}}", f.join(","))
+    if f.is_empty() {
+        String::from("_i::ColdTypography::EMPTY")
+    } else {
+        format!("_i::ColdTypography{{{},.._i::ColdTypography::EMPTY}}", f.join(","))
+    }
+}
+
+fn emit_cold_text_strings(s: &ColdTextStrings) -> String {
+    let mut f: Vec<String> = Vec::new();
+    if !s.font_family_custom.is_empty() { f.push(format!("font_family_custom:_i::InlineStr::from_str({:?})", s.font_family_custom.as_str())); }
+    if !s.font_feature_settings.is_empty() { f.push(format!("font_feature_settings:_i::InlineStr::from_str({:?})", s.font_feature_settings.as_str())); }
+    if !s.list_style_type_custom.is_empty() { f.push(format!("list_style_type_custom:_i::InlineStr::from_str({:?})", s.list_style_type_custom.as_str())); }
+    if !s.list_style_image_custom.is_empty() { f.push(format!("list_style_image_custom:_i::InlineStr::from_str({:?})", s.list_style_image_custom.as_str())); }
+    if !s.content_str.is_empty() { f.push(format!("content_str:_i::InlineStr::from_str({:?})", s.content_str.as_str())); }
+
+    format!("_i::ColdTextStrings{{{},.._i::ColdTextStrings::EMPTY}}", f.join(","))
 }
 
 fn emit_cold(c: &ColdLayout) -> String {
@@ -431,6 +441,16 @@ fn emit_cold(c: &ColdLayout) -> String {
     if let Some(v) = c.break_before { f.push(format!("break_before:Some(_i::BreakEdge::{v:?})")); }
     if let Some(v) = c.break_after { f.push(format!("break_after:Some(_i::BreakEdge::{v:?})")); }
     if let Some(v) = c.break_inside { f.push(format!("break_inside:Some(_i::BreakInside::{v:?})")); }
+    if let Some(v) = c.box_decoration_break { f.push(format!("box_decoration_break:Some(_i::BoxDecorationBreak::{v:?})")); }
+    if let Some(v) = c.box_sizing { f.push(format!("box_sizing:Some(_i::BoxSizing::{v:?})")); }
+    if let Some(v) = c.visibility { f.push(format!("visibility:Some(_i::Visibility::{v:?})")); }
+    if let Some(v) = c.isolation { f.push(format!("isolation:Some(_i::Isolation::{v:?})")); }
+    if let Some(v) = c.overscroll_x { f.push(format!("overscroll_x:Some(_i::OverscrollBehavior::{v:?})")); }
+    if let Some(v) = c.overscroll_y { f.push(format!("overscroll_y:Some(_i::OverscrollBehavior::{v:?})")); }
+    if let Some(v) = c.float { f.push(format!("float:Some(_i::Float::{v:?})")); }
+    if let Some(v) = c.clear { f.push(format!("clear:Some(_i::Clear::{v:?})")); }
+    if let Some(v) = c.object_fit { f.push(format!("object_fit:Some(_i::ObjectFit::{v:?})")); }
+    if let Some(v) = c.object_position { f.push(format!("object_position:Some(_i::ObjectPosition::{v:?})")); }
     if let Some(v) = c.flex_basis { f.push(format!("flex_basis:Some({})", emit_length(v))); }
     if c.flex_grow.is_some() { f.push(format!("flex_grow:{}", emit_opt_f32(c.flex_grow))); }
     if c.flex_shrink.is_some() { f.push(format!("flex_shrink:{}", emit_opt_f32(c.flex_shrink))); }
@@ -454,7 +474,6 @@ fn emit_cold(c: &ColdLayout) -> String {
     if c.divide_x.is_some() { f.push(format!("divide_x:{}", emit_opt_f32(c.divide_x))); }
     if c.divide_y.is_some() { f.push(format!("divide_y:{}", emit_opt_f32(c.divide_y))); }
     if let Some(v) = c.divide_color { f.push(format!("divide_color:Some({})", emit_color(v))); }
-    if !c.typo.is_empty() { f.push(format!("typo:{}", emit_cold_typo(&c.typo))); }
 
     format!("&_i::ColdLayout{{{},.._i::ColdLayout::EMPTY}}", f.join(","))
 }
@@ -597,8 +616,15 @@ fn emit_variants(entries: &[VariantEntry]) -> String {
 
 fn emit_compiled_style(s: &IssStyle) -> String {
     let cold_opt = s.cold.as_ref().filter(|c| !c.is_empty());
+    let typo_opt = s.typo.as_ref().filter(|t| !t.is_empty());
+    let strs_opt = s.typo.strings_ref().filter(|st| !st.is_empty());
     let variants = s.variants.as_slice();
-    if s.hot == HotStyle::EMPTY && cold_opt.is_none() && variants.is_empty() {
+    if s.hot == HotStyle::EMPTY
+        && cold_opt.is_none()
+        && typo_opt.is_none()
+        && strs_opt.is_none()
+        && variants.is_empty()
+    {
         return String::from("::iss::__private_core::TwStyle::EMPTY");
     }
 
@@ -608,6 +634,22 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     }
     if let Some(c) = cold_opt {
         fields.push(format!("cold:Some({})", emit_cold(c)));
+    }
+    match (typo_opt, strs_opt) {
+        (_, Some(st)) => {
+            let t_expr = match typo_opt {
+                Some(t) => emit_cold_typo(t),
+                None => String::from("_i::ColdTypography::EMPTY"),
+            };
+            let s_expr = emit_cold_text_strings(st);
+            fields.push(format!(
+                "typo:_i::StaticTypo::WithStrings(&_i::ColdTypoWithStrings{{typo:{t_expr},strings:{s_expr}}})"
+            ));
+        }
+        (Some(t), None) => {
+            fields.push(format!("typo:_i::StaticTypo::Basic(&{})", emit_cold_typo(t)));
+        }
+        (None, None) => {}
     }
     if !variants.is_empty() {
         fields.push(format!("variants:{}", emit_variants(variants)));
