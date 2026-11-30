@@ -3927,13 +3927,13 @@ fn parse_css_angle_deg(s: &str) -> Option<f32> {
         let v: f32 = n.trim().parse().ok()?;
         return v.is_finite().then_some(v * 360.0);
     }
-    if let Some(n) = s.strip_suffix("rad") {
-        let v: f32 = n.trim().parse().ok()?;
-        return v.is_finite().then_some(v.to_degrees());
-    }
     if let Some(n) = s.strip_suffix("grad") {
         let v: f32 = n.trim().parse().ok()?;
         return v.is_finite().then_some(v * 0.9);
+    }
+    if let Some(n) = s.strip_suffix("rad") {
+        let v: f32 = n.trim().parse().ok()?;
+        return v.is_finite().then_some(v.to_degrees());
     }
     let v: f32 = s.trim().parse().ok()?;
     v.is_finite().then_some(v)
@@ -5308,13 +5308,13 @@ fn parse_filter_angle_deg(s: &str) -> Option<f32> {
         let v: f32 = turn_str.trim().parse().ok()?;
         return v.is_finite().then_some(v * 360.0);
     }
-    if let Some(rad_str) = s.strip_suffix("rad") {
-        let v: f32 = rad_str.trim().parse().ok()?;
-        return v.is_finite().then_some(v.to_degrees());
-    }
     if let Some(grad_str) = s.strip_suffix("grad") {
         let v: f32 = grad_str.trim().parse().ok()?;
         return v.is_finite().then_some(v * 0.9);
+    }
+    if let Some(rad_str) = s.strip_suffix("rad") {
+        let v: f32 = rad_str.trim().parse().ok()?;
+        return v.is_finite().then_some(v.to_degrees());
     }
     None
 }
@@ -5377,6 +5377,13 @@ fn apply_drop_shadow_rest<T: StyleSink>(
             return Ok(());
         }
         if let Some(inner) = lhs.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some(col_inner) = inner.strip_prefix("color:") {
+                let c = parse_css_color_value(col_inner)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+                sink.set_filter_drop_shadow_color(ShadowColor::Color(c.with_opacity(a)));
+                return Ok(());
+            }
             if let Some((_, cs)) = parse_arbitrary_shadow(inner, false) {
                 let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
                 sink.set_filter_drop_shadow_custom(cs);
@@ -5634,6 +5641,9 @@ fn try_apply_filter_token<T: StyleSink>(
             return Err(ParseError::unknown(raw_token));
         }
         if let Some(ops) = try_parse_arbitrary_filter_ops(inner, false) {
+            if ops.as_slice() != [StyleOp::FilterNone] {
+                sink.push_op(StyleOp::FilterNone);
+            }
             for op in ops {
                 sink.push_op(op);
             }
@@ -5700,6 +5710,9 @@ fn try_apply_filter_token<T: StyleSink>(
             return Err(ParseError::unknown(raw_token));
         }
         if let Some(ops) = try_parse_arbitrary_filter_ops(inner, true) {
+            if ops.as_slice() != [StyleOp::BackdropFilterNone] {
+                sink.push_op(StyleOp::BackdropFilterNone);
+            }
             for op in ops {
                 sink.push_op(op);
             }

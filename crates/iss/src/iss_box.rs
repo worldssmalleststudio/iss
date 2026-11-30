@@ -1167,19 +1167,39 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             text_color: scale_color_alpha(resolved_text_color, fallback_opacity),
         };
         let content_layout = surface_layout.children().next().unwrap();
+        let has_active_backdrop = self
+            .cfg
+            .cold_filters
+            .as_ref()
+            .is_some_and(ColdFilters::has_active_backdrop_filter);
+        // Snap backdrop-filter surfaces to Blink integer pixel bounds (`ToPixelSnappedRect`)
+        // so the filtered backdrop image, translucent surface quad, and 1px borders align 1:1.
+        let bounds = if has_active_backdrop {
+            let sx = bounds.x.round();
+            let sy = bounds.y.round();
+            let sw = ((bounds.x + bounds.width).round() - sx).max(0.0);
+            let sh = ((bounds.y + bounds.height).round() - sy).max(0.0);
+            Rectangle {
+                x: sx,
+                y: sy,
+                width: sw,
+                height: sh,
+            }
+        } else {
+            bounds
+        };
         let eff_radius = clamp_radii_to_clip_stack(bounds, self.cfg.border_radius);
 
         // Real frosted-glass `backdrop-filter` painted BEFORE the element's own surface & children.
-        if let Some(filters) = self.cfg.cold_filters.as_ref() {
-            if filters.has_active_backdrop_filter() {
-                crate::filters::draw_backdrop_filter(
-                    renderer,
-                    bounds,
-                    eff_radius,
-                    filters,
-                    !flushed_backdrop,
-                );
-            }
+        if has_active_backdrop {
+            let filters = self.cfg.cold_filters.as_ref().expect("checked");
+            crate::filters::draw_backdrop_filter(
+                renderer,
+                bounds,
+                eff_radius,
+                filters,
+                !flushed_backdrop,
+            );
         }
         let [bt, br, bb, bl] = self.cfg.border_widths;
         let inner_bounds = Rectangle {

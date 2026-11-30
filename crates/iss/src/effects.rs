@@ -9,8 +9,10 @@
 //!   for real group `opacity`, subtree `mask-*`, and `mix-blend-mode` + `isolate` backdrop compositing.
 //! - Multi-layer Gaussian text-shadow helper for `ExtendedText` (`text-shadow-*`).
 
+#[cfg(feature = "tiny-skia")]
 use std::any::Any;
 use std::cell::RefCell;
+#[cfg(feature = "tiny-skia")]
 use std::f32::consts::TAU;
 
 use iced::advanced::image as adv_image;
@@ -21,9 +23,13 @@ use iced::widget::image as widget_image;
 use iced::{Background, Color, Padding, Point, Rectangle, Shadow};
 
 use iss_core::{
-    BgBlendMode, BgCoord, BgSize, BgSizeDim, ColdEffects, InsetShadowPreset, IssColor, MaskClip,
-    MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MixBlendMode, RadialExtent, RadialShape,
-    ShadowColor, ShadowPreset, TextShadowPreset,
+    BgBlendMode, ColdEffects, InsetShadowPreset, MixBlendMode, ShadowColor, ShadowPreset,
+    TextShadowPreset,
+};
+#[cfg(feature = "tiny-skia")]
+use iss_core::{
+    BgCoord, BgSize, BgSizeDim, IssColor, MaskClip, MaskComposite, MaskMode, MaskOrigin,
+    MaskRepeat, RadialExtent, RadialShape,
 };
 
 use crate::decorators::corners_to_radius;
@@ -309,10 +315,12 @@ struct CachedShadowEntry {
 
 thread_local! {
     static SHADOW_CACHE: RefCell<Vec<CachedShadowEntry>> = const { RefCell::new(Vec::new()) };
+    #[cfg(feature = "tiny-skia")]
     static TEXT_SHADOW_CACHE: RefCell<Vec<CachedTextShadowEntry>> = const { RefCell::new(Vec::new()) };
     static EFFECTS_SCRATCH: RefCell<EffectsScratch> = RefCell::new(EffectsScratch::default());
 }
 
+#[cfg(feature = "tiny-skia")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct TextShadowCacheKey {
     text_hash: u64,
@@ -323,6 +331,7 @@ struct TextShadowCacheKey {
     spec_hash: u64,
 }
 
+#[cfg(feature = "tiny-skia")]
 struct CachedTextShadowEntry {
     key: TextShadowCacheKey,
     handle: widget_image::Handle,
@@ -337,8 +346,10 @@ struct EffectsScratch {
     kernel: Vec<f32>,
     blur_buf: Vec<f32>,
     blur_tmp: Vec<f32>,
+    #[cfg(feature = "tiny-skia")]
     glyph_alpha: Vec<f32>,
     accum: Vec<[f32; 4]>,
+    #[cfg(feature = "tiny-skia")]
     mask_field: Vec<f32>,
     #[cfg(feature = "tiny-skia")]
     pm_bytes: Vec<u8>,
@@ -1469,6 +1480,7 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
 // 4. Exact CSS Masking Level 1 Analytical Mask Field (`#111..#119`)
 // ============================================================================
 
+#[cfg(feature = "tiny-skia")]
 #[inline]
 fn iss_color_f32(c: IssColor) -> [f32; 4] {
     [
@@ -1479,6 +1491,7 @@ fn iss_color_f32(c: IssColor) -> [f32; 4] {
     ]
 }
 
+#[cfg(feature = "tiny-skia")]
 #[inline]
 fn eval_two_stop_mask(
     dist: f32,
@@ -1518,6 +1531,7 @@ fn eval_two_stop_mask(
     }
 }
 
+#[cfg(feature = "tiny-skia")]
 #[inline]
 fn composite_mask(op: MaskComposite, top: f32, bottom: f32) -> f32 {
     match op {
@@ -1528,6 +1542,7 @@ fn composite_mask(op: MaskComposite, top: f32, bottom: f32) -> f32 {
     }
 }
 
+#[cfg(feature = "tiny-skia")]
 #[inline]
 fn box_inset_rect(
     bounds: Rectangle,
@@ -1566,6 +1581,7 @@ fn box_inset_rect(
 
 /// Evaluates the CSS Masking Level 1 scalar mask field `[0.0, 1.0]` into reusable `field`
 /// for every pixel of `out_w x out_h` corresponding to `(origin_x, origin_y)` in page coordinates.
+#[cfg(feature = "tiny-skia")]
 #[allow(clippy::too_many_arguments)]
 fn eval_mask_field(
     effects: &ColdEffects,
@@ -2415,10 +2431,10 @@ where
             return false;
         };
 
-        let ox = bounds.x.floor().max(0.0) as i32;
-        let oy = bounds.y.floor().max(0.0) as i32;
-        let cw = ((bounds.x + bounds.width).ceil().min(full_w as f32) - (ox as f32)).max(1.0) as u32;
-        let ch = ((bounds.y + bounds.height).ceil().min(full_h as f32) - (oy as f32)).max(1.0) as u32;
+        let ox = bounds.x.round().max(0.0) as i32;
+        let oy = bounds.y.round().max(0.0) as i32;
+        let cw = ((bounds.x + bounds.width).round().min(full_w as f32) - (ox as f32)).max(1.0) as u32;
+        let ch = ((bounds.y + bounds.height).round().min(full_h as f32) - (oy as f32)).max(1.0) as u32;
 
         BACKDROP_STACK.with(|s| {
             s.borrow_mut().push(BackdropFrame {

@@ -55,7 +55,8 @@ mod tests {
             assert!(core::mem::size_of::<ColdBackground>() <= 72);
             assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
             assert!(core::mem::size_of::<ColdEffects>() <= 128);
-            assert!(core::mem::size_of::<ColdFilters>() <= 96);
+            assert!(core::mem::size_of::<ColdFilters>() <= 64);
+            assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
             assert!(core::mem::size_of::<ColdTypography>() <= 96);
             assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
         }
@@ -1645,5 +1646,108 @@ mod tests {
         let dark_css = dark_r.to_inline_css();
         assert!(dark_css.contains("filter: none"));
         assert!(dark_css.contains("backdrop-filter: none"));
+    }
+
+    #[test]
+    fn milestone11_opt_discrepancies_resets_reapply_mix_and_cold_text_strings() {
+        // 1. Verify exact Tailwind v4 drop-shadow scale presets & alpha/color overrides
+        assert_eq!(DropShadowPreset::Xs.layer(), Some((0.0, 1.0, 1.0, 0.05)));
+        assert_eq!(DropShadowPreset::Sm.layer(), Some((0.0, 1.0, 2.0, 0.15)));
+        assert_eq!(DropShadowPreset::Md.layer(), Some((0.0, 3.0, 3.0, 0.12)));
+        assert_eq!(DropShadowPreset::Lg.layer(), Some((0.0, 4.0, 4.0, 0.15)));
+        assert_eq!(DropShadowPreset::Xl.layer(), Some((0.0, 9.0, 7.0, 0.10)));
+        assert_eq!(DropShadowPreset::TwoXl.layer(), Some((0.0, 25.0, 25.0, 0.15)));
+
+        // Switching drop-shadow preset in a variant clears stale `/<alpha>` modifier
+        let ds_alpha = parse_classes("drop-shadow-md/50 dark:drop-shadow-lg").unwrap();
+        assert_eq!(ds_alpha.resolve(800.0, false).as_style_ref().filter_drop_shadow_alpha(), Some(0.5));
+        let ds_dark = ds_alpha.resolve(800.0, true);
+        assert_eq!(ds_dark.as_style_ref().filter_drop_shadow(), Some(DropShadowPreset::Lg));
+        assert_eq!(ds_dark.as_style_ref().filter_drop_shadow_alpha(), None);
+
+        // Arbitrary `[color:...]/<alpha>` + negative turn/rad/grad + decimal/percentage factors
+        let arb = parse_classes(
+            "drop-shadow-md drop-shadow-[color:#0ea5e9]/60 -hue-rotate-[0.25turn] \
+             brightness-[1.15] contrast-[0.8] backdrop-opacity-[0.65] -backdrop-hue-rotate-[100grad]",
+        )
+        .unwrap();
+        assert_eq!(arb.as_style_ref().filter_hue_rotate(), Some(-90.0));
+        assert!((arb.as_style_ref().filter_brightness().unwrap() - 1.15).abs() < 1e-3);
+        assert!((arb.as_style_ref().filter_contrast().unwrap() - 0.8).abs() < 1e-3);
+        assert!((arb.as_style_ref().backdrop_opacity().unwrap() - 0.65).abs() < 1e-3);
+        assert_eq!(arb.as_style_ref().backdrop_hue_rotate(), Some(-90.0));
+        assert_eq!(
+            arb.as_style_ref().filter_drop_shadow_color(),
+            Some(ShadowColor::Color(IssColor::hex(0x0ea5e9).with_opacity(0.6)))
+        );
+
+        // 2. Re-applying a filter AFTER `filter-none` / `backdrop-filter-none` in variants & `mix()`
+        let reapply = parse_classes(
+            "filter-none backdrop-filter-none dark:blur-sm dark:backdrop-blur-md md:dark:drop-shadow-lg",
+        )
+        .unwrap();
+        let base_none = reapply.resolve(400.0, false);
+        assert!(base_none.as_style_ref().filter_none());
+        assert!(base_none.as_style_ref().backdrop_filter_none());
+        assert!(!base_none.hot.features.contains(FeatureFlags::HAS_FILTERS));
+
+        let sm_dark = reapply.resolve(400.0, true);
+        assert!(!sm_dark.as_style_ref().filter_none());
+        assert_eq!(sm_dark.as_style_ref().filter_blur(), Some(8.0));
+        assert!(!sm_dark.as_style_ref().backdrop_filter_none());
+        assert_eq!(sm_dark.as_style_ref().backdrop_blur(), Some(12.0));
+        assert!(sm_dark.hot.features.contains(FeatureFlags::HAS_FILTERS));
+
+        let md_dark = reapply.resolve(800.0, true);
+        assert_eq!(md_dark.as_style_ref().filter_blur(), Some(8.0));
+        assert_eq!(md_dark.as_style_ref().filter_drop_shadow(), Some(DropShadowPreset::Lg));
+
+        // 3. `filter-[...]` in a variant REPLACES prior individual filters (CSS shorthand semantics)
+        let replace_arb = parse_classes("blur-sm brightness-150 dark:filter-[contrast(125%)]").unwrap();
+        let rep_dark = replace_arb.resolve(800.0, true);
+        assert_eq!(rep_dark.as_style_ref().filter_blur(), None);
+        assert_eq!(rep_dark.as_style_ref().filter_brightness(), None);
+        assert_eq!(rep_dark.as_style_ref().filter_contrast(), Some(1.25));
+        assert!(rep_dark.to_inline_css().contains("filter: contrast(125%)"));
+
+        // 4. `IssStyle::mix()` reset + re-apply + typed builder parity
+        let base = parse_classes("blur-md brightness-125 drop-shadow-md drop-shadow-sky-500/60 backdrop-blur-sm backdrop-saturate-150").unwrap();
+        let cleared = base.clone().mix(IssStyle::new().filter_none().backdrop_filter_none());
+        assert!(cleared.as_style_ref().filter_none());
+        assert!(cleared.as_style_ref().backdrop_filter_none());
+        assert_eq!(cleared.as_style_ref().filter_blur(), None);
+        assert_eq!(cleared.as_style_ref().filter_drop_shadow(), None);
+        assert_eq!(cleared.as_style_ref().backdrop_blur(), None);
+
+        let reapplied = cleared.mix(IssStyle::new().blur_xs().backdrop_blur_lg().backdrop_opacity(80));
+        assert!(!reapplied.as_style_ref().filter_none());
+        assert_eq!(reapplied.as_style_ref().filter_blur(), Some(4.0));
+        assert!(!reapplied.as_style_ref().backdrop_filter_none());
+        assert_eq!(reapplied.as_style_ref().backdrop_blur(), Some(16.0));
+        assert_eq!(reapplied.as_style_ref().backdrop_opacity(), Some(0.8));
+
+        // Typed VariantBuilder parity for resets & re-apply
+        let typed_v = IssStyle::new()
+            .filter_none()
+            .backdrop_filter_none()
+            .dark(|d| d.blur_sm().backdrop_blur_md())
+            .variant(VariantKey::MD.union(VariantKey::DARK), |md| md.drop_shadow_lg());
+        assert_eq!(reapply, typed_v);
+
+        // 5. Identity filters take 0-work fast skip (`HAS_FILTERS` stays false!)
+        let ident = parse_classes(
+            "blur-0 brightness-100 contrast-100 grayscale-0 hue-rotate-0 invert-0 saturate-100 sepia-0 \
+             backdrop-blur-0 backdrop-brightness-100 backdrop-contrast-100 backdrop-grayscale-0 \
+             backdrop-hue-rotate-0 backdrop-invert-0 backdrop-opacity-100 backdrop-saturate-100 backdrop-sepia-0",
+        )
+        .unwrap();
+        assert!(!ident.hot.features.contains(FeatureFlags::HAS_FILTERS));
+
+        // 6. Compact `ColdTextStrings` (<= 160 B, actual 24 B) supports > 96-byte strings with zero truncation
+        let long_url = "url(#very-long-svg-filter-identifier-exceeding-the-old-96-byte-inline-buffer-cap-for-milestone11-opt-verification)";
+        assert!(long_url.len() > 96);
+        let long_s = parse_classes(&format!("filter-[{long_url}]")).unwrap();
+        assert_eq!(long_s.as_style_ref().filter_arbitrary(), Some(long_url));
+        assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
     }
 }

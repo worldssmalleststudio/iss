@@ -51,9 +51,9 @@
 | `page_40_masks` | Page 40: CSS Masking (Edge/Linear/Radial/Conic, Luminance, Clip, Size & Repeat) | `480x320` | **99.01%** | 69.77% | 0.512 | >= 98.0% | PASS |
 | `page_41_filters_color_matrix` | Page 41: Element Color Filters (Brightness, Contrast, Grayscale, Hue-Rotate, Invert, Saturate & Sepia) | `480x320` | **99.36%** | 77.11% | 0.267 | >= 98.5% | PASS |
 | `page_42_filters_blur_drop_shadow` | Page 42: Gaussian Blur & Shape-Following Drop Shadows (Colored + Silhouette) | `480x320` | **99.00%** | 83.46% | 0.602 | >= 98.5% | PASS |
-| `page_43_backdrop_filters_glass` | Page 43: Backdrop Filters & Frosted Glass (Blur, Matrix, Opacity & Saturated Glass) | `480x320` | **98.60%** | 51.58% | 0.562 | >= 98.0% | PASS |
+| `page_43_backdrop_filters_glass` | Page 43: Backdrop Filters & Frosted Glass (Blur, Matrix, Opacity & Saturated Glass) | `480x320` | **99.27%** | 51.76% | 0.475 | >= 98.0% | PASS |
 
-**Overall Mean Parity:** `98.91%` (tolerance match) / `91.46%` (exact 0-diff match) / `0.365` RGB MAE across all 44 fixture runs (Pages 1-43).
+**Overall Mean Parity:** `98.93%` (tolerance match) / `91.47%` (exact 0-diff match) / `0.363` RGB MAE across all 44 fixture runs (Pages 1-43).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -207,13 +207,13 @@
 - [x] `invert` (`page_41_filters_color_matrix`) - **99.36%** (DONE)
 - [x] `saturate` (`page_41_filters_color_matrix`) - **99.36%** (DONE)
 - [x] `sepia` (`page_41_filters_color_matrix`) - **99.36%** (DONE)
-- [x] `backdrop-filter` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
-- [x] `backdrop-blur` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
-- [x] `backdrop-brightness` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
-- [x] `backdrop-contrast` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
-- [x] `backdrop-grayscale` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
-- [x] `backdrop-hue-rotate` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
-- [x] `backdrop-invert` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
-- [x] `backdrop-opacity` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
-- [x] `backdrop-saturate` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
-- [x] `backdrop-sepia` (`page_43_backdrop_filters_glass`) - **98.60%** (DONE)
+- [x] `backdrop-filter` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+- [x] `backdrop-blur` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+- [x] `backdrop-brightness` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+- [x] `backdrop-contrast` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+- [x] `backdrop-grayscale` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+- [x] `backdrop-hue-rotate` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+- [x] `backdrop-invert` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+- [x] `backdrop-opacity` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+- [x] `backdrop-saturate` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)
+- [x] `backdrop-sepia` (`page_43_backdrop_filters_glass`) - **99.27%** (DONE)

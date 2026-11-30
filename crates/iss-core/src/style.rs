@@ -1121,7 +1121,7 @@ pub enum BorderColorKeyword {
     Current = 2,
 }
 
-/// Slot selector for compact cold string payloads inside [`ColdTypography`].
+/// Slot selector for compact cold string payloads inside [`ColdTextStrings`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum TextStrSlot {
@@ -1133,6 +1133,21 @@ pub enum TextStrSlot {
     MaskImageCustom = 5,
     FilterCustom = 6,
     BackdropFilterCustom = 7,
+    BgImageCustom = 8,
+}
+
+impl TextStrSlot {
+    pub const ALL: [Self; 9] = [
+        Self::FontFamilyCustom,
+        Self::FontFeatureSettings,
+        Self::ListStyleTypeCustom,
+        Self::ListStyleImage,
+        Self::Content,
+        Self::MaskImageCustom,
+        Self::FilterCustom,
+        Self::BackdropFilterCustom,
+        Self::BgImageCustom,
+    ];
 }
 
 /// Fixed-capacity `Copy` & `const`-constructible inline UTF-8 string stored inside [`ColdTypography`].
@@ -3052,19 +3067,15 @@ impl ColdTypography {
 }
 
 /// Rare arbitrary inline UTF-8 string payloads for custom font families, OpenType feature settings,
-/// custom list markers/images, `content-['...']`, and rare `bg-[url(...)]` / arbitrary `background-image`
-/// values (0 bytes unless explicitly set).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ColdTextStrings {
-    pub font_family_custom: InlineStr<48>,
-    pub font_feature_settings: InlineStr<48>,
-    pub list_style_type_custom: InlineStr<32>,
-    pub list_style_image_custom: InlineStr<64>,
-    pub content_str: InlineStr<64>,
-    pub bg_image_custom: InlineStr<96>,
-    pub mask_image_custom: InlineStr<96>,
-    pub filter_custom: InlineStr<96>,
-    pub backdrop_filter_custom: InlineStr<96>,
+/// Rare custom text/CSS string payloads (0 bytes on styles without custom strings).
+///
+/// Uses a zero-`unsafe` 16-byte `Static | Owned` representation (`<= 160 B` hard `const` budget):
+/// - Compile-time `tw!()` stores ONLY non-empty slots in `.rodata` via `Static(&'static [(TextStrSlot, &'static str)])`.
+/// - Runtime `parse_classes` / `IssStyle` stores arbitrary-length UTF-8 payloads dynamically with zero truncation cap.
+#[derive(Debug, Clone)]
+pub enum ColdTextStrings {
+    Static(&'static [(TextStrSlot, &'static str)]),
+    Owned(Box<Vec<(TextStrSlot, Vec<u8>)>>),
 }
 
 impl Default for ColdTextStrings {
@@ -3074,34 +3085,118 @@ impl Default for ColdTextStrings {
     }
 }
 
-impl ColdTextStrings {
-    pub const EMPTY: Self = Self {
-        font_family_custom: InlineStr::EMPTY,
-        font_feature_settings: InlineStr::EMPTY,
-        list_style_type_custom: InlineStr::EMPTY,
-        list_style_image_custom: InlineStr::EMPTY,
-        content_str: InlineStr::EMPTY,
-        bg_image_custom: InlineStr::EMPTY,
-        mask_image_custom: InlineStr::EMPTY,
-        filter_custom: InlineStr::EMPTY,
-        backdrop_filter_custom: InlineStr::EMPTY,
-    };
+impl PartialEq for ColdTextStrings {
+    fn eq(&self, other: &Self) -> bool {
+        for slot in TextStrSlot::ALL {
+            if self.get(slot) != other.get(slot) {
+                return false;
+            }
+        }
+        true
+    }
+}
 
-    pub const fn is_empty(&self) -> bool {
-        self.font_family_custom.is_empty()
-            && self.font_feature_settings.is_empty()
-            && self.list_style_type_custom.is_empty()
-            && self.list_style_image_custom.is_empty()
-            && self.content_str.is_empty()
-            && self.bg_image_custom.is_empty()
-            && self.mask_image_custom.is_empty()
-            && self.filter_custom.is_empty()
-            && self.backdrop_filter_custom.is_empty()
+impl Eq for ColdTextStrings {}
+
+impl ColdTextStrings {
+    pub const EMPTY: Self = Self::Static(&[]);
+
+    #[inline]
+    pub const fn from_static(entries: &'static [(TextStrSlot, &'static str)]) -> Self {
+        Self::Static(entries)
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Static(entries) => entries.iter().all(|(_, s)| s.is_empty()),
+            Self::Owned(entries) => entries.iter().all(|(_, b)| b.is_empty()),
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, slot: TextStrSlot) -> Option<&str> {
+        match self {
+            Self::Static(entries) => entries
+                .iter()
+                .rev()
+                .find(|(k, _)| *k == slot)
+                .map(|(_, s)| *s)
+                .filter(|s| !s.is_empty()),
+            Self::Owned(entries) => entries
+                .iter()
+                .rev()
+                .find(|(k, _)| *k == slot)
+                .and_then(|(_, b)| core::str::from_utf8(b).ok())
+                .filter(|s| !s.is_empty()),
+        }
+    }
+
+    #[inline]
+    pub fn has(&self, slot: TextStrSlot) -> bool {
+        self.get(slot).is_some()
+    }
+
+    fn ensure_owned(&mut self) -> &mut Vec<(TextStrSlot, Vec<u8>)> {
+        if let Self::Static(entries) = *self {
+            let mut vec = Vec::with_capacity(entries.len());
+            for &(slot, s) in entries {
+                if !s.is_empty() {
+                    vec.push((slot, s.as_bytes().to_vec()));
+                }
+            }
+            *self = Self::Owned(Box::new(vec));
+        }
+        match self {
+            Self::Owned(v) => v,
+            Self::Static(_) => unreachable!(),
+        }
+    }
+
+    pub fn set(&mut self, slot: TextStrSlot, value: &str) {
+        if value.is_empty() {
+            self.clear_slot(slot);
+            return;
+        }
+        let vec = self.ensure_owned();
+        if let Some((_, existing)) = vec.iter_mut().find(|(k, _)| *k == slot) {
+            existing.clear();
+            existing.extend_from_slice(value.as_bytes());
+        } else {
+            vec.push((slot, value.as_bytes().to_vec()));
+        }
+    }
+
+    pub fn clear_slot(&mut self, slot: TextStrSlot) {
+        match self {
+            Self::Static(entries) => {
+                if !entries.iter().any(|(k, s)| *k == slot && !s.is_empty()) {
+                    return;
+                }
+                let vec = self.ensure_owned();
+                vec.retain(|(k, _)| *k != slot);
+            }
+            Self::Owned(vec) => {
+                vec.retain(|(k, _)| *k != slot);
+            }
+        }
+    }
+
+    pub fn push_bytes(&mut self, slot: TextStrSlot, slice: &[u8]) {
+        if slice.is_empty() {
+            return;
+        }
+        let vec = self.ensure_owned();
+        if let Some((_, existing)) = vec.iter_mut().find(|(k, _)| *k == slot) {
+            existing.extend_from_slice(slice);
+        } else {
+            vec.push((slot, slice.to_vec()));
+        }
     }
 }
 
 /// Combined cold typography + rare string payload bundle allocated only when custom text strings are used.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ColdTypoWithStrings {
     pub typo: ColdTypography,
     pub strings: ColdTextStrings,
@@ -3200,7 +3295,7 @@ impl ColdTypoStorage {
                 }
             }
             Self::StaticWithStrings(w) => {
-                let copy = **w;
+                let copy = (*w).clone();
                 *self = Self::OwnedWithStrings(Box::new(copy));
                 match self {
                     Self::OwnedWithStrings(b) => &mut b.typo,
@@ -3234,7 +3329,7 @@ impl ColdTypoStorage {
                 }
             }
             Self::StaticWithStrings(w) => {
-                let copy = **w;
+                let copy = (*w).clone();
                 *self = Self::OwnedWithStrings(Box::new(copy));
                 match self {
                     Self::OwnedWithStrings(b) => (&mut b.typo, &mut b.strings),
@@ -5164,9 +5259,9 @@ impl ColdFilters {
         self.filter_flags = (self.filter_flags
             & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER | Self::DS_PRESET_MASK))
             | ((code & 0xF) << Self::DS_PRESET_SHIFT);
-        if preset == Some(DropShadowPreset::None) {
-            self.drop_shadow_alpha_q = Self::ALPHA_UNSET;
-        }
+        // Changing or clearing drop-shadow preset resets any prior `/<alpha>` modifier
+        // (matching Tailwind CSS v4 `--tw-drop-shadow-alpha: 100%`).
+        self.drop_shadow_alpha_q = Self::ALPHA_UNSET;
     }
 
     #[inline]
@@ -6994,11 +7089,11 @@ fn resolve_into_owned(
     let typo_storage = match (typo, text_strings) {
         (Some(t), Some(s)) => ColdTypoStorage::OwnedWithStrings(Box::new(ColdTypoWithStrings {
             typo: *t,
-            strings: *s,
+            strings: s.clone(),
         })),
         (None, Some(s)) => ColdTypoStorage::OwnedWithStrings(Box::new(ColdTypoWithStrings {
             typo: ColdTypography::EMPTY,
-            strings: *s,
+            strings: s.clone(),
         })),
         (Some(t), None) => ColdTypoStorage::Owned(Box::new(*t)),
         (None, None) => ColdTypoStorage::None,
@@ -7455,9 +7550,7 @@ impl<'a> StyleRef<'a> {
     pub fn bg_image_kind(&self) -> Option<BgImageKind> { self.cold_bg().and_then(|b| b.image_kind) }
     #[inline]
     pub fn bg_arbitrary_image(&self) -> Option<&str> {
-        self.text_strings()
-            .filter(|s| !s.bg_image_custom.is_empty())
-            .map(|s| s.bg_image_custom.as_str())
+        self.text_strings().and_then(|s| s.get(TextStrSlot::BgImageCustom))
     }
     #[inline]
     pub fn opacity(&self) -> Option<f32> { self.hot().opacity.get() }
@@ -7537,9 +7630,7 @@ impl<'a> StyleRef<'a> {
     pub fn font_family(&self) -> Option<FontFamily> { self.hot().flags.font_family() }
     #[inline]
     pub fn font_family_custom(&self) -> Option<&str> {
-        self.text_strings()
-            .filter(|s| !s.font_family_custom.is_empty())
-            .map(|s| s.font_family_custom.as_str())
+        self.text_strings().and_then(|s| s.get(TextStrSlot::FontFamilyCustom))
     }
     #[inline]
     pub fn font_style(&self) -> Option<FontStyle> { self.hot().flags.font_style() }
@@ -7553,9 +7644,7 @@ impl<'a> StyleRef<'a> {
     }
     #[inline]
     pub fn font_feature_settings(&self) -> Option<&str> {
-        self.text_strings()
-            .filter(|s| !s.font_feature_settings.is_empty())
-            .map(|s| s.font_feature_settings.as_str())
+        self.text_strings().and_then(|s| s.get(TextStrSlot::FontFeatureSettings))
     }
     #[inline]
     pub fn letter_spacing(&self) -> Option<LetterSpacing> { self.typo().and_then(|t| t.letter_spacing) }
@@ -7565,9 +7654,7 @@ impl<'a> StyleRef<'a> {
     pub fn list_style_type(&self) -> Option<ListStyleType> { self.typo().and_then(|t| t.list_style_type) }
     #[inline]
     pub fn list_style_type_custom(&self) -> Option<&str> {
-        self.text_strings()
-            .filter(|s| !s.list_style_type_custom.is_empty())
-            .map(|s| s.list_style_type_custom.as_str())
+        self.text_strings().and_then(|s| s.get(TextStrSlot::ListStyleTypeCustom))
     }
     #[inline]
     pub fn list_style_position(&self) -> Option<ListStylePosition> { self.typo().and_then(|t| t.list_style_position) }
@@ -7575,9 +7662,7 @@ impl<'a> StyleRef<'a> {
     pub fn list_style_image(&self) -> Option<ListStyleImage> { self.typo().and_then(|t| t.list_style_image) }
     #[inline]
     pub fn list_style_image_custom(&self) -> Option<&str> {
-        self.text_strings()
-            .filter(|s| !s.list_style_image_custom.is_empty())
-            .map(|s| s.list_style_image_custom.as_str())
+        self.text_strings().and_then(|s| s.get(TextStrSlot::ListStyleImage))
     }
     #[inline]
     pub fn text_color(&self) -> Option<IssColor> { self.hot().text_color_opt() }
@@ -7626,7 +7711,11 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn content_str(&self) -> Option<&str> {
         if matches!(self.content_value(), Some(ContentValue::Text)) {
-            Some(self.text_strings().map_or("", |s| s.content_str.as_str()))
+            Some(
+                self.text_strings()
+                    .and_then(|s| s.get(TextStrSlot::Content))
+                    .unwrap_or(""),
+            )
         } else {
             None
         }
@@ -7716,9 +7805,7 @@ impl<'a> StyleRef<'a> {
     }
     #[inline]
     pub fn mask_arbitrary_image(&self) -> Option<&str> {
-        self.text_strings()
-            .filter(|s| !s.mask_image_custom.is_empty())
-            .map(|s| s.mask_image_custom.as_str())
+        self.text_strings().and_then(|s| s.get(TextStrSlot::MaskImageCustom))
     }
 
     #[inline]
@@ -7900,7 +7987,7 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn filter_arbitrary(&self) -> Option<&str> {
         let fi = self.cold_filters()?;
         if (fi.filter_flags & ColdFilters::HAS_ARBITRARY_FILTER) != 0 {
-            self.text_strings().filter(|s| !s.filter_custom.is_empty()).map(|s| s.filter_custom.as_str())
+            self.text_strings().and_then(|s| s.get(TextStrSlot::FilterCustom))
         } else {
             None
         }
@@ -7918,7 +8005,7 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn backdrop_filter_arbitrary(&self) -> Option<&str> {
         let fi = self.cold_filters()?;
         if (fi.backdrop_flags & ColdFilters::HAS_ARBITRARY_BACKDROP) != 0 {
-            self.text_strings().filter(|s| !s.backdrop_filter_custom.is_empty()).map(|s| s.backdrop_filter_custom.as_str())
+            self.text_strings().and_then(|s| s.get(TextStrSlot::BackdropFilterCustom))
         } else {
             None
         }
@@ -7936,6 +8023,13 @@ impl IssStyle {
     #[inline]
     pub const fn as_style_ref(&self) -> StyleRef<'_> {
         StyleRef::Borrowed(self)
+    }
+
+    #[inline]
+    fn clear_text_str_slot(&mut self, slot: TextStrSlot) {
+        if self.typo.strings_ref().is_some_and(|s| s.has(slot)) {
+            self.typo.make_mut_with_strings().1.clear_slot(slot);
+        }
     }
 
     #[inline]
@@ -8187,9 +8281,7 @@ impl IssStyle {
                 b.set_grad_at_x(None);
                 b.set_grad_at_y(None);
                 b.interp = None;
-                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BgImageCustom);
             }
             StyleOp::BgLinearDir(dir) => {
                 let b = self.cold.make_mut_bg();
@@ -8200,9 +8292,7 @@ impl IssStyle {
                 b.radial_extent = None;
                 b.set_grad_at_x(None);
                 b.set_grad_at_y(None);
-                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BgImageCustom);
             }
             StyleOp::BgLinearAngle(deg) => {
                 let b = self.cold.make_mut_bg();
@@ -8213,9 +8303,7 @@ impl IssStyle {
                 b.radial_extent = None;
                 b.set_grad_at_x(None);
                 b.set_grad_at_y(None);
-                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BgImageCustom);
             }
             StyleOp::BgRadial => {
                 let b = self.cold.make_mut_bg();
@@ -8226,9 +8314,7 @@ impl IssStyle {
                 b.radial_extent = None;
                 b.set_grad_at_x(None);
                 b.set_grad_at_y(None);
-                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BgImageCustom);
             }
             StyleOp::BgRadialShape(sh) => {
                 let b = self.cold.make_mut_bg();
@@ -8251,9 +8337,7 @@ impl IssStyle {
                 b.radial_extent = None;
                 b.set_grad_at_x(None);
                 b.set_grad_at_y(None);
-                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BgImageCustom);
             }
             StyleOp::BgInterp(interp) => self.cold.make_mut_bg().interp = Some(interp),
             StyleOp::BgFromColor(c) => self.cold.make_mut_bg().set_from_color(Some(c)),
@@ -8272,11 +8356,11 @@ impl IssStyle {
                 b.radial_extent = None;
                 b.set_grad_at_x(None);
                 b.set_grad_at_y(None);
-                self.typo.make_mut_with_strings().1.bg_image_custom.clear();
+                self.typo.make_mut_with_strings().1.clear_slot(TextStrSlot::BgImageCustom);
             }
             StyleOp::BgImageStrChunk { len, bytes } => {
                 let slice = &bytes[..(len as usize).min(bytes.len())];
-                self.typo.make_mut_with_strings().1.bg_image_custom.push_bytes(slice);
+                self.typo.make_mut_with_strings().1.push_bytes(TextStrSlot::BgImageCustom, slice);
             }
             StyleOp::Opacity(op) => self.hot.opacity = OptF32::some(op),
 
@@ -8384,9 +8468,7 @@ impl IssStyle {
             }
             StyleOp::FontFamily(ff) => {
                 self.hot.flags.set_font_family(Some(ff));
-                if self.typo.strings_ref().is_some_and(|s| !s.font_family_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.font_family_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FontFamilyCustom);
             }
             StyleOp::FontStyle(fs) => self.hot.flags.set_font_style(Some(fs)),
             StyleOp::FontSmoothing(fs) => self.typo.make_mut().font_smoothing = Some(fs),
@@ -8399,19 +8481,15 @@ impl IssStyle {
             StyleOp::LineClamp(lc) => self.typo.make_mut().line_clamp = Some(lc),
             StyleOp::ListStyleType(lst) => {
                 self.typo.make_mut().list_style_type = Some(lst);
-                if lst != ListStyleType::Custom
-                    && self.typo.strings_ref().is_some_and(|s| !s.list_style_type_custom.is_empty())
-                {
-                    self.typo.make_mut_with_strings().1.list_style_type_custom.clear();
+                if lst != ListStyleType::Custom {
+                    self.clear_text_str_slot(TextStrSlot::ListStyleTypeCustom);
                 }
             }
             StyleOp::ListStylePosition(lsp) => self.typo.make_mut().list_style_position = Some(lsp),
             StyleOp::ListStyleImage(lsi) => {
                 self.typo.make_mut().list_style_image = Some(lsi);
-                if lsi != ListStyleImage::Custom
-                    && self.typo.strings_ref().is_some_and(|s| !s.list_style_image_custom.is_empty())
-                {
-                    self.typo.make_mut_with_strings().1.list_style_image_custom.clear();
+                if lsi != ListStyleImage::Custom {
+                    self.clear_text_str_slot(TextStrSlot::ListStyleImage);
                 }
             }
             StyleOp::TextColor(c) => {
@@ -8462,10 +8540,8 @@ impl IssStyle {
             StyleOp::Hyphens(h) => self.typo.make_mut().hyphens = Some(h),
             StyleOp::ContentValue(cv) => {
                 self.typo.make_mut().content = Some(cv);
-                if cv != ContentValue::Text
-                    && self.typo.strings_ref().is_some_and(|s| !s.content_str.is_empty())
-                {
-                    self.typo.make_mut_with_strings().1.content_str.clear();
+                if cv != ContentValue::Text {
+                    self.clear_text_str_slot(TextStrSlot::Content);
                 }
             }
             StyleOp::TextStrReset(slot) => {
@@ -8473,53 +8549,41 @@ impl IssStyle {
                 match slot {
                     TextStrSlot::FontFamilyCustom => {
                         self.hot.flags.set_font_family(None);
-                        s.font_family_custom.clear();
                     }
-                    TextStrSlot::FontFeatureSettings => s.font_feature_settings.clear(),
+                    TextStrSlot::FontFeatureSettings => {}
                     TextStrSlot::ListStyleTypeCustom => {
                         t.list_style_type = Some(ListStyleType::Custom);
-                        s.list_style_type_custom.clear();
                     }
                     TextStrSlot::ListStyleImage => {
                         t.list_style_image = Some(ListStyleImage::Custom);
-                        s.list_style_image_custom.clear();
                     }
                     TextStrSlot::Content => {
                         t.content = Some(ContentValue::Text);
-                        s.content_str.clear();
                     }
                     TextStrSlot::MaskImageCustom => {
                         let e = self.cold.make_mut_effects();
                         e.mask_flags = ColdEffects::MASK_ARBITRARY;
-                        s.mask_image_custom.clear();
                     }
                     TextStrSlot::FilterCustom => {
                         let fi = self.cold.make_mut_filters();
                         fi.set_filter_none();
                         fi.filter_flags = ColdFilters::HAS_ARBITRARY_FILTER;
-                        s.filter_custom.clear();
                     }
                     TextStrSlot::BackdropFilterCustom => {
                         let fi = self.cold.make_mut_filters();
                         fi.set_backdrop_filter_none();
                         fi.backdrop_flags = ColdFilters::HAS_ARBITRARY_BACKDROP;
-                        s.backdrop_filter_custom.clear();
+                    }
+                    TextStrSlot::BgImageCustom => {
+                        let b = self.cold.make_mut_bg();
+                        b.image_kind = Some(BgImageKind::Arbitrary);
                     }
                 }
+                s.clear_slot(slot);
             }
             StyleOp::TextStrChunk { slot, len, bytes } => {
                 let slice = &bytes[..(len as usize).min(bytes.len())];
-                let (_, s) = self.typo.make_mut_with_strings();
-                match slot {
-                    TextStrSlot::FontFamilyCustom => s.font_family_custom.push_bytes(slice),
-                    TextStrSlot::FontFeatureSettings => s.font_feature_settings.push_bytes(slice),
-                    TextStrSlot::ListStyleTypeCustom => s.list_style_type_custom.push_bytes(slice),
-                    TextStrSlot::ListStyleImage => s.list_style_image_custom.push_bytes(slice),
-                    TextStrSlot::Content => s.content_str.push_bytes(slice),
-                    TextStrSlot::MaskImageCustom => s.mask_image_custom.push_bytes(slice),
-                    TextStrSlot::FilterCustom => s.filter_custom.push_bytes(slice),
-                    TextStrSlot::BackdropFilterCustom => s.backdrop_filter_custom.push_bytes(slice),
-                }
+                self.typo.make_mut_with_strings().1.push_bytes(slot, slice);
             }
             StyleOp::Shadow(sh) => {
                 self.hot.flags.set_shadow(Some(sh));
@@ -8621,26 +8685,20 @@ impl IssStyle {
             StyleOp::MaskNone => {
                 let e = self.cold.make_mut_effects();
                 e.mask_flags = ColdEffects::MASK_NONE;
-                if self.typo.strings_ref().is_some_and(|s| !s.mask_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.mask_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
             }
             StyleOp::MaskLinearAngle(deg) => {
                 let e = self.cold.make_mut_effects();
                 e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
                     | ColdEffects::MASK_LINEAR;
                 e.mask_linear_angle_q = ColdEffects::encode_q16(deg);
-                if self.typo.strings_ref().is_some_and(|s| !s.mask_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.mask_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
             }
             StyleOp::MaskRadial => {
                 let e = self.cold.make_mut_effects();
                 e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
                     | ColdEffects::MASK_RADIAL;
-                if self.typo.strings_ref().is_some_and(|s| !s.mask_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.mask_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
             }
             StyleOp::MaskRadialShape(sh) => {
                 let e = self.cold.make_mut_effects();
@@ -8657,9 +8715,7 @@ impl IssStyle {
                 e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
                     | ColdEffects::MASK_CONIC;
                 e.mask_conic_angle_q = ColdEffects::encode_q16(deg);
-                if self.typo.strings_ref().is_some_and(|s| !s.mask_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.mask_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
             }
             StyleOp::MaskStopColor { mask, is_to, color } => {
                 let e = self.cold.make_mut_effects();
@@ -8679,9 +8735,7 @@ impl IssStyle {
                         }
                     }
                 }
-                if self.typo.strings_ref().is_some_and(|s| !s.mask_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.mask_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
             }
             StyleOp::MaskStopPos { mask, is_to, is_px, val } => {
                 let e = self.cold.make_mut_effects();
@@ -8703,45 +8757,31 @@ impl IssStyle {
                         }
                     }
                 }
-                if self.typo.strings_ref().is_some_and(|s| !s.mask_image_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.mask_image_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
             }
             StyleOp::FilterNone => {
                 self.cold.make_mut_filters().set_filter_none();
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterBlur(px) => {
                 self.cold.make_mut_filters().set_blur(px);
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterBlurNone => {
                 self.cold.make_mut_filters().set_blur_none();
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterBrightness(f) => {
                 self.cold.make_mut_filters().set_brightness(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterContrast(f) => {
                 self.cold.make_mut_filters().set_contrast(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterDropShadow(p) => {
                 self.cold.make_mut_filters().set_drop_shadow(Some(p));
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterDropShadowColor(c) => {
                 self.cold.make_mut_filters().set_drop_shadow_color(Some(c));
@@ -8753,105 +8793,71 @@ impl IssStyle {
                 let fi = self.cold.make_mut_filters();
                 fi.set_drop_shadow(Some(DropShadowPreset::Custom));
                 fi.drop_shadow_custom = sh;
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterGrayscale(f) => {
                 self.cold.make_mut_filters().set_grayscale(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterHueRotate(deg) => {
                 self.cold.make_mut_filters().set_hue_rotate(deg);
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterInvert(f) => {
                 self.cold.make_mut_filters().set_invert(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterSaturate(f) => {
                 self.cold.make_mut_filters().set_saturate(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::FilterSepia(f) => {
                 self.cold.make_mut_filters().set_sepia(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::FilterCustom);
             }
             StyleOp::BackdropFilterNone => {
                 self.cold.make_mut_filters().set_backdrop_filter_none();
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropBlur(px) => {
                 self.cold.make_mut_filters().set_backdrop_blur(px);
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropBlurNone => {
                 self.cold.make_mut_filters().set_backdrop_blur_none();
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropBrightness(f) => {
                 self.cold.make_mut_filters().set_backdrop_brightness(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropContrast(f) => {
                 self.cold.make_mut_filters().set_backdrop_contrast(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropGrayscale(f) => {
                 self.cold.make_mut_filters().set_backdrop_grayscale(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropHueRotate(deg) => {
                 self.cold.make_mut_filters().set_backdrop_hue_rotate(deg);
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropInvert(f) => {
                 self.cold.make_mut_filters().set_backdrop_invert(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropOpacity(f) => {
                 self.cold.make_mut_filters().set_backdrop_opacity(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropSaturate(f) => {
                 self.cold.make_mut_filters().set_backdrop_saturate(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
             StyleOp::BackdropSepia(f) => {
                 self.cold.make_mut_filters().set_backdrop_sepia(f);
-                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
-                }
+                self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
             }
         }
         self.recompute_features();
@@ -8935,9 +8941,7 @@ impl IssStyle {
         if let Some(v) = oh.flags.position() { self.hot.flags.set_position(Some(v)); }
         if let Some(v) = oh.flags.font_family() {
             self.hot.flags.set_font_family(Some(v));
-            if self.typo.strings_ref().is_some_and(|s| !s.font_family_custom.is_empty()) {
-                self.typo.make_mut_with_strings().1.font_family_custom.clear();
-            }
+            self.clear_text_str_slot(TextStrSlot::FontFamilyCustom);
         }
         if let Some(v) = other.font_weight() { self.apply_op(StyleOp::FontWeight(v)); }
         if let Some(v) = oh.flags.font_style() { self.hot.flags.set_font_style(Some(v)); }
@@ -9035,9 +9039,9 @@ impl IssStyle {
                         b.interp = None;
                     }
                     if ob.image_kind != Some(BgImageKind::Arbitrary)
-                        && self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty())
+                        && self.typo.strings_ref().is_some_and(|s| s.has(TextStrSlot::BgImageCustom))
                     {
-                        self.typo.make_mut_with_strings().1.bg_image_custom.clear();
+                        self.typo.make_mut_with_strings().1.clear_slot(TextStrSlot::BgImageCustom);
                     }
                 }
                 if ob.interp.is_some() { b.interp = ob.interp; }
@@ -9150,10 +9154,8 @@ impl IssStyle {
                         }
                     }
                 }
-                if clear_custom_mask
-                    && self.typo.strings_ref().is_some_and(|s| !s.mask_image_custom.is_empty())
-                {
-                    self.typo.make_mut_with_strings().1.mask_image_custom.clear();
+                if clear_custom_mask {
+                    self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
                 }
             }
         }
@@ -9189,9 +9191,9 @@ impl IssStyle {
                     }
                 }
                 if clear_custom_filter
-                    && self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty())
+                    && self.typo.strings_ref().is_some_and(|s| s.has(TextStrSlot::FilterCustom))
                 {
-                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                    self.typo.make_mut_with_strings().1.clear_slot(TextStrSlot::FilterCustom);
                 }
 
                 let mut clear_custom_backdrop = false;
@@ -9213,10 +9215,8 @@ impl IssStyle {
                     if let Some(v) = ofi.backdrop_saturate() { fi.set_backdrop_saturate(v); clear_custom_backdrop = true; }
                     if let Some(v) = ofi.backdrop_sepia() { fi.set_backdrop_sepia(v); clear_custom_backdrop = true; }
                 }
-                if clear_custom_backdrop
-                    && self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty())
-                {
-                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                if clear_custom_backdrop {
+                    self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
                 }
             }
         }
@@ -9265,18 +9265,14 @@ impl IssStyle {
         if let Some(os) = other.text_strings() {
             if !os.is_empty() {
                 let (_, s) = self.typo.make_mut_with_strings();
-                if !os.font_family_custom.is_empty() {
-                    s.font_family_custom = os.font_family_custom;
-                    self.hot.flags.set_font_family(None);
+                for slot in TextStrSlot::ALL {
+                    if let Some(val) = os.get(slot) {
+                        s.set(slot, val);
+                        if slot == TextStrSlot::FontFamilyCustom {
+                            self.hot.flags.set_font_family(None);
+                        }
+                    }
                 }
-                if !os.font_feature_settings.is_empty() { s.font_feature_settings = os.font_feature_settings; }
-                if !os.list_style_type_custom.is_empty() { s.list_style_type_custom = os.list_style_type_custom; }
-                if !os.list_style_image_custom.is_empty() { s.list_style_image_custom = os.list_style_image_custom; }
-                if !os.content_str.is_empty() { s.content_str = os.content_str; }
-                if !os.bg_image_custom.is_empty() { s.bg_image_custom = os.bg_image_custom; }
-                if !os.mask_image_custom.is_empty() { s.mask_image_custom = os.mask_image_custom; }
-                if !os.filter_custom.is_empty() { s.filter_custom = os.filter_custom; }
-                if !os.backdrop_filter_custom.is_empty() { s.backdrop_filter_custom = os.backdrop_filter_custom; }
             }
         }
 
@@ -9422,13 +9418,13 @@ impl IssStyle {
     #[inline] pub fn resolved_line_height(&self) -> Option<LineHeight> { self.as_style_ref().resolved_line_height() }
     #[inline] pub fn font_weight(&self) -> Option<FontWeight> { self.as_style_ref().font_weight() }
     #[inline] pub fn font_family(&self) -> Option<FontFamily> { self.as_style_ref().font_family() }
-    #[inline] pub fn get_font_family_custom(&self) -> Option<&str> { self.typo.strings_ref().filter(|s| !s.font_family_custom.is_empty()).map(|s| s.font_family_custom.as_str()) }
-    #[inline] pub fn get_font_feature_settings(&self) -> Option<&str> { self.typo.strings_ref().filter(|s| !s.font_feature_settings.is_empty()).map(|s| s.font_feature_settings.as_str()) }
-    #[inline] pub fn get_list_style_type_custom(&self) -> Option<&str> { self.typo.strings_ref().filter(|s| !s.list_style_type_custom.is_empty()).map(|s| s.list_style_type_custom.as_str()) }
-    #[inline] pub fn get_list_style_image_custom(&self) -> Option<&str> { self.typo.strings_ref().filter(|s| !s.list_style_image_custom.is_empty()).map(|s| s.list_style_image_custom.as_str()) }
+    #[inline] pub fn get_font_family_custom(&self) -> Option<&str> { self.typo.strings_ref().and_then(|s| s.get(TextStrSlot::FontFamilyCustom)) }
+    #[inline] pub fn get_font_feature_settings(&self) -> Option<&str> { self.typo.strings_ref().and_then(|s| s.get(TextStrSlot::FontFeatureSettings)) }
+    #[inline] pub fn get_list_style_type_custom(&self) -> Option<&str> { self.typo.strings_ref().and_then(|s| s.get(TextStrSlot::ListStyleTypeCustom)) }
+    #[inline] pub fn get_list_style_image_custom(&self) -> Option<&str> { self.typo.strings_ref().and_then(|s| s.get(TextStrSlot::ListStyleImage)) }
     #[inline] pub fn get_content_str(&self) -> Option<&str> {
         if matches!(self.typo.as_ref().and_then(|t| t.content), Some(ContentValue::Text)) {
-            Some(self.typo.strings_ref().map_or("", |s| s.content_str.as_str()))
+            Some(self.typo.strings_ref().and_then(|s| s.get(TextStrSlot::Content)).unwrap_or(""))
         } else {
             None
         }
@@ -9504,5 +9500,6 @@ const _: () = assert!(core::mem::size_of::<ColdStorage>() == 16);
 const _: () = assert!(core::mem::size_of::<ColdBackground>() <= 72);
 const _: () = assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);
-const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 96);
+const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 64);
+const _: () = assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

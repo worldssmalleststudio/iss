@@ -2784,5 +2784,25 @@ mod tests {
             "w-16 h-10 bg-sky-500 rounded-lg mix-blend-multiply mask-b-from-50%"
         ));
         assert!(q_bm + i_bm > 0, "mix-blend/mask fallback must remain visible without panicking");
+
+        // 3. M11 element filters & frosted-glass backdrop filters degrade gracefully on non-tiny-skia (`wgpu`)
+        let (q_fi, i_fi) = draw_box(tw!(
+            "w-16 h-10 bg-sky-500 rounded-lg blur-sm brightness-125 drop-shadow-lg drop-shadow-sky-500/60"
+        ));
+        assert!(q_fi + i_fi > 0, "element filter fallback must remain visible without panicking");
+
+        let (q_bd, i_bd) = draw_box(tw!(
+            "w-16 h-10 bg-white/20 border border-white/30 rounded-xl backdrop-blur-md backdrop-saturate-150"
+        ));
+        assert!(q_bd + i_bd > 0, "backdrop-filter fallback must remain visible without panicking");
+
+        // 4. Compile-time `tw!()` stores arbitrary >96B filter string losslessly in 16B `ColdTextStrings::Static`
+        const LONG_FILTER: TwStyle = tw!(
+            "filter-[url(#compile-time-rodata-svg-filter-name-exceeding-the-legacy-96-byte-inline-buffer-cap-for-m11-opt)]"
+        );
+        assert_eq!(
+            LONG_FILTER.as_style_ref().filter_arbitrary(),
+            Some("url(#compile-time-rodata-svg-filter-name-exceeding-the-legacy-96-byte-inline-buffer-cap-for-m11-opt)")
+        );
     }
 }

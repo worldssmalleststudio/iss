@@ -11,7 +11,7 @@ use iss_core::{
     ColdFilters, ColdLayout, ColdTextStrings, ColdTypography, Columns, CompactGridTrack,
     CompactShadow, DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack,
     GridTrackBound, HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp,
-    LineHeight, OptF32, OutlineColor, ShadowColor, StyleOp, TextDecorationThickness,
+    LineHeight, OptF32, OutlineColor, ShadowColor, StyleOp, TextDecorationThickness, TextStrSlot,
     TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
 };
 
@@ -411,18 +411,17 @@ fn emit_cold_typo(t: &ColdTypography) -> String {
 }
 
 fn emit_cold_text_strings(s: &ColdTextStrings) -> String {
-    let mut f: Vec<String> = Vec::new();
-    if !s.font_family_custom.is_empty() { f.push(format!("font_family_custom:_i::InlineStr::from_str({:?})", s.font_family_custom.as_str())); }
-    if !s.font_feature_settings.is_empty() { f.push(format!("font_feature_settings:_i::InlineStr::from_str({:?})", s.font_feature_settings.as_str())); }
-    if !s.list_style_type_custom.is_empty() { f.push(format!("list_style_type_custom:_i::InlineStr::from_str({:?})", s.list_style_type_custom.as_str())); }
-    if !s.list_style_image_custom.is_empty() { f.push(format!("list_style_image_custom:_i::InlineStr::from_str({:?})", s.list_style_image_custom.as_str())); }
-    if !s.content_str.is_empty() { f.push(format!("content_str:_i::InlineStr::from_str({:?})", s.content_str.as_str())); }
-    if !s.bg_image_custom.is_empty() { f.push(format!("bg_image_custom:_i::InlineStr::from_str({:?})", s.bg_image_custom.as_str())); }
-    if !s.mask_image_custom.is_empty() { f.push(format!("mask_image_custom:_i::InlineStr::from_str({:?})", s.mask_image_custom.as_str())); }
-    if !s.filter_custom.is_empty() { f.push(format!("filter_custom:_i::InlineStr::from_str({:?})", s.filter_custom.as_str())); }
-    if !s.backdrop_filter_custom.is_empty() { f.push(format!("backdrop_filter_custom:_i::InlineStr::from_str({:?})", s.backdrop_filter_custom.as_str())); }
-
-    format!("_i::ColdTextStrings{{{},.._i::ColdTextStrings::EMPTY}}", f.join(","))
+    let mut entries: Vec<String> = Vec::new();
+    for slot in TextStrSlot::ALL {
+        if let Some(val) = s.get(slot) {
+            entries.push(format!("(_i::TextStrSlot::{slot:?},{val:?})"));
+        }
+    }
+    if entries.is_empty() {
+        String::from("_i::ColdTextStrings::EMPTY")
+    } else {
+        format!("_i::ColdTextStrings::Static(&[{}])", entries.join(","))
+    }
 }
 
 fn emit_compact_shadow(s: CompactShadow) -> String {
