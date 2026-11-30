@@ -439,22 +439,33 @@ where
         Self::from_style_with_state(content, style, iss_core::NodeStateFlags::NONE)
     }
 
+    #[cold]
+    #[inline(never)]
+    fn from_style_dynamic(
+        content: impl text::IntoFragment<'a>,
+        style: &StyleRef<'_>,
+        forced_states: iss_core::NodeStateFlags,
+    ) -> Self {
+        let frag = content.into_fragment();
+        Self {
+            inner: IssTextInner::Dynamic(Box::new(DynamicText {
+                raw_content: frag.into_owned(),
+                base_style: Box::new(style.clone().into_owned()),
+                forced_states,
+                class: Theme::default(),
+                _marker: std::marker::PhantomData,
+            })),
+        }
+    }
+
+    #[inline]
     pub(crate) fn from_style_with_state(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
         forced_states: iss_core::NodeStateFlags,
     ) -> Self {
         if style.has_selector_features() || !forced_states.is_empty() {
-            let frag = content.into_fragment();
-            return Self {
-                inner: IssTextInner::Dynamic(Box::new(DynamicText {
-                    raw_content: frag.into_owned(),
-                    base_style: Box::new(style.clone().into_owned()),
-                    forced_states,
-                    class: Theme::default(),
-                    _marker: std::marker::PhantomData,
-                })),
-            };
+            return Self::from_style_dynamic(content, style, forced_states);
         }
         Self::from_style_opts(content, style, false)
     }

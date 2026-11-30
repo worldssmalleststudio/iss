@@ -119,7 +119,13 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<SelectorAtom
         let (cond, name) = split_named_suffix(rest)?;
         if let Some(has_rest) = cond.strip_prefix("has-") {
             if let Some(raw) = parse_arbitrary_bracket(has_rest) {
-                return Some(SelectorAtom::GroupHasArbitrary { raw, name });
+                if raw.as_str().len() <= 16 && name.as_str().len() <= 16 {
+                    return Some(SelectorAtom::GroupHasArbitrary {
+                        raw: InlineStr::<16>::from_str(raw.as_str()),
+                        name: InlineStr::<16>::from_str(name.as_str()),
+                    });
+                }
+                return None;
             }
             if let Some(st) = SimpleState::from_name(has_rest) {
                 return Some(SelectorAtom::GroupHas { state: st, name });
@@ -142,7 +148,13 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<SelectorAtom
         let (cond, name) = split_named_suffix(rest)?;
         if let Some(has_rest) = cond.strip_prefix("has-") {
             if let Some(raw) = parse_arbitrary_bracket(has_rest) {
-                return Some(SelectorAtom::PeerHasArbitrary { raw, name });
+                if raw.as_str().len() <= 16 && name.as_str().len() <= 16 {
+                    return Some(SelectorAtom::PeerHasArbitrary {
+                        raw: InlineStr::<16>::from_str(raw.as_str()),
+                        name: InlineStr::<16>::from_str(name.as_str()),
+                    });
+                }
+                return None;
             }
             if let Some(st) = SimpleState::from_name(has_rest) {
                 return Some(SelectorAtom::PeerHas { state: st, name });
@@ -162,6 +174,32 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<SelectorAtom
     }
 
     if let Some(rest) = prefix.strip_prefix("not-") {
+        if let Some(grp_rest) = rest.strip_prefix("group-") {
+            let (cond, name) = split_named_suffix(grp_rest)?;
+            if let Some(st) = SimpleState::from_name(cond) {
+                return Some(SelectorAtom::NotGroup { state: st, name });
+            }
+            return None;
+        }
+        if let Some(peer_rest) = rest.strip_prefix("peer-") {
+            let (cond, name) = split_named_suffix(peer_rest)?;
+            if let Some(st) = SimpleState::from_name(cond) {
+                return Some(SelectorAtom::NotPeer { state: st, name });
+            }
+            return None;
+        }
+        if let Some(in_rest) = rest.strip_prefix("in-") {
+            if let Some(st) = SimpleState::from_name(in_rest) {
+                return Some(SelectorAtom::NotIn(st));
+            }
+            return None;
+        }
+        if let Some(nth_last_ot) = rest.strip_prefix("nth-last-of-type-") {
+            return parse_nth_arg(nth_last_ot).map(SelectorAtom::NotNthLastOfType);
+        }
+        if let Some(nth_ot) = rest.strip_prefix("nth-of-type-") {
+            return parse_nth_arg(nth_ot).map(SelectorAtom::NotNthOfType);
+        }
         if let Some(nth_last) = rest.strip_prefix("nth-last-") {
             return parse_nth_arg(nth_last).map(SelectorAtom::NotNthLastChild);
         }

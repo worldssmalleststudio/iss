@@ -48,7 +48,7 @@ pub fn page_54_structural_nth_child_star() -> ParityFixture {
                 ParityNode::col(
                     "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
                     vec![
-                        ParityNode::text("Nth, Only & Empty", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text("Nth / Only / Empty", "text-xs font-semibold text-zinc-400"),
                         ParityNode::row(
                             "w-full gap-1.5 items-center",
                             vec![

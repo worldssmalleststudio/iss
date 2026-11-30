@@ -331,10 +331,7 @@ impl TwStyle {
 
     #[inline]
     pub const fn variants(self) -> &'static [VariantEntry] {
-        match self.0.ext_variants {
-            Some(ext) => ext.variants,
-            None => self.0.variants,
-        }
+        self.0.variants
     }
 
     #[inline]

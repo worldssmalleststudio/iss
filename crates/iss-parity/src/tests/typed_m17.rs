@@ -50,7 +50,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
             ),
             col_tw(
                 vec![
-                    text_tw("Nth, Only & Empty", tw!("text-xs font-semibold text-zinc-400")).into(),
+                    text_tw("Nth / Only / Empty", tw!("text-xs font-semibold text-zinc-400")).into(),
                     row_tw(
                         ["1", "2", "3", "4", "5"].into_iter().map(|lbl| {
                             box_tw(
@@ -172,7 +172,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
             ),
             col_tw(
                 vec![
-                    text_tw("Nth, Only & Empty", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                    text_tw("Nth / Only / Empty", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
                     row_tw(
                         ["1", "2", "3", "4", "5"].into_iter().map(|lbl| {
                             box_tw(

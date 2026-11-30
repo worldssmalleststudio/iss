@@ -338,8 +338,22 @@ impl<'a> StyleRef<'a> {
         out
     }
 
+    /// Fast O(1) check returning `true` only when this style carries `*:*` direct-child entries.
+    #[inline]
+    pub fn has_direct_child_entries(&self) -> bool {
+        if !self.features().contains(FeatureFlags::HAS_SELECTOR_STATE) {
+            return false;
+        }
+        self.extended_variants()
+            .iter()
+            .any(|e| e.chain.contains_direct_child())
+    }
+
     /// Extracts direct-child (`*:*`) style entries with the leading `DirectChild` combinator stripped.
     pub fn direct_child_entries(&self) -> Vec<ExtendedVariantEntry> {
+        if !self.features().contains(FeatureFlags::HAS_SELECTOR_STATE) {
+            return Vec::new();
+        }
         let ext = self.extended_variants();
         if ext.is_empty() {
             return Vec::new();

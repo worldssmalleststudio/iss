@@ -175,73 +175,106 @@ thread_local! {
     static SUPPRESS_NATIVE_CHILD_SURFACE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Compact `Copy` surface hint stored in `Tree::state` on fast-path native containers so
-/// an enclosing `*:*` direct-child host can merge child overrides (e.g. `bg-sky-600`) on top
-/// of parent `*:bg-zinc-800` defaults with zero extra allocations.
-#[derive(Debug, Clone, Copy, Default)]
+/// Compact 20-byte `Copy` surface hint stored in `Tree::state` on fast-path native containers
+/// when a child might receive outer `*:*` padding/surface defaults from a parent container.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct IssNativeStyleHint {
-    pub(crate) bg: Option<iss_core::IssColor>,
-    pub(crate) border_color: Option<iss_core::IssColor>,
-    pub(crate) border_width: Option<f32>,
-    pub(crate) border_radius: Option<[f32; 4]>,
-    pub(crate) text_color: Option<iss_core::IssColor>,
-    pub(crate) pad_mask: u8,
+    pub(crate) bg: iss_core::IssColor,
+    pub(crate) border_color: iss_core::IssColor,
+    pub(crate) text_color: iss_core::IssColor,
+    pub(crate) bw_q4: u16,
+    pub(crate) radius_q2: [u8; 4],
+    /// Bitflags: 0=has_bg, 1=has_border_color, 2=has_bw, 3=has_radius, 4=has_text_color,
+    /// bits 8..11 = pad_mask (top, right, bottom, left).
+    pub(crate) flags: u16,
 }
 
+const _: () = assert!(core::mem::size_of::<IssNativeStyleHint>() <= 24);
+
 impl IssNativeStyleHint {
-    #[inline]
-    pub(crate) fn from_style(style: &iss_core::StyleRef<'_>) -> Self {
-        let mut pad_mask = 0u8;
-        if style.pad_top().is_some() { pad_mask |= 1; }
-        if style.pad_right().is_some() { pad_mask |= 2; }
-        if style.pad_bottom().is_some() { pad_mask |= 4; }
-        if style.pad_left().is_some() { pad_mask |= 8; }
-        Self {
-            bg: style.resolved_bg(None),
-            border_color: style.resolved_border_color(None),
-            border_width: style.uniform_border_width(),
-            border_radius: style.has_border_radius().then(|| style.resolved_border_radius()),
-            text_color: style.resolved_text_color(None),
-            pad_mask,
-        }
-    }
+    const HAS_BG: u16 = 1 << 0;
+    const HAS_BC: u16 = 1 << 1;
+    const HAS_BW: u16 = 1 << 2;
+    const HAS_RAD: u16 = 1 << 3;
+    const HAS_TC: u16 = 1 << 4;
 
     #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.bg.is_none()
-            && self.border_color.is_none()
-            && self.border_width.is_none()
-            && self.border_radius.is_none()
-            && self.text_color.is_none()
-            && self.pad_mask == 0
+    pub(crate) fn from_parts(
+        bg: Option<iss_core::IssColor>,
+        border_color: Option<iss_core::IssColor>,
+        border_width: Option<f32>,
+        border_radius: Option<[f32; 4]>,
+        text_color: Option<iss_core::IssColor>,
+        pad_mask: u8,
+    ) -> Self {
+        let mut flags = (u16::from(pad_mask & 0x0f)) << 8;
+        let bg_c = match bg {
+            Some(c) => { flags |= Self::HAS_BG; c }
+            None => iss_core::IssColor::TRANSPARENT,
+        };
+        let bc_c = match border_color {
+            Some(c) => { flags |= Self::HAS_BC; c }
+            None => iss_core::IssColor::TRANSPARENT,
+        };
+        let tc_c = match text_color {
+            Some(c) => { flags |= Self::HAS_TC; c }
+            None => iss_core::IssColor::TRANSPARENT,
+        };
+        let bw_q4 = match border_width {
+            Some(w) => { flags |= Self::HAS_BW; (w.clamp(0.0, 2000.0) * 16.0).round() as u16 }
+            None => 0,
+        };
+        let radius_q2 = match border_radius {
+            Some([tl, tr, br, bl]) => {
+                flags |= Self::HAS_RAD;
+                [
+                    (tl.clamp(0.0, 127.0) * 2.0).round() as u8,
+                    (tr.clamp(0.0, 127.0) * 2.0).round() as u8,
+                    (br.clamp(0.0, 127.0) * 2.0).round() as u8,
+                    (bl.clamp(0.0, 127.0) * 2.0).round() as u8,
+                ]
+            }
+            None => [0; 4],
+        };
+        Self {
+            bg: bg_c,
+            border_color: bc_c,
+            text_color: tc_c,
+            bw_q4,
+            radius_q2,
+            flags,
+        }
     }
 
     pub(crate) fn apply_onto(&self, target: &mut iss_core::IssStyle) {
-        if let Some(bg) = self.bg {
-            target.apply_op(iss_core::StyleOp::Bg(bg));
+        if (self.flags & Self::HAS_BG) != 0 {
+            target.apply_op(iss_core::StyleOp::Bg(self.bg));
         }
-        if let Some(bc) = self.border_color {
-            target.apply_op(iss_core::StyleOp::BorderColor(bc));
+        if (self.flags & Self::HAS_BC) != 0 {
+            target.apply_op(iss_core::StyleOp::BorderColor(self.border_color));
         }
-        if let Some(bw) = self.border_width {
-            target.apply_op(iss_core::StyleOp::BorderWidth { mask: 0b1111, px: bw });
+        if (self.flags & Self::HAS_BW) != 0 {
+            target.apply_op(iss_core::StyleOp::BorderWidth {
+                mask: 0b1111,
+                px: f32::from(self.bw_q4) / 16.0,
+            });
         }
-        if let Some([tl, tr, br, bl]) = self.border_radius {
+        if (self.flags & Self::HAS_RAD) != 0 {
             target.hot.border_radius = [
-                iss_core::OptF32::some(tl),
-                iss_core::OptF32::some(tr),
-                iss_core::OptF32::some(br),
-                iss_core::OptF32::some(bl),
+                iss_core::OptF32::some(f32::from(self.radius_q2[0]) / 2.0),
+                iss_core::OptF32::some(f32::from(self.radius_q2[1]) / 2.0),
+                iss_core::OptF32::some(f32::from(self.radius_q2[2]) / 2.0),
+                iss_core::OptF32::some(f32::from(self.radius_q2[3]) / 2.0),
             ];
         }
-        if let Some(tc) = self.text_color {
-            target.apply_op(iss_core::StyleOp::TextColor(tc));
+        if (self.flags & Self::HAS_TC) != 0 {
+            target.apply_op(iss_core::StyleOp::TextColor(self.text_color));
         }
-        // Clear parent `*:*` padding on any side the child container already pads natively.
-        if (self.pad_mask & 1) != 0 { target.hot.pad[0] = iss_core::OptF32::NONE; }
-        if (self.pad_mask & 2) != 0 { target.hot.pad[1] = iss_core::OptF32::NONE; }
-        if (self.pad_mask & 4) != 0 { target.hot.pad[2] = iss_core::OptF32::NONE; }
-        if (self.pad_mask & 8) != 0 { target.hot.pad[3] = iss_core::OptF32::NONE; }
+        let pad_mask = ((self.flags >> 8) & 0x0f) as u8;
+        if (pad_mask & 1) != 0 { target.hot.pad[0] = iss_core::OptF32::NONE; }
+        if (pad_mask & 2) != 0 { target.hot.pad[1] = iss_core::OptF32::NONE; }
+        if (pad_mask & 4) != 0 { target.hot.pad[2] = iss_core::OptF32::NONE; }
+        if (pad_mask & 8) != 0 { target.hot.pad[3] = iss_core::OptF32::NONE; }
         target.recompute_features();
     }
 }
@@ -527,7 +560,8 @@ pub(crate) fn snapshot_current_selector_env(
     })
 }
 
-/// Evaluates inherited `**:*` + `*:*` + node's own style against `ctx` in CSS cascade order.
+/// Evaluates inherited `**:*` + `*:*` + node's own style against `ctx` in CSS cascade order
+/// (respecting `!important` precedence across inherited and local entries).
 pub(crate) fn resolve_cascaded_style(
     base_style: &iss_core::IssStyle,
     ctx: &SelectorEvalContext,
@@ -536,22 +570,31 @@ pub(crate) fn resolve_cascaded_style(
 ) -> iss_core::IssStyle {
     let mut acc = iss_core::IssStyle::EMPTY;
     let states_key = ctx.self_states.to_variant_key();
+    let mut has_important_inherited = false;
 
-    // 1. All-descendant `**:*` defaults (lowest cascade priority).
+    // 1. Non-important all-descendant `**:*` defaults (lowest cascade priority).
     for entry in desc_ops {
+        if entry.key.has_important() {
+            has_important_inherited = true;
+            continue;
+        }
         if entry.key.matches_states(states_key) && ctx.matches_chain(&entry.chain) {
             acc.apply_op(entry.op);
         }
     }
-    // 2. Direct-child `*:*` defaults.
+    // 2. Non-important direct-child `*:*` defaults.
     for entry in direct_ops {
+        if entry.key.has_important() {
+            has_important_inherited = true;
+            continue;
+        }
         if entry.key.matches_states(states_key) && ctx.matches_chain(&entry.chain) {
             acc.apply_op(entry.op);
         }
     }
-    // 3. Element's own base + conditional + extended styles beat inherited defaults.
+    // 3. Element's own base + conditional + extended styles beat non-important inherited defaults.
     let own = base_style.resolve_with_selector_ctx(ctx);
-    if acc.hot == iss_core::HotStyle::EMPTY
+    let mut merged = if acc.hot == iss_core::HotStyle::EMPTY
         && matches!(acc.cold, iss_core::ColdStorage::None)
         && matches!(acc.typo, iss_core::ColdTypoStorage::None)
     {
@@ -559,7 +602,29 @@ pub(crate) fn resolve_cascaded_style(
     } else {
         acc.recompute_features();
         acc.mix(own)
+    };
+    // 4. `!important` inherited `**:*` / `*:*` entries beat non-important child styles.
+    if has_important_inherited {
+        for entry in desc_ops.iter().chain(direct_ops.iter()) {
+            if entry.key.has_important()
+                && entry.key.matches_states(states_key)
+                && ctx.matches_chain(&entry.chain)
+            {
+                merged.apply_op(entry.op);
+            }
+        }
+        // Re-apply child's own `!important` extended entries on top.
+        for entry in base_style.as_style_ref().extended_variants() {
+            if entry.key.has_important()
+                && entry.key.matches_states(states_key)
+                && ctx.matches_chain(&entry.chain)
+            {
+                merged.apply_op(entry.op);
+            }
+        }
+        merged.recompute_features();
     }
+    merged
 }
 
 /// Runs a closure with a deterministic [`IssGroupState`] active on the current thread.

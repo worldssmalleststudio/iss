@@ -270,10 +270,138 @@ fn selector_eval_context_named_isolation_mix_and_css_emission() {
     assert_eq!(at_md.as_style_ref().extended_variants().len(), 1);
     assert_eq!(at_md.as_style_ref().extended_variants()[0].key, VariantKey::BASE);
 
-    // 9. Memory budgets stay green
+    // 9. Memory budgets stay green (including M17.opt extended selector budgets)
     assert_eq!(size_of::<TwStyle>(), 8);
     assert_eq!(size_of::<StyleFlags>(), 12);
     const { assert!(StyleFlags::FREE_BITS >= 20) };
     assert!(size_of::<HotStyle>() <= 128);
     assert!(size_of::<IssStyle>() <= 192);
+    assert!(size_of::<crate::style::SelectorAtom>() <= 36);
+    assert!(size_of::<crate::style::SelectorChain>() <= 148);
+    assert!(size_of::<crate::style::ExtendedVariantEntry>() <= 168);
+}
+
+#[test]
+fn milestone17_opt_stacked_variants_important_and_w3c_an_plus_b_edge_cases() {
+    // 1. Stacked responsive + dark + group/peer/structural combinations
+    let stacked = parse_classes(
+        "md:dark:group-hover:text-white sm:peer-checked/toggle:bg-sky-500 \
+         first:hover:bg-zinc-800 *:hover:text-white hover:*:bg-zinc-900 \
+         **:dark:text-zinc-200 not-last:border-b group-has-checked:bg-sky-500 \
+         not-group-hover:opacity-75 not-group-hover/card:bg-zinc-900 \
+         not-peer-checked:opacity-50 not-in-focus:text-zinc-500 \
+         group-hover:bg-sky-500! first:!mt-0 *:!px-4",
+    )
+    .unwrap();
+
+    // `md:dark:group-hover:text-white` resolves cleanly only at md + dark + group-hover
+    // (when ancestor is focused so `not-in-focus:text-zinc-500` does not override it)
+    let md_dark = stacked.resolve(800.0, true);
+    let md_light = stacked.resolve(800.0, false);
+    let ctx_gh = SelectorEvalContext::new()
+        .with_group_states(NodeStateFlags::HOVER)
+        .with_ancestor_states(NodeStateFlags::FOCUS);
+    assert_eq!(md_dark.resolve_with_selector_ctx(&ctx_gh).as_style_ref().text_color(), Some(palette::WHITE));
+    assert_ne!(md_light.resolve_with_selector_ctx(&ctx_gh).as_style_ref().text_color(), Some(palette::WHITE));
+    // Without ancestor focus, `not-in-focus:text-zinc-500` overrides cleanly
+    let ctx_gh_unfocused = SelectorEvalContext::new().with_group_states(NodeStateFlags::HOVER);
+    assert_eq!(
+        md_dark.resolve_with_selector_ctx(&ctx_gh_unfocused).as_style_ref().text_color(),
+        Some(palette::ZINC_500)
+    );
+
+    // `sm:peer-checked/toggle:bg-sky-500` resolves cleanly at sm + peer/toggle checked
+    let ctx_pt = SelectorEvalContext::new()
+        .with_named_peer("toggle", NodeStateFlags::CHECKED)
+        .with_named_group("card", NodeStateFlags::HOVER);
+    assert_eq!(
+        stacked.resolve(640.0, false).resolve_with_selector_ctx(&ctx_pt).as_style_ref().bg(),
+        Some(palette::SKY_500)
+    );
+    assert_eq!(
+        stacked.resolve(480.0, false).resolve_with_selector_ctx(&ctx_pt).as_style_ref().bg(),
+        None
+    );
+
+    // `first:hover:bg-zinc-800` requires BOTH first AND hover
+    let fh = parse_classes("first:hover:bg-zinc-800").unwrap();
+    let ctx_first_only = SelectorEvalContext::new().with_child_pos(ChildPosition::new(0, 3));
+    assert_eq!(fh.resolve_with_selector_ctx(&ctx_first_only).as_style_ref().bg(), None);
+    let ctx_first_hover = ctx_first_only.with_self_states(NodeStateFlags::HOVER);
+    assert_eq!(
+        fh.resolve_with_selector_ctx(&ctx_first_hover).as_style_ref().bg(),
+        Some(palette::ZINC_800)
+    );
+
+    // `*:hover:text-white` targets hovered child (`:where(.n0) > *:is(:hover, .iss-hover)`),
+    // whereas `hover:*:bg-zinc-900` targets children of hovered parent (`:where(.n0:is(:hover, .iss-hover)) > *`)!
+    let child_hover_rules = parse_classes("*:hover:text-white").unwrap().to_css_rules(".n0");
+    assert_eq!(child_hover_rules.len(), 1);
+    assert!(
+        child_hover_rules[0].starts_with(":where(.n0) > *:is(:hover, .iss-hover)"),
+        "unexpected *:hover CSS: {}",
+        child_hover_rules[0]
+    );
+    let parent_hover_rules = parse_classes("hover:*:bg-zinc-900").unwrap().to_css_rules(".n0");
+    assert_eq!(parent_hover_rules.len(), 1);
+    assert!(
+        parent_hover_rules[0].starts_with(":where(.n0:is(:hover, .iss-hover)) > *"),
+        "unexpected hover:* CSS: {}",
+        parent_hover_rules[0]
+    );
+
+    // `**:dark:text-zinc-200` only emits descendant entry in dark mode
+    let dd = parse_classes("**:dark:text-zinc-200").unwrap();
+    assert!(dd.resolve(800.0, false).as_style_ref().descendant_entries().is_empty());
+    assert_eq!(dd.resolve(800.0, true).as_style_ref().descendant_entries().len(), 1);
+
+    // `not-group-hover:opacity-75` matches when group is NOT hovered (or absent), fails when group IS hovered
+    let ngh = parse_classes("not-group-hover:opacity-75").unwrap();
+    assert_eq!(
+        ngh,
+        IssStyle::new().not_group_hover(|s| s.opacity(75))
+    );
+    assert_eq!(
+        ngh.resolve_with_selector_ctx(&SelectorEvalContext::new()).as_style_ref().opacity(),
+        Some(0.75)
+    );
+    assert_eq!(
+        ngh.resolve_with_selector_ctx(&ctx_gh).as_style_ref().opacity(),
+        None
+    );
+
+    // `group-has-checked:bg-sky-500` matches when unnamed group has checked descendant
+    let ghc = parse_classes("group-has-checked:bg-sky-500").unwrap();
+    let mut ctx_ghc = SelectorEvalContext::new();
+    ctx_ghc.group_descendant_states = NodeStateFlags::CHECKED;
+    assert_eq!(
+        ghc.resolve_with_selector_ctx(&ctx_ghc).as_style_ref().bg(),
+        Some(palette::SKY_500)
+    );
+
+    // 2. W3C Selectors Level 4 An+B edge cases
+    for (expr, expected_matches) in [
+        ("2n+1", vec![1usize, 3, 5]),
+        ("2n-1", vec![1, 3, 5]),
+        ("-n+3", vec![1, 2, 3]),
+        ("n+2", vec![2, 3, 4, 5]),
+        ("3n", vec![3]),
+        ("odd", vec![1, 3, 5]),
+        ("even", vec![2, 4]),
+        ("1", vec![1]),
+        ("0n+3", vec![3]),
+        ("2n_+_1", vec![1, 3, 5]),
+    ] {
+        let ab = AnPlusB::parse(expr).unwrap_or_else(|| panic!("failed An+B parse: {expr}"));
+        let got: Vec<usize> = (1..=5).filter(|&i| ab.matches_1based(i)).collect();
+        assert_eq!(got, expected_matches, "An+B mismatch for '{expr}'");
+    }
+
+    // `nth-of-type-[2n+1]`, `nth-last-of-type-[2n]`, `not-nth-of-type-2`, `not-nth-last-of-type-1`
+    let ot = parse_classes(
+        "nth-of-type-[2n+1]:bg-sky-500 nth-last-of-type-[2n]:opacity-80 \
+         not-nth-of-type-2:px-2 not-nth-last-of-type-1:border-b",
+    )
+    .unwrap();
+    assert_eq!(ot.as_style_ref().extended_variants().len(), 4);
 }

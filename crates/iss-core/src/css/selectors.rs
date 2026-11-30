@@ -132,14 +132,42 @@ pub fn format_selector_css(scope_selector: &str, key: VariantKey, chain: &Select
             SelectorAtom::AllDescendants => {
                 child_combinator = Some(" *");
             }
+            SelectorAtom::SelfState(st) => {
+                target_suffixes.push(st.to_css_matcher());
+            }
             SelectorAtom::NotState(st) => {
                 target_suffixes.push(format!(":not({})", st.to_css_matcher()));
+            }
+            SelectorAtom::NotGroup { state, name } => {
+                let g = if name.is_empty() {
+                    String::from(".group")
+                } else {
+                    format!(".group\\/{}", escape_css_class_ident(name.as_str()))
+                };
+                target_suffixes.push(format!(":not(:where({g}){} *)", state.to_css_matcher()));
+            }
+            SelectorAtom::NotPeer { state, name } => {
+                let p = if name.is_empty() {
+                    String::from(".peer")
+                } else {
+                    format!(".peer\\/{}", escape_css_class_ident(name.as_str()))
+                };
+                target_suffixes.push(format!(":not(:where({p}){} ~ *)", state.to_css_matcher()));
+            }
+            SelectorAtom::NotIn(st) => {
+                target_suffixes.push(format!(":not(:where({}) *)", st.to_css_matcher()));
             }
             SelectorAtom::NotNthChild(ab) => {
                 target_suffixes.push(format!(":not(:nth-child({}))", ab.to_css()));
             }
             SelectorAtom::NotNthLastChild(ab) => {
                 target_suffixes.push(format!(":not(:nth-last-child({}))", ab.to_css()));
+            }
+            SelectorAtom::NotNthOfType(ab) => {
+                target_suffixes.push(format!(":not(:nth-of-type({}))", ab.to_css()));
+            }
+            SelectorAtom::NotNthLastOfType(ab) => {
+                target_suffixes.push(format!(":not(:nth-last-of-type({}))", ab.to_css()));
             }
             SelectorAtom::NotHas(st) => {
                 target_suffixes.push(format!(":not(:has({}))", st.to_css_matcher()));

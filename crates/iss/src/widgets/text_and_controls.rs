@@ -86,21 +86,26 @@ where
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    let has_direct_child_ops = !style.direct_child_entries().is_empty();
-    let items_vec: Vec<Element<'a, Message, Theme, Renderer>> = items
-        .into_iter()
-        .filter(|c| !is_hidden_element(c))
-        .map(|c| {
-            if has_direct_child_ops
-                && c.as_widget().tag()
+    let items_vec: Vec<Element<'a, Message, Theme, Renderer>> = if !style.has_direct_child_entries() {
+        items
+            .into_iter()
+            .filter(|c| !is_hidden_element(c))
+            .collect()
+    } else {
+        items
+            .into_iter()
+            .filter(|c| !is_hidden_element(c))
+            .map(|c| {
+                if c.as_widget().tag()
                     != iced::advanced::widget::tree::Tag::of::<IssSelectorTreeState>()
-            {
-                IssSelectorBox::direct_child_host(c).into()
-            } else {
-                c
-            }
-        })
-        .collect();
+                {
+                    IssSelectorBox::direct_child_host(c).into()
+                } else {
+                    c
+                }
+            })
+            .collect()
+    };
     let list_type = style.list_style_type().unwrap_or(ListStyleType::Disc);
     let custom_marker = style.list_style_type_custom().unwrap_or("").to_owned();
     let position = style

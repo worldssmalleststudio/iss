@@ -94,7 +94,7 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: IssNodeState) -> boo
         return true;
     }
     let f = style.features();
-    f.contains(FeatureFlags::HAS_MARGIN)
+    if f.contains(FeatureFlags::HAS_MARGIN)
         || f.contains(FeatureFlags::HAS_RING)
         || f.contains(FeatureFlags::HAS_BORDER_OUTLINE)
         || f.contains(FeatureFlags::HAS_BG_EFFECTS)
@@ -109,6 +109,34 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: IssNodeState) -> boo
         || f.contains(FeatureFlags::HAS_BREAK_META)
         || f.contains(FeatureFlags::HAS_FLEX_GRID_META)
         || f.contains(FeatureFlags::HAS_PER_SIDE_BORDER)
+    {
+        return true;
+    }
+    if f.contains(FeatureFlags::HAS_INTERACTIVITY)
+        && (style.cursor().is_some() || style.pointer_events().is_some())
+    {
+        return true;
+    }
+    let vars = style.variants();
+    if !vars.is_empty() {
+        for v in vars {
+            if matches!(
+                v.op,
+                StyleOp::Cursor(_)
+                    | StyleOp::PointerEvents(_)
+                    | StyleOp::Scale(_)
+                    | StyleOp::ScaleX(_)
+                    | StyleOp::ScaleY(_)
+                    | StyleOp::Rotate(_)
+                    | StyleOp::TranslateX(_)
+                    | StyleOp::TranslateY(_)
+                    | StyleOp::RingWidth(_)
+            ) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Builds an outer-only `IssStyle` stripping surface properties already rendered by the native widget.
@@ -162,7 +190,64 @@ fn length_for_native_text(len: IssLength) -> Length {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn style_native_button_selector<'a, Message, Theme, Renderer>(
+    btn: Button<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    state: IssNodeState,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: button::Catalog + container::Catalog + scrollable::Catalog + 'a,
+    <Theme as button::Catalog>::Class<'a>: From<button::StyleFn<'a, Theme>>,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
+    let (width, height, _) = resolve_box_lengths(style);
+    let owned = style.clone().into_owned();
+    let mut styled = btn
+        .padding(effective_padding(style))
+        .width(width)
+        .height(height)
+        .style(move |_theme: &Theme, status| {
+            let mut self_f = state.flags();
+            match status {
+                button::Status::Hovered => self_f = self_f.union(NodeStateFlags::HOVER),
+                button::Status::Pressed => {
+                    self_f = self_f.union(NodeStateFlags::HOVER).union(NodeStateFlags::ACTIVE);
+                }
+                button::Status::Disabled => self_f = self_f.union(NodeStateFlags::DISABLED),
+                button::Status::Active => {}
+            }
+            let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
+                self_f,
+                NodeStateFlags::NONE,
+                false,
+            );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
+            InteractiveSnapshot::from_style(&eff.as_style_ref()).button_style(status)
+        });
+    if style.is_clipped() {
+        styled = styled.clip(true);
+    }
+    let outer = strip_control_surface_for_outer(style);
+    wrap_in_styled_container_with_state(
+        styled.into(),
+        &outer.as_style_ref(),
+        None,
+        None,
+        false,
+        false,
+        state,
+        false,
+    )
+}
+
 /// Applies ISS style directly onto a native `iced::widget::Button` preserving `.on_press(...)`.
+#[inline]
 fn style_native_button<'a, Message, Theme, Renderer>(
     btn: Button<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
@@ -178,6 +263,9 @@ where
 {
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
+    }
+    if style.has_selector_features() {
+        return style_native_button_selector(btn, style, state);
     }
     let (width, height, _) = resolve_box_lengths(style);
     let snap = InteractiveSnapshot::from_style(style);
@@ -267,8 +355,15 @@ where
     if let Some(font) = resolve_iced_font(style) {
         t = t.font(font);
     }
-    if let Some(c) = style.resolved_text_color(None) {
-        t = t.color(to_iced_color(c));
+    let has_dynamic_text_color = style.has_selector_features()
+        && style
+            .extended_variants()
+            .iter()
+            .any(|e| matches!(e.op, StyleOp::TextColor(_)));
+    if !has_dynamic_text_color {
+        if let Some(c) = style.resolved_text_color(None) {
+            t = t.color(to_iced_color(c));
+        }
     }
     let align_x = style.text_align();
     let needs_box = text_style_needs_box_wrapper(style, state);

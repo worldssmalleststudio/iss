@@ -361,8 +361,8 @@ pub enum SelectorAtom {
     },
     /// `group-has-[<raw>]` / `group-has-[<raw>]/<name>`.
     GroupHasArbitrary {
-        raw: InlineStr<24>,
-        name: InlineStr<24>,
+        raw: InlineStr<16>,
+        name: InlineStr<16>,
     },
     /// `group-not-<state>` / `group-not-<state>/<name>`.
     GroupNot {
@@ -381,8 +381,8 @@ pub enum SelectorAtom {
     },
     /// `peer-has-[<raw>]` / `peer-has-[<raw>]/<name>`.
     PeerHasArbitrary {
-        raw: InlineStr<24>,
-        name: InlineStr<24>,
+        raw: InlineStr<16>,
+        name: InlineStr<16>,
     },
     /// `peer-not-<state>` / `peer-not-<state>/<name>`.
     PeerNot {
@@ -393,12 +393,30 @@ pub enum SelectorAtom {
     DirectChild,
     /// Tailwind v4 all-descendant variant (`**:*`).
     AllDescendants,
+    /// Post-combinator self-state predicate (e.g. `*:hover:*`, `**:focus:*`).
+    SelfState(SimpleState),
     /// `not-<state>` (`not-hover`, `not-first`, `not-last`, `not-checked`, etc.).
     NotState(SimpleState),
+    /// `not-group-<state>` / `not-group-<state>/<name>` (`:not(:where(.group):hover *)`).
+    NotGroup {
+        state: SimpleState,
+        name: InlineStr<24>,
+    },
+    /// `not-peer-<state>` / `not-peer-<state>/<name>` (`:not(:where(.peer):checked ~ *)`).
+    NotPeer {
+        state: SimpleState,
+        name: InlineStr<24>,
+    },
+    /// `not-in-<state>` (`:not(:where(:focus) *)`).
+    NotIn(SimpleState),
     /// `not-nth-<n>` / `not-nth-[An+B]`.
     NotNthChild(AnPlusB),
     /// `not-nth-last-<n>` / `not-nth-last-[An+B]`.
     NotNthLastChild(AnPlusB),
+    /// `not-nth-of-type-<n>` / `not-nth-of-type-[An+B]`.
+    NotNthOfType(AnPlusB),
+    /// `not-nth-last-of-type-<n>` / `not-nth-last-of-type-[An+B]`.
+    NotNthLastOfType(AnPlusB),
     /// `not-has-<state>`.
     NotHas(SimpleState),
     /// `not-[...]` or `not-supports-[...]`.
@@ -914,29 +932,43 @@ impl SelectorEvalContext {
         }
     }
 
-    fn group_states_for(&self, name: &InlineStr<24>) -> (NodeStateFlags, NodeStateFlags) {
+    fn group_states_for_str(&self, name: &str) -> (NodeStateFlags, NodeStateFlags) {
         if name.is_empty() {
             (self.group_states, self.group_descendant_states)
         } else {
             self.named_groups
                 .iter()
-                .find(|(n, _, _)| n == name)
+                .find(|(n, _, _)| n.as_str() == name)
                 .map_or((NodeStateFlags::NONE, NodeStateFlags::NONE), |(_, s, d)| {
                     (*s, *d)
                 })
         }
     }
 
-    fn peer_states_for(&self, name: &InlineStr<24>) -> (NodeStateFlags, NodeStateFlags) {
+    fn peer_states_for_str(&self, name: &str) -> (NodeStateFlags, NodeStateFlags) {
         if name.is_empty() {
             (self.peer_states, self.peer_descendant_states)
         } else {
             self.named_peers
                 .iter()
-                .find(|(n, _, _)| n == name)
+                .find(|(n, _, _)| n.as_str() == name)
                 .map_or((NodeStateFlags::NONE, NodeStateFlags::NONE), |(_, s, d)| {
                     (*s, *d)
                 })
+        }
+    }
+
+    fn matches_in_state(&self, st: SimpleState) -> bool {
+        match st {
+            SimpleState::Dark => {
+                self.is_dark.unwrap_or(false)
+                    || self.ancestor_states.contains(NodeStateFlags::DARK)
+            }
+            SimpleState::FocusWithin => {
+                self.ancestor_states.contains(NodeStateFlags::FOCUS_WITHIN)
+                    || self.ancestor_states.contains(NodeStateFlags::FOCUS)
+            }
+            other => self.ancestor_states.contains(other.to_flag()),
         }
     }
 
@@ -978,46 +1010,62 @@ impl SelectorEvalContext {
                 .child_pos
                 .is_some_and(|p| ab.matches_1based(p.type_last_pos_1based())),
             SelectorAtom::Group { state, name } => {
-                let (gs, gd) = self.group_states_for(&name);
+                let (gs, gd) = self.group_states_for_str(name.as_str());
                 Self::state_matches_flags(state, gs, gd)
             }
             SelectorAtom::GroupHas { state, name } => {
-                let (_, gd) = self.group_states_for(&name);
+                let (_, gd) = self.group_states_for_str(name.as_str());
                 gd.contains(state.to_flag())
             }
             SelectorAtom::GroupHasArbitrary { raw, name } => {
-                let (_, gd) = self.group_states_for(&name);
+                let (_, gd) = self.group_states_for_str(name.as_str());
                 Self::arbitrary_matches_states(raw.as_str(), gd, &self.descendant_tokens)
             }
             SelectorAtom::GroupNot { state, name } => {
-                let (gs, gd) = self.group_states_for(&name);
+                let (gs, gd) = self.group_states_for_str(name.as_str());
                 !Self::state_matches_flags(state, gs, gd)
             }
             SelectorAtom::Peer { state, name } => {
-                let (ps, pd) = self.peer_states_for(&name);
+                let (ps, pd) = self.peer_states_for_str(name.as_str());
                 Self::state_matches_flags(state, ps, pd)
             }
             SelectorAtom::PeerHas { state, name } => {
-                let (_, pd) = self.peer_states_for(&name);
+                let (_, pd) = self.peer_states_for_str(name.as_str());
                 pd.contains(state.to_flag())
             }
             SelectorAtom::PeerHasArbitrary { raw, name } => {
-                let (_, pd) = self.peer_states_for(&name);
+                let (_, pd) = self.peer_states_for_str(name.as_str());
                 Self::arbitrary_matches_states(raw.as_str(), pd, &self.descendant_tokens)
             }
             SelectorAtom::PeerNot { state, name } => {
-                let (ps, pd) = self.peer_states_for(&name);
+                let (ps, pd) = self.peer_states_for_str(name.as_str());
                 !Self::state_matches_flags(state, ps, pd)
             }
             // Combinators apply on children/descendants, never directly on the declaring container.
             SelectorAtom::DirectChild | SelectorAtom::AllDescendants => false,
+            SelectorAtom::SelfState(st) => self.matches_self_simple_state(st),
             SelectorAtom::NotState(st) => !self.matches_self_simple_state(st),
+            SelectorAtom::NotGroup { state, name } => {
+                let (gs, gd) = self.group_states_for_str(name.as_str());
+                !Self::state_matches_flags(state, gs, gd)
+            }
+            SelectorAtom::NotPeer { state, name } => {
+                let (ps, pd) = self.peer_states_for_str(name.as_str());
+                !Self::state_matches_flags(state, ps, pd)
+            }
+            SelectorAtom::NotIn(st) => !self.matches_in_state(st),
             SelectorAtom::NotNthChild(ab) => self
                 .child_pos
                 .is_none_or(|p| !ab.matches_1based(p.pos_1based())),
             SelectorAtom::NotNthLastChild(ab) => self
                 .child_pos
                 .is_none_or(|p| !ab.matches_1based(p.last_pos_1based())),
+            SelectorAtom::NotNthOfType(ab) => self
+                .child_pos
+                .is_none_or(|p| !ab.matches_1based(p.type_pos_1based())),
+            SelectorAtom::NotNthLastOfType(ab) => self
+                .child_pos
+                .is_none_or(|p| !ab.matches_1based(p.type_last_pos_1based())),
             SelectorAtom::NotHas(st) => !self.descendant_states.contains(st.to_flag()),
             SelectorAtom::NotArbitrary(raw) => {
                 !Self::arbitrary_matches_states(raw.as_str(), self.self_states, &self.ancestor_tokens)
@@ -1028,17 +1076,7 @@ impl SelectorEvalContext {
                 self.descendant_states,
                 &self.descendant_tokens,
             ),
-            SelectorAtom::InState(st) => match st {
-                SimpleState::Dark => {
-                    self.is_dark.unwrap_or(false)
-                        || self.ancestor_states.contains(NodeStateFlags::DARK)
-                }
-                SimpleState::FocusWithin => {
-                    self.ancestor_states.contains(NodeStateFlags::FOCUS_WITHIN)
-                        || self.ancestor_states.contains(NodeStateFlags::FOCUS)
-                }
-                other => self.ancestor_states.contains(other.to_flag()),
-            },
+            SelectorAtom::InState(st) => self.matches_in_state(st),
             SelectorAtom::InArbitrary(raw) => Self::arbitrary_matches_states(
                 raw.as_str(),
                 self.ancestor_states,

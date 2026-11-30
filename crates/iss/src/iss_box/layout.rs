@@ -491,12 +491,18 @@ where
             let loose = align_limits.loose();
             let mut content_node = self.content.as_widget().layout(child_tree, renderer, &loose);
             let csize = content_node.size();
-            let aligned_w = if self.cfg.align_x.is_some() && align_limits.max().width.is_finite() {
+            let aligned_w = if self.cfg.align_x.is_some()
+                && !matches!(self.cfg.width, Length::Shrink)
+                && align_limits.max().width.is_finite()
+            {
                 align_limits.max().width.max(csize.width)
             } else {
                 csize.width.clamp(align_limits.min().width, align_limits.max().width)
             };
-            let aligned_h = if self.cfg.align_y.is_some() && align_limits.max().height.is_finite() {
+            let aligned_h = if self.cfg.align_y.is_some()
+                && !matches!(self.cfg.height, Length::Shrink)
+                && align_limits.max().height.is_finite()
+            {
                 align_limits.max().height.max(csize.height)
             } else {
                 csize.height.clamp(align_limits.min().height, align_limits.max().height)

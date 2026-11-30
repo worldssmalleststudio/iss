@@ -769,6 +769,14 @@ fn emit_inline_str24(s: InlineStr<24>) -> String {
     }
 }
 
+fn emit_inline_str16(s: InlineStr<16>) -> String {
+    if s.is_empty() {
+        String::from("_i::InlineStr::EMPTY")
+    } else {
+        format!("_i::InlineStr::from_str({:?})", s.as_str())
+    }
+}
+
 fn emit_an_plus_b(ab: AnPlusB) -> String {
     format!("_i::AnPlusB{{a:{},b:{}}}", ab.a, ab.b)
 }
@@ -790,8 +798,8 @@ fn emit_selector_atom(atom: SelectorAtom) -> String {
         ),
         SelectorAtom::GroupHasArbitrary { raw, name } => format!(
             "_i::SelectorAtom::GroupHasArbitrary{{raw:{},name:{}}}",
-            emit_inline_str24(raw),
-            emit_inline_str24(name)
+            emit_inline_str16(raw),
+            emit_inline_str16(name)
         ),
         SelectorAtom::GroupNot { state, name } => format!(
             "_i::SelectorAtom::GroupNot{{state:_i::SimpleState::{state:?},name:{}}}",
@@ -807,8 +815,8 @@ fn emit_selector_atom(atom: SelectorAtom) -> String {
         ),
         SelectorAtom::PeerHasArbitrary { raw, name } => format!(
             "_i::SelectorAtom::PeerHasArbitrary{{raw:{},name:{}}}",
-            emit_inline_str24(raw),
-            emit_inline_str24(name)
+            emit_inline_str16(raw),
+            emit_inline_str16(name)
         ),
         SelectorAtom::PeerNot { state, name } => format!(
             "_i::SelectorAtom::PeerNot{{state:_i::SimpleState::{state:?},name:{}}}",
@@ -816,9 +824,21 @@ fn emit_selector_atom(atom: SelectorAtom) -> String {
         ),
         SelectorAtom::DirectChild => String::from("_i::SelectorAtom::DirectChild"),
         SelectorAtom::AllDescendants => String::from("_i::SelectorAtom::AllDescendants"),
+        SelectorAtom::SelfState(st) => format!("_i::SelectorAtom::SelfState(_i::SimpleState::{st:?})"),
         SelectorAtom::NotState(st) => format!("_i::SelectorAtom::NotState(_i::SimpleState::{st:?})"),
+        SelectorAtom::NotGroup { state, name } => format!(
+            "_i::SelectorAtom::NotGroup{{state:_i::SimpleState::{state:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::NotPeer { state, name } => format!(
+            "_i::SelectorAtom::NotPeer{{state:_i::SimpleState::{state:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::NotIn(st) => format!("_i::SelectorAtom::NotIn(_i::SimpleState::{st:?})"),
         SelectorAtom::NotNthChild(ab) => format!("_i::SelectorAtom::NotNthChild({})", emit_an_plus_b(ab)),
         SelectorAtom::NotNthLastChild(ab) => format!("_i::SelectorAtom::NotNthLastChild({})", emit_an_plus_b(ab)),
+        SelectorAtom::NotNthOfType(ab) => format!("_i::SelectorAtom::NotNthOfType({})", emit_an_plus_b(ab)),
+        SelectorAtom::NotNthLastOfType(ab) => format!("_i::SelectorAtom::NotNthLastOfType({})", emit_an_plus_b(ab)),
         SelectorAtom::NotHas(st) => format!("_i::SelectorAtom::NotHas(_i::SimpleState::{st:?})"),
         SelectorAtom::NotArbitrary(raw) => format!("_i::SelectorAtom::NotArbitrary({})", emit_inline_str24(raw)),
         SelectorAtom::HasState(st) => format!("_i::SelectorAtom::HasState(_i::SimpleState::{st:?})"),
@@ -991,6 +1011,9 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
         }
         (None, None) => {}
     }
+    if !variants.is_empty() {
+        fields.push(format!("variants:{}", emit_variants(variants)));
+    }
     if has_ext {
         fields.push(format!(
             "ext_variants:Some(&_i::StaticExtendedVariants{{variants:{},extended:{},markers:{}}})",
@@ -998,8 +1021,6 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
             emit_extended_variants(s.variants.extended_slice()),
             emit_selector_markers(s.variants.markers()),
         ));
-    } else if !variants.is_empty() {
-        fields.push(format!("variants:{}", emit_variants(variants)));
     }
     if !s.hot.features.is_none() {
         fields.push(format!("features:_i::FeatureFlags({})", s.hot.features.0));

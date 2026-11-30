@@ -638,10 +638,33 @@ fn parse_token_header(
             return Err(ParseError::unknown(raw_token));
         }
         if let Some(flag) = parse_variant_prefix(prefix) {
-            if key.contains(flag) {
-                return Err(ParseError::unknown(raw_token));
+            // Interactive state variants AFTER `*:` or `**:` target the child/descendant element
+            // (e.g. `*:hover:text-white` -> `:where(.p) > *:hover`), whereas before `*:` they target
+            // the parent (`hover:*:text-white` -> `:where(.p:hover) > *`).
+            if (chain.contains_direct_child() || chain.contains_all_descendants())
+                && (flag.0 & VariantKey::STATE_MASK) != 0
+            {
+                let st = match prefix {
+                    "hover" => crate::style::SimpleState::Hover,
+                    "active" => crate::style::SimpleState::Active,
+                    "focus" => crate::style::SimpleState::Focus,
+                    "focus-visible" => crate::style::SimpleState::FocusVisible,
+                    "disabled" => crate::style::SimpleState::Disabled,
+                    _ => return Err(ParseError::unknown(raw_token)),
+                };
+                let Some(next_chain) = chain.push(crate::style::SelectorAtom::SelfState(st)) else {
+                    return Err(ParseError::invalid(
+                        raw_token,
+                        "too many stacked extended selector variants (max 4)",
+                    ));
+                };
+                chain = next_chain;
+            } else {
+                if key.contains(flag) {
+                    return Err(ParseError::unknown(raw_token));
+                }
+                key = key.union(flag);
             }
-            key = key.union(flag);
         } else if let Some(atom) = selectors::parse_extended_variant_prefix(prefix) {
             let Some(next_chain) = chain.push(atom) else {
                 return Err(ParseError::invalid(

@@ -27,7 +27,7 @@ macro_rules! impl_selector_variant_methods {
                 self.selector(SelectorAtom::GroupHas { state, name: InlineStr::EMPTY }, f)
             }
             #[inline] pub fn group_has_arbitrary(self, raw: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-                self.selector(SelectorAtom::GroupHasArbitrary { raw: InlineStr::from_str(raw), name: InlineStr::EMPTY }, f)
+                self.selector(SelectorAtom::GroupHasArbitrary { raw: InlineStr::<16>::from_str(raw), name: InlineStr::<16>::EMPTY }, f)
             }
             #[inline] pub fn group_not(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::GroupNot { state, name: InlineStr::EMPTY }, f)
@@ -146,7 +146,34 @@ macro_rules! impl_selector_variant_methods {
                 self.selector(SelectorAtom::HasArbitrary(InlineStr::from_str(raw)), f)
             }
 
-            // --- Implicit ancestor `in-*` ---
+            // --- Implicit ancestor `in-*` & negated relational ---
+            #[inline] pub fn not_group_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NotGroup { state, name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn not_group_hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.not_group_state(SimpleState::Hover, f)
+            }
+            #[inline] pub fn not_group_hover_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NotGroup { state: SimpleState::Hover, name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn not_peer_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NotPeer { state, name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn not_peer_checked(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.not_peer_state(SimpleState::Checked, f)
+            }
+            #[inline] pub fn not_in_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NotIn(state), f)
+            }
+            #[inline] pub fn not_nth_of_type(self, n: i16, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NotNthOfType(AnPlusB::exact(n)), f)
+            }
+            #[inline] pub fn not_nth_last_of_type(self, n: i16, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NotNthLastOfType(AnPlusB::exact(n)), f)
+            }
+            #[inline] pub fn self_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::SelfState(state), f)
+            }
             #[inline] pub fn in_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::InState(state), f)
             }

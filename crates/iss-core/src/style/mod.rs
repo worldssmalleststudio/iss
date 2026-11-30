@@ -58,5 +58,8 @@ const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdTransforms>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdMotionSvg>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdInteractivity>() <= 40);
+const _: () = assert!(core::mem::size_of::<SelectorAtom>() <= 36);
+const _: () = assert!(core::mem::size_of::<SelectorChain>() <= 148);
+const _: () = assert!(core::mem::size_of::<ExtendedVariantEntry>() <= 168);
 const _: () = assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

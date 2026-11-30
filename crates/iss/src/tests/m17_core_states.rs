@@ -148,3 +148,58 @@ fn milestone17_with_group_state_and_table_row_structural_construction() {
         tw!("w-full table-fixed border-collapse"),
     );
 }
+
+#[test]
+fn milestone17_opt_native_tw_edge_cases_and_important_cascade() {
+    #[allow(dead_code)]
+    #[derive(Clone)]
+    enum Msg {
+        Save,
+        Toggle(bool),
+        Input(String),
+    }
+
+    // 1. Native button with plain string + text-white + cursor/disabled/ring/shadow/hover:scale/group-hover
+    let _b_plain: Element<'_, Msg> = button("Save")
+        .on_press(Msg::Save)
+        .tw(tw!("px-4 py-2 bg-sky-500 text-white rounded-lg cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ring-2 shadow-lg hover:scale-105 group-hover:bg-emerald-500"));
+
+    // Verify InteractiveSnapshot preserves `text-white` and `disabled:opacity-50`
+    let btn_style = tw!("px-4 py-2 bg-sky-500 text-white disabled:opacity-50").into_iss();
+    let snap = crate::widgets::InteractiveSnapshot::from_style(&btn_style);
+    let active_st = snap.button_style(iced::widget::button::Status::Active);
+    assert_eq!(active_st.text_color, iced::Color::WHITE);
+    let disabled_st = snap.button_style(iced::widget::button::Status::Disabled);
+    assert!((disabled_st.text_color.a - 0.5).abs() < 0.02);
+
+    // 2. Native text with `group-hover:text-white`, text_input with ring/focus/disabled, checkbox with cursor/disabled
+    let _t_gh: Element<'_, Msg> = text("Dynamic Label")
+        .tw(tw!("text-xs text-zinc-400 group-hover:text-white"));
+    let _ti_edge: Element<'_, Msg> = text_input("Email", "")
+        .on_input(Msg::Input)
+        .tw(tw!("w-full px-3 py-1.5 bg-zinc-950 border border-zinc-700 ring-2 focus:ring-sky-400 disabled:opacity-50 cursor-text rounded-lg text-xs text-white"));
+    let _cb_edge: Element<'_, Msg> = checkbox("Accept", true)
+        .on_toggle(Msg::Toggle)
+        .tw(tw!("accent-sky-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 text-xs text-white"));
+
+    // 3. `!important` direct-child `*:!bg-rose-600` beats non-important child `bg-sky-600`
+    let parent = tw!("*:!bg-rose-600").into_iss();
+    let direct_ops = parent.direct_child_entries();
+    let child = tw!("bg-sky-600").into_iss().into_owned();
+    let resolved = crate::selector_ctx::resolve_cascaded_style(
+        &child,
+        &SelectorEvalContext::new(),
+        &[],
+        &direct_ops,
+    );
+    assert_eq!(resolved.as_style_ref().bg(), Some(palette::ROSE_600));
+
+    // 4. Compile-time `tw!()` macro supports `not-group-hover:*`, `*:hover:*`, and `md:dark:group-hover:*`
+    const TW_OPT: TwStyle = tw!(
+        "md:dark:group-hover:text-white *:hover:text-white not-group-hover:opacity-75 group-hover:bg-sky-500!"
+    );
+    assert_eq!(
+        TW_OPT.into_iss().into_owned(),
+        parse_classes("md:dark:group-hover:text-white *:hover:text-white not-group-hover:opacity-75 group-hover:bg-sky-500!").unwrap()
+    );
+}

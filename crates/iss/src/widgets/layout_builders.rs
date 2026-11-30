@@ -34,14 +34,18 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
-    let has_direct_ops = !style.direct_child_entries().is_empty();
+    if !style.has_direct_child_entries() {
+        return children
+            .into_iter()
+            .filter(|c| !is_hidden_element(c))
+            .collect();
+    }
     children
         .into_iter()
         .filter(|c| !is_hidden_element(c))
         .map(|c| {
-            if has_direct_ops
-                && c.as_widget().tag()
-                    != iced::advanced::widget::tree::Tag::of::<IssSelectorTreeState>()
+            if c.as_widget().tag()
+                != iced::advanced::widget::tree::Tag::of::<IssSelectorTreeState>()
             {
                 IssSelectorBox::direct_child_host(c).into()
             } else {

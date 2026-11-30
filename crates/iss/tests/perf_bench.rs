@@ -40,6 +40,12 @@ fn benchmark_core_style_and_view_construction() {
     println!("size_of::<ColdInteractivity>() = {} B", size_of::<ColdInteractivity>());
     println!("size_of::<ColdTypography>() = {} B", size_of::<ColdTypography>());
     println!("size_of::<ColdTextStrings>() = {} B", size_of::<ColdTextStrings>());
+    println!("size_of::<SelectorAtom>() = {} B", size_of::<iss::SelectorAtom>());
+    println!("size_of::<SelectorChain>() = {} B", size_of::<iss::SelectorChain>());
+    println!(
+        "size_of::<ExtendedVariantEntry>() = {} B",
+        size_of::<iss::ExtendedVariantEntry>()
+    );
 
     // Benchmark 1: 1,000-node view() style construction + widget wrapping (typical card)
     let vp = IssViewport::with_theme(800.0, true);
