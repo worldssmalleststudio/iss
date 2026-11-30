@@ -5,7 +5,8 @@ use crate::style::{
     AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgClip, BgColorKeyword,
     BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim, BorderColorKeyword, BorderStyle,
     BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects,
-    Columns, ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float, FontFamily,
+    Columns, ContentValue, DecorationColor, Display, DropShadowPreset, FlexDirection, FlexWrap,
+    Float, FontFamily,
     FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, GradientInterp, GridAutoFlow,
     GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation,
     IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing,
@@ -1593,6 +1594,127 @@ impl<'a> StyleRef<'a> {
             }
             if let Some(mt) = ef.mask_type() {
                 decls.push(format!("mask-type: {}", mt.to_css()));
+            }
+        }
+
+        // Section 9: Element Filters (#120..#129) and Backdrop Filters (#130..#139)
+        if let Some(fi) = self.cold_filters() {
+            if fi.filter_none() {
+                decls.push(String::from("filter: none"));
+            } else if let Some(raw) = self.filter_arbitrary() {
+                decls.push(format!("filter: {raw}"));
+            } else {
+                let mut fns: Vec<String> = Vec::new();
+                if let Some(b) = fi.blur() {
+                    fns.push(format!("blur({})", fmt_px(b)));
+                }
+                if let Some(v) = fi.brightness() {
+                    fns.push(format!("brightness({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(v) = fi.contrast() {
+                    fns.push(format!("contrast({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(v) = fi.grayscale() {
+                    fns.push(format!("grayscale({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(deg) = fi.hue_rotate() {
+                    fns.push(format!("hue-rotate({}deg)", fmt_num(deg)));
+                }
+                if let Some(v) = fi.invert() {
+                    fns.push(format!("invert({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(v) = fi.saturate() {
+                    fns.push(format!("saturate({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(v) = fi.sepia() {
+                    fns.push(format!("sepia({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(ds) = fi.drop_shadow() {
+                    match ds {
+                        DropShadowPreset::None => {}
+                        DropShadowPreset::Custom => {
+                            let cs = fi.drop_shadow_custom;
+                            let col = match fi.drop_shadow_color() {
+                                Some(ShadowColor::Color(c)) => match fi.drop_shadow_alpha() {
+                                    Some(a) => c.with_opacity(a).to_css(),
+                                    None => c.to_css(),
+                                },
+                                Some(ShadowColor::Current) => String::from("currentColor"),
+                                Some(ShadowColor::Inherit) => String::from("inherit"),
+                                None | Some(ShadowColor::Initial) => match fi.drop_shadow_alpha() {
+                                    Some(a) => cs.color.with_opacity(a).to_css(),
+                                    None => cs.color.to_css(),
+                                },
+                            };
+                            fns.push(format!(
+                                "drop-shadow({} {} {} {col})",
+                                fmt_px(cs.dx()),
+                                fmt_px(cs.dy()),
+                                fmt_px(cs.blur()),
+                            ));
+                        }
+                        preset => {
+                            if let Some((dx, dy, blur, def_a)) = preset.layer() {
+                                let col = fmt_shadow_color_css(
+                                    fi.drop_shadow_color(),
+                                    fi.drop_shadow_alpha(),
+                                    def_a,
+                                );
+                                fns.push(format!(
+                                    "drop-shadow({} {} {} {col})",
+                                    fmt_px(dx),
+                                    fmt_px(dy),
+                                    fmt_px(blur),
+                                ));
+                            }
+                        }
+                    }
+                }
+                if !fns.is_empty() {
+                    decls.push(format!("filter: {}", fns.join(" ")));
+                } else if fi.blur_none() || fi.drop_shadow() == Some(DropShadowPreset::None) {
+                    decls.push(String::from("filter: none"));
+                }
+            }
+
+            if fi.backdrop_filter_none() {
+                decls.push(String::from("backdrop-filter: none"));
+            } else if let Some(raw) = self.backdrop_filter_arbitrary() {
+                decls.push(format!("backdrop-filter: {raw}"));
+            } else {
+                let mut bfns: Vec<String> = Vec::new();
+                if let Some(b) = fi.backdrop_blur() {
+                    bfns.push(format!("blur({})", fmt_px(b)));
+                }
+                if let Some(v) = fi.backdrop_brightness() {
+                    bfns.push(format!("brightness({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(v) = fi.backdrop_contrast() {
+                    bfns.push(format!("contrast({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(v) = fi.backdrop_grayscale() {
+                    bfns.push(format!("grayscale({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(deg) = fi.backdrop_hue_rotate() {
+                    bfns.push(format!("hue-rotate({}deg)", fmt_num(deg)));
+                }
+                if let Some(v) = fi.backdrop_invert() {
+                    bfns.push(format!("invert({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(v) = fi.backdrop_opacity() {
+                    bfns.push(format!("opacity({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(v) = fi.backdrop_saturate() {
+                    bfns.push(format!("saturate({}%)", fmt_num(v * 100.0)));
+                }
+                if let Some(v) = fi.backdrop_sepia() {
+                    bfns.push(format!("sepia({}%)", fmt_num(v * 100.0)));
+                }
+                if !bfns.is_empty() {
+                    decls.push(format!("backdrop-filter: {}", bfns.join(" ")));
+                } else if fi.backdrop_blur_none() {
+                    decls.push(String::from("backdrop-filter: none"));
+                }
             }
         }
 

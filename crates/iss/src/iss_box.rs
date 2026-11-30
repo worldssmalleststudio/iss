@@ -19,8 +19,8 @@ use iced::{
 };
 
 use iss_core::{
-    BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects, Float, IssLength,
-    IssOffset, MixBlendMode, OutlineStyle, OverscrollBehavior, ShadowPreset, Visibility,
+    BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects, ColdFilters, Float,
+    IssLength, IssOffset, MixBlendMode, OutlineStyle, OverscrollBehavior, ShadowPreset, Visibility,
 };
 
 use crate::decorators::{
@@ -40,6 +40,7 @@ pub(crate) struct IssItemMeta {
     pub(crate) z_explicit: bool,
     pub(crate) isolated: bool,
     pub(crate) has_mix_blend: bool,
+    pub(crate) has_backdrop_filter: bool,
     pub(crate) float: Option<Float>,
     pub(crate) clear: Option<Clear>,
     pub(crate) break_before: Option<BreakEdge>,
@@ -71,6 +72,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) background: Option<Color>,
     pub(crate) cold_bg: Option<ColdBackground>,
     pub(crate) cold_effects: Option<ColdEffects>,
+    pub(crate) cold_filters: Option<ColdFilters>,
     pub(crate) shadow_preset: Option<ShadowPreset>,
     pub(crate) opacity: f32,
     pub(crate) border_widths: [f32; 4],
@@ -141,11 +143,12 @@ fn scale_color_alpha(mut c: Color, opacity: f32) -> Color {
     c
 }
 
-/// Returns `true` if any descendant within the current isolation boundary uses `mix-blend-mode != normal`.
-pub(crate) fn subtree_has_mix_blend(tree: &Tree) -> bool {
+/// Returns `true` if any descendant within the current isolation boundary uses `mix-blend-mode != normal`
+/// or an active `backdrop-filter`.
+pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
     if tree.tag == tree::Tag::of::<IssItemMeta>() {
         let meta = tree.state.downcast_ref::<IssItemMeta>();
-        if meta.has_mix_blend {
+        if meta.has_mix_blend || meta.has_backdrop_filter {
             return true;
         }
         if meta.isolated {
@@ -153,7 +156,7 @@ pub(crate) fn subtree_has_mix_blend(tree: &Tree) -> bool {
         }
     }
     for child in &tree.children {
-        if subtree_has_mix_blend(child) {
+        if subtree_needs_backdrop(child) {
             return true;
         }
     }
@@ -976,9 +979,63 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             .cold_effects
             .as_ref()
             .is_some_and(ColdEffects::has_active_mask);
-        let needs_subtree_layer = self.cfg.opacity < 0.999 || has_mask;
+        let has_element_filter = self
+            .cfg
+            .cold_filters
+            .as_ref()
+            .is_some_and(ColdFilters::has_active_element_filter);
+        let needs_subtree_layer = self.cfg.opacity < 0.999 || has_mask || has_element_filter;
 
-        if needs_subtree_layer
+        // If this element has BOTH a backdrop-filter AND an offscreen subtree layer (opacity/mask/filter),
+        // flush the active backdrop BEFORE swapping to the offscreen subtree renderer.
+        #[cfg(feature = "tiny-skia")]
+        let flushed_backdrop = {
+            let has_backdrop_filter = self
+                .cfg
+                .cold_filters
+                .as_ref()
+                .is_some_and(ColdFilters::has_active_backdrop_filter);
+            if has_backdrop_filter && needs_subtree_layer && crate::effects::has_active_backdrop() {
+                crate::effects::flush_active_backdrop(renderer)
+            } else {
+                false
+            }
+        };
+        #[cfg(not(feature = "tiny-skia"))]
+        let flushed_backdrop = false;
+
+        if has_element_filter {
+            let filters = self.cfg.cold_filters.as_ref().expect("checked");
+            let current_color = self.cfg.text_color.unwrap_or(style.text_color);
+            if crate::filters::draw_subtree_with_filters(
+                renderer,
+                bounds,
+                self.cfg.border_widths,
+                self.cfg.border_radius,
+                self.cfg.user_pad,
+                current_color,
+                self.cfg.opacity,
+                self.cfg.cold_effects.as_ref(),
+                filters,
+                viewport,
+                |r, vp| {
+                    self.draw_surface_maybe_backdrop(
+                        child_tree,
+                        r,
+                        theme,
+                        style,
+                        surface_layout,
+                        bounds,
+                        cursor,
+                        vp,
+                        1.0,
+                        flushed_backdrop,
+                    );
+                },
+            ) {
+                return;
+            }
+        } else if needs_subtree_layer
             && crate::effects::draw_subtree_with_opacity_and_mask(
                 renderer,
                 bounds,
@@ -999,6 +1056,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         cursor,
                         vp,
                         1.0,
+                        flushed_backdrop,
                     );
                 },
             )
@@ -1021,6 +1079,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             cursor,
             viewport,
             fallback_opacity,
+            flushed_backdrop,
         );
     }
 
@@ -1036,28 +1095,41 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
+        flushed_backdrop: bool,
     ) where
         Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
     {
-        let starts_backdrop = subtree_has_mix_blend(child_tree)
+        let starts_backdrop = subtree_needs_backdrop(child_tree)
             && (self.cfg.meta.isolated || !crate::effects::has_active_backdrop());
 
-        if starts_backdrop
-            && crate::effects::run_backdrop_group(renderer, bounds, viewport, |r, vp| {
-                self.draw_surface_raw(
-                    child_tree,
-                    r,
-                    theme,
-                    style,
-                    surface_layout,
-                    bounds,
-                    cursor,
-                    vp,
-                    fallback_opacity,
-                );
-            })
-        {
-            return;
+        if starts_backdrop {
+            let clip_radii = if self.cfg.clip_rounded {
+                Some(clamp_radii_to_clip_stack(bounds, self.cfg.border_radius))
+            } else {
+                None
+            };
+            if crate::effects::run_backdrop_group_clipped(
+                renderer,
+                bounds,
+                clip_radii,
+                viewport,
+                |r, vp| {
+                    self.draw_surface_raw(
+                        child_tree,
+                        r,
+                        theme,
+                        style,
+                        surface_layout,
+                        bounds,
+                        cursor,
+                        vp,
+                        fallback_opacity,
+                        flushed_backdrop,
+                    );
+                },
+            ) {
+                return;
+            }
         }
 
         self.draw_surface_raw(
@@ -1070,6 +1142,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             cursor,
             viewport,
             fallback_opacity,
+            flushed_backdrop,
         );
     }
 
@@ -1085,6 +1158,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
+        flushed_backdrop: bool,
     ) where
         Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
     {
@@ -1094,6 +1168,19 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         };
         let content_layout = surface_layout.children().next().unwrap();
         let eff_radius = clamp_radii_to_clip_stack(bounds, self.cfg.border_radius);
+
+        // Real frosted-glass `backdrop-filter` painted BEFORE the element's own surface & children.
+        if let Some(filters) = self.cfg.cold_filters.as_ref() {
+            if filters.has_active_backdrop_filter() {
+                crate::filters::draw_backdrop_filter(
+                    renderer,
+                    bounds,
+                    eff_radius,
+                    filters,
+                    !flushed_backdrop,
+                );
+            }
+        }
         let [bt, br, bb, bl] = self.cfg.border_widths;
         let inner_bounds = Rectangle {
             x: bounds.x + bl,
@@ -1288,6 +1375,13 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     );
                 }
                 draw_inset_effects(renderer);
+                #[cfg(feature = "tiny-skia")]
+                if has_custom_bg
+                    && crate::effects::has_active_backdrop()
+                    && subtree_needs_backdrop(child_tree)
+                {
+                    crate::effects::flush_active_backdrop(renderer);
+                }
                 draw_content(renderer, viewport);
                 crate::borders::draw_borders(
                     renderer,
@@ -1333,21 +1427,37 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
 
             draw_inset_effects(renderer);
 
+            let skip_layer_for_backdrop =
+                crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree);
+            // Flush custom background images onto the active backdrop before drawing child quads so
+            // `iced_tiny_skia` does not paint child quads underneath the background image.
+            #[cfg(feature = "tiny-skia")]
+            if has_custom_bg && skip_layer_for_backdrop {
+                crate::effects::flush_active_backdrop(renderer);
+            }
             if self.cfg.clip_rounded {
                 if let Some(clip_bounds) = inner_bounds.intersection(viewport) {
                     let _guard = RoundedClipGuard::push(RoundedClipRect {
                         bounds: inner_bounds,
                         radius: inner_radius,
                     });
-                    renderer.with_layer(clip_bounds, |renderer| {
+                    if skip_layer_for_backdrop {
                         draw_content(renderer, &clip_bounds);
-                    });
+                    } else {
+                        renderer.with_layer(clip_bounds, |renderer| {
+                            draw_content(renderer, &clip_bounds);
+                        });
+                    }
                 }
             } else if self.cfg.clip_x || self.cfg.clip_y {
                 if let Some(clip_bounds) = self.axis_clip_bounds(inner_bounds, viewport) {
-                    renderer.with_layer(clip_bounds, |renderer| {
+                    if skip_layer_for_backdrop {
                         draw_content(renderer, &clip_bounds);
-                    });
+                    } else {
+                        renderer.with_layer(clip_bounds, |renderer| {
+                            draw_content(renderer, &clip_bounds);
+                        });
+                    }
                 }
             } else {
                 draw_content(renderer, viewport);

@@ -21,8 +21,9 @@ mod tests {
         page_30_text_decoration, page_31_clamp_whitespace_wrap, page_32_lists_indent_align,
         page_33_bg_linear_gradients, page_34_bg_radial_conic_size_pos,
         page_35_border_styles_logical, page_36_outlines, page_37_shadows_inset_rings,
-        page_38_text_shadow_opacity, page_39_blend_modes, page_40_masks, test_pattern_handle,
-        ParityFixture,
+        page_38_text_shadow_opacity, page_39_blend_modes, page_40_masks,
+        page_41_filters_color_matrix, page_42_filters_blur_drop_shadow,
+        page_43_backdrop_filters_glass, test_pattern_handle, ParityFixture,
     };
     use crate::harness::{
         format_parity_markdown, run_fixture, run_fixture_with_image, stack_images_vertical,
@@ -329,6 +330,288 @@ mod tests {
     #[test]
     fn parity_page_40_masks() {
         assert_fixture_parity(page_40_masks());
+    }
+
+    #[test]
+    fn parity_page_41_filters_color_matrix() {
+        assert_fixture_parity(page_41_filters_color_matrix());
+    }
+
+    #[test]
+    fn parity_page_42_filters_blur_drop_shadow() {
+        assert_fixture_parity(page_42_filters_blur_drop_shadow());
+    }
+
+    #[test]
+    fn parity_page_43_backdrop_filters_glass() {
+        assert_fixture_parity(page_43_backdrop_filters_glass());
+    }
+
+    #[test]
+    fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m11() {
+        assert_typed_matches_tw_page_41();
+        assert_typed_matches_tw_page_42();
+        assert_typed_matches_tw_page_43();
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_41() {
+        use iss::typed::*;
+        let tw_img = crate::harness::render_iced(&page_41_filters_color_matrix());
+        let card = || style().w_full().h_full().p(2.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl();
+        let hdr = |t: &'static str| text_tw(t, style().text_xs().font_semibold().text_color(palette::ZINC_400)).into();
+        let sw1 = || style().flex_1().h_full().bg_linear_to_br().from_color(palette::SKY_500).to_color(palette::ROSE_500).rounded_lg();
+        let sw2 = || style().flex_1().h_full().bg_linear_to_r().from_color(palette::EMERALD_500).via_color(palette::SKY_500).to_color(palette::ROSE_500).rounded_lg();
+        let sw3 = || style().flex_1().h_full().bg_linear_to_br().from_color(palette::AMBER_400).via_color(palette::ROSE_500).to_color(palette::INDIGO_600).rounded_lg();
+        let sw4 = || style().flex_1().h_full().bg_linear_to_br().from_color(palette::TEAL_400).via_color(palette::SKY_500).to_color(palette::ROSE_500).rounded_lg();
+
+        let typed_elem: crate::fixtures::ParityElement = grid_tw(
+            [
+                col_tw(
+                    [
+                        hdr("Brightness & Contrast"),
+                        row_tw(
+                            [
+                                m6_empty(sw1().brightness(50)),
+                                m6_empty(sw1().brightness(150)),
+                                m6_empty(sw1().contrast(50)),
+                                m6_empty(sw1().contrast(150)),
+                            ],
+                            style().w_full().flex_1().gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        hdr("Grayscale & Sepia"),
+                        row_tw(
+                            [
+                                m6_empty(sw2().grayscale()),
+                                m6_empty(sw2().grayscale_pct(50.0)),
+                                m6_empty(sw2().sepia()),
+                            ],
+                            style().w_full().flex_1().gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        hdr("Hue Rotate & Invert"),
+                        row_tw(
+                            [
+                                m6_empty(sw3().hue_rotate(90.0)),
+                                m6_empty(sw3().hue_rotate(-60.0)),
+                                m6_empty(sw3().invert()),
+                            ],
+                            style().w_full().flex_1().gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        hdr("Saturate & Chained"),
+                        row_tw(
+                            [
+                                m6_empty(sw4().saturate(0)),
+                                m6_empty(sw4().saturate(200)),
+                                m6_empty(sw4().brightness(110).contrast(125).saturate(150)),
+                            ],
+                            style().w_full().flex_1().gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    card(),
+                ),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        );
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_41_filters_color_matrix"
+        );
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_42() {
+        use iss::typed::*;
+        let tw_img = crate::harness::render_iced(&page_42_filters_blur_drop_shadow());
+        let dark_card = || style().w_full().h_full().p(2.5).gap(1.5).bg(palette::ZINC_900).border().border_color(palette::ZINC_800).rounded_xl();
+        let light_card = || style().w_full().h_full().p(2.5).gap(1.5).bg(palette::ZINC_100).border().border_color(palette::ZINC_300).rounded_xl();
+
+        let typed_elem: crate::fixtures::ParityElement = grid_tw(
+            [
+                col_tw(
+                    [
+                        text_tw("Blur Scale", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        row_tw(
+                            [
+                                m6_empty(style().w(8).h(12).bg(palette::SKY_500).rounded_md().blur_none()),
+                                m6_empty(style().w(8).h(12).bg(palette::EMERALD_500).rounded_md().blur_xs()),
+                                m6_empty(style().w(8).h(12).bg(palette::AMBER_400).rounded_md().blur_sm()),
+                                m6_empty(style().w(8).h(12).bg(palette::ROSE_500).rounded_md().blur_md()),
+                            ],
+                            style().w_full().flex_1().gap(3).px(1).items_center().justify_around(),
+                        ),
+                    ],
+                    dark_card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Drop Shadow Scale", style().text_xs().font_semibold().text_color(palette::ZINC_700)).into(),
+                        row_tw(
+                            [
+                                m6_empty(style().w(10).h(11).bg(palette::WHITE).rounded_lg().drop_shadow_sm()),
+                                m6_empty(style().w(10).h(11).bg(palette::WHITE).rounded_lg().drop_shadow_md()),
+                                m6_empty(style().w(10).h(11).bg(palette::WHITE).rounded_lg().drop_shadow_lg()),
+                            ],
+                            style().w_full().flex_1().gap(3).px(1).items_center().justify_around(),
+                        ),
+                    ],
+                    light_card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Colored Drop Shadow", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        row_tw(
+                            [
+                                m6_empty(
+                                    style().w(12).h(11).bg(palette::SKY_500).rounded_full()
+                                        .drop_shadow_md().drop_shadow_color(palette::SKY_500.with_opacity(0.60)),
+                                ),
+                                m6_empty(
+                                    style().w(14).h(11).bg(palette::ROSE_500).rounded_xl()
+                                        .drop_shadow_lg().drop_shadow_color(palette::ROSE_500.with_opacity(0.70)),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(4).px(2).items_center().justify_around(),
+                        ),
+                    ],
+                    dark_card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Alpha Silhouette", style().text_xs().font_semibold().text_color(palette::ZINC_700)).into(),
+                        row_tw(
+                            [
+                                box_tw(
+                                    m6_empty(style().w(11).h(11).bg(palette::INDIGO_500).rounded_full()),
+                                    style().p(1).drop_shadow_lg().drop_shadow_color(palette::INDIGO_600.with_opacity(0.70)),
+                                ),
+                                box_tw(
+                                    text_tw("ISS", style().text_lg().font_bold().text_color(palette::ZINC_900)),
+                                    style().p(1).drop_shadow_md().drop_shadow_color(palette::SKY_500.with_opacity(0.60)),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(3).px(2).items_center().justify_around(),
+                        ),
+                    ],
+                    light_card(),
+                ),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        );
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_42_filters_blur_drop_shadow"
+        );
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_43() {
+        use iss::typed::*;
+        let tw_img = crate::harness::render_iced(&page_43_backdrop_filters_glass());
+        let w20 = palette::WHITE.with_opacity(0.20);
+        let w30 = palette::WHITE.with_opacity(0.30);
+        let w10 = palette::WHITE.with_opacity(0.10);
+        let w90 = palette::WHITE.with_opacity(0.90);
+
+        let typed_elem: crate::fixtures::ParityElement = grid_tw(
+            [
+                stack_tw(
+                    [
+                        m6_empty(style().absolute().top(3).left(4).w(10).h(24).bg(palette::INDIGO_700).rounded_md()),
+                        m6_empty(style().absolute().top(4).right(5).w(12).h(22).bg(palette::EMERALD_500).rounded_full()),
+                        row_tw(
+                            [
+                                m6_empty(style().flex_1().h_full().bg(w20).border().border_color(w30).rounded_lg().backdrop_blur_xs()),
+                                m6_empty(style().flex_1().h_full().bg(w20).border().border_color(w30).rounded_lg().backdrop_blur_sm()),
+                                m6_empty(style().flex_1().h_full().bg(w20).border().border_color(w30).rounded_lg().backdrop_blur_md()),
+                            ],
+                            style().absolute().inset(0).p(2.5).gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    style().w_full().h_full().isolate().rounded_xl().overflow_hidden()
+                        .bg_linear_to_r().from_color(palette::ROSE_500).via_color(palette::AMBER_400).to_color(palette::SKY_500),
+                ),
+                stack_tw(
+                    [
+                        m6_empty(style().absolute().top(3).left(6).w(28).h(8).bg(palette::AMBER_300).rounded_md()),
+                        m6_empty(style().absolute().bottom(3).right(4).w(24).h(8).bg(palette::ROSE_500).rounded_md()),
+                        row_tw(
+                            [
+                                m6_empty(style().flex_1().h_full().border().border_color(w30).rounded_lg().backdrop_brightness(75)),
+                                m6_empty(style().flex_1().h_full().border().border_color(w30).rounded_lg().backdrop_brightness(125)),
+                                m6_empty(style().flex_1().h_full().border().border_color(w30).rounded_lg().backdrop_contrast(125)),
+                            ],
+                            style().absolute().inset(0).p(2.5).gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    style().w_full().h_full().isolate().rounded_xl().overflow_hidden()
+                        .bg_linear_to_br().from_color(palette::EMERALD_500).via_color(palette::SKY_500).to_color(palette::VIOLET_600),
+                ),
+                stack_tw(
+                    [
+                        m6_empty(style().absolute().top(4).left(3).w(44).h(6).bg(palette::EMERALD_400).rounded_full()),
+                        row_tw(
+                            [
+                                m6_empty(style().flex_1().h_full().border().border_color(w30).rounded_md().backdrop_grayscale()),
+                                m6_empty(style().flex_1().h_full().border().border_color(w30).rounded_md().backdrop_hue_rotate(90.0)),
+                                m6_empty(style().flex_1().h_full().border().border_color(w30).rounded_md().backdrop_invert()),
+                                m6_empty(style().flex_1().h_full().border().border_color(w30).rounded_md().backdrop_invert().backdrop_opacity(50)),
+                            ],
+                            style().absolute().inset(0).p(2).gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    style().w_full().h_full().isolate().rounded_xl().overflow_hidden()
+                        .bg_linear_to_r().from_color(palette::AMBER_400).via_color(palette::ROSE_500).to_color(palette::INDIGO_600),
+                ),
+                stack_tw(
+                    [
+                        m6_empty(style().absolute().top(2).left(3).w(16).h(16).bg(palette::EMERALD_400).rounded_full()),
+                        m6_empty(style().absolute().bottom(2).right(3).w(16).h(16).bg(palette::INDIGO_700).rounded_lg()),
+                        row_tw(
+                            [
+                                col_tw(
+                                    [
+                                        text_tw("Glass", style().text_sm().font_bold().text_color(palette::WHITE)).into(),
+                                        text_tw("Blur + Sat", style().text_xs().text_color(w90)).into(),
+                                    ],
+                                    style().flex_1().h_full().p(2).gap(1).bg(w20)
+                                        .backdrop_blur_md().backdrop_saturate(150)
+                                        .border().border_color(w30).rounded_xl().justify_center(),
+                                ),
+                                m6_empty(
+                                    style().w(14).h_full().bg(w10).backdrop_sepia().border().border_color(w30).rounded_xl(),
+                                ),
+                            ],
+                            style().absolute().inset(0).p(2.5).gap(2).items_stretch(),
+                        ),
+                    ],
+                    style().w_full().h_full().isolate().rounded_xl().overflow_hidden()
+                        .bg_linear_to_br().from_color(palette::SKY_500).via_color(palette::FUCHSIA_500).to_color(palette::AMBER_400),
+                ),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        );
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_43_backdrop_filters_glass"
+        );
     }
 
     #[test]

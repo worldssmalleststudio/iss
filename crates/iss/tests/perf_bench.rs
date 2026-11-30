@@ -6,8 +6,8 @@ use iced::widget::Space;
 use iced::Element;
 use iss::{
     box_tw, col_tw, row_tw, text_tw, tw, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdLayout, ColdTextStrings, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport,
-    OptF32, ResolvedStyle, StyleFlags, StyleOp, TwStyle,
+    ColdFilters, ColdLayout, ColdTextStrings, ColdTypography, FeatureFlags, HotStyle, IssStyle,
+    IssViewport, OptF32, ResolvedStyle, StyleFlags, StyleOp, TwStyle,
 };
 
 #[test]
@@ -30,6 +30,7 @@ fn benchmark_core_style_and_view_construction() {
     println!("size_of::<ColdBackground>() = {} B", size_of::<ColdBackground>());
     println!("size_of::<ColdBorderOutline>() = {} B", size_of::<ColdBorderOutline>());
     println!("size_of::<ColdEffects>() = {} B", size_of::<ColdEffects>());
+    println!("size_of::<ColdFilters>() = {} B", size_of::<ColdFilters>());
     println!("size_of::<ColdTypography>() = {} B", size_of::<ColdTypography>());
     println!("size_of::<ColdTextStrings>() = {} B", size_of::<ColdTextStrings>());
 
@@ -272,5 +273,48 @@ fn benchmark_core_style_and_view_construction() {
         m10_resp_resolve_us
     );
 
+    // Benchmark 11: 1,000x Milestone 11 filter + frosted-glass box_tw() view()
+    let m11_style = tw!(
+        "p-4 bg-white/20 border border-white/30 rounded-xl \
+         backdrop-blur-md backdrop-saturate-150 \
+         brightness-110 contrast-110 drop-shadow-md drop-shadow-sky-500/50"
+    );
+    for _ in 0..10 {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m11_style));
+        }
+        black_box(nodes);
+    }
+    let t11 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m11_style));
+        }
+        black_box(nodes);
+    }
+    let m11_box_us = t11.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000-node M11 filter+glass box_tw() = {:.2} us", m11_box_us);
+
+    // Benchmark 12: 1,000x Milestone 11 responsive + dark filter/backdrop resolve()
+    let m11_resp_style = tw!(
+        "blur-sm brightness-110 grayscale md:blur-none dark:grayscale-0 dark:filter-none \
+         backdrop-blur-md backdrop-saturate-150 dark:backdrop-filter-none"
+    );
+    let t12 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..1000 {
+            let r = vp.resolve(black_box(m11_resp_style));
+            black_box(r);
+        }
+    }
+    let m11_resp_resolve_us = t12.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!(
+        "1000x M11 responsive+dark filter+glass resolve() = {:.2} us",
+        m11_resp_resolve_us
+    );
+
     assert!(size_of::<ColdEffects>() <= 128);
+    assert!(size_of::<ColdFilters>() <= 96);
 }

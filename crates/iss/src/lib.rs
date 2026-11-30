@@ -37,6 +37,7 @@ mod backgrounds;
 mod borders;
 mod decorators;
 mod effects;
+mod filters;
 mod flex_grid;
 mod iss_box;
 mod layout_m5;
@@ -64,27 +65,28 @@ pub use crate::typography::{
 #[doc(hidden)]
 pub use iss_core as __private_core;
 pub use iss_core::{
-    compute_features, compute_features_full, palette, parse_classes, AlignContent, AlignItems,
-    AlignSelf, AspectRatio, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord,
-    BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
-    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    Breakpoint, Clear, ColdBackground, ColdBorderOutline, ColdEffects, ColdFull, ColdLayout,
-    ColdStorage, ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns,
-    CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, DecorationColor, Display,
-    FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch,
-    FontStyle, FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow,
-    GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr,
-    InsetShadowPreset, Isolation, IssColor, IssLength, IssOffset, IssStyle, IssTheme,
-    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
-    MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OptF32,
-    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, ParseError, Position,
-    Px, RadialExtent, RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle,
-    StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef, TextAlign, TextColorKeyword,
-    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-    TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, TwStyle, TwUnit,
-    VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility,
-    WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    compute_features, compute_features_all, compute_features_full, palette, parse_classes,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgBlendMode, BgClip,
+    BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
+    BgSizePreset, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Breakpoint, Clear, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters,
+    ColdFull, ColdLayout, ColdStorage, ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings,
+    ColdTypography, Columns, CompactGridTrack, CompactShadow, CompiledStyle, ContentValue,
+    DecorationColor, Display, DropShadowPreset, FeatureFlags, FlexDirection, FlexWrap, Float,
+    FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset, Isolation, IssColor,
+    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
+    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
+    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+    OverscrollBehavior, ParseError, Position, Px, RadialExtent, RadialShape, ResolvedStyle,
+    ShadowColor, ShadowPreset, StateStyle, StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef,
+    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
+    TwStyle, TwUnit, VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign,
+    Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
+    MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -99,7 +101,8 @@ pub mod typed {
         BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
         BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle,
         BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, Columns,
-        CompactShadow, ContentValue, DecorationColor, Display, FeatureFlags, FlexDirection,
+        CompactShadow, ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags,
+        FlexDirection,
         FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
         FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
         GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation, IssAspectRatio,
@@ -133,7 +136,8 @@ pub mod short {
         BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
         BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle,
         BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, Columns,
-        CompactShadow, ContentValue, DecorationColor, Display, FeatureFlags, FlexDirection,
+        CompactShadow, ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags,
+        FlexDirection,
         FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
         FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
         GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation, IssAspectRatio,
@@ -849,6 +853,7 @@ where
     });
     let cold_bg = style.cold_bg().copied();
     let cold_effects = style.cold_effects().copied();
+    let cold_filters = style.cold_filters().copied();
     let opacity = style.opacity().unwrap_or(1.0);
     let raw_bg = style.bg().map(to_iced_color);
     let raw_text_color = style.text_color().map(to_iced_color);
@@ -860,6 +865,9 @@ where
         .as_ref()
         .and_then(ColdEffects::mix_blend_mode)
         .is_some_and(|m| m != MixBlendMode::Normal);
+    let has_backdrop_filter = cold_filters
+        .as_ref()
+        .is_some_and(ColdFilters::has_active_backdrop_filter);
 
     let margin = style.resolved_margin();
     let cfg = IssBoxConfig {
@@ -874,6 +882,7 @@ where
         background: raw_bg,
         cold_bg,
         cold_effects,
+        cold_filters,
         shadow_preset: style.shadow(),
         opacity,
         border_widths,
@@ -930,6 +939,7 @@ where
             z_explicit,
             isolated: style.isolation() == Some(Isolation::Isolate) && !skip_user_padding,
             has_mix_blend,
+            has_backdrop_filter,
             float: style.float(),
             clear: style.clear(),
             break_before: style.break_before(),
@@ -1723,6 +1733,7 @@ where
         background: None,
         cold_bg: None,
         cold_effects: None,
+        cold_filters: style.cold_filters().copied(),
         shadow_preset: None,
         opacity: 1.0,
         border_widths: [0.0; 4],
@@ -1775,6 +1786,9 @@ where
             z_explicit,
             isolated: false,
             has_mix_blend: false,
+            has_backdrop_filter: style
+                .cold_filters()
+                .is_some_and(ColdFilters::has_active_backdrop_filter),
             float: style.float(),
             clear: style.clear(),
             break_before: style.break_before(),

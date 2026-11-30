@@ -530,7 +530,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-40).\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-43).\n",
         results.len()
     ));
 
@@ -773,6 +773,35 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         ("mask-repeat", "page_40_masks"),
         ("mask-size", "page_40_masks"),
         ("mask-type", "page_40_masks"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
+    md.push_str("\n## Tailwind CSS v4 Filters Docs Sidebar Progress (20/20 DONE)\n\n");
+    for (name, page_id) in [
+        ("filter", "page_42_filters_blur_drop_shadow"),
+        ("blur", "page_42_filters_blur_drop_shadow"),
+        ("brightness", "page_41_filters_color_matrix"),
+        ("contrast", "page_41_filters_color_matrix"),
+        ("drop-shadow", "page_42_filters_blur_drop_shadow"),
+        ("grayscale", "page_41_filters_color_matrix"),
+        ("hue-rotate", "page_41_filters_color_matrix"),
+        ("invert", "page_41_filters_color_matrix"),
+        ("saturate", "page_41_filters_color_matrix"),
+        ("sepia", "page_41_filters_color_matrix"),
+        ("backdrop-filter", "page_43_backdrop_filters_glass"),
+        ("backdrop-blur", "page_43_backdrop_filters_glass"),
+        ("backdrop-brightness", "page_43_backdrop_filters_glass"),
+        ("backdrop-contrast", "page_43_backdrop_filters_glass"),
+        ("backdrop-grayscale", "page_43_backdrop_filters_glass"),
+        ("backdrop-hue-rotate", "page_43_backdrop_filters_glass"),
+        ("backdrop-invert", "page_43_backdrop_filters_glass"),
+        ("backdrop-opacity", "page_43_backdrop_filters_glass"),
+        ("backdrop-saturate", "page_43_backdrop_filters_glass"),
+        ("backdrop-sepia", "page_43_backdrop_filters_glass"),
     ] {
         md.push_str(&format!(
             "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",

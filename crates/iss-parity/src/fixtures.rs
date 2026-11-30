@@ -978,6 +978,9 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_38_text_shadow_opacity(),
         page_39_blend_modes(),
         page_40_masks(),
+        page_41_filters_color_matrix(),
+        page_42_filters_blur_drop_shadow(),
+        page_43_backdrop_filters_glass(),
     ]
 }
 
@@ -4523,6 +4526,295 @@ pub fn page_40_masks() -> ParityFixture {
                                 ),
                                 ParityNode::empty_box(
                                     "flex-1 h-full bg-linear-to-br from-violet-400 to-amber-300 rounded-lg mask-radial-from-55% mask-size-[28px_28px] mask-repeat mask-top-left",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 41: Section 9 Element Color Filters (`#122`, `#123`, `#125`, `#126`, `#127`, `#128`, `#129`).
+pub fn page_41_filters_color_matrix() -> ParityFixture {
+    ParityFixture::standard(
+        "page_41_filters_color_matrix",
+        "Page 41: Element Color Filters (Brightness, Contrast, Grayscale, Hue-Rotate, Invert, Saturate & Sepia)",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: brightness-50 / brightness-150 / contrast-50 / contrast-150
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Brightness & Contrast", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-sky-500 to-rose-500 rounded-lg brightness-50",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-sky-500 to-rose-500 rounded-lg brightness-150",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-sky-500 to-rose-500 rounded-lg contrast-50",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-sky-500 to-rose-500 rounded-lg contrast-150",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: grayscale / grayscale-50 / sepia
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Grayscale & Sepia", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-r from-emerald-500 via-sky-500 to-rose-500 rounded-lg grayscale",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-r from-emerald-500 via-sky-500 to-rose-500 rounded-lg grayscale-50",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-r from-emerald-500 via-sky-500 to-rose-500 rounded-lg sepia",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: hue-rotate-90 / -hue-rotate-60 / invert
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Hue Rotate & Invert", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-amber-400 via-rose-500 to-indigo-600 rounded-lg hue-rotate-90",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-amber-400 via-rose-500 to-indigo-600 rounded-lg -hue-rotate-60",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-amber-400 via-rose-500 to-indigo-600 rounded-lg invert",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: saturate-0 / saturate-200 / chained brightness-110 contrast-125 saturate-150
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Saturate & Chained", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-teal-400 via-sky-500 to-rose-500 rounded-lg saturate-0",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-teal-400 via-sky-500 to-rose-500 rounded-lg saturate-200",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-linear-to-br from-teal-400 via-sky-500 to-rose-500 rounded-lg brightness-110 contrast-125 saturate-150",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 42: Section 9 Blur & Shape-Following Drop Shadow (`#120`, `#121`, `#124`).
+pub fn page_42_filters_blur_drop_shadow() -> ParityFixture {
+    ParityFixture::standard(
+        "page_42_filters_blur_drop_shadow",
+        "Page 42: Gaussian Blur & Shape-Following Drop Shadows (Colored + Silhouette)",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: blur-none / blur-xs / blur-sm / blur-md
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Blur Scale", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-3 px-1 items-center justify-around",
+                            vec![
+                                ParityNode::empty_box("w-8 h-12 bg-sky-500 rounded-md blur-none"),
+                                ParityNode::empty_box("w-8 h-12 bg-emerald-500 rounded-md blur-xs"),
+                                ParityNode::empty_box("w-8 h-12 bg-amber-400 rounded-md blur-sm"),
+                                ParityNode::empty_box("w-8 h-12 bg-rose-500 rounded-md blur-md"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: drop-shadow-sm / drop-shadow-md / drop-shadow-lg on light surface
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-100 border border-zinc-300 rounded-xl",
+                    vec![
+                        ParityNode::text("Drop Shadow Scale", "text-xs font-semibold text-zinc-700"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-3 px-1 items-center justify-around",
+                            vec![
+                                ParityNode::empty_box("w-10 h-11 bg-white rounded-lg drop-shadow-sm"),
+                                ParityNode::empty_box("w-10 h-11 bg-white rounded-lg drop-shadow-md"),
+                                ParityNode::empty_box("w-10 h-11 bg-white rounded-lg drop-shadow-lg"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: Colored drop shadows (`drop-shadow-sky-500/60`, `drop-shadow-rose-500/70`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Colored Drop Shadow", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-4 px-2 items-center justify-around",
+                            vec![
+                                ParityNode::empty_box(
+                                    "w-12 h-11 bg-sky-500 rounded-full drop-shadow-md drop-shadow-sky-500/60",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-14 h-11 bg-rose-500 rounded-xl drop-shadow-lg drop-shadow-rose-500/70",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: Shape-following silhouette drop shadow on transparent wrapper + rounded badge & text
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-100 border border-zinc-300 rounded-xl",
+                    vec![
+                        ParityNode::text("Alpha Silhouette", "text-xs font-semibold text-zinc-700"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-3 px-2 items-center justify-around",
+                            vec![
+                                ParityNode::box_with(
+                                    "p-1 drop-shadow-lg drop-shadow-indigo-600/70",
+                                    ParityNode::empty_box("w-11 h-11 bg-indigo-500 rounded-full"),
+                                ),
+                                ParityNode::box_with(
+                                    "p-1 drop-shadow-md drop-shadow-sky-500/60",
+                                    ParityNode::text("ISS", "text-lg font-bold text-zinc-900"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 43: Section 9 Backdrop Filters & Frosted Glass (`#130..#139`).
+pub fn page_43_backdrop_filters_glass() -> ParityFixture {
+    ParityFixture::standard(
+        "page_43_backdrop_filters_glass",
+        "Page 43: Backdrop Filters & Frosted Glass (Blur, Matrix, Opacity & Saturated Glass)",
+        98.0,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: backdrop-blur-xs / sm / md over striped vibrant backdrop
+                ParityNode::stack(
+                    "w-full h-full isolate rounded-xl overflow-hidden bg-linear-to-r from-rose-500 via-amber-400 to-sky-500",
+                    vec![
+                        ParityNode::empty_box("absolute top-3 left-4 w-10 h-24 bg-indigo-700 rounded-md"),
+                        ParityNode::empty_box("absolute top-4 right-5 w-12 h-22 bg-emerald-500 rounded-full"),
+                        ParityNode::row(
+                            "absolute inset-0 p-2.5 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-white/20 border border-white/30 rounded-lg backdrop-blur-xs",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-white/20 border border-white/30 rounded-lg backdrop-blur-sm",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-white/20 border border-white/30 rounded-lg backdrop-blur-md",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: backdrop-brightness-75 / 125 / backdrop-contrast-125
+                ParityNode::stack(
+                    "w-full h-full isolate rounded-xl overflow-hidden bg-linear-to-br from-emerald-500 via-sky-500 to-violet-600",
+                    vec![
+                        ParityNode::empty_box("absolute top-3 left-6 w-28 h-8 bg-amber-300 rounded-md"),
+                        ParityNode::empty_box("absolute bottom-3 right-4 w-24 h-8 bg-rose-500 rounded-md"),
+                        ParityNode::row(
+                            "absolute inset-0 p-2.5 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border border-white/30 rounded-lg backdrop-brightness-75",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border border-white/30 rounded-lg backdrop-brightness-125",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border border-white/30 rounded-lg backdrop-contrast-125",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: backdrop-grayscale / backdrop-hue-rotate-90 / backdrop-invert / backdrop-invert backdrop-opacity-50
+                ParityNode::stack(
+                    "w-full h-full isolate rounded-xl overflow-hidden bg-linear-to-r from-amber-400 via-rose-500 to-indigo-600",
+                    vec![
+                        ParityNode::empty_box("absolute top-4 left-3 w-44 h-6 bg-emerald-400 rounded-full"),
+                        ParityNode::row(
+                            "absolute inset-0 p-2 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border border-white/30 rounded-md backdrop-grayscale",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border border-white/30 rounded-md backdrop-hue-rotate-90",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border border-white/30 rounded-md backdrop-invert",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border border-white/30 rounded-md backdrop-invert backdrop-opacity-50",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: Combined frosted-glass card (`bg-white/20 backdrop-blur-md backdrop-saturate-150 border border-white/30 rounded-xl`) + backdrop-sepia
+                ParityNode::stack(
+                    "w-full h-full isolate rounded-xl overflow-hidden bg-linear-to-br from-sky-500 via-fuchsia-500 to-amber-400",
+                    vec![
+                        ParityNode::empty_box("absolute top-2 left-3 w-16 h-16 bg-emerald-400 rounded-full"),
+                        ParityNode::empty_box("absolute bottom-2 right-3 w-16 h-16 bg-indigo-700 rounded-lg"),
+                        ParityNode::row(
+                            "absolute inset-0 p-2.5 gap-2 items-stretch",
+                            vec![
+                                ParityNode::col(
+                                    "flex-1 h-full p-2 gap-1 bg-white/20 backdrop-blur-md backdrop-saturate-150 border border-white/30 rounded-xl justify-center",
+                                    vec![
+                                        ParityNode::text("Glass", "text-sm font-bold text-white"),
+                                        ParityNode::text("Blur + Sat", "text-xs text-white/90"),
+                                    ],
+                                ),
+                                ParityNode::empty_box(
+                                    "w-14 h-full bg-white/10 backdrop-sepia border border-white/30 rounded-xl",
                                 ),
                             ],
                         ),

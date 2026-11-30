@@ -1131,6 +1131,8 @@ pub enum TextStrSlot {
     ListStyleImage = 3,
     Content = 4,
     MaskImageCustom = 5,
+    FilterCustom = 6,
+    BackdropFilterCustom = 7,
 }
 
 /// Fixed-capacity `Copy` & `const`-constructible inline UTF-8 string stored inside [`ColdTypography`].
@@ -1745,6 +1747,35 @@ impl TextShadowPreset {
                 (0.0, 3.0, 2.0, 0.10),
                 (0.0, 4.0, 8.0, 0.10),
             ],
+        }
+    }
+}
+
+/// Tailwind CSS v4 drop-shadow scale (`drop-shadow-xs`..`drop-shadow-2xl`, `drop-shadow-none`, `drop-shadow-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DropShadowPreset {
+    None = 1,
+    Xs = 2,
+    Sm = 3,
+    Md = 4,
+    Lg = 5,
+    Xl = 6,
+    TwoXl = 7,
+    Custom = 8,
+}
+
+impl DropShadowPreset {
+    /// Exact Tailwind CSS v4 `--drop-shadow-*` tuple `(offset_x, offset_y, blur_radius, default_alpha)`.
+    pub const fn layer(self) -> Option<(f32, f32, f32, f32)> {
+        match self {
+            Self::None | Self::Custom => None,
+            Self::Xs => Some((0.0, 1.0, 1.0, 0.05)),
+            Self::Sm => Some((0.0, 1.0, 2.0, 0.15)),
+            Self::Md => Some((0.0, 3.0, 3.0, 0.12)),
+            Self::Lg => Some((0.0, 4.0, 4.0, 0.15)),
+            Self::Xl => Some((0.0, 9.0, 7.0, 0.10)),
+            Self::TwoXl => Some((0.0, 25.0, 25.0, 0.15)),
         }
     }
 }
@@ -2648,6 +2679,8 @@ impl FeatureFlags {
     /// Section 8 Effects requiring `IssBox` + `effects.rs` (colored/inset/custom shadows, inset rings,
     /// subtree `opacity < 1`, `mix-blend-mode`, `background-blend-mode`, and `mask-*`).
     pub const HAS_EFFECTS: Self = Self(1 << 19);
+    /// Section 9 Filters requiring `IssBox` + `filters.rs` (element `filter` and `backdrop-filter`).
+    pub const HAS_FILTERS: Self = Self(1 << 20);
 
     /// Container-affecting feature bits (simple boxes ignore typography/list flags on fast path).
     pub const CONTAINER_MASK: u32 = !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0);
@@ -3030,6 +3063,8 @@ pub struct ColdTextStrings {
     pub content_str: InlineStr<64>,
     pub bg_image_custom: InlineStr<96>,
     pub mask_image_custom: InlineStr<96>,
+    pub filter_custom: InlineStr<96>,
+    pub backdrop_filter_custom: InlineStr<96>,
 }
 
 impl Default for ColdTextStrings {
@@ -3048,6 +3083,8 @@ impl ColdTextStrings {
         content_str: InlineStr::EMPTY,
         bg_image_custom: InlineStr::EMPTY,
         mask_image_custom: InlineStr::EMPTY,
+        filter_custom: InlineStr::EMPTY,
+        backdrop_filter_custom: InlineStr::EMPTY,
     };
 
     pub const fn is_empty(&self) -> bool {
@@ -3058,6 +3095,8 @@ impl ColdTextStrings {
             && self.content_str.is_empty()
             && self.bg_image_custom.is_empty()
             && self.mask_image_custom.is_empty()
+            && self.filter_custom.is_empty()
+            && self.backdrop_filter_custom.is_empty()
     }
 }
 
@@ -4756,6 +4795,685 @@ impl ColdEffects {
     }
 }
 
+/// Out-of-line Section 9 Filters & Backdrop Filters storage (`<= 96 bytes`, 0 bytes on simple widgets):
+/// element `filter` (`blur`, `brightness`, `contrast`, `drop-shadow` + color/alpha, `grayscale`,
+/// `hue-rotate`, `invert`, `saturate`, `sepia`, `filter-none`, `filter-[...]`) and all 10
+/// `backdrop-filter` counterparts (`backdrop-blur`, `backdrop-brightness`, `backdrop-contrast`,
+/// `backdrop-grayscale`, `backdrop-hue-rotate`, `backdrop-invert`, `backdrop-opacity`,
+/// `backdrop-saturate`, `backdrop-sepia`, `backdrop-filter-none`, `backdrop-filter-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdFilters {
+    /// Element filter bitflags + packed `DropShadowPreset` (bits 11..15) + `ShadowColor` kind (bits 15..18).
+    pub filter_flags: u32,
+    /// Backdrop filter bitflags.
+    pub backdrop_flags: u32,
+    /// Custom arbitrary `drop-shadow-[...]` layer (`12 B`).
+    pub drop_shadow_custom: CompactShadow,
+    /// Explicit color for colored `drop-shadow-<color>` (`4 B`).
+    pub drop_shadow_color_raw: IssColor,
+    /// Fixed-point alpha modifier `0..=10000` (`0xFFFF` = unset) for `drop-shadow-*/<alpha>`.
+    pub drop_shadow_alpha_q: u16,
+    /// Element `blur` radius in 1/16 px.
+    pub blur_q: u16,
+    /// Element `brightness` factor in 1/1000 (`1000` = 100%).
+    pub brightness_q: u16,
+    /// Element `contrast` factor in 1/1000 (`1000` = 100%).
+    pub contrast_q: u16,
+    /// Element `grayscale` factor in 1/1000 (`1000` = 100%).
+    pub grayscale_q: u16,
+    /// Element `hue-rotate` angle in 1/16 deg (signed).
+    pub hue_rotate_q: i16,
+    /// Element `invert` factor in 1/1000 (`1000` = 100%).
+    pub invert_q: u16,
+    /// Element `saturate` factor in 1/1000 (`1000` = 100%).
+    pub saturate_q: u16,
+    /// Element `sepia` factor in 1/1000 (`1000` = 100%).
+    pub sepia_q: u16,
+    /// Backdrop `backdrop-blur` radius in 1/16 px.
+    pub backdrop_blur_q: u16,
+    /// Backdrop `backdrop-brightness` factor in 1/1000.
+    pub backdrop_brightness_q: u16,
+    /// Backdrop `backdrop-contrast` factor in 1/1000.
+    pub backdrop_contrast_q: u16,
+    /// Backdrop `backdrop-grayscale` factor in 1/1000.
+    pub backdrop_grayscale_q: u16,
+    /// Backdrop `backdrop-hue-rotate` angle in 1/16 deg (signed).
+    pub backdrop_hue_rotate_q: i16,
+    /// Backdrop `backdrop-invert` factor in 1/1000.
+    pub backdrop_invert_q: u16,
+    /// Backdrop `backdrop-opacity` factor in 1/1000 (`1000` = 100%).
+    pub backdrop_opacity_q: u16,
+    /// Backdrop `backdrop-saturate` factor in 1/1000.
+    pub backdrop_saturate_q: u16,
+    /// Backdrop `backdrop-sepia` factor in 1/1000.
+    pub backdrop_sepia_q: u16,
+}
+
+impl Default for ColdFilters {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdFilters {
+    pub const ALPHA_UNSET: u16 = 0xFFFF;
+
+    // Element filter flag bits
+    pub const FILTER_NONE: u32 = 1 << 0;
+    pub const HAS_BLUR: u32 = 1 << 1;
+    pub const HAS_BRIGHTNESS: u32 = 1 << 2;
+    pub const HAS_CONTRAST: u32 = 1 << 3;
+    pub const HAS_GRAYSCALE: u32 = 1 << 4;
+    pub const HAS_HUE_ROTATE: u32 = 1 << 5;
+    pub const HAS_INVERT: u32 = 1 << 6;
+    pub const HAS_SATURATE: u32 = 1 << 7;
+    pub const HAS_SEPIA: u32 = 1 << 8;
+    pub const HAS_ARBITRARY_FILTER: u32 = 1 << 9;
+    pub const FILTER_BLUR_NONE: u32 = 1 << 10;
+    const DS_PRESET_SHIFT: u32 = 11;
+    const DS_PRESET_MASK: u32 = 0xF << Self::DS_PRESET_SHIFT;
+    const DS_COLOR_SHIFT: u32 = 15;
+    const DS_COLOR_MASK: u32 = 0x7 << Self::DS_COLOR_SHIFT;
+
+    // Backdrop filter flag bits
+    pub const BACKDROP_NONE: u32 = 1 << 0;
+    pub const HAS_BACKDROP_BLUR: u32 = 1 << 1;
+    pub const HAS_BACKDROP_BRIGHTNESS: u32 = 1 << 2;
+    pub const HAS_BACKDROP_CONTRAST: u32 = 1 << 3;
+    pub const HAS_BACKDROP_GRAYSCALE: u32 = 1 << 4;
+    pub const HAS_BACKDROP_HUE_ROTATE: u32 = 1 << 5;
+    pub const HAS_BACKDROP_INVERT: u32 = 1 << 6;
+    pub const HAS_BACKDROP_OPACITY: u32 = 1 << 7;
+    pub const HAS_BACKDROP_SATURATE: u32 = 1 << 8;
+    pub const HAS_BACKDROP_SEPIA: u32 = 1 << 9;
+    pub const HAS_ARBITRARY_BACKDROP: u32 = 1 << 10;
+    pub const BACKDROP_BLUR_NONE: u32 = 1 << 11;
+
+    pub const EMPTY: Self = Self {
+        filter_flags: 0,
+        backdrop_flags: 0,
+        drop_shadow_custom: CompactShadow::ZERO,
+        drop_shadow_color_raw: IssColor::TRANSPARENT,
+        drop_shadow_alpha_q: Self::ALPHA_UNSET,
+        blur_q: 0,
+        brightness_q: 1000,
+        contrast_q: 1000,
+        grayscale_q: 0,
+        hue_rotate_q: 0,
+        invert_q: 0,
+        saturate_q: 1000,
+        sepia_q: 0,
+        backdrop_blur_q: 0,
+        backdrop_brightness_q: 1000,
+        backdrop_contrast_q: 1000,
+        backdrop_grayscale_q: 0,
+        backdrop_hue_rotate_q: 0,
+        backdrop_invert_q: 0,
+        backdrop_opacity_q: 1000,
+        backdrop_saturate_q: 1000,
+        backdrop_sepia_q: 0,
+    };
+
+    #[inline]
+    pub fn encode_blur_q16(px: f32) -> u16 {
+        (px.max(0.0) * 16.0).round().clamp(0.0, f32::from(u16::MAX)) as u16
+    }
+
+    #[inline]
+    pub const fn decode_blur_q16(q: u16) -> f32 {
+        (q as f32) / 16.0
+    }
+
+    #[inline]
+    pub fn encode_factor_q1000(factor: f32) -> u16 {
+        (factor.max(0.0) * 1000.0)
+            .round()
+            .clamp(0.0, f32::from(u16::MAX)) as u16
+    }
+
+    #[inline]
+    pub const fn decode_factor_q1000(q: u16) -> f32 {
+        (q as f32) / 1000.0
+    }
+
+    #[inline]
+    pub fn encode_deg_q16(deg: f32) -> i16 {
+        (deg * 16.0)
+            .round()
+            .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+    }
+
+    #[inline]
+    pub const fn decode_deg_q16(q: i16) -> f32 {
+        (q as f32) / 16.0
+    }
+
+    #[inline]
+    pub const fn filter_none(&self) -> bool {
+        (self.filter_flags & Self::FILTER_NONE) != 0
+    }
+
+    #[inline]
+    pub fn set_filter_none(&mut self) {
+        self.filter_flags = Self::FILTER_NONE;
+        self.drop_shadow_custom = CompactShadow::ZERO;
+        self.drop_shadow_color_raw = IssColor::TRANSPARENT;
+        self.drop_shadow_alpha_q = Self::ALPHA_UNSET;
+        self.blur_q = 0;
+        self.brightness_q = 1000;
+        self.contrast_q = 1000;
+        self.grayscale_q = 0;
+        self.hue_rotate_q = 0;
+        self.invert_q = 0;
+        self.saturate_q = 1000;
+        self.sepia_q = 0;
+    }
+
+    #[inline]
+    pub const fn backdrop_filter_none(&self) -> bool {
+        (self.backdrop_flags & Self::BACKDROP_NONE) != 0
+    }
+
+    #[inline]
+    pub fn set_backdrop_filter_none(&mut self) {
+        self.backdrop_flags = Self::BACKDROP_NONE;
+        self.backdrop_blur_q = 0;
+        self.backdrop_brightness_q = 1000;
+        self.backdrop_contrast_q = 1000;
+        self.backdrop_grayscale_q = 0;
+        self.backdrop_hue_rotate_q = 0;
+        self.backdrop_invert_q = 0;
+        self.backdrop_opacity_q = 1000;
+        self.backdrop_saturate_q = 1000;
+        self.backdrop_sepia_q = 0;
+    }
+
+    // --- Element Filter Getters & Setters ---
+
+    #[inline]
+    pub const fn blur(&self) -> Option<f32> {
+        if (self.filter_flags & Self::HAS_BLUR) != 0 {
+            Some(Self::decode_blur_q16(self.blur_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn blur_none(&self) -> bool {
+        (self.filter_flags & Self::FILTER_BLUR_NONE) != 0
+    }
+
+    #[inline]
+    pub fn set_blur(&mut self, px: f32) {
+        self.filter_flags = (self.filter_flags
+            & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER | Self::FILTER_BLUR_NONE))
+            | Self::HAS_BLUR;
+        self.blur_q = Self::encode_blur_q16(px);
+    }
+
+    #[inline]
+    pub fn set_blur_none(&mut self) {
+        self.filter_flags = (self.filter_flags
+            & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER | Self::HAS_BLUR))
+            | Self::FILTER_BLUR_NONE;
+        self.blur_q = 0;
+    }
+
+    #[inline]
+    pub const fn brightness(&self) -> Option<f32> {
+        if (self.filter_flags & Self::HAS_BRIGHTNESS) != 0 {
+            Some(Self::decode_factor_q1000(self.brightness_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_brightness(&mut self, factor: f32) {
+        self.filter_flags =
+            (self.filter_flags & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                | Self::HAS_BRIGHTNESS;
+        self.brightness_q = Self::encode_factor_q1000(factor);
+    }
+
+    #[inline]
+    pub const fn contrast(&self) -> Option<f32> {
+        if (self.filter_flags & Self::HAS_CONTRAST) != 0 {
+            Some(Self::decode_factor_q1000(self.contrast_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_contrast(&mut self, factor: f32) {
+        self.filter_flags =
+            (self.filter_flags & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                | Self::HAS_CONTRAST;
+        self.contrast_q = Self::encode_factor_q1000(factor);
+    }
+
+    #[inline]
+    pub const fn grayscale(&self) -> Option<f32> {
+        if (self.filter_flags & Self::HAS_GRAYSCALE) != 0 {
+            Some(Self::decode_factor_q1000(self.grayscale_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_grayscale(&mut self, factor: f32) {
+        self.filter_flags =
+            (self.filter_flags & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                | Self::HAS_GRAYSCALE;
+        self.grayscale_q = Self::encode_factor_q1000(factor.clamp(0.0, 1.0));
+    }
+
+    #[inline]
+    pub const fn hue_rotate(&self) -> Option<f32> {
+        if (self.filter_flags & Self::HAS_HUE_ROTATE) != 0 {
+            Some(Self::decode_deg_q16(self.hue_rotate_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_hue_rotate(&mut self, deg: f32) {
+        self.filter_flags =
+            (self.filter_flags & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                | Self::HAS_HUE_ROTATE;
+        self.hue_rotate_q = Self::encode_deg_q16(deg);
+    }
+
+    #[inline]
+    pub const fn invert(&self) -> Option<f32> {
+        if (self.filter_flags & Self::HAS_INVERT) != 0 {
+            Some(Self::decode_factor_q1000(self.invert_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_invert(&mut self, factor: f32) {
+        self.filter_flags =
+            (self.filter_flags & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                | Self::HAS_INVERT;
+        self.invert_q = Self::encode_factor_q1000(factor.clamp(0.0, 1.0));
+    }
+
+    #[inline]
+    pub const fn saturate(&self) -> Option<f32> {
+        if (self.filter_flags & Self::HAS_SATURATE) != 0 {
+            Some(Self::decode_factor_q1000(self.saturate_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_saturate(&mut self, factor: f32) {
+        self.filter_flags =
+            (self.filter_flags & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                | Self::HAS_SATURATE;
+        self.saturate_q = Self::encode_factor_q1000(factor);
+    }
+
+    #[inline]
+    pub const fn sepia(&self) -> Option<f32> {
+        if (self.filter_flags & Self::HAS_SEPIA) != 0 {
+            Some(Self::decode_factor_q1000(self.sepia_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_sepia(&mut self, factor: f32) {
+        self.filter_flags =
+            (self.filter_flags & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER))
+                | Self::HAS_SEPIA;
+        self.sepia_q = Self::encode_factor_q1000(factor.clamp(0.0, 1.0));
+    }
+
+    #[inline]
+    pub const fn drop_shadow(&self) -> Option<DropShadowPreset> {
+        match (self.filter_flags >> Self::DS_PRESET_SHIFT) & 0xF {
+            1 => Some(DropShadowPreset::None),
+            2 => Some(DropShadowPreset::Xs),
+            3 => Some(DropShadowPreset::Sm),
+            4 => Some(DropShadowPreset::Md),
+            5 => Some(DropShadowPreset::Lg),
+            6 => Some(DropShadowPreset::Xl),
+            7 => Some(DropShadowPreset::TwoXl),
+            8 => Some(DropShadowPreset::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_drop_shadow(&mut self, preset: Option<DropShadowPreset>) {
+        let code = match preset {
+            Some(p) => p as u32,
+            None => 0,
+        };
+        self.filter_flags = (self.filter_flags
+            & !(Self::FILTER_NONE | Self::HAS_ARBITRARY_FILTER | Self::DS_PRESET_MASK))
+            | ((code & 0xF) << Self::DS_PRESET_SHIFT);
+        if preset == Some(DropShadowPreset::None) {
+            self.drop_shadow_alpha_q = Self::ALPHA_UNSET;
+        }
+    }
+
+    #[inline]
+    pub const fn drop_shadow_color(&self) -> Option<ShadowColor> {
+        match (self.filter_flags >> Self::DS_COLOR_SHIFT) & 0x7 {
+            1 => Some(ShadowColor::Color(self.drop_shadow_color_raw)),
+            2 => Some(ShadowColor::Inherit),
+            3 => Some(ShadowColor::Current),
+            4 => Some(ShadowColor::Initial),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_drop_shadow_color(&mut self, color: Option<ShadowColor>) {
+        let code = match color {
+            None => 0,
+            Some(ShadowColor::Color(c)) => {
+                self.drop_shadow_color_raw = c;
+                1
+            }
+            Some(ShadowColor::Inherit) => 2,
+            Some(ShadowColor::Current) => 3,
+            Some(ShadowColor::Initial) => 4,
+        };
+        self.filter_flags =
+            (self.filter_flags & !Self::DS_COLOR_MASK) | ((code & 0x7) << Self::DS_COLOR_SHIFT);
+    }
+
+    #[inline]
+    pub const fn drop_shadow_alpha(&self) -> Option<f32> {
+        ColdEffects::decode_alpha(self.drop_shadow_alpha_q)
+    }
+
+    #[inline]
+    pub fn set_drop_shadow_alpha(&mut self, a: f32) {
+        self.drop_shadow_alpha_q = ColdEffects::encode_alpha(a);
+    }
+
+    // --- Backdrop Filter Getters & Setters ---
+
+    #[inline]
+    pub const fn backdrop_blur(&self) -> Option<f32> {
+        if (self.backdrop_flags & Self::HAS_BACKDROP_BLUR) != 0 {
+            Some(Self::decode_blur_q16(self.backdrop_blur_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn backdrop_blur_none(&self) -> bool {
+        (self.backdrop_flags & Self::BACKDROP_BLUR_NONE) != 0
+    }
+
+    #[inline]
+    pub fn set_backdrop_blur(&mut self, px: f32) {
+        self.backdrop_flags = (self.backdrop_flags
+            & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP | Self::BACKDROP_BLUR_NONE))
+            | Self::HAS_BACKDROP_BLUR;
+        self.backdrop_blur_q = Self::encode_blur_q16(px);
+    }
+
+    #[inline]
+    pub fn set_backdrop_blur_none(&mut self) {
+        self.backdrop_flags = (self.backdrop_flags
+            & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP | Self::HAS_BACKDROP_BLUR))
+            | Self::BACKDROP_BLUR_NONE;
+        self.backdrop_blur_q = 0;
+    }
+
+    #[inline]
+    pub const fn backdrop_brightness(&self) -> Option<f32> {
+        if (self.backdrop_flags & Self::HAS_BACKDROP_BRIGHTNESS) != 0 {
+            Some(Self::decode_factor_q1000(self.backdrop_brightness_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_backdrop_brightness(&mut self, factor: f32) {
+        self.backdrop_flags =
+            (self.backdrop_flags & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                | Self::HAS_BACKDROP_BRIGHTNESS;
+        self.backdrop_brightness_q = Self::encode_factor_q1000(factor);
+    }
+
+    #[inline]
+    pub const fn backdrop_contrast(&self) -> Option<f32> {
+        if (self.backdrop_flags & Self::HAS_BACKDROP_CONTRAST) != 0 {
+            Some(Self::decode_factor_q1000(self.backdrop_contrast_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_backdrop_contrast(&mut self, factor: f32) {
+        self.backdrop_flags =
+            (self.backdrop_flags & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                | Self::HAS_BACKDROP_CONTRAST;
+        self.backdrop_contrast_q = Self::encode_factor_q1000(factor);
+    }
+
+    #[inline]
+    pub const fn backdrop_grayscale(&self) -> Option<f32> {
+        if (self.backdrop_flags & Self::HAS_BACKDROP_GRAYSCALE) != 0 {
+            Some(Self::decode_factor_q1000(self.backdrop_grayscale_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_backdrop_grayscale(&mut self, factor: f32) {
+        self.backdrop_flags =
+            (self.backdrop_flags & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                | Self::HAS_BACKDROP_GRAYSCALE;
+        self.backdrop_grayscale_q = Self::encode_factor_q1000(factor.clamp(0.0, 1.0));
+    }
+
+    #[inline]
+    pub const fn backdrop_hue_rotate(&self) -> Option<f32> {
+        if (self.backdrop_flags & Self::HAS_BACKDROP_HUE_ROTATE) != 0 {
+            Some(Self::decode_deg_q16(self.backdrop_hue_rotate_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_backdrop_hue_rotate(&mut self, deg: f32) {
+        self.backdrop_flags =
+            (self.backdrop_flags & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                | Self::HAS_BACKDROP_HUE_ROTATE;
+        self.backdrop_hue_rotate_q = Self::encode_deg_q16(deg);
+    }
+
+    #[inline]
+    pub const fn backdrop_invert(&self) -> Option<f32> {
+        if (self.backdrop_flags & Self::HAS_BACKDROP_INVERT) != 0 {
+            Some(Self::decode_factor_q1000(self.backdrop_invert_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_backdrop_invert(&mut self, factor: f32) {
+        self.backdrop_flags =
+            (self.backdrop_flags & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                | Self::HAS_BACKDROP_INVERT;
+        self.backdrop_invert_q = Self::encode_factor_q1000(factor.clamp(0.0, 1.0));
+    }
+
+    #[inline]
+    pub const fn backdrop_opacity(&self) -> Option<f32> {
+        if (self.backdrop_flags & Self::HAS_BACKDROP_OPACITY) != 0 {
+            Some(Self::decode_factor_q1000(self.backdrop_opacity_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_backdrop_opacity(&mut self, factor: f32) {
+        self.backdrop_flags =
+            (self.backdrop_flags & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                | Self::HAS_BACKDROP_OPACITY;
+        self.backdrop_opacity_q = Self::encode_factor_q1000(factor.clamp(0.0, 1.0));
+    }
+
+    #[inline]
+    pub const fn backdrop_saturate(&self) -> Option<f32> {
+        if (self.backdrop_flags & Self::HAS_BACKDROP_SATURATE) != 0 {
+            Some(Self::decode_factor_q1000(self.backdrop_saturate_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_backdrop_saturate(&mut self, factor: f32) {
+        self.backdrop_flags =
+            (self.backdrop_flags & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                | Self::HAS_BACKDROP_SATURATE;
+        self.backdrop_saturate_q = Self::encode_factor_q1000(factor);
+    }
+
+    #[inline]
+    pub const fn backdrop_sepia(&self) -> Option<f32> {
+        if (self.backdrop_flags & Self::HAS_BACKDROP_SEPIA) != 0 {
+            Some(Self::decode_factor_q1000(self.backdrop_sepia_q))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set_backdrop_sepia(&mut self, factor: f32) {
+        self.backdrop_flags =
+            (self.backdrop_flags & !(Self::BACKDROP_NONE | Self::HAS_ARBITRARY_BACKDROP))
+                | Self::HAS_BACKDROP_SEPIA;
+        self.backdrop_sepia_q = Self::encode_factor_q1000(factor.clamp(0.0, 1.0));
+    }
+
+    /// Returns `true` when at least one non-identity element filter requires pixel processing.
+    #[inline]
+    pub const fn has_active_element_filter(&self) -> bool {
+        if (self.filter_flags & Self::FILTER_NONE) != 0 {
+            return false;
+        }
+        if (self.filter_flags & Self::HAS_BLUR) != 0 && self.blur_q > 0 {
+            return true;
+        }
+        if (self.filter_flags & Self::HAS_BRIGHTNESS) != 0 && self.brightness_q != 1000 {
+            return true;
+        }
+        if (self.filter_flags & Self::HAS_CONTRAST) != 0 && self.contrast_q != 1000 {
+            return true;
+        }
+        if (self.filter_flags & Self::HAS_GRAYSCALE) != 0 && self.grayscale_q > 0 {
+            return true;
+        }
+        if (self.filter_flags & Self::HAS_HUE_ROTATE) != 0 && (self.hue_rotate_q % (360 * 16)) != 0
+        {
+            return true;
+        }
+        if (self.filter_flags & Self::HAS_INVERT) != 0 && self.invert_q > 0 {
+            return true;
+        }
+        if (self.filter_flags & Self::HAS_SATURATE) != 0 && self.saturate_q != 1000 {
+            return true;
+        }
+        if (self.filter_flags & Self::HAS_SEPIA) != 0 && self.sepia_q > 0 {
+            return true;
+        }
+        let ds_code = (self.filter_flags >> Self::DS_PRESET_SHIFT) & 0xF;
+        ds_code >= 2 && ds_code <= 8
+    }
+
+    /// Returns `true` when at least one non-identity backdrop filter requires backdrop capture.
+    #[inline]
+    pub const fn has_active_backdrop_filter(&self) -> bool {
+        if (self.backdrop_flags & Self::BACKDROP_NONE) != 0 {
+            return false;
+        }
+        if (self.backdrop_flags & Self::HAS_BACKDROP_BLUR) != 0 && self.backdrop_blur_q > 0 {
+            return true;
+        }
+        if (self.backdrop_flags & Self::HAS_BACKDROP_BRIGHTNESS) != 0
+            && self.backdrop_brightness_q != 1000
+        {
+            return true;
+        }
+        if (self.backdrop_flags & Self::HAS_BACKDROP_CONTRAST) != 0
+            && self.backdrop_contrast_q != 1000
+        {
+            return true;
+        }
+        if (self.backdrop_flags & Self::HAS_BACKDROP_GRAYSCALE) != 0
+            && self.backdrop_grayscale_q > 0
+        {
+            return true;
+        }
+        if (self.backdrop_flags & Self::HAS_BACKDROP_HUE_ROTATE) != 0
+            && (self.backdrop_hue_rotate_q % (360 * 16)) != 0
+        {
+            return true;
+        }
+        if (self.backdrop_flags & Self::HAS_BACKDROP_INVERT) != 0 && self.backdrop_invert_q > 0 {
+            return true;
+        }
+        if (self.backdrop_flags & Self::HAS_BACKDROP_OPACITY) != 0
+            && self.backdrop_opacity_q < 1000
+        {
+            return true;
+        }
+        if (self.backdrop_flags & Self::HAS_BACKDROP_SATURATE) != 0
+            && self.backdrop_saturate_q != 1000
+        {
+            return true;
+        }
+        if (self.backdrop_flags & Self::HAS_BACKDROP_SEPIA) != 0 && self.backdrop_sepia_q > 0 {
+            return true;
+        }
+        false
+    }
+
+    #[inline]
+    pub const fn needs_container_filters(&self) -> bool {
+        self.has_active_element_filter() || self.has_active_backdrop_filter()
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.filter_flags == 0
+            && self.backdrop_flags == 0
+            && self.drop_shadow_alpha_q == Self::ALPHA_UNSET
+            && self.drop_shadow_custom.dx_q == 0
+            && self.drop_shadow_custom.dy_q == 0
+            && self.drop_shadow_custom.blur_q == 0
+            && self.drop_shadow_custom.color.a == 0
+    }
+}
+
 /// Combined cold bundle allocated only when a widget combines multiple cold families
 /// (e.g. cold layout + gradient background + custom border/outline + effects).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -4764,6 +5482,7 @@ pub struct ColdFull {
     pub bg: ColdBackground,
     pub border: ColdBorderOutline,
     pub effects: ColdEffects,
+    pub filters: ColdFilters,
 }
 
 impl Default for ColdFull {
@@ -4779,6 +5498,7 @@ impl ColdFull {
         bg: ColdBackground::EMPTY,
         border: ColdBorderOutline::EMPTY,
         effects: ColdEffects::EMPTY,
+        filters: ColdFilters::EMPTY,
     };
 }
 
@@ -4790,6 +5510,7 @@ pub enum StaticCold {
     Bg(&'static ColdBackground),
     Border(&'static ColdBorderOutline),
     Effects(&'static ColdEffects),
+    Filters(&'static ColdFilters),
     Full(&'static ColdFull),
 }
 
@@ -4799,7 +5520,7 @@ impl StaticCold {
         match self {
             Self::Layout(l) => Some(l),
             Self::Full(f) => Some(&f.layout),
-            Self::None | Self::Bg(_) | Self::Border(_) | Self::Effects(_) => None,
+            Self::None | Self::Bg(_) | Self::Border(_) | Self::Effects(_) | Self::Filters(_) => None,
         }
     }
 
@@ -4808,7 +5529,7 @@ impl StaticCold {
         match self {
             Self::Bg(b) => Some(b),
             Self::Full(f) => Some(&f.bg),
-            Self::None | Self::Layout(_) | Self::Border(_) | Self::Effects(_) => None,
+            Self::None | Self::Layout(_) | Self::Border(_) | Self::Effects(_) | Self::Filters(_) => None,
         }
     }
 
@@ -4817,7 +5538,7 @@ impl StaticCold {
         match self {
             Self::Border(bo) => Some(bo),
             Self::Full(f) => Some(&f.border),
-            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Effects(_) => None,
+            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Effects(_) | Self::Filters(_) => None,
         }
     }
 
@@ -4826,7 +5547,16 @@ impl StaticCold {
         match self {
             Self::Effects(e) => Some(e),
             Self::Full(f) => Some(&f.effects),
-            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Border(_) => None,
+            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Border(_) | Self::Filters(_) => None,
+        }
+    }
+
+    #[inline]
+    pub const fn filters(self) -> Option<&'static ColdFilters> {
+        match self {
+            Self::Filters(fi) => Some(fi),
+            Self::Full(f) => Some(&f.filters),
+            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Border(_) | Self::Effects(_) => None,
         }
     }
 }
@@ -4837,7 +5567,7 @@ pub const fn compute_features(
     cold: Option<&ColdLayout>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_full(hot, cold, None, None, None, typo)
+    compute_features_all(hot, cold, None, None, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot, cold layout, cold background,
@@ -4848,6 +5578,20 @@ pub const fn compute_features_full(
     bg: Option<&ColdBackground>,
     border: Option<&ColdBorderOutline>,
     effects: Option<&ColdEffects>,
+    typo: Option<&ColdTypography>,
+) -> FeatureFlags {
+    compute_features_all(hot, cold, bg, border, effects, None, typo)
+}
+
+/// Computes the exact [`FeatureFlags`] bitmask across hot and ALL cold storage families
+/// (layout, background, border/outline, effects, filters, and typography).
+pub const fn compute_features_all(
+    hot: &HotStyle,
+    cold: Option<&ColdLayout>,
+    bg: Option<&ColdBackground>,
+    border: Option<&ColdBorderOutline>,
+    effects: Option<&ColdEffects>,
+    filters: Option<&ColdFilters>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
     let mut bits: u32 = 0;
@@ -5058,10 +5802,17 @@ pub const fn compute_features_full(
         bits |= FeatureFlags::HAS_EFFECTS.0;
     }
 
+    if let Some(fi) = filters {
+        if fi.needs_container_filters() {
+            bits |= FeatureFlags::HAS_FILTERS.0;
+        }
+    }
+
     FeatureFlags(bits)
 }
 
-/// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdBackground`], [`ColdBorderOutline`], and [`ColdEffects`].
+/// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdBackground`], [`ColdBorderOutline`],
+/// [`ColdEffects`], and [`ColdFilters`].
 /// Single-pointer payload variants keep `size_of::<ColdStorage>() == 16 B` and `size_of::<IssStyle>() <= 192 B`.
 #[derive(Debug, Clone, Default)]
 pub enum ColdStorage {
@@ -5071,11 +5822,13 @@ pub enum ColdStorage {
     StaticBg(&'static ColdBackground),
     StaticBorder(&'static ColdBorderOutline),
     StaticEffects(&'static ColdEffects),
+    StaticFilters(&'static ColdFilters),
     StaticFull(&'static ColdFull),
     Owned(Box<ColdLayout>),
     OwnedBg(Box<ColdBackground>),
     OwnedBorder(Box<ColdBorderOutline>),
     OwnedEffects(Box<ColdEffects>),
+    OwnedFilters(Box<ColdFilters>),
     OwnedFull(Box<ColdFull>),
 }
 
@@ -5091,9 +5844,11 @@ impl ColdStorage {
             | Self::StaticBg(_)
             | Self::StaticBorder(_)
             | Self::StaticEffects(_)
+            | Self::StaticFilters(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
-            | Self::OwnedEffects(_) => None,
+            | Self::OwnedEffects(_)
+            | Self::OwnedFilters(_) => None,
         }
     }
 
@@ -5108,9 +5863,11 @@ impl ColdStorage {
             | Self::Static(_)
             | Self::StaticBorder(_)
             | Self::StaticEffects(_)
+            | Self::StaticFilters(_)
             | Self::Owned(_)
             | Self::OwnedBorder(_)
-            | Self::OwnedEffects(_) => None,
+            | Self::OwnedEffects(_)
+            | Self::OwnedFilters(_) => None,
         }
     }
 
@@ -5125,9 +5882,11 @@ impl ColdStorage {
             | Self::Static(_)
             | Self::StaticBg(_)
             | Self::StaticEffects(_)
+            | Self::StaticFilters(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
-            | Self::OwnedEffects(_) => None,
+            | Self::OwnedEffects(_)
+            | Self::OwnedFilters(_) => None,
         }
     }
 
@@ -5142,9 +5901,30 @@ impl ColdStorage {
             | Self::Static(_)
             | Self::StaticBg(_)
             | Self::StaticBorder(_)
+            | Self::StaticFilters(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
-            | Self::OwnedBorder(_) => None,
+            | Self::OwnedBorder(_)
+            | Self::OwnedFilters(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn filters_ref(&self) -> Option<&ColdFilters> {
+        match self {
+            Self::StaticFilters(fi) => Some(fi),
+            Self::OwnedFilters(fi) => Some(fi),
+            Self::StaticFull(f) => Some(&f.filters),
+            Self::OwnedFull(f) => Some(&f.filters),
+            Self::None
+            | Self::Static(_)
+            | Self::StaticBg(_)
+            | Self::StaticBorder(_)
+            | Self::StaticEffects(_)
+            | Self::Owned(_)
+            | Self::OwnedBg(_)
+            | Self::OwnedBorder(_)
+            | Self::OwnedEffects(_) => None,
         }
     }
 
@@ -5154,6 +5934,7 @@ impl ColdStorage {
             bg: self.bg_ref().copied().unwrap_or(ColdBackground::EMPTY),
             border: self.border_ref().copied().unwrap_or(ColdBorderOutline::EMPTY),
             effects: self.effects_ref().copied().unwrap_or(ColdEffects::EMPTY),
+            filters: self.filters_ref().copied().unwrap_or(ColdFilters::EMPTY),
         };
         *self = Self::OwnedFull(Box::new(full));
         match self {
@@ -5257,6 +6038,30 @@ impl ColdStorage {
             _ => &mut self.promote_to_full().effects,
         }
     }
+
+    #[inline]
+    pub fn make_mut_filters(&mut self) -> &mut ColdFilters {
+        match self {
+            Self::None => {
+                *self = Self::OwnedFilters(Box::new(ColdFilters::EMPTY));
+                match self {
+                    Self::OwnedFilters(fi) => fi,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticFilters(s) => {
+                let copy = **s;
+                *self = Self::OwnedFilters(Box::new(copy));
+                match self {
+                    Self::OwnedFilters(fi) => fi,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedFilters(fi) => fi,
+            Self::OwnedFull(f) => &mut f.filters,
+            _ => &mut self.promote_to_full().filters,
+        }
+    }
 }
 
 impl PartialEq for ColdStorage {
@@ -5269,7 +6074,9 @@ impl PartialEq for ColdStorage {
         let bob = other.border_ref().unwrap_or(&ColdBorderOutline::EMPTY);
         let ea = self.effects_ref().unwrap_or(&ColdEffects::EMPTY);
         let eb = other.effects_ref().unwrap_or(&ColdEffects::EMPTY);
-        la == lb && ba == bb && boa == bob && ea == eb
+        let fa = self.filters_ref().unwrap_or(&ColdFilters::EMPTY);
+        let fb = other.filters_ref().unwrap_or(&ColdFilters::EMPTY);
+        la == lb && ba == bb && boa == bob && ea == eb && fa == fb
     }
 }
 
@@ -5604,6 +6411,33 @@ pub enum StyleOp {
     MaskStopColor { mask: u8, is_to: bool, color: IssColor },
     /// Sets stop position on one or more mask layers (`mask` bits 0..7 = T,R,B,L,Linear,Radial,Conic).
     MaskStopPos { mask: u8, is_to: bool, is_px: bool, val: f32 },
+
+    // Section 9: Filters & Backdrop Filters (#120..#139)
+    FilterNone,
+    FilterBlur(f32),
+    FilterBlurNone,
+    FilterBrightness(f32),
+    FilterContrast(f32),
+    FilterDropShadow(DropShadowPreset),
+    FilterDropShadowColor(ShadowColor),
+    FilterDropShadowAlpha(f32),
+    FilterDropShadowCustom(CompactShadow),
+    FilterGrayscale(f32),
+    FilterHueRotate(f32),
+    FilterInvert(f32),
+    FilterSaturate(f32),
+    FilterSepia(f32),
+    BackdropFilterNone,
+    BackdropBlur(f32),
+    BackdropBlurNone,
+    BackdropBrightness(f32),
+    BackdropContrast(f32),
+    BackdropGrayscale(f32),
+    BackdropHueRotate(f32),
+    BackdropInvert(f32),
+    BackdropOpacity(f32),
+    BackdropSaturate(f32),
+    BackdropSepia(f32),
 }
 
 /// One sparse conditional style override entry (`VariantKey` + [`StyleOp`]).
@@ -5805,6 +6639,11 @@ impl TwStyle {
     }
 
     #[inline]
+    pub const fn cold_filters(self) -> Option<&'static ColdFilters> {
+        self.0.cold.filters()
+    }
+
+    #[inline]
     pub const fn typo(self) -> Option<&'static ColdTypography> {
         self.0.typo.typo()
     }
@@ -5840,6 +6679,7 @@ impl TwStyle {
                 StaticCold::Bg(b) => ColdStorage::StaticBg(b),
                 StaticCold::Border(bo) => ColdStorage::StaticBorder(bo),
                 StaticCold::Effects(e) => ColdStorage::StaticEffects(e),
+                StaticCold::Filters(fi) => ColdStorage::StaticFilters(fi),
                 StaticCold::Full(f) => ColdStorage::StaticFull(f),
             },
             typo: match self.0.typo {
@@ -6023,6 +6863,8 @@ impl PartialEq for TwStyle {
                 == other.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
                 == other.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
+            && self.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
+                == other.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -6042,6 +6884,8 @@ impl PartialEq<IssStyle> for TwStyle {
                 == other.cold.border_ref().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
                 == other.cold.effects_ref().unwrap_or(&ColdEffects::EMPTY)
+            && self.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
+                == other.cold.filters_ref().unwrap_or(&ColdFilters::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -6066,6 +6910,8 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
                 == other.cold.border_ref().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.cold_effects().unwrap_or(&ColdEffects::EMPTY)
                 == other.cold.effects_ref().unwrap_or(&ColdEffects::EMPTY)
+            && self.cold_filters().unwrap_or(&ColdFilters::EMPTY)
+                == other.cold.filters_ref().unwrap_or(&ColdFilters::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -6085,6 +6931,8 @@ impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
                 == other.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.cold_effects().unwrap_or(&ColdEffects::EMPTY)
                 == other.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
+            && self.cold_filters().unwrap_or(&ColdFilters::EMPTY)
+                == other.0.cold.filters().unwrap_or(&ColdFilters::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -6103,6 +6951,8 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
                 == other.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.cold_effects().unwrap_or(&ColdEffects::EMPTY)
                 == other.cold_effects().unwrap_or(&ColdEffects::EMPTY)
+            && self.cold_filters().unwrap_or(&ColdFilters::EMPTY)
+                == other.cold_filters().unwrap_or(&ColdFilters::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -6134,6 +6984,7 @@ fn resolve_into_owned(
     cold_bg: Option<&ColdBackground>,
     cold_border: Option<&ColdBorderOutline>,
     cold_effects: Option<&ColdEffects>,
+    cold_filters: Option<&ColdFilters>,
     typo: Option<&ColdTypography>,
     text_strings: Option<&ColdTextStrings>,
     variants: &[VariantEntry],
@@ -6152,17 +7003,19 @@ fn resolve_into_owned(
         (Some(t), None) => ColdTypoStorage::Owned(Box::new(*t)),
         (None, None) => ColdTypoStorage::None,
     };
-    let cold_storage = match (cold, cold_bg, cold_border, cold_effects) {
-        (None, None, None, None) => ColdStorage::None,
-        (Some(l), None, None, None) => ColdStorage::Owned(Box::new(*l)),
-        (None, Some(b), None, None) => ColdStorage::OwnedBg(Box::new(*b)),
-        (None, None, Some(bo), None) => ColdStorage::OwnedBorder(Box::new(*bo)),
-        (None, None, None, Some(e)) => ColdStorage::OwnedEffects(Box::new(*e)),
-        (l, b, bo, e) => ColdStorage::OwnedFull(Box::new(ColdFull {
+    let cold_storage = match (cold, cold_bg, cold_border, cold_effects, cold_filters) {
+        (None, None, None, None, None) => ColdStorage::None,
+        (Some(l), None, None, None, None) => ColdStorage::Owned(Box::new(*l)),
+        (None, Some(b), None, None, None) => ColdStorage::OwnedBg(Box::new(*b)),
+        (None, None, Some(bo), None, None) => ColdStorage::OwnedBorder(Box::new(*bo)),
+        (None, None, None, Some(e), None) => ColdStorage::OwnedEffects(Box::new(*e)),
+        (None, None, None, None, Some(fi)) => ColdStorage::OwnedFilters(Box::new(*fi)),
+        (l, b, bo, e, fi) => ColdStorage::OwnedFull(Box::new(ColdFull {
             layout: l.copied().unwrap_or(ColdLayout::EMPTY),
             bg: b.copied().unwrap_or(ColdBackground::EMPTY),
             border: bo.copied().unwrap_or(ColdBorderOutline::EMPTY),
             effects: e.copied().unwrap_or(ColdEffects::EMPTY),
+            filters: fi.copied().unwrap_or(ColdFilters::EMPTY),
         })),
     };
     let mut out = IssStyle {
@@ -6270,6 +7123,15 @@ impl<'a> StyleRef<'a> {
     }
 
     #[inline]
+    pub fn cold_filters(&self) -> Option<&ColdFilters> {
+        match self {
+            Self::Static(c) => c.cold.filters(),
+            Self::Borrowed(s) => s.cold.filters_ref(),
+            Self::Owned(s) => s.cold.filters_ref(),
+        }
+    }
+
+    #[inline]
     pub fn typo(&self) -> Option<&ColdTypography> {
         match self {
             Self::Static(c) => c.typo.typo(),
@@ -6327,6 +7189,7 @@ impl<'a> StyleRef<'a> {
             self.cold_bg(),
             self.cold_border(),
             self.cold_effects(),
+            self.cold_filters(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -6348,6 +7211,7 @@ impl<'a> StyleRef<'a> {
             self.cold_bg(),
             self.cold_border(),
             self.cold_effects(),
+            self.cold_filters(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -6369,6 +7233,7 @@ impl<'a> StyleRef<'a> {
             self.cold_bg(),
             self.cold_border(),
             self.cold_effects(),
+            self.cold_filters(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -7014,6 +7879,50 @@ impl<'a> StyleRef<'a> {
         let offset = bo.outline_offset.unwrap_or(0.0);
         Some((width, style, color, offset))
     }
+
+    // --- Section 9 Filters & Backdrop Filters accessors ---
+    #[inline] pub fn filter_none(&self) -> bool { self.cold_filters().is_some_and(ColdFilters::filter_none) }
+    #[inline] pub fn filter_blur(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::blur) }
+    #[inline] pub fn filter_brightness(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::brightness) }
+    #[inline] pub fn filter_contrast(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::contrast) }
+    #[inline] pub fn filter_drop_shadow(&self) -> Option<DropShadowPreset> { self.cold_filters().and_then(ColdFilters::drop_shadow) }
+    #[inline] pub fn filter_drop_shadow_color(&self) -> Option<ShadowColor> { self.cold_filters().and_then(ColdFilters::drop_shadow_color) }
+    #[inline] pub fn filter_drop_shadow_alpha(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::drop_shadow_alpha) }
+    #[inline] pub fn filter_drop_shadow_custom(&self) -> Option<CompactShadow> {
+        let fi = self.cold_filters()?;
+        (fi.drop_shadow() == Some(DropShadowPreset::Custom)).then_some(fi.drop_shadow_custom)
+    }
+    #[inline] pub fn filter_grayscale(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::grayscale) }
+    #[inline] pub fn filter_hue_rotate(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::hue_rotate) }
+    #[inline] pub fn filter_invert(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::invert) }
+    #[inline] pub fn filter_saturate(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::saturate) }
+    #[inline] pub fn filter_sepia(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::sepia) }
+    #[inline] pub fn filter_arbitrary(&self) -> Option<&str> {
+        let fi = self.cold_filters()?;
+        if (fi.filter_flags & ColdFilters::HAS_ARBITRARY_FILTER) != 0 {
+            self.text_strings().filter(|s| !s.filter_custom.is_empty()).map(|s| s.filter_custom.as_str())
+        } else {
+            None
+        }
+    }
+    #[inline] pub fn backdrop_filter_none(&self) -> bool { self.cold_filters().is_some_and(ColdFilters::backdrop_filter_none) }
+    #[inline] pub fn backdrop_blur(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_blur) }
+    #[inline] pub fn backdrop_brightness(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_brightness) }
+    #[inline] pub fn backdrop_contrast(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_contrast) }
+    #[inline] pub fn backdrop_grayscale(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_grayscale) }
+    #[inline] pub fn backdrop_hue_rotate(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_hue_rotate) }
+    #[inline] pub fn backdrop_invert(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_invert) }
+    #[inline] pub fn backdrop_opacity(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_opacity) }
+    #[inline] pub fn backdrop_saturate(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_saturate) }
+    #[inline] pub fn backdrop_sepia(&self) -> Option<f32> { self.cold_filters().and_then(ColdFilters::backdrop_sepia) }
+    #[inline] pub fn backdrop_filter_arbitrary(&self) -> Option<&str> {
+        let fi = self.cold_filters()?;
+        if (fi.backdrop_flags & ColdFilters::HAS_ARBITRARY_BACKDROP) != 0 {
+            self.text_strings().filter(|s| !s.backdrop_filter_custom.is_empty()).map(|s| s.backdrop_filter_custom.as_str())
+        } else {
+            None
+        }
+    }
 }
 
 impl IssStyle {
@@ -7031,12 +7940,13 @@ impl IssStyle {
 
     #[inline]
     pub fn recompute_features(&mut self) {
-        self.hot.features = compute_features_full(
+        self.hot.features = compute_features_all(
             &self.hot,
             self.cold.as_ref(),
             self.cold.bg_ref(),
             self.cold.border_ref(),
             self.cold.effects_ref(),
+            self.cold.filters_ref(),
             self.typo.as_ref(),
         );
     }
@@ -7583,6 +8493,18 @@ impl IssStyle {
                         e.mask_flags = ColdEffects::MASK_ARBITRARY;
                         s.mask_image_custom.clear();
                     }
+                    TextStrSlot::FilterCustom => {
+                        let fi = self.cold.make_mut_filters();
+                        fi.set_filter_none();
+                        fi.filter_flags = ColdFilters::HAS_ARBITRARY_FILTER;
+                        s.filter_custom.clear();
+                    }
+                    TextStrSlot::BackdropFilterCustom => {
+                        let fi = self.cold.make_mut_filters();
+                        fi.set_backdrop_filter_none();
+                        fi.backdrop_flags = ColdFilters::HAS_ARBITRARY_BACKDROP;
+                        s.backdrop_filter_custom.clear();
+                    }
                 }
             }
             StyleOp::TextStrChunk { slot, len, bytes } => {
@@ -7595,6 +8517,8 @@ impl IssStyle {
                     TextStrSlot::ListStyleImage => s.list_style_image_custom.push_bytes(slice),
                     TextStrSlot::Content => s.content_str.push_bytes(slice),
                     TextStrSlot::MaskImageCustom => s.mask_image_custom.push_bytes(slice),
+                    TextStrSlot::FilterCustom => s.filter_custom.push_bytes(slice),
+                    TextStrSlot::BackdropFilterCustom => s.backdrop_filter_custom.push_bytes(slice),
                 }
             }
             StyleOp::Shadow(sh) => {
@@ -7781,6 +8705,152 @@ impl IssStyle {
                 }
                 if self.typo.strings_ref().is_some_and(|s| !s.mask_image_custom.is_empty()) {
                     self.typo.make_mut_with_strings().1.mask_image_custom.clear();
+                }
+            }
+            StyleOp::FilterNone => {
+                self.cold.make_mut_filters().set_filter_none();
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterBlur(px) => {
+                self.cold.make_mut_filters().set_blur(px);
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterBlurNone => {
+                self.cold.make_mut_filters().set_blur_none();
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterBrightness(f) => {
+                self.cold.make_mut_filters().set_brightness(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterContrast(f) => {
+                self.cold.make_mut_filters().set_contrast(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterDropShadow(p) => {
+                self.cold.make_mut_filters().set_drop_shadow(Some(p));
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterDropShadowColor(c) => {
+                self.cold.make_mut_filters().set_drop_shadow_color(Some(c));
+            }
+            StyleOp::FilterDropShadowAlpha(a) => {
+                self.cold.make_mut_filters().set_drop_shadow_alpha(a);
+            }
+            StyleOp::FilterDropShadowCustom(sh) => {
+                let fi = self.cold.make_mut_filters();
+                fi.set_drop_shadow(Some(DropShadowPreset::Custom));
+                fi.drop_shadow_custom = sh;
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterGrayscale(f) => {
+                self.cold.make_mut_filters().set_grayscale(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterHueRotate(deg) => {
+                self.cold.make_mut_filters().set_hue_rotate(deg);
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterInvert(f) => {
+                self.cold.make_mut_filters().set_invert(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterSaturate(f) => {
+                self.cold.make_mut_filters().set_saturate(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::FilterSepia(f) => {
+                self.cold.make_mut_filters().set_sepia(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropFilterNone => {
+                self.cold.make_mut_filters().set_backdrop_filter_none();
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropBlur(px) => {
+                self.cold.make_mut_filters().set_backdrop_blur(px);
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropBlurNone => {
+                self.cold.make_mut_filters().set_backdrop_blur_none();
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropBrightness(f) => {
+                self.cold.make_mut_filters().set_backdrop_brightness(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropContrast(f) => {
+                self.cold.make_mut_filters().set_backdrop_contrast(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropGrayscale(f) => {
+                self.cold.make_mut_filters().set_backdrop_grayscale(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropHueRotate(deg) => {
+                self.cold.make_mut_filters().set_backdrop_hue_rotate(deg);
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropInvert(f) => {
+                self.cold.make_mut_filters().set_backdrop_invert(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropOpacity(f) => {
+                self.cold.make_mut_filters().set_backdrop_opacity(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropSaturate(f) => {
+                self.cold.make_mut_filters().set_backdrop_saturate(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+            StyleOp::BackdropSepia(f) => {
+                self.cold.make_mut_filters().set_backdrop_sepia(f);
+                if self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
                 }
             }
         }
@@ -8088,6 +9158,69 @@ impl IssStyle {
             }
         }
 
+        if let Some(ofi) = other.cold_filters() {
+            if !ofi.is_empty() {
+                let fi = self.cold.make_mut_filters();
+                let mut clear_custom_filter = false;
+                if ofi.filter_none() {
+                    fi.set_filter_none();
+                    clear_custom_filter = true;
+                } else if (ofi.filter_flags & ColdFilters::HAS_ARBITRARY_FILTER) != 0 {
+                    fi.set_filter_none();
+                    fi.filter_flags = ColdFilters::HAS_ARBITRARY_FILTER;
+                } else {
+                    if let Some(b) = ofi.blur() { fi.set_blur(b); clear_custom_filter = true; }
+                    else if ofi.blur_none() { fi.set_blur_none(); clear_custom_filter = true; }
+                    if let Some(v) = ofi.brightness() { fi.set_brightness(v); clear_custom_filter = true; }
+                    if let Some(v) = ofi.contrast() { fi.set_contrast(v); clear_custom_filter = true; }
+                    if let Some(v) = ofi.grayscale() { fi.set_grayscale(v); clear_custom_filter = true; }
+                    if let Some(v) = ofi.hue_rotate() { fi.set_hue_rotate(v); clear_custom_filter = true; }
+                    if let Some(v) = ofi.invert() { fi.set_invert(v); clear_custom_filter = true; }
+                    if let Some(v) = ofi.saturate() { fi.set_saturate(v); clear_custom_filter = true; }
+                    if let Some(v) = ofi.sepia() { fi.set_sepia(v); clear_custom_filter = true; }
+                    if let Some(p) = ofi.drop_shadow() {
+                        fi.set_drop_shadow(Some(p));
+                        if p == DropShadowPreset::Custom { fi.drop_shadow_custom = ofi.drop_shadow_custom; }
+                        clear_custom_filter = true;
+                    }
+                    if let Some(c) = ofi.drop_shadow_color() { fi.set_drop_shadow_color(Some(c)); }
+                    if ofi.drop_shadow_alpha_q != ColdFilters::ALPHA_UNSET {
+                        fi.drop_shadow_alpha_q = ofi.drop_shadow_alpha_q;
+                    }
+                }
+                if clear_custom_filter
+                    && self.typo.strings_ref().is_some_and(|s| !s.filter_custom.is_empty())
+                {
+                    self.typo.make_mut_with_strings().1.filter_custom.clear();
+                }
+
+                let mut clear_custom_backdrop = false;
+                if ofi.backdrop_filter_none() {
+                    fi.set_backdrop_filter_none();
+                    clear_custom_backdrop = true;
+                } else if (ofi.backdrop_flags & ColdFilters::HAS_ARBITRARY_BACKDROP) != 0 {
+                    fi.set_backdrop_filter_none();
+                    fi.backdrop_flags = ColdFilters::HAS_ARBITRARY_BACKDROP;
+                } else {
+                    if let Some(b) = ofi.backdrop_blur() { fi.set_backdrop_blur(b); clear_custom_backdrop = true; }
+                    else if ofi.backdrop_blur_none() { fi.set_backdrop_blur_none(); clear_custom_backdrop = true; }
+                    if let Some(v) = ofi.backdrop_brightness() { fi.set_backdrop_brightness(v); clear_custom_backdrop = true; }
+                    if let Some(v) = ofi.backdrop_contrast() { fi.set_backdrop_contrast(v); clear_custom_backdrop = true; }
+                    if let Some(v) = ofi.backdrop_grayscale() { fi.set_backdrop_grayscale(v); clear_custom_backdrop = true; }
+                    if let Some(v) = ofi.backdrop_hue_rotate() { fi.set_backdrop_hue_rotate(v); clear_custom_backdrop = true; }
+                    if let Some(v) = ofi.backdrop_invert() { fi.set_backdrop_invert(v); clear_custom_backdrop = true; }
+                    if let Some(v) = ofi.backdrop_opacity() { fi.set_backdrop_opacity(v); clear_custom_backdrop = true; }
+                    if let Some(v) = ofi.backdrop_saturate() { fi.set_backdrop_saturate(v); clear_custom_backdrop = true; }
+                    if let Some(v) = ofi.backdrop_sepia() { fi.set_backdrop_sepia(v); clear_custom_backdrop = true; }
+                }
+                if clear_custom_backdrop
+                    && self.typo.strings_ref().is_some_and(|s| !s.backdrop_filter_custom.is_empty())
+                {
+                    self.typo.make_mut_with_strings().1.backdrop_filter_custom.clear();
+                }
+            }
+        }
+
         if let Some(ot) = other.typo() {
             let t = self.typo.make_mut();
             if ot.font_weight_custom.is_some() { t.font_weight_custom = ot.font_weight_custom; }
@@ -8142,6 +9275,8 @@ impl IssStyle {
                 if !os.content_str.is_empty() { s.content_str = os.content_str; }
                 if !os.bg_image_custom.is_empty() { s.bg_image_custom = os.bg_image_custom; }
                 if !os.mask_image_custom.is_empty() { s.mask_image_custom = os.mask_image_custom; }
+                if !os.filter_custom.is_empty() { s.filter_custom = os.filter_custom; }
+                if !os.backdrop_filter_custom.is_empty() { s.backdrop_filter_custom = os.backdrop_filter_custom; }
             }
         }
 
@@ -8167,6 +9302,7 @@ impl IssStyle {
             self.cold.bg_ref(),
             self.cold.border_ref(),
             self.cold.effects_ref(),
+            self.cold.filters_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -8186,6 +9322,7 @@ impl IssStyle {
             self.cold.bg_ref(),
             self.cold.border_ref(),
             self.cold.effects_ref(),
+            self.cold.filters_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -8205,6 +9342,7 @@ impl IssStyle {
             self.cold.bg_ref(),
             self.cold.border_ref(),
             self.cold.effects_ref(),
+            self.cold.filters_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -8366,4 +9504,5 @@ const _: () = assert!(core::mem::size_of::<ColdStorage>() == 16);
 const _: () = assert!(core::mem::size_of::<ColdBackground>() <= 72);
 const _: () = assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);
+const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 96);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

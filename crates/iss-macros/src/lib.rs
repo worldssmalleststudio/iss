@@ -8,10 +8,10 @@ use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
     parse_classes, AspectRatio, BgCoord, BgSizeDim, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdLayout, ColdTextStrings, ColdTypography, Columns, CompactGridTrack, CompactShadow,
-    DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack, GridTrackBound,
-    HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp, LineHeight,
-    OptF32, OutlineColor, ShadowColor, StyleOp, TextDecorationThickness,
+    ColdFilters, ColdLayout, ColdTextStrings, ColdTypography, Columns, CompactGridTrack,
+    CompactShadow, DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp,
+    LineHeight, OptF32, OutlineColor, ShadowColor, StyleOp, TextDecorationThickness,
     TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
 };
 
@@ -419,6 +419,8 @@ fn emit_cold_text_strings(s: &ColdTextStrings) -> String {
     if !s.content_str.is_empty() { f.push(format!("content_str:_i::InlineStr::from_str({:?})", s.content_str.as_str())); }
     if !s.bg_image_custom.is_empty() { f.push(format!("bg_image_custom:_i::InlineStr::from_str({:?})", s.bg_image_custom.as_str())); }
     if !s.mask_image_custom.is_empty() { f.push(format!("mask_image_custom:_i::InlineStr::from_str({:?})", s.mask_image_custom.as_str())); }
+    if !s.filter_custom.is_empty() { f.push(format!("filter_custom:_i::InlineStr::from_str({:?})", s.filter_custom.as_str())); }
+    if !s.backdrop_filter_custom.is_empty() { f.push(format!("backdrop_filter_custom:_i::InlineStr::from_str({:?})", s.backdrop_filter_custom.as_str())); }
 
     format!("_i::ColdTextStrings{{{},.._i::ColdTextStrings::EMPTY}}", f.join(","))
 }
@@ -505,6 +507,43 @@ fn emit_cold_effects(e: &ColdEffects) -> String {
         String::from("_i::ColdEffects::EMPTY")
     } else {
         format!("_i::ColdEffects{{{},.._i::ColdEffects::EMPTY}}", f.join(","))
+    }
+}
+
+fn emit_cold_filters(fi: &ColdFilters) -> String {
+    let mut f: Vec<String> = Vec::new();
+    if fi.filter_flags != 0 { f.push(format!("filter_flags:{}", fi.filter_flags)); }
+    if fi.backdrop_flags != 0 { f.push(format!("backdrop_flags:{}", fi.backdrop_flags)); }
+    if fi.drop_shadow_custom != CompactShadow::ZERO {
+        f.push(format!("drop_shadow_custom:{}", emit_compact_shadow(fi.drop_shadow_custom)));
+    }
+    if fi.drop_shadow_color_raw != IssColor::TRANSPARENT {
+        f.push(format!("drop_shadow_color_raw:{}", emit_color(fi.drop_shadow_color_raw)));
+    }
+    if fi.drop_shadow_alpha_q != ColdFilters::ALPHA_UNSET {
+        f.push(format!("drop_shadow_alpha_q:{}", fi.drop_shadow_alpha_q));
+    }
+    if fi.blur_q != 0 { f.push(format!("blur_q:{}", fi.blur_q)); }
+    if fi.brightness_q != 1000 { f.push(format!("brightness_q:{}", fi.brightness_q)); }
+    if fi.contrast_q != 1000 { f.push(format!("contrast_q:{}", fi.contrast_q)); }
+    if fi.grayscale_q != 0 { f.push(format!("grayscale_q:{}", fi.grayscale_q)); }
+    if fi.hue_rotate_q != 0 { f.push(format!("hue_rotate_q:{}", fi.hue_rotate_q)); }
+    if fi.invert_q != 0 { f.push(format!("invert_q:{}", fi.invert_q)); }
+    if fi.saturate_q != 1000 { f.push(format!("saturate_q:{}", fi.saturate_q)); }
+    if fi.sepia_q != 0 { f.push(format!("sepia_q:{}", fi.sepia_q)); }
+    if fi.backdrop_blur_q != 0 { f.push(format!("backdrop_blur_q:{}", fi.backdrop_blur_q)); }
+    if fi.backdrop_brightness_q != 1000 { f.push(format!("backdrop_brightness_q:{}", fi.backdrop_brightness_q)); }
+    if fi.backdrop_contrast_q != 1000 { f.push(format!("backdrop_contrast_q:{}", fi.backdrop_contrast_q)); }
+    if fi.backdrop_grayscale_q != 0 { f.push(format!("backdrop_grayscale_q:{}", fi.backdrop_grayscale_q)); }
+    if fi.backdrop_hue_rotate_q != 0 { f.push(format!("backdrop_hue_rotate_q:{}", fi.backdrop_hue_rotate_q)); }
+    if fi.backdrop_invert_q != 0 { f.push(format!("backdrop_invert_q:{}", fi.backdrop_invert_q)); }
+    if fi.backdrop_opacity_q != 1000 { f.push(format!("backdrop_opacity_q:{}", fi.backdrop_opacity_q)); }
+    if fi.backdrop_saturate_q != 1000 { f.push(format!("backdrop_saturate_q:{}", fi.backdrop_saturate_q)); }
+    if fi.backdrop_sepia_q != 0 { f.push(format!("backdrop_sepia_q:{}", fi.backdrop_sepia_q)); }
+    if f.is_empty() {
+        String::from("_i::ColdFilters::EMPTY")
+    } else {
+        format!("_i::ColdFilters{{{},.._i::ColdFilters::EMPTY}}", f.join(","))
     }
 }
 
@@ -895,6 +934,31 @@ fn emit_op(op: StyleOp) -> String {
         StyleOp::MaskStopPos { mask, is_to, is_px, val } => format!(
             "_i::StyleOp::MaskStopPos{{mask:{mask},is_to:{is_to},is_px:{is_px},val:{val:?}}}"
         ),
+        StyleOp::FilterNone => String::from("_i::StyleOp::FilterNone"),
+        StyleOp::FilterBlur(v) => format!("_i::StyleOp::FilterBlur({v:?})"),
+        StyleOp::FilterBlurNone => String::from("_i::StyleOp::FilterBlurNone"),
+        StyleOp::FilterBrightness(v) => format!("_i::StyleOp::FilterBrightness({v:?})"),
+        StyleOp::FilterContrast(v) => format!("_i::StyleOp::FilterContrast({v:?})"),
+        StyleOp::FilterDropShadow(v) => format!("_i::StyleOp::FilterDropShadow(_i::DropShadowPreset::{v:?})"),
+        StyleOp::FilterDropShadowColor(c) => format!("_i::StyleOp::FilterDropShadowColor({})", emit_shadow_color(c)),
+        StyleOp::FilterDropShadowAlpha(a) => format!("_i::StyleOp::FilterDropShadowAlpha({a:?})"),
+        StyleOp::FilterDropShadowCustom(s) => format!("_i::StyleOp::FilterDropShadowCustom({})", emit_compact_shadow(s)),
+        StyleOp::FilterGrayscale(v) => format!("_i::StyleOp::FilterGrayscale({v:?})"),
+        StyleOp::FilterHueRotate(v) => format!("_i::StyleOp::FilterHueRotate({v:?})"),
+        StyleOp::FilterInvert(v) => format!("_i::StyleOp::FilterInvert({v:?})"),
+        StyleOp::FilterSaturate(v) => format!("_i::StyleOp::FilterSaturate({v:?})"),
+        StyleOp::FilterSepia(v) => format!("_i::StyleOp::FilterSepia({v:?})"),
+        StyleOp::BackdropFilterNone => String::from("_i::StyleOp::BackdropFilterNone"),
+        StyleOp::BackdropBlur(v) => format!("_i::StyleOp::BackdropBlur({v:?})"),
+        StyleOp::BackdropBlurNone => String::from("_i::StyleOp::BackdropBlurNone"),
+        StyleOp::BackdropBrightness(v) => format!("_i::StyleOp::BackdropBrightness({v:?})"),
+        StyleOp::BackdropContrast(v) => format!("_i::StyleOp::BackdropContrast({v:?})"),
+        StyleOp::BackdropGrayscale(v) => format!("_i::StyleOp::BackdropGrayscale({v:?})"),
+        StyleOp::BackdropHueRotate(v) => format!("_i::StyleOp::BackdropHueRotate({v:?})"),
+        StyleOp::BackdropInvert(v) => format!("_i::StyleOp::BackdropInvert({v:?})"),
+        StyleOp::BackdropOpacity(v) => format!("_i::StyleOp::BackdropOpacity({v:?})"),
+        StyleOp::BackdropSaturate(v) => format!("_i::StyleOp::BackdropSaturate({v:?})"),
+        StyleOp::BackdropSepia(v) => format!("_i::StyleOp::BackdropSepia({v:?})"),
     }
 }
 
@@ -911,6 +975,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     let bg_opt = s.cold.bg_ref().filter(|b| !b.is_empty());
     let border_opt = s.cold.border_ref().filter(|b| !b.is_empty());
     let effects_opt = s.cold.effects_ref().filter(|e| !e.is_empty());
+    let filters_opt = s.cold.filters_ref().filter(|fi| !fi.is_empty());
     let typo_opt = s.typo.as_ref().filter(|t| !t.is_empty());
     let strs_opt = s.typo.strings_ref().filter(|st| !st.is_empty());
     let variants = s.variants.as_slice();
@@ -919,6 +984,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
         && bg_opt.is_none()
         && border_opt.is_none()
         && effects_opt.is_none()
+        && filters_opt.is_none()
         && typo_opt.is_none()
         && strs_opt.is_none()
         && variants.is_empty()
@@ -930,27 +996,31 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     if s.hot != HotStyle::EMPTY {
         fields.push(format!("hot:{}", emit_hot(&s.hot)));
     }
-    match (cold_opt, bg_opt, border_opt, effects_opt) {
-        (None, None, None, None) => {}
-        (Some(c), None, None, None) => {
+    match (cold_opt, bg_opt, border_opt, effects_opt, filters_opt) {
+        (None, None, None, None, None) => {}
+        (Some(c), None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Layout(&{})", emit_cold_layout_val(c)));
         }
-        (None, Some(b), None, None) => {
+        (None, Some(b), None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Bg(&{})", emit_cold_bg(b)));
         }
-        (None, None, Some(bo), None) => {
+        (None, None, Some(bo), None, None) => {
             fields.push(format!("cold:_i::StaticCold::Border(&{})", emit_cold_border(bo)));
         }
-        (None, None, None, Some(e)) => {
+        (None, None, None, Some(e), None) => {
             fields.push(format!("cold:_i::StaticCold::Effects(&{})", emit_cold_effects(e)));
         }
-        (l, b, bo, e) => {
+        (None, None, None, None, Some(fi)) => {
+            fields.push(format!("cold:_i::StaticCold::Filters(&{})", emit_cold_filters(fi)));
+        }
+        (l, b, bo, e, fi) => {
             let l_expr = l.map_or_else(|| String::from("_i::ColdLayout::EMPTY"), emit_cold_layout_val);
             let b_expr = b.map_or_else(|| String::from("_i::ColdBackground::EMPTY"), emit_cold_bg);
             let bo_expr = bo.map_or_else(|| String::from("_i::ColdBorderOutline::EMPTY"), emit_cold_border);
             let e_expr = e.map_or_else(|| String::from("_i::ColdEffects::EMPTY"), emit_cold_effects);
+            let fi_expr = fi.map_or_else(|| String::from("_i::ColdFilters::EMPTY"), emit_cold_filters);
             fields.push(format!(
-                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr},effects:{e_expr}}})"
+                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr},effects:{e_expr},filters:{fi_expr}}})"
             ));
         }
     }

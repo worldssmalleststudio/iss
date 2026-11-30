@@ -415,7 +415,7 @@ fn fnv1a_u64(hash: &mut u64, bytes: &[u8]) {
 }
 
 #[inline]
-fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, radii: [f32; 4]) -> f32 {
+pub(crate) fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, radii: [f32; 4]) -> f32 {
     let half_w = w * 0.5;
     let half_h = h * 0.5;
     let max_r = half_w.min(half_h).max(0.0);
@@ -461,7 +461,7 @@ fn adjust_radius_for_spread(r: f32, spread: f32) -> f32 {
 
 /// Separable 2D Gaussian blur on a single-channel `f32` mask buffer using reusable scratch vectors.
 /// `edge_fill` is the boundary value outside `[0..w) x [0..h)` (`0.0` for outer shadows, `1.0` for inset shadows).
-fn gaussian_blur_alpha(
+pub(crate) fn gaussian_blur_alpha(
     buf: &mut [f32],
     tmp: &mut Vec<f32>,
     kernel: &mut Vec<f32>,
@@ -1965,7 +1965,7 @@ pub(crate) fn has_active_backdrop() -> bool {
 
 /// Downcasts a generic Iced `&mut Renderer` to `&mut iced_tiny_skia::Renderer` using 100% safe `Any`.
 #[cfg(feature = "tiny-skia")]
-fn downcast_skia_mut<Renderer: 'static>(
+pub(crate) fn downcast_skia_mut<Renderer: 'static>(
     renderer: &mut Renderer,
 ) -> Option<&mut iced_tiny_skia::Renderer> {
     if std::any::TypeId::of::<Renderer>() == std::any::TypeId::of::<iced_tiny_skia::Renderer>() {
@@ -2251,11 +2251,138 @@ where
     }
 }
 
-/// Runs a `mix-blend-mode` backdrop capture group over `bounds` (used by `isolate` containers
-/// or the topmost `IssBox` containing any `mix-blend-*` descendant).
-pub(crate) fn run_backdrop_group<Renderer>(
+/// Evaluates the combined mask field into `field` (shared with `filters.rs` when `filter` + `mask` combine).
+#[cfg(feature = "tiny-skia")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn eval_mask_field_into(
+    effects: &ColdEffects,
+    bounds: Rectangle,
+    border_widths: [f32; 4],
+    border_radius: [f32; 4],
+    user_pad: Padding,
+    origin_x: f32,
+    origin_y: f32,
+    out_w: usize,
+    out_h: usize,
+    field: &mut Vec<f32>,
+) {
+    eval_mask_field(
+        effects,
+        bounds,
+        border_widths,
+        border_radius,
+        user_pad,
+        origin_x,
+        origin_y,
+        out_w,
+        out_h,
+        field,
+    );
+}
+
+/// Flushes pending primitives in the active backdrop group renderer onto the top backdrop pixmap
+/// (reusing thread-local scratch buffers), swaps in a fresh empty group renderer for subsequent
+/// primitives, and returns `true` if a backdrop was flushed.
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> bool {
+    if !has_active_backdrop() || downcast_skia_mut(renderer).is_none() {
+        return false;
+    }
+    let (full_w, full_h, default_font, default_size) = BACKDROP_STACK.with(|s| {
+        let stack = s.borrow();
+        let top = stack.last().expect("active backdrop");
+        (
+            top.pixmap.width(),
+            top.pixmap.height(),
+            top.default_font,
+            top.default_size,
+        )
+    });
+
+    let mut prior_skia = iced_tiny_skia::Renderer::new(default_font, default_size);
+    {
+        let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
+        std::mem::swap(skia, &mut prior_skia);
+    }
+
+    EFFECTS_SCRATCH.with(|sc_cell| {
+        let mut sc = sc_cell.borrow_mut();
+        if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
+            if let Some(byte_len) = (full_w as usize)
+                .checked_mul(full_h as usize)
+                .and_then(|n| n.checked_mul(4))
+            {
+                if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
+                    if let Some(mut prior_pm) =
+                        tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
+                    {
+                        let vp = iced_graphics::Viewport::with_physical_size(
+                            iced::Size::new(full_w, full_h),
+                            1.0,
+                        );
+                        let damage = Rectangle {
+                            x: 0.0,
+                            y: 0.0,
+                            width: full_w as f32,
+                            height: full_h as f32,
+                        };
+                        prior_skia.draw(
+                            &mut prior_pm,
+                            &mut clip_mask,
+                            &vp,
+                            &[damage],
+                            Color::TRANSPARENT,
+                            &[] as &[&str],
+                        );
+                        BACKDROP_STACK.with(|s| {
+                            let mut stack = s.borrow_mut();
+                            let top = stack.last_mut().expect("active backdrop");
+                            let x0 = top.origin_x.max(0) as usize;
+                            let y0 = top.origin_y.max(0) as usize;
+                            let x1 = (x0 + top.width as usize).min(full_w as usize);
+                            let y1 = (y0 + top.height as usize).min(full_h as usize);
+                            blend_pixmap_region(
+                                &mut top.pixmap,
+                                &sc.pm_bytes[..byte_len],
+                                MixBlendMode::Normal,
+                                x0,
+                                y0,
+                                x1,
+                                y1,
+                            );
+                        });
+                    }
+                }
+            }
+            sc.recycle_clip_mask(clip_mask);
+        }
+    });
+    true
+}
+
+/// Provides read-only access to the active backdrop pixmap and its root bounds `(origin_x, origin_y, width, height)`.
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn with_active_backdrop<R>(
+    f: impl FnOnce(&tiny_skia::Pixmap, i32, i32, u32, u32) -> R,
+) -> Option<R> {
+    BACKDROP_STACK.with(|s| {
+        let stack = s.borrow();
+        let top = stack.last()?;
+        Some(f(
+            &top.pixmap,
+            top.origin_x,
+            top.origin_y,
+            top.width,
+            top.height,
+        ))
+    })
+}
+
+/// Runs a `mix-blend-mode` / `backdrop-filter` capture group over `bounds` with optional rounded-rect clip.
+pub(crate) fn run_backdrop_group_clipped<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
+    clip_radii: Option<[f32; 4]>,
     viewport: &Rectangle,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
@@ -2311,11 +2438,8 @@ where
             std::mem::swap(skia, &mut group_skia);
         }
 
-        // Draw group contents in page coordinates (NO outer `with_transformation` so inner
-        // `mix-blend-*` children can freely swap the renderer with zero transform stack mismatch).
         draw_fn(renderer, viewport);
 
-        // Swap back: `group_skia` now holds any trailing siblings drawn AFTER the last blended child.
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut group_skia);
@@ -2333,7 +2457,6 @@ where
         let rgba_opt = EFFECTS_SCRATCH.with(|sc_cell| {
             let mut sc = sc_cell.borrow_mut();
 
-            // Flush trailing siblings onto `frame.pixmap` via normal `SourceOver` using reused scratch.
             if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
                 if let Some(byte_len) = (full_w as usize)
                     .checked_mul(full_h as usize)
@@ -2376,7 +2499,6 @@ where
                 sc.recycle_clip_mask(clip_mask);
             }
 
-            // Extract cropped sub-rect `[ox..ox+cw, oy..oy+ch]` using reused `crop_bgra`.
             let rgba = if out_w > 0 && out_h > 0 {
                 let src = frame.pixmap.data();
                 let stride = full_w as usize;
@@ -2390,7 +2512,25 @@ where
                     sc.crop_bgra[d_off..d_off + out_w * 4]
                         .copy_from_slice(&src[s_off..s_off + out_w * 4]);
                 }
-                Some(bgra_premul_to_rgba_straight(&sc.crop_bgra[..crop_len], None, 1.0))
+                let mut out = bgra_premul_to_rgba_straight(&sc.crop_bgra[..crop_len], None, 1.0);
+                if let Some(radii) = clip_radii {
+                    if radii.iter().any(|&r| r > 0.0) {
+                        for py in 0..out_h {
+                            let ly = (y0 as f32 + py as f32 + 0.5) - bounds.y;
+                            for px in 0..out_w {
+                                let lx = (x0 as f32 + px as f32 + 0.5) - bounds.x;
+                                let d = rounded_rect_sdf(lx, ly, bounds.width, bounds.height, radii);
+                                let cov = (0.5 - d).clamp(0.0, 1.0);
+                                if cov < 0.999 {
+                                    let idx = (py * out_w + px) * 4 + 3;
+                                    let max_a = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                                    out[idx] = out[idx].min(max_a);
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(out)
             } else {
                 None
             };
@@ -2417,7 +2557,7 @@ where
     }
     #[cfg(not(feature = "tiny-skia"))]
     {
-        let _ = (renderer, bounds, viewport, draw_fn);
+        let _ = (renderer, bounds, clip_radii, viewport, draw_fn);
         false
     }
 }

@@ -12,26 +12,27 @@ pub use builder::{Px, TwUnit, VariantBuilder};
 pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
-    compute_features, compute_features_full, AlignContent, AlignItems, AlignSelf, AspectRatio,
-    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
-    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle,
-    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdBackground,
-    ColdBorderOutline, ColdEffects, ColdFull, ColdLayout, ColdStorage, ColdTextStrings,
-    ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns, CompactGridTrack, CompactShadow,
-    CompiledStyle, ContentValue, DecorationColor, Display, FeatureFlags, FlexDirection, FlexWrap,
-    Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
-    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset, Isolation, IssLength,
-    IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf, LetterSpacing,
-    LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip,
-    MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit,
-    ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
-    OverscrollBehavior, Position, RadialExtent, RadialShape, ResolvedStyle, ShadowColor,
-    ShadowPreset, StateStyle, StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef, TextAlign,
-    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
-    TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
-    TwStyle, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility, WhiteSpace,
-    WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    compute_features, compute_features_all, compute_features_full, AlignContent, AlignItems,
+    AlignSelf, AspectRatio, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord,
+    BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
+    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
+    Breakpoint, Clear, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdFull,
+    ColdLayout, ColdStorage, ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings, ColdTypography,
+    Columns, CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, DecorationColor,
+    Display, DropShadowPreset, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily,
+    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, GradientDirection,
+    GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle,
+    Hyphens, InlineStr, InsetShadowPreset, Isolation, IssLength, IssOffset, IssStyle, IssTheme,
+    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
+    MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OptF32,
+    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent,
+    RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle, StaticCold, StaticTypo,
+    StyleFlags, StyleOp, StyleRef, TextAlign, TextColorKeyword, TextDecorationLine,
+    TextDecorationStyle, TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot,
+    TextTransform, TextUnderlineOffset, TextWrap, TwStyle, VariantEntry, VariantKey,
+    VariantStorage, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
+    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
 #[cfg(test)]
@@ -53,12 +54,13 @@ mod tests {
             assert!(core::mem::size_of::<ColdLayout>() <= 480);
             assert!(core::mem::size_of::<ColdBackground>() <= 72);
             assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
-            assert!(core::mem::size_of::<ColdEffects>() <= 192);
+            assert!(core::mem::size_of::<ColdEffects>() <= 128);
+            assert!(core::mem::size_of::<ColdFilters>() <= 96);
             assert!(core::mem::size_of::<ColdTypography>() <= 96);
             assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
         }
         println!(
-            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
+            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdFilters={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
             core::mem::size_of::<TwStyle>(),
             core::mem::size_of::<HotStyle>(),
             core::mem::size_of::<IssStyle>(),
@@ -68,6 +70,7 @@ mod tests {
             core::mem::size_of::<ColdBackground>(),
             core::mem::size_of::<ColdBorderOutline>(),
             core::mem::size_of::<ColdEffects>(),
+            core::mem::size_of::<ColdFilters>(),
             core::mem::size_of::<ColdTypography>(),
             core::mem::size_of::<ColdTextStrings>(),
             core::mem::size_of::<CompiledStyle>(),
@@ -1507,5 +1510,140 @@ mod tests {
         let switched_mix = arb_masked.mix(IssStyle::new().mask_b_from_pct(50.0));
         assert_eq!(switched_mix.as_style_ref().mask_arbitrary_image(), None);
         assert!(switched_mix.as_style_ref().cold_effects().unwrap().has_active_mask());
+    }
+
+    #[test]
+    fn parses_section9_filters_and_backdrop_filters_with_css_variants_and_builders() {
+        // 1. Hard const memory budget for compact ColdFilters (<= 96 B) + zero impact on HotStyle/IssStyle
+        const {
+            assert!(core::mem::size_of::<ColdFilters>() <= 96);
+            assert!(core::mem::size_of::<ColdEffects>() <= 128);
+            assert!(core::mem::size_of::<ColdStorage>() == 16);
+            assert!(core::mem::size_of::<HotStyle>() <= 128);
+            assert!(core::mem::size_of::<IssStyle>() <= 192);
+            assert!(core::mem::size_of::<StyleOp>() <= 16);
+            assert!(core::mem::size_of::<StyleFlags>() == 12);
+            assert!(StyleFlags::FREE_BITS >= 20);
+        }
+
+        // 2. Simple widget without filters keeps FeatureFlags::NONE and ColdFilters unallocated
+        let plain = parse_classes("p-4 bg-zinc-900 rounded-xl").unwrap();
+        assert_eq!(plain.hot.features, FeatureFlags::NONE);
+        assert!(plain.as_style_ref().cold_filters().is_none());
+
+        // 3. All 10 Element Filters (#120..#129): scale, dynamic numeric stops, arbitrary, colored drop-shadow
+        let elem = parse_classes(
+            "blur-md brightness-110 contrast-125 grayscale-50 -hue-rotate-60 invert-25 \
+             saturate-150 sepia-50 drop-shadow-lg drop-shadow-sky-500/60",
+        )
+        .unwrap();
+        assert!(elem.hot.features.contains(FeatureFlags::HAS_FILTERS));
+        assert!(elem.as_style_ref().text_strings().is_none());
+        let typed_elem = IssStyle::new()
+            .blur_md()
+            .brightness(110)
+            .contrast(125)
+            .grayscale_pct(50.0)
+            .hue_rotate(-60.0)
+            .invert_pct(25.0)
+            .saturate(150)
+            .sepia_pct(50.0)
+            .drop_shadow_lg()
+            .drop_shadow_color(palette::SKY_500.with_opacity(0.60));
+        assert_eq!(elem, typed_elem);
+        let elem_css = elem.to_inline_css();
+        assert!(
+            elem_css.contains("filter: blur(12px) brightness(110%) contrast(125%) grayscale(50%) hue-rotate(-60deg) invert(25%) saturate(150%) sepia(50%) drop-shadow(0px 4px 4px "),
+            "unexpected element filter CSS: {elem_css}"
+        );
+
+        // Verify v4 blur scale exact px values
+        for (cls, expected) in [
+            ("blur-xs", 4.0),
+            ("blur-sm", 8.0),
+            ("blur-md", 12.0),
+            ("blur-lg", 16.0),
+            ("blur-xl", 24.0),
+            ("blur-2xl", 40.0),
+            ("blur-3xl", 64.0),
+            ("blur-[5px]", 5.0),
+        ] {
+            let s = parse_classes(cls).unwrap();
+            assert_eq!(s.as_style_ref().filter_blur(), Some(expected), "class {cls}");
+        }
+
+        // Verify bare keywords (grayscale, invert, sepia = 100%) and arbitrary values
+        let bare = parse_classes("grayscale invert sepia brightness-[1.75] contrast-[80%] hue-rotate-[0.5turn]").unwrap();
+        assert_eq!(bare.as_style_ref().filter_grayscale(), Some(1.0));
+        assert_eq!(bare.as_style_ref().filter_invert(), Some(1.0));
+        assert_eq!(bare.as_style_ref().filter_sepia(), Some(1.0));
+        assert_eq!(bare.as_style_ref().filter_brightness(), Some(1.75));
+        assert_eq!(bare.as_style_ref().filter_contrast(), Some(0.8));
+        assert_eq!(bare.as_style_ref().filter_hue_rotate(), Some(180.0));
+
+        // Verify drop-shadow keywords & arbitrary
+        let ds_kw = parse_classes("drop-shadow-md drop-shadow-current drop-shadow-initial drop-shadow-inherit drop-shadow-transparent").unwrap();
+        assert_eq!(ds_kw.as_style_ref().filter_drop_shadow(), Some(DropShadowPreset::Md));
+        assert_eq!(ds_kw.as_style_ref().filter_drop_shadow_color(), Some(ShadowColor::Color(IssColor::TRANSPARENT)));
+        let ds_arb = parse_classes("drop-shadow-[0_10px_8px_rgba(14,165,233,0.5)]").unwrap();
+        assert_eq!(ds_arb.as_style_ref().filter_drop_shadow(), Some(DropShadowPreset::Custom));
+        assert!(ds_arb.to_inline_css().contains("drop-shadow(0px 10px 8px rgba(14, 165, 233,"));
+
+        // Verify arbitrary `filter-[...]` structured parsing and raw fallback
+        let arb_struct = parse_classes("filter-[blur(6px)_brightness(120%)_saturate(1.5)]").unwrap();
+        assert_eq!(arb_struct.as_style_ref().filter_blur(), Some(6.0));
+        assert_eq!(arb_struct.as_style_ref().filter_brightness(), Some(1.2));
+        assert_eq!(arb_struct.as_style_ref().filter_saturate(), Some(1.5));
+        let arb_url = parse_classes("filter-[url(#custom-glow)]").unwrap();
+        assert_eq!(arb_url.as_style_ref().filter_arbitrary(), Some("url(#custom-glow)"));
+        assert!(arb_url.to_inline_css().contains("filter: url(#custom-glow)"));
+
+        // 4. All 10 Backdrop Filters (#130..#139)
+        let bd = parse_classes(
+            "backdrop-blur-md backdrop-brightness-125 backdrop-contrast-110 backdrop-grayscale \
+             -backdrop-hue-rotate-45 backdrop-invert-50 backdrop-opacity-75 backdrop-saturate-150 backdrop-sepia-50",
+        )
+        .unwrap();
+        assert!(bd.hot.features.contains(FeatureFlags::HAS_FILTERS));
+        let typed_bd = IssStyle::new()
+            .backdrop_blur_md()
+            .backdrop_brightness(125)
+            .backdrop_contrast(110)
+            .backdrop_grayscale()
+            .backdrop_hue_rotate(-45.0)
+            .backdrop_invert_pct(50.0)
+            .backdrop_opacity(75)
+            .backdrop_saturate(150)
+            .backdrop_sepia_pct(50.0);
+        assert_eq!(bd, typed_bd);
+        let bd_css = bd.to_inline_css();
+        assert!(
+            bd_css.contains("backdrop-filter: blur(12px) brightness(125%) contrast(110%) grayscale(100%) hue-rotate(-45deg) invert(50%) opacity(75%) saturate(150%) sepia(50%)"),
+            "unexpected backdrop-filter CSS: {bd_css}"
+        );
+
+        // 5. Responsive/dark resets (`dark:filter-none`, `dark:backdrop-filter-none`, `md:blur-none`, `dark:grayscale-0`)
+        let resets = parse_classes(
+            "blur-md grayscale brightness-125 backdrop-blur-lg backdrop-saturate-150 \
+             md:blur-none dark:grayscale-0 dark:filter-none dark:backdrop-filter-none hover:brightness-150",
+        )
+        .unwrap();
+        let base_r = resets.resolve(400.0, false);
+        assert_eq!(base_r.as_style_ref().filter_blur(), Some(12.0));
+        assert_eq!(base_r.as_style_ref().filter_grayscale(), Some(1.0));
+        assert_eq!(base_r.as_style_ref().backdrop_blur(), Some(16.0));
+        assert!(base_r.hot.features.contains(FeatureFlags::HAS_FILTERS));
+
+        let md_light = resets.resolve(800.0, false);
+        assert_eq!(md_light.as_style_ref().filter_blur(), None);
+        assert_eq!(md_light.as_style_ref().filter_grayscale(), Some(1.0));
+
+        let dark_r = resets.resolve(800.0, true);
+        assert!(dark_r.as_style_ref().filter_none());
+        assert!(dark_r.as_style_ref().backdrop_filter_none());
+        assert!(!dark_r.hot.features.contains(FeatureFlags::HAS_FILTERS));
+        let dark_css = dark_r.to_inline_css();
+        assert!(dark_css.contains("filter: none"));
+        assert!(dark_css.contains("backdrop-filter: none"));
     }
 }

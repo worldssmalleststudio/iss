@@ -11,7 +11,8 @@ use crate::style::{
     BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim, BgSizePreset,
     BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear,
     Columns, CompactGridTrack, CompactShadow, ContentValue, DecorationColor, Display,
-    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    DropShadowPreset, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch,
+    FontStyle,
     FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
     GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength,
     IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
@@ -1249,6 +1250,84 @@ macro_rules! impl_style_builders {
             #[inline] pub fn outline_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::OutlineColor(OutlineColor::Color(c))); self }
             #[inline] pub fn outline_offset(mut self, px: impl Px) -> Self { self.push_op(StyleOp::OutlineOffset(px.to_px_raw())); self }
             #[inline] pub fn outline_offset_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::OutlineOffset(px.to_px_raw())); self }
+
+            // Section 9: Filters & Backdrop Filters (#120..#139)
+            op_fns! {
+                filter_none => StyleOp::FilterNone;
+                blur_none => StyleOp::FilterBlurNone;
+                blur_xs => StyleOp::FilterBlur(4.0);
+                blur_sm => StyleOp::FilterBlur(8.0);
+                blur_md => StyleOp::FilterBlur(12.0);
+                blur_lg => StyleOp::FilterBlur(16.0);
+                blur_xl => StyleOp::FilterBlur(24.0);
+                blur_2xl => StyleOp::FilterBlur(40.0);
+                blur_3xl => StyleOp::FilterBlur(64.0);
+                drop_shadow_none => StyleOp::FilterDropShadow(DropShadowPreset::None);
+                drop_shadow_xs => StyleOp::FilterDropShadow(DropShadowPreset::Xs);
+                drop_shadow_sm => StyleOp::FilterDropShadow(DropShadowPreset::Sm);
+                drop_shadow_md => StyleOp::FilterDropShadow(DropShadowPreset::Md);
+                drop_shadow_lg => StyleOp::FilterDropShadow(DropShadowPreset::Lg);
+                drop_shadow_xl => StyleOp::FilterDropShadow(DropShadowPreset::Xl);
+                drop_shadow_2xl => StyleOp::FilterDropShadow(DropShadowPreset::TwoXl);
+                drop_shadow_initial => StyleOp::FilterDropShadowColor(ShadowColor::Initial);
+                drop_shadow_inherit => StyleOp::FilterDropShadowColor(ShadowColor::Inherit);
+                drop_shadow_current => StyleOp::FilterDropShadowColor(ShadowColor::Current);
+                drop_shadow_transparent => StyleOp::FilterDropShadowColor(ShadowColor::Color(IssColor::TRANSPARENT));
+                grayscale => StyleOp::FilterGrayscale(1.0);
+                grayscale_0 => StyleOp::FilterGrayscale(0.0);
+                invert => StyleOp::FilterInvert(1.0);
+                invert_0 => StyleOp::FilterInvert(0.0);
+                sepia => StyleOp::FilterSepia(1.0);
+                sepia_0 => StyleOp::FilterSepia(0.0);
+                backdrop_filter_none => StyleOp::BackdropFilterNone;
+                backdrop_blur_none => StyleOp::BackdropBlurNone;
+                backdrop_blur_xs => StyleOp::BackdropBlur(4.0);
+                backdrop_blur_sm => StyleOp::BackdropBlur(8.0);
+                backdrop_blur_md => StyleOp::BackdropBlur(12.0);
+                backdrop_blur_lg => StyleOp::BackdropBlur(16.0);
+                backdrop_blur_xl => StyleOp::BackdropBlur(24.0);
+                backdrop_blur_2xl => StyleOp::BackdropBlur(40.0);
+                backdrop_blur_3xl => StyleOp::BackdropBlur(64.0);
+                backdrop_grayscale => StyleOp::BackdropGrayscale(1.0);
+                backdrop_grayscale_0 => StyleOp::BackdropGrayscale(0.0);
+                backdrop_invert => StyleOp::BackdropInvert(1.0);
+                backdrop_invert_0 => StyleOp::BackdropInvert(0.0);
+                backdrop_sepia => StyleOp::BackdropSepia(1.0);
+                backdrop_sepia_0 => StyleOp::BackdropSepia(0.0);
+            }
+
+            #[inline] pub fn filter_raw(mut self, raw: &str) -> Self { self.set_text_str(TextStrSlot::FilterCustom, raw); self }
+            #[inline] pub fn blur_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::FilterBlur(px.to_px_raw())); self }
+            #[inline] pub fn brightness(mut self, pct: u16) -> Self { self.push_op(StyleOp::FilterBrightness(f32::from(pct) / 100.0)); self }
+            #[inline] pub fn brightness_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::FilterBrightness(factor.max(0.0))); self }
+            #[inline] pub fn contrast(mut self, pct: u16) -> Self { self.push_op(StyleOp::FilterContrast(f32::from(pct) / 100.0)); self }
+            #[inline] pub fn contrast_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::FilterContrast(factor.max(0.0))); self }
+            #[inline] pub fn drop_shadow_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::FilterDropShadowColor(ShadowColor::Color(c))); self }
+            #[inline] pub fn drop_shadow_alpha(mut self, pct: f32) -> Self { self.push_op(StyleOp::FilterDropShadowAlpha((pct / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn drop_shadow_custom(mut self, dx: f32, dy: f32, blur: f32, color: IssColor) -> Self {
+                self.push_op(StyleOp::FilterDropShadowCustom(CompactShadow::from_px(dx, dy, blur, 0.0, color)));
+                self
+            }
+            #[inline] pub fn grayscale_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::FilterGrayscale((pct / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn hue_rotate(mut self, deg: f32) -> Self { self.push_op(StyleOp::FilterHueRotate(deg)); self }
+            #[inline] pub fn invert_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::FilterInvert((pct / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn saturate(mut self, pct: u16) -> Self { self.push_op(StyleOp::FilterSaturate(f32::from(pct) / 100.0)); self }
+            #[inline] pub fn saturate_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::FilterSaturate(factor.max(0.0))); self }
+            #[inline] pub fn sepia_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::FilterSepia((pct / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn backdrop_filter_raw(mut self, raw: &str) -> Self { self.set_text_str(TextStrSlot::BackdropFilterCustom, raw); self }
+            #[inline] pub fn backdrop_blur_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::BackdropBlur(px.to_px_raw())); self }
+            #[inline] pub fn backdrop_brightness(mut self, pct: u16) -> Self { self.push_op(StyleOp::BackdropBrightness(f32::from(pct) / 100.0)); self }
+            #[inline] pub fn backdrop_brightness_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::BackdropBrightness(factor.max(0.0))); self }
+            #[inline] pub fn backdrop_contrast(mut self, pct: u16) -> Self { self.push_op(StyleOp::BackdropContrast(f32::from(pct) / 100.0)); self }
+            #[inline] pub fn backdrop_contrast_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::BackdropContrast(factor.max(0.0))); self }
+            #[inline] pub fn backdrop_grayscale_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::BackdropGrayscale((pct / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn backdrop_hue_rotate(mut self, deg: f32) -> Self { self.push_op(StyleOp::BackdropHueRotate(deg)); self }
+            #[inline] pub fn backdrop_invert_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::BackdropInvert((pct / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn backdrop_opacity(mut self, pct: u16) -> Self { self.push_op(StyleOp::BackdropOpacity((f32::from(pct) / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn backdrop_opacity_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::BackdropOpacity(factor.clamp(0.0, 1.0))); self }
+            #[inline] pub fn backdrop_saturate(mut self, pct: u16) -> Self { self.push_op(StyleOp::BackdropSaturate(f32::from(pct) / 100.0)); self }
+            #[inline] pub fn backdrop_saturate_factor(mut self, factor: f32) -> Self { self.push_op(StyleOp::BackdropSaturate(factor.max(0.0))); self }
+            #[inline] pub fn backdrop_sepia_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::BackdropSepia((pct / 100.0).clamp(0.0, 1.0))); self }
 
             impl_border_side_group!(border, border_0, border_2, border_4, border_8, border_w, 0b1111);
             impl_border_side_group!(border_t, border_t_0, border_t_2, border_t_4, border_t_8, border_t_w, 0b0001);
