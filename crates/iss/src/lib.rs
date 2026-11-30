@@ -33,6 +33,8 @@
 
 extern crate self as iss;
 
+mod backgrounds;
+mod borders;
 mod decorators;
 mod flex_grid;
 mod iss_box;
@@ -61,21 +63,25 @@ pub use crate::typography::{
 #[doc(hidden)]
 pub use iss_core as __private_core;
 pub use iss_core::{
-    compute_features, palette, parse_classes, AlignContent, AlignItems, AlignSelf, AspectRatio,
-    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdLayout,
-    ColdStorage, ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns,
-    CompactGridTrack, CompiledStyle, ContentValue, DecorationColor, Display, FeatureFlags,
-    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
-    FontVariantNumeric, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation, IssColor, IssLength, IssOffset,
-    IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
-    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition,
-    OptF32, Overflow, OverflowWrap, OverscrollBehavior, ParseError, Position, Px, ResolvedStyle,
-    ShadowPreset, StateStyle, StaticTypo, StyleFlags, StyleOp, StyleRef, TextAlign,
-    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
-    TextOverflow, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, TwStyle, TwUnit,
-    VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility,
-    WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    compute_features, compute_features_full, palette, parse_classes, AlignContent, AlignItems,
+    AlignSelf, AspectRatio, BgAttachment, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
+    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle,
+    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdBackground,
+    ColdBorderOutline, ColdFull, ColdLayout, ColdStorage, ColdTextStrings, ColdTypoStorage,
+    ColdTypoWithStrings, ColdTypography, Columns, CompactGridTrack, CompiledStyle, ContentValue,
+    DecorationColor, Display, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily,
+    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, GradientDirection,
+    GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle,
+    Hyphens, InlineStr, Isolation, IssColor, IssLength, IssOffset, IssStyle, IssTheme,
+    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OptF32,
+    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, ParseError, Position,
+    Px, RadialExtent, RadialShape, ResolvedStyle, ShadowPreset, StateStyle, StaticCold, StaticTypo,
+    StyleFlags, StyleOp, StyleRef, TextAlign, TextColorKeyword, TextDecorationLine,
+    TextDecorationStyle, TextDecorationThickness, TextOverflow, TextStrSlot, TextTransform,
+    TextUnderlineOffset, TextWrap, TwStyle, TwUnit, VariantBuilder, VariantEntry, VariantKey,
+    VariantStorage, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
+    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -86,21 +92,23 @@ pub mod typed {
     pub use crate::{
         box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
         input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, text_tw, tw_resolve,
-        tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf, AspectRatio,
-        BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, Columns,
-        ContentValue, DecorationColor, Display, FeatureFlags, FlexDirection, FlexWrap, Float,
-        FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
-        GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, IntoIss,
-        Isolation, IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex,
-        IssFloatFlow, IssGrid, IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip,
-        IssScrollable, IssStyle, IssText, IssTheme, IssViewport, IssVisibility, JustifyContent,
-        JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage,
-        ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OptF32, Overflow,
-        OverflowWrap, OverscrollBehavior, Position, Px, ResolvedStyle, ShadowPreset, StateStyle,
-        StyleRef, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
-        TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap, TwExt,
-        TwStyle, TwUnit, VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace,
-        WordBreak, ZIndex,
+        tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment,
+        BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize,
+        BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing,
+        BreakEdge, BreakInside, Breakpoint, Clear, Columns, ContentValue, DecorationColor, Display,
+        FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch,
+        FontStyle, FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow,
+        GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, IntoIss, Isolation,
+        IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow,
+        IssGrid, IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable,
+        IssStyle, IssText, IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems,
+        JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition,
+        ListStyleType, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
+        OverflowWrap, OverscrollBehavior, Position, Px, RadialExtent, RadialShape, ResolvedStyle,
+        ShadowPreset, StateStyle, StyleRef, TextAlign, TextColorKeyword, TextDecorationLine,
+        TextDecorationStyle, TextDecorationThickness, TextOverflow, TextTransform,
+        TextUnderlineOffset, TextWrap, TwExt, TwStyle, TwUnit, VariantBuilder, VariantKey,
+        VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
     };
 
     /// Starts a new typed [`IssStyle`] builder (`IssStyle::new()`).
@@ -116,20 +124,23 @@ pub mod short {
     pub use crate::{
         box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
         input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, text_tw, tw, tw_resolve,
-        tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf, AspectRatio,
-        BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, Columns,
-        ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float, FontFamily,
-        FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, GridAutoFlow,
-        GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, IntoIss, Isolation,
-        IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow,
-        IssGrid, IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable,
-        IssStyle, IssText, IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems,
-        JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition,
-        ListStyleType, ObjectFit, ObjectPosition, OptF32, Overflow, OverflowWrap,
-        OverscrollBehavior, Position, Px, ResolvedStyle, StateStyle, StyleRef, TextAlign,
-        TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
-        TextOverflow, TextTransform, TextUnderlineOffset, TextWrap, TwExt, TwStyle, TwUnit,
-        VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+        tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment,
+        BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize,
+        BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing,
+        BreakEdge, BreakInside, Breakpoint, Clear, Columns, ContentValue, DecorationColor, Display,
+        FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+        FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
+        GridTemplate, GridTrack, GridTrackBound, Hyphens, IntoIss, Isolation, IssAspectRatio,
+        IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow, IssGrid, IssHidden,
+        IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable, IssStyle, IssText,
+        IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf,
+        LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+        ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+        OverscrollBehavior, Position, Px, RadialExtent, RadialShape, ResolvedStyle, StateStyle,
+        StyleRef, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
+        TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap, TwExt,
+        TwStyle, TwUnit, VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace,
+        WordBreak, ZIndex,
     };
 
     /// Shorthand for `IssStyle::new()`.
@@ -303,7 +314,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     /// Wraps this widget in a styled Tailwind container.
     fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer>;
@@ -316,7 +327,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
         box_tw(self, classes)
@@ -364,14 +375,14 @@ fn user_padding(style: &StyleRef<'_>) -> Padding {
 
 #[inline]
 fn border_padding(style: &StyleRef<'_>) -> Padding {
-    let [bt, br, bb, bl] = style.resolved_border_widths();
+    let [bt, br, bb, bl] = style.effective_border_widths();
     Padding { top: bt, right: br, bottom: bb, left: bl }
 }
 
 #[inline]
 fn effective_padding(style: &StyleRef<'_>) -> Padding {
     let [t, r, b, l] = style.resolved_padding();
-    let [bt, br, bb, bl] = style.resolved_border_widths();
+    let [bt, br, bb, bl] = style.effective_border_widths();
     Padding {
         top: t + bt,
         right: r + br,
@@ -384,7 +395,7 @@ fn effective_padding(style: &StyleRef<'_>) -> Padding {
 fn content_box_extra(style: &StyleRef<'_>) -> Size {
     if style.box_sizing() == Some(BoxSizing::Content) {
         let [pt, pr, pb, pl] = style.resolved_padding();
-        let [bt, br, bb, bl] = style.resolved_border_widths();
+        let [bt, br, bb, bl] = style.effective_border_widths();
         Size::new(pl + pr + bl + br, pt + pb + bt + bb)
     } else {
         Size::ZERO
@@ -551,6 +562,8 @@ fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
         };
         bt + pt + content_offset + lh * 0.5 + sz * 0.35
     });
+    let [pt, pr, pb, pl] = style.resolved_padding();
+    let [bt, br, bb, bl] = style.effective_border_widths();
     FlexGridItemMeta {
         flex_basis: style.flex_basis(),
         flex_grow: style.flex_grow(),
@@ -571,6 +584,8 @@ fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
         baseline_hint,
         vertical_align: style.vertical_align(),
         font_size: style.font_size().unwrap_or(16.0),
+        min_box_x: pl + pr + bl + br,
+        min_box_y: pt + pb + bt + bb,
     }
 }
 
@@ -587,7 +602,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     if style.is_hidden() {
         return IssHidden::new().into();
@@ -596,7 +611,7 @@ where
     let extra = content_box_extra(style);
     let (width, height, needs_sized) = resolve_box_lengths(style);
     let bg = style.resolved_bg(None).map(to_iced_color);
-    let border_widths = style.resolved_border_widths();
+    let border_widths = style.effective_border_widths();
     let border_color = resolve_border_color(style);
     let border_radius = style.resolved_border_radius();
     let has_radius = style.has_border_radius();
@@ -781,6 +796,22 @@ where
         FlexGridItemMeta::default()
     };
 
+    let border_style = style.border_style().unwrap_or(BorderStyle::Solid);
+    let border_colors = if border_widths.iter().any(|&w| w > 0.0)
+        && !matches!(border_style, BorderStyle::None | BorderStyle::Hidden)
+    {
+        style
+            .resolved_border_side_colors()
+            .map(to_iced_color)
+    } else {
+        [Color::TRANSPARENT; 4]
+    };
+    let outline = style
+        .resolved_outline()
+        .map(|(ow, ost, ocol, ooff)| (ow, ost, to_iced_color(ocol), ooff));
+    let cold_bg = style.cold_bg().copied();
+    let opacity = style.opacity().unwrap_or(1.0);
+
     let margin = style.resolved_margin();
     let cfg = IssBoxConfig {
         width,
@@ -792,11 +823,15 @@ where
         align_x: align_x_override,
         align_y: align_y_override,
         background: bg,
+        cold_bg,
+        opacity,
         border_widths,
-        border_color,
+        border_colors,
+        border_style,
         border_radius,
         shadow,
         text_color,
+        outline,
         is_scrollable,
         is_clipped,
         clip_x,
@@ -857,7 +892,10 @@ where
 fn make_divider<'a, Message, Theme, Renderer>(
     width: Length,
     height: Length,
+    thickness: f32,
+    horizontal: bool,
     color: Color,
+    style: BorderStyle,
 ) -> Element<'a, Message, Theme, Renderer>
 where
     Message: 'a,
@@ -865,14 +903,18 @@ where
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::Renderer + 'a,
 {
-    Container::new(Space::new(0, 0))
-        .width(width)
-        .height(height)
-        .style(move |_theme: &Theme| container::Style {
-            background: Some(Background::Color(color)),
-            ..Default::default()
-        })
-        .into()
+    if style == BorderStyle::Solid {
+        Container::new(Space::new(0, 0))
+            .width(width)
+            .height(height)
+            .style(move |_theme: &Theme| container::Style {
+                background: Some(Background::Color(color)),
+                ..Default::default()
+            })
+            .into()
+    } else {
+        crate::borders::IssDivider::new(width, height, thickness, horizontal, color, style).into()
+    }
 }
 
 /// Wraps any element in a Tailwind-styled container (zero-overhead native `Container` fast path
@@ -886,7 +928,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     let style = classes.into_iss();
     let align_x = match style.justify_content() {
@@ -913,7 +955,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     let style = classes.into_iss();
     let align_x = match style.justify_content() {
@@ -940,7 +982,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     col_tw_impl(children, &classes.into_iss(), true)
 }
@@ -956,7 +998,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     row_tw_impl(children, &classes.into_iss(), true)
 }
@@ -971,7 +1013,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     if style.is_hidden() {
         return IssHidden::new().into();
@@ -998,7 +1040,12 @@ where
     let gap_x = style.gap_x().unwrap_or(0.0) + style.space_x().unwrap_or(0.0);
     let gap_y = style.gap_y().unwrap_or(0.0);
     let justify = style.justify_content().unwrap_or(JustifyContent::Start);
-    let divide_w = style.divide_x().filter(|&w| w > 0.0);
+    let divide_style = style.divide_style().unwrap_or(BorderStyle::Solid);
+    let divide_w = if matches!(divide_style, BorderStyle::None | BorderStyle::Hidden) {
+        None
+    } else {
+        style.divide_x().filter(|&w| w > 0.0)
+    };
 
     if let Some(dw) = divide_w {
         let clip_hook = style.is_clipped() && style.has_border_radius();
@@ -1018,7 +1065,14 @@ where
                     } else if gap_x > 0.0 {
                         out.push(Space::with_width(Length::Fixed(gap_x)).into());
                     }
-                    out.push(make_divider(Length::Fixed(dw), Length::Fill, dcol));
+                    out.push(make_divider(
+                        Length::Fixed(dw),
+                        Length::Fill,
+                        dw,
+                        false,
+                        dcol,
+                        divide_style,
+                    ));
                 }
             }
             (out, 0.0)
@@ -1104,7 +1158,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     row_tw_impl(children, &classes.into_iss(), false)
 }
@@ -1119,7 +1173,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     if style.is_hidden() {
         return IssHidden::new().into();
@@ -1146,7 +1200,12 @@ where
     let gap_x = style.gap_x().unwrap_or(0.0);
     let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
     let justify = style.justify_content().unwrap_or(JustifyContent::Start);
-    let divide_w = style.divide_y().filter(|&w| w > 0.0);
+    let divide_style = style.divide_style().unwrap_or(BorderStyle::Solid);
+    let divide_w = if matches!(divide_style, BorderStyle::None | BorderStyle::Hidden) {
+        None
+    } else {
+        style.divide_y().filter(|&w| w > 0.0)
+    };
 
     if let Some(dw) = divide_w {
         let clip_hook = style.is_clipped() && style.has_border_radius();
@@ -1166,7 +1225,14 @@ where
                     } else if gap_y > 0.0 {
                         out.push(Space::with_height(Length::Fixed(gap_y)).into());
                     }
-                    out.push(make_divider(Length::Fill, Length::Fixed(dw), dcol));
+                    out.push(make_divider(
+                        Length::Fill,
+                        Length::Fixed(dw),
+                        dw,
+                        true,
+                        dcol,
+                        divide_style,
+                    ));
                 }
             }
             (out, 0.0)
@@ -1256,7 +1322,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     col_tw_impl(children, &classes.into_iss(), false)
 }
@@ -1271,7 +1337,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     let style = classes.into_iss();
     match style.flex_direction() {
@@ -1291,7 +1357,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     let style = classes.into_iss();
     if style.is_hidden() {
@@ -1329,7 +1395,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     let style = classes.into_iss();
     if style.is_hidden() {
@@ -1395,7 +1461,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     let style = classes.into_iss();
     if style.is_hidden() {
@@ -1458,7 +1524,7 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'a,
 {
     let style = classes.into_iss();
     if style.is_hidden() {
@@ -1491,7 +1557,9 @@ where
     Theme: container::Catalog + text::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as text::Catalog>::Class<'a>: From<text::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'a,
 {
     let style = classes.into_iss();
     if style.is_hidden() {
@@ -1593,11 +1661,15 @@ where
         align_x: None,
         align_y: None,
         background: None,
+        cold_bg: None,
+        opacity: 1.0,
         border_widths: [0.0; 4],
-        border_color: Color::TRANSPARENT,
+        border_colors: [Color::TRANSPARENT; 4],
+        border_style: BorderStyle::Solid,
         border_radius: [0.0; 4],
         shadow: Shadow::default(),
         text_color: None,
+        outline: None,
         is_scrollable: false,
         is_clipped: false,
         clip_x: false,
@@ -1695,7 +1767,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'a,
 {
     let style = classes.into_iss();
     if style.is_hidden() {
@@ -1757,7 +1831,9 @@ where
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     <Theme as text::Catalog>::Class<'a>: From<text::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'a,
 {
     let style = classes.into_iss();
     if style.is_hidden() {
@@ -2398,5 +2474,68 @@ mod tests {
             ],
             tw!("list-disc list-outside pl-5 text-zinc-200"),
         );
+    }
+
+    const COMPILE_TIME_M9_BG: TwStyle = tw!(
+        "bg-linear-to-br/oklab from-indigo-500 from-10% via-sky-500 via-50% to-emerald-500 to-90% \
+         bg-clip-padding bg-origin-content bg-center bg-no-repeat bg-cover bg-fixed"
+    );
+
+    const COMPILE_TIME_M9_BORDERS: TwStyle = tw!(
+        "rounded-4xl rounded-ss-lg border-4 border-dashed border-t-rose-500 border-r-sky-500 \
+         border-b-emerald-500 border-l-amber-400 outline-2 outline-dotted outline-cyan-400 \
+         outline-offset-4 divide-y-2 divide-dashed divide-zinc-700"
+    );
+
+    #[test]
+    fn milestone9_compile_time_macro_and_typed_builder_parity() {
+        let typed_bg = IssStyle::new()
+            .bg_linear_to_br()
+            .bg_interp(GradientInterp::Oklab)
+            .from_color(palette::INDIGO_500)
+            .from_pct(10.0)
+            .via_color(palette::SKY_500)
+            .via_pct(50.0)
+            .to_color(palette::EMERALD_500)
+            .to_pct(90.0)
+            .bg_clip_padding()
+            .bg_origin_content()
+            .bg_center()
+            .bg_no_repeat()
+            .bg_cover()
+            .bg_fixed();
+        assert_eq!(COMPILE_TIME_M9_BG, typed_bg);
+        assert!((COMPILE_TIME_M9_BG.features().0 & FeatureFlags::HAS_BG_EFFECTS.0) != 0);
+        assert!((COMPILE_TIME_M9_BG.features().0 & FeatureFlags::HAS_BORDER_OUTLINE.0) == 0);
+
+        let typed_borders = IssStyle::new()
+            .rounded_4xl()
+            .rounded_ss_lg()
+            .border_4()
+            .border_dashed()
+            .border_t_color(palette::ROSE_500)
+            .border_r_color(palette::SKY_500)
+            .border_b_color(palette::EMERALD_500)
+            .border_l_color(palette::AMBER_400)
+            .outline_2()
+            .outline_dotted()
+            .outline_color(palette::CYAN_400)
+            .outline_offset_4()
+            .divide_y_2()
+            .divide_dashed()
+            .divide_color(palette::ZINC_700);
+        assert_eq!(COMPILE_TIME_M9_BORDERS, typed_borders);
+        assert!((COMPILE_TIME_M9_BORDERS.features().0 & FeatureFlags::HAS_BORDER_OUTLINE.0) != 0);
+        assert!((COMPILE_TIME_M9_BORDERS.features().0 & FeatureFlags::HAS_BG_EFFECTS.0) == 0);
+
+        // Fast-path preservation: plain border + solid bg keeps FeatureFlags::NONE
+        let plain = tw!("p-4 bg-zinc-900 border border-zinc-700 rounded-xl");
+        assert_eq!(plain.features(), FeatureFlags::NONE);
+
+        // Widgets build cleanly with default iced::Renderer
+        let _grad_card: Element<'_, (), iced::Theme, iced::Renderer> =
+            box_tw(Space::new(80, 40), COMPILE_TIME_M9_BG);
+        let _border_card: Element<'_, (), iced::Theme, iced::Renderer> =
+            box_tw(Space::new(80, 40), COMPILE_TIME_M9_BORDERS);
     }
 }

@@ -7,11 +7,11 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AspectRatio, ColdLayout, ColdTextStrings, ColdTypography, Columns,
-    CompactGridTrack, DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp,
-    LineHeight, OptF32, StyleOp, TextDecorationThickness, TextUnderlineOffset, VariantEntry,
-    VerticalAlign, ZIndex,
+    parse_classes, AspectRatio, BgCoord, BgSize, BgSizeDim, ColdBackground, ColdBorderOutline,
+    ColdLayout, ColdTextStrings, ColdTypography, Columns, CompactGridTrack, DecorationColor,
+    FontStretch, FontWeight, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle, IssColor,
+    IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp, LineHeight, OptF32, OutlineColor,
+    StyleOp, TextDecorationThickness, TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -420,7 +420,131 @@ fn emit_cold_text_strings(s: &ColdTextStrings) -> String {
     format!("_i::ColdTextStrings{{{},.._i::ColdTextStrings::EMPTY}}", f.join(","))
 }
 
-fn emit_cold(c: &ColdLayout) -> String {
+fn emit_bg_coord(c: BgCoord) -> String {
+    match c {
+        BgCoord::Percent(p) => format!("_i::BgCoord::Percent({p:?})"),
+        BgCoord::Px(px) => format!("_i::BgCoord::Px({px:?})"),
+    }
+}
+
+fn emit_bg_size_dim(d: BgSizeDim) -> String {
+    match d {
+        BgSizeDim::Auto => String::from("_i::BgSizeDim::Auto"),
+        BgSizeDim::Percent(p) => format!("_i::BgSizeDim::Percent({p:?})"),
+        BgSizeDim::Px(px) => format!("_i::BgSizeDim::Px({px:?})"),
+    }
+}
+
+fn emit_bg_size(s: BgSize) -> String {
+    match s {
+        BgSize::Auto => String::from("_i::BgSize::Auto"),
+        BgSize::Cover => String::from("_i::BgSize::Cover"),
+        BgSize::Contain => String::from("_i::BgSize::Contain"),
+        BgSize::Custom(w, h) => {
+            format!("_i::BgSize::Custom({},{})", emit_bg_size_dim(w), emit_bg_size_dim(h))
+        }
+    }
+}
+
+fn emit_outline_color(c: OutlineColor) -> String {
+    match c {
+        OutlineColor::Color(col) => format!("_i::OutlineColor::Color({})", emit_color(col)),
+        OutlineColor::Inherit => String::from("_i::OutlineColor::Inherit"),
+        OutlineColor::Current => String::from("_i::OutlineColor::Current"),
+    }
+}
+
+fn emit_cold_bg(b: &ColdBackground) -> String {
+    let mut f: Vec<String> = Vec::new();
+    if let Some(v) = b.attachment { f.push(format!("attachment:Some(_i::BgAttachment::{v:?})")); }
+    if let Some(v) = b.clip { f.push(format!("clip:Some(_i::BgClip::{v:?})")); }
+    if let Some(v) = b.origin { f.push(format!("origin:Some(_i::BgOrigin::{v:?})")); }
+    if let Some(v) = b.color_keyword { f.push(format!("color_keyword:Some(_i::BgColorKeyword::{v:?})")); }
+    if let Some(v) = b.position_x { f.push(format!("position_x:Some({})", emit_bg_coord(v))); }
+    if let Some(v) = b.position_y { f.push(format!("position_y:Some({})", emit_bg_coord(v))); }
+    if let Some(v) = b.repeat { f.push(format!("repeat:Some(_i::BgRepeat::{v:?})")); }
+    if let Some(v) = b.size { f.push(format!("size:Some({})", emit_bg_size(v))); }
+    if let Some(v) = b.image_kind { f.push(format!("image_kind:Some(_i::BgImageKind::{v:?})")); }
+    if let Some(v) = b.linear_dir { f.push(format!("linear_dir:Some(_i::GradientDirection::{v:?})")); }
+    if b.angle_deg.is_some() { f.push(format!("angle_deg:{}", emit_opt_f32(b.angle_deg))); }
+    if let Some(v) = b.radial_shape { f.push(format!("radial_shape:Some(_i::RadialShape::{v:?})")); }
+    if let Some(v) = b.radial_extent { f.push(format!("radial_extent:Some(_i::RadialExtent::{v:?})")); }
+    if let Some(v) = b.grad_at_x { f.push(format!("grad_at_x:Some({})", emit_bg_coord(v))); }
+    if let Some(v) = b.grad_at_y { f.push(format!("grad_at_y:Some({})", emit_bg_coord(v))); }
+    if let Some(v) = b.interp { f.push(format!("interp:Some(_i::GradientInterp::{v:?})")); }
+    if let Some(v) = b.from_color { f.push(format!("from_color:Some({})", emit_color(v))); }
+    if b.from_pos.is_some() { f.push(format!("from_pos:{}", emit_opt_f32(b.from_pos))); }
+    if let Some(v) = b.via_color { f.push(format!("via_color:Some({})", emit_color(v))); }
+    if b.via_pos.is_some() { f.push(format!("via_pos:{}", emit_opt_f32(b.via_pos))); }
+    if let Some(v) = b.to_color { f.push(format!("to_color:Some({})", emit_color(v))); }
+    if b.to_pos.is_some() { f.push(format!("to_pos:{}", emit_opt_f32(b.to_pos))); }
+    if !b.arbitrary_image.is_empty() {
+        f.push(format!(
+            "arbitrary_image:_i::InlineStr::from_str({:?})",
+            b.arbitrary_image.as_str()
+        ));
+    }
+    if f.is_empty() {
+        String::from("_i::ColdBackground::EMPTY")
+    } else {
+        format!("_i::ColdBackground{{{},.._i::ColdBackground::EMPTY}}", f.join(","))
+    }
+}
+
+fn emit_cold_border(b: &ColdBorderOutline) -> String {
+    let mut f: Vec<String> = Vec::new();
+    if b.has_per_side_colors() {
+        let items: Vec<String> = b
+            .side_colors
+            .iter()
+            .map(|c| match c {
+                Some(col) => format!("Some({})", emit_color(*col)),
+                None => String::from("None"),
+            })
+            .collect();
+        f.push(format!("side_colors:[{}]", items.join(",")));
+    }
+    if let Some(v) = b.border_color_keyword {
+        f.push(format!("border_color_keyword:Some(_i::BorderColorKeyword::{v:?})"));
+    }
+    if let Some(v) = b.border_style {
+        f.push(format!("border_style:Some(_i::BorderStyle::{v:?})"));
+    }
+    if let Some(v) = b.divide_style {
+        f.push(format!("divide_style:Some(_i::BorderStyle::{v:?})"));
+    }
+    if let Some(v) = b.divide_color_keyword {
+        f.push(format!("divide_color_keyword:Some(_i::BorderColorKeyword::{v:?})"));
+    }
+    if b.divide_x_reverse {
+        f.push(String::from("divide_x_reverse:true"));
+    }
+    if b.divide_y_reverse {
+        f.push(String::from("divide_y_reverse:true"));
+    }
+    if b.outline_width.is_some() {
+        f.push(format!("outline_width:{}", emit_opt_f32(b.outline_width)));
+    }
+    if let Some(v) = b.outline_color {
+        f.push(format!("outline_color:Some({})", emit_outline_color(v)));
+    }
+    if let Some(v) = b.outline_style {
+        f.push(format!("outline_style:Some(_i::OutlineStyle::{v:?})"));
+    }
+    if b.outline_offset.is_some() {
+        f.push(format!("outline_offset:{}", emit_opt_f32(b.outline_offset)));
+    }
+    if f.is_empty() {
+        String::from("_i::ColdBorderOutline::EMPTY")
+    } else {
+        format!(
+            "_i::ColdBorderOutline{{{},.._i::ColdBorderOutline::EMPTY}}",
+            f.join(",")
+        )
+    }
+}
+
+fn emit_cold_layout_val(c: &ColdLayout) -> String {
     let mut f: Vec<String> = Vec::new();
     if let Some(v) = c.min_width { f.push(format!("min_width:Some({})", emit_length(v))); }
     if let Some(v) = c.max_width { f.push(format!("max_width:Some({})", emit_length(v))); }
@@ -475,7 +599,11 @@ fn emit_cold(c: &ColdLayout) -> String {
     if c.divide_y.is_some() { f.push(format!("divide_y:{}", emit_opt_f32(c.divide_y))); }
     if let Some(v) = c.divide_color { f.push(format!("divide_color:Some({})", emit_color(v))); }
 
-    format!("&_i::ColdLayout{{{},.._i::ColdLayout::EMPTY}}", f.join(","))
+    if f.is_empty() {
+        String::from("_i::ColdLayout::EMPTY")
+    } else {
+        format!("_i::ColdLayout{{{},.._i::ColdLayout::EMPTY}}", f.join(","))
+    }
 }
 
 fn emit_op(op: StyleOp) -> String {
@@ -555,15 +683,60 @@ fn emit_op(op: StyleOp) -> String {
         StyleOp::PosLeft(o) => format!("_i::StyleOp::PosLeft({})", emit_offset(o)),
         StyleOp::ZIndex(z) => format!("_i::StyleOp::ZIndex({})", emit_z_index(z)),
         StyleOp::Bg(c) => format!("_i::StyleOp::Bg({})", emit_color(c)),
+        StyleOp::BgColorKeyword(v) => format!("_i::StyleOp::BgColorKeyword(_i::BgColorKeyword::{v:?})"),
+        StyleOp::BgAttachment(v) => format!("_i::StyleOp::BgAttachment(_i::BgAttachment::{v:?})"),
+        StyleOp::BgClip(v) => format!("_i::StyleOp::BgClip(_i::BgClip::{v:?})"),
+        StyleOp::BgOrigin(v) => format!("_i::StyleOp::BgOrigin(_i::BgOrigin::{v:?})"),
+        StyleOp::BgPositionPreset(v) => format!("_i::StyleOp::BgPositionPreset(_i::BgPositionPreset::{v:?})"),
+        StyleOp::BgPosX(c) => format!("_i::StyleOp::BgPosX({})", emit_bg_coord(c)),
+        StyleOp::BgPosY(c) => format!("_i::StyleOp::BgPosY({})", emit_bg_coord(c)),
+        StyleOp::BgRepeat(v) => format!("_i::StyleOp::BgRepeat(_i::BgRepeat::{v:?})"),
+        StyleOp::BgSizePreset(v) => format!("_i::StyleOp::BgSizePreset(_i::BgSizePreset::{v:?})"),
+        StyleOp::BgSizeX(d) => format!("_i::StyleOp::BgSizeX({})", emit_bg_size_dim(d)),
+        StyleOp::BgSizeY(d) => format!("_i::StyleOp::BgSizeY({})", emit_bg_size_dim(d)),
+        StyleOp::BgImageNone => String::from("_i::StyleOp::BgImageNone"),
+        StyleOp::BgLinearDir(v) => format!("_i::StyleOp::BgLinearDir(_i::GradientDirection::{v:?})"),
+        StyleOp::BgLinearAngle(deg) => format!("_i::StyleOp::BgLinearAngle({deg:?})"),
+        StyleOp::BgRadial => String::from("_i::StyleOp::BgRadial"),
+        StyleOp::BgRadialShape(v) => format!("_i::StyleOp::BgRadialShape(_i::RadialShape::{v:?})"),
+        StyleOp::BgRadialExtent(v) => format!("_i::StyleOp::BgRadialExtent(_i::RadialExtent::{v:?})"),
+        StyleOp::BgGradAtX(c) => format!("_i::StyleOp::BgGradAtX({})", emit_bg_coord(c)),
+        StyleOp::BgGradAtY(c) => format!("_i::StyleOp::BgGradAtY({})", emit_bg_coord(c)),
+        StyleOp::BgConic(deg) => format!("_i::StyleOp::BgConic({deg:?})"),
+        StyleOp::BgInterp(v) => format!("_i::StyleOp::BgInterp(_i::GradientInterp::{v:?})"),
+        StyleOp::BgFromColor(c) => format!("_i::StyleOp::BgFromColor({})", emit_color(c)),
+        StyleOp::BgFromPos(p) => format!("_i::StyleOp::BgFromPos({p:?})"),
+        StyleOp::BgViaColor(c) => format!("_i::StyleOp::BgViaColor({})", emit_color(c)),
+        StyleOp::BgViaPos(p) => format!("_i::StyleOp::BgViaPos({p:?})"),
+        StyleOp::BgViaNone => String::from("_i::StyleOp::BgViaNone"),
+        StyleOp::BgToColor(c) => format!("_i::StyleOp::BgToColor({})", emit_color(c)),
+        StyleOp::BgToPos(p) => format!("_i::StyleOp::BgToPos({p:?})"),
+        StyleOp::BgImageStrReset => String::from("_i::StyleOp::BgImageStrReset"),
+        StyleOp::BgImageStrChunk { len, bytes } => {
+            format!("_i::StyleOp::BgImageStrChunk{{len:{len},bytes:{bytes:?}}}")
+        }
         StyleOp::Opacity(op) => format!("_i::StyleOp::Opacity({op:?})"),
         StyleOp::BorderWidth { mask, px } => format!("_i::StyleOp::BorderWidth{{mask:{mask},px:{px:?}}}"),
         StyleOp::BorderColor(c) => format!("_i::StyleOp::BorderColor({})", emit_color(c)),
+        StyleOp::BorderSideColor { mask, color } => {
+            format!("_i::StyleOp::BorderSideColor{{mask:{mask},color:{}}}", emit_color(color))
+        }
+        StyleOp::BorderColorKeyword(v) => format!("_i::StyleOp::BorderColorKeyword(_i::BorderColorKeyword::{v:?})"),
+        StyleOp::BorderStyle(v) => format!("_i::StyleOp::BorderStyle(_i::BorderStyle::{v:?})"),
         StyleOp::BorderRadius { mask, px } => format!("_i::StyleOp::BorderRadius{{mask:{mask},px:{px:?}}}"),
         StyleOp::RingWidth(w) => format!("_i::StyleOp::RingWidth({w:?})"),
         StyleOp::RingColor(c) => format!("_i::StyleOp::RingColor({})", emit_color(c)),
         StyleOp::DivideX(w) => format!("_i::StyleOp::DivideX({w:?})"),
         StyleOp::DivideY(w) => format!("_i::StyleOp::DivideY({w:?})"),
         StyleOp::DivideColor(c) => format!("_i::StyleOp::DivideColor({})", emit_color(c)),
+        StyleOp::DivideColorKeyword(v) => format!("_i::StyleOp::DivideColorKeyword(_i::BorderColorKeyword::{v:?})"),
+        StyleOp::DivideStyle(v) => format!("_i::StyleOp::DivideStyle(_i::BorderStyle::{v:?})"),
+        StyleOp::DivideXReverse => String::from("_i::StyleOp::DivideXReverse"),
+        StyleOp::DivideYReverse => String::from("_i::StyleOp::DivideYReverse"),
+        StyleOp::OutlineWidth(w) => format!("_i::StyleOp::OutlineWidth({w:?})"),
+        StyleOp::OutlineColor(c) => format!("_i::StyleOp::OutlineColor({})", emit_outline_color(c)),
+        StyleOp::OutlineStyle(v) => format!("_i::StyleOp::OutlineStyle(_i::OutlineStyle::{v:?})"),
+        StyleOp::OutlineOffset(px) => format!("_i::StyleOp::OutlineOffset({px:?})"),
         StyleOp::FontSize { px, paired_lh_idx } => format!("_i::StyleOp::FontSize{{px:{px:?},paired_lh_idx:{paired_lh_idx}}}"),
         StyleOp::LineHeight(lh) => format!("_i::StyleOp::LineHeight({})", emit_line_height(lh)),
         StyleOp::FontWeight(v) => format!("_i::StyleOp::FontWeight({})", emit_font_weight(v)),
@@ -616,11 +789,15 @@ fn emit_variants(entries: &[VariantEntry]) -> String {
 
 fn emit_compiled_style(s: &IssStyle) -> String {
     let cold_opt = s.cold.as_ref().filter(|c| !c.is_empty());
+    let bg_opt = s.cold.bg_ref().filter(|b| !b.is_empty());
+    let border_opt = s.cold.border_ref().filter(|b| !b.is_empty());
     let typo_opt = s.typo.as_ref().filter(|t| !t.is_empty());
     let strs_opt = s.typo.strings_ref().filter(|st| !st.is_empty());
     let variants = s.variants.as_slice();
     if s.hot == HotStyle::EMPTY
         && cold_opt.is_none()
+        && bg_opt.is_none()
+        && border_opt.is_none()
         && typo_opt.is_none()
         && strs_opt.is_none()
         && variants.is_empty()
@@ -632,8 +809,25 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     if s.hot != HotStyle::EMPTY {
         fields.push(format!("hot:{}", emit_hot(&s.hot)));
     }
-    if let Some(c) = cold_opt {
-        fields.push(format!("cold:Some({})", emit_cold(c)));
+    match (cold_opt, bg_opt, border_opt) {
+        (None, None, None) => {}
+        (Some(c), None, None) => {
+            fields.push(format!("cold:_i::StaticCold::Layout(&{})", emit_cold_layout_val(c)));
+        }
+        (None, Some(b), None) => {
+            fields.push(format!("cold:_i::StaticCold::Bg(&{})", emit_cold_bg(b)));
+        }
+        (None, None, Some(bo)) => {
+            fields.push(format!("cold:_i::StaticCold::Border(&{})", emit_cold_border(bo)));
+        }
+        (l, b, bo) => {
+            let l_expr = l.map_or_else(|| String::from("_i::ColdLayout::EMPTY"), emit_cold_layout_val);
+            let b_expr = b.map_or_else(|| String::from("_i::ColdBackground::EMPTY"), emit_cold_bg);
+            let bo_expr = bo.map_or_else(|| String::from("_i::ColdBorderOutline::EMPTY"), emit_cold_border);
+            fields.push(format!(
+                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr}}})"
+            ));
+        }
     }
     match (typo_opt, strs_opt) {
         (_, Some(st)) => {

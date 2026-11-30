@@ -934,7 +934,7 @@ impl ParityFixture {
     }
 }
 
-/// Returns all 32 Tailwind CSS v4 Docs parity fixtures (Pages 1-32, with Page 13 tested at both 360px and 720px: 33 runs).
+/// Returns all 36 Tailwind CSS v4 Docs parity fixtures (Pages 1-36, with Page 13 tested at both 360px and 720px: 37 runs).
 pub fn all_fixtures() -> Vec<ParityFixture> {
     vec![
         page_01_spacing(),
@@ -970,6 +970,10 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_30_text_decoration(),
         page_31_clamp_whitespace_wrap(),
         page_32_lists_indent_align(),
+        page_33_bg_linear_gradients(),
+        page_34_bg_radial_conic_size_pos(),
+        page_35_border_styles_logical(),
+        page_36_outlines(),
     ]
 }
 
@@ -3666,6 +3670,431 @@ pub fn page_32_lists_indent_align() -> ParityFixture {
                                 ParityNode::box_with(
                                     "w-6 h-5 inline-flex text-xs bg-amber-400 rounded-sm align-super items-center justify-center",
                                     ParityNode::text("S", "text-xs font-bold text-[#141416]"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 33: Linear Gradients, Color Stops & Background Clip (`bg-linear-to-*`, `bg-linear-<angle>`,
+/// `/srgb`, `/oklab`, `/oklch`, `from-*`/`via-*`/`to-*` stop positions, `bg-clip-border/padding/content`).
+pub fn page_33_bg_linear_gradients() -> ParityFixture {
+    ParityFixture::standard(
+        "page_33_bg_linear_gradients",
+        "Page 33: Linear Gradients, Color Stops & Background Clip",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: Cardinal & Diagonal directions
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Linear Directions", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-linear-to-r from-indigo-500 to-emerald-500 rounded-lg",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-linear-to-b from-sky-500 to-violet-600 rounded-lg",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-linear-to-br from-rose-500 to-amber-400 rounded-lg",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-linear-to-tr from-cyan-400 to-fuchsia-500 rounded-lg",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: Angles & Color-Space Interpolation
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Angles & Interp", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-linear-45 from-sky-500 to-rose-500 rounded-lg",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-linear-135/srgb from-indigo-500 to-emerald-400 rounded-lg",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-linear-to-r/oklab from-blue-500 to-amber-400 rounded-lg",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-linear-to-r/oklch from-rose-500 to-cyan-400 rounded-lg",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: Color Stops (`from-*`, `via-*`, `to-*` + stop percentages)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Color Stops", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::empty_box(
+                            "w-full flex-1 bg-linear-to-r from-indigo-500 via-sky-500 to-emerald-500 rounded-lg",
+                        ),
+                        ParityNode::empty_box(
+                            "w-full flex-1 bg-linear-to-r from-rose-500 from-20% via-amber-400 via-55% to-teal-400 to-90% rounded-lg",
+                        ),
+                        ParityNode::empty_box(
+                            "w-full flex-1 bg-linear-to-br from-[#F5E027] via-orange-500 to-rose-600 rounded-2xl",
+                        ),
+                    ],
+                ),
+                // Q4: Background Clip (`bg-clip-border`, `bg-clip-padding`, `bg-clip-content`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Background Clip", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2 items-stretch",
+                            vec![
+                                ParityNode::box_with(
+                                    "flex-1 h-full p-2 border-4 border-dashed border-white/60 bg-sky-500 bg-clip-border rounded-lg items-center justify-center",
+                                    ParityNode::text("B", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "flex-1 h-full p-2 border-4 border-dashed border-white/60 bg-emerald-500 bg-clip-padding rounded-lg items-center justify-center",
+                                    ParityNode::text("P", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "flex-1 h-full p-2 border-4 border-dashed border-white/60 bg-violet-500 bg-clip-content rounded-lg items-center justify-center",
+                                    ParityNode::text("C", "text-xs font-bold text-white"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 34: Radial & Conic Gradients, `bg-size`, `bg-position`, `bg-repeat`, and `bg-origin`.
+pub fn page_34_bg_radial_conic_size_pos() -> ParityFixture {
+    ParityFixture::standard(
+        "page_34_bg_radial_conic_size_pos",
+        "Page 34: Radial & Conic Gradients, Size, Position, Repeat & Origin",
+        98.0,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: Radial gradients (`bg-radial`, `bg-radial-[at_25%_25%]`, `circle at 75% 50%`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Radial Gradients", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-radial from-sky-400 via-indigo-600 to-zinc-900 rounded-xl",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-radial-[at_25%_25%] from-amber-300 via-rose-500 to-zinc-900 rounded-xl",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-radial-[circle_at_75%_50%] from-emerald-400 to-zinc-900 rounded-xl",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: Conic gradients (`bg-conic`, `bg-conic-180`, `bg-conic-[from_90deg_at_50%_50%]`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Conic Gradients", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-conic from-sky-500 via-violet-500 to-sky-500 rounded-xl",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-conic-180 from-amber-400 via-rose-500 to-amber-400 rounded-xl",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-conic-[from_90deg_at_50%_50%] from-emerald-400 via-cyan-400 to-emerald-400 rounded-full",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: Size & Position (`bg-size-[28px_28px]`, `bg-no-repeat`, `bg-top-left/center/bottom-right`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Size & Position", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-zinc-800 bg-radial from-[#F5E027] to-rose-500 bg-size-[28px_28px] bg-no-repeat bg-top-left rounded-lg",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-zinc-800 bg-radial from-sky-400 to-indigo-600 bg-size-[28px_28px] bg-no-repeat bg-center rounded-lg",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full bg-zinc-800 bg-radial from-emerald-400 to-teal-700 bg-size-[28px_28px] bg-no-repeat bg-bottom-right rounded-lg",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: Repeat & Origin (`bg-repeat`, `bg-repeat-x`, `bg-repeat-y`, `bg-origin-content`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Repeat & Origin", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 bg-linear-to-br from-sky-500 to-indigo-600 bg-size-[20px_20px] bg-repeat rounded-md",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 bg-linear-to-r from-amber-400 to-rose-500 bg-size-[24px_20px] bg-repeat-x bg-top rounded-md",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 bg-linear-to-b from-emerald-400 to-cyan-500 bg-size-[24px_16px] bg-repeat-y bg-left rounded-md",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full border-4 border-white/30 p-2 bg-linear-to-r from-violet-500 to-fuchsia-500 bg-origin-content bg-clip-content rounded-md",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 35: Border Styles, Per-Side Border Colors, Logical Radii/Widths & Styled Dividers.
+pub fn page_35_border_styles_logical() -> ParityFixture {
+    ParityFixture::standard(
+        "page_35_border_styles_logical",
+        "Page 35: Border Styles, Per-Side Colors, Logical Borders & Styled Dividers",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: Border Styles (`solid`, `dashed`, `dotted`, `double`, `none`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Border Styles", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "w-full h-full border-2 border-solid border-sky-400 bg-zinc-800 rounded-md",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full border-2 border-dashed border-emerald-400 bg-zinc-800 rounded-md",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full border-2 border-dotted border-amber-400 bg-zinc-800 rounded-md",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full border-4 border-double border-rose-400 bg-zinc-800 rounded-md",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: Per-Side Border Colors (`border-t/r/b/l-*`, `border-x/y-*`, `border-none`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Per-Side Colors", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border-4 border-t-rose-500 border-r-sky-500 border-b-emerald-500 border-l-amber-400 bg-zinc-800",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border-4 border-t-violet-400 border-r-cyan-400 border-b-[#F5E027] border-l-rose-400 bg-zinc-800 rounded-xl",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border-4 border-x-sky-400 border-y-emerald-400 bg-zinc-800 rounded-lg",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: Logical Radius & Border Width (`rounded-s/e/ss/ee`, `rounded-4xl`, `border-s/e`, `border-none`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Logical & 4xl", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border-s-4 border-e-2 border-sky-400 bg-zinc-800 rounded-s-xl rounded-e-sm",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border-2 border-emerald-400 bg-zinc-800 rounded-ss-2xl rounded-ee-2xl",
+                                ),
+                                ParityNode::empty_box(
+                                    "flex-1 h-full border-4 border-none bg-violet-600 rounded-4xl",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: Divide Styles (`divide-dashed`, `divide-dotted`, `divide-double`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Divide Styles", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::col(
+                                    "flex-1 h-full bg-zinc-800 rounded-lg divide-y-2 divide-dashed divide-sky-400",
+                                    vec![
+                                        ParityNode::empty_box("w-full flex-1"),
+                                        ParityNode::empty_box("w-full flex-1"),
+                                        ParityNode::empty_box("w-full flex-1"),
+                                    ],
+                                ),
+                                ParityNode::col(
+                                    "flex-1 h-full bg-zinc-800 rounded-lg divide-y-2 divide-dotted divide-amber-400",
+                                    vec![
+                                        ParityNode::empty_box("w-full flex-1"),
+                                        ParityNode::empty_box("w-full flex-1"),
+                                        ParityNode::empty_box("w-full flex-1"),
+                                    ],
+                                ),
+                                ParityNode::col(
+                                    "flex-1 h-full bg-zinc-800 rounded-lg divide-y-4 divide-double divide-rose-400",
+                                    vec![
+                                        ParityNode::empty_box("w-full flex-1"),
+                                        ParityNode::empty_box("w-full flex-1"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 36: Outlines (`outline`, `outline-1/2/4`, `outline-<color>`, `outline-solid/dashed/dotted/double/none`,
+/// `outline-offset-0/2/4/-2`, rounded expansion & zero layout shift).
+pub fn page_36_outlines() -> ParityFixture {
+    ParityFixture::standard(
+        "page_36_outlines",
+        "Page 36: Outlines (Widths, Styles, Colors, Offsets & Zero Layout Shift)",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: Outline Widths (`outline`, `outline-2`, `outline-4`, `outline-none`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Outline Widths", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-3 p-1 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-md outline outline-sky-400",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-md outline-2 outline-emerald-400",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-md outline-4 outline-[#F5E027]",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-md outline-4 outline-none outline-rose-400",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: Outline Styles (`solid`, `dashed`, `dotted`, `double`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Outline Styles", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-3 p-1 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-md outline-2 outline-solid outline-sky-400",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-md outline-2 outline-dashed outline-emerald-400",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-md outline-2 outline-dotted outline-amber-400",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-md outline-4 outline-double outline-rose-400",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: Outline Offsets (`0`, `2`, `4`, `-2`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Outline Offsets", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-3.5 p-1.5 items-stretch",
+                            vec![
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-lg outline-2 outline-sky-400 outline-offset-0",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-lg outline-2 outline-emerald-400 outline-offset-2",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-lg outline-2 outline-amber-400 outline-offset-4",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-full h-full bg-zinc-800 rounded-lg outline-2 outline-rose-400 -outline-offset-2",
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: Zero Layout Shift + Rounded Expansion
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Zero Layout Shift", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-3 p-2 items-center justify-center",
+                            vec![
+                                ParityNode::empty_box("w-10 h-10 bg-sky-500 rounded-lg"),
+                                ParityNode::empty_box(
+                                    "w-10 h-10 bg-emerald-500 rounded-xl outline-4 outline-[#F5E027] outline-offset-2",
+                                ),
+                                ParityNode::empty_box(
+                                    "w-10 h-10 bg-violet-500 rounded-full outline-2 outline-cyan-400 outline-offset-2",
                                 ),
                             ],
                         ),

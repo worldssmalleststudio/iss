@@ -8,17 +8,20 @@ use std::fmt;
 
 use crate::color::{parse_color_token, IssColor};
 use crate::style::{
-    encode_paired_line_height, AlignContent, AlignItems, AlignSelf, AspectRatio,
-    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns, CompactGridTrack,
-    ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float, FontFamily,
-    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, GridAutoFlow, GridLine,
-    GridTemplate, GridTrack, GridTrackBound, Hyphens, Isolation, IssLength, IssOffset, IssStyle,
-    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, Overflow,
-    OverflowWrap, OverscrollBehavior, Position, ShadowPreset, StyleOp, TextAlign, TextColorKeyword,
-    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow, TextStrSlot,
-    TextTransform, TextUnderlineOffset, TextWrap, VariantEntry, VariantKey, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak, ZIndex, MAX_GRID_TRACKS,
+    encode_paired_line_height, AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment,
+    BgClip, BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim, BgSizePreset,
+    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear,
+    Columns, CompactGridTrack, ContentValue, DecorationColor, Display, FlexDirection, FlexWrap,
+    Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, Hyphens, Isolation, IssLength, IssOffset, IssStyle, JustifyContent,
+    JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage,
+    ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OutlineColor, OutlineStyle,
+    Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape, ShadowPreset,
+    StyleOp, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextStrSlot, TextTransform, TextUnderlineOffset,
+    TextWrap, VariantEntry, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+    MAX_GRID_TRACKS,
 };
 
 /// Error returned when parsing a Tailwind utility class list fails.
@@ -244,6 +247,52 @@ pub(crate) trait StyleSink {
     }
     #[inline] fn set_z_index(&mut self, z: ZIndex) { self.push_op(StyleOp::ZIndex(z)); }
     #[inline] fn set_bg(&mut self, c: IssColor) { self.push_op(StyleOp::Bg(c)); }
+    #[inline] fn set_bg_color_keyword(&mut self, kw: BgColorKeyword) { self.push_op(StyleOp::BgColorKeyword(kw)); }
+    #[inline] fn set_bg_attachment(&mut self, a: BgAttachment) { self.push_op(StyleOp::BgAttachment(a)); }
+    #[inline] fn set_bg_clip(&mut self, c: BgClip) { self.push_op(StyleOp::BgClip(c)); }
+    #[inline] fn set_bg_origin(&mut self, o: BgOrigin) { self.push_op(StyleOp::BgOrigin(o)); }
+    #[inline] fn set_bg_position_preset(&mut self, p: BgPositionPreset) { self.push_op(StyleOp::BgPositionPreset(p)); }
+    #[inline] fn set_bg_position_coords(&mut self, x: BgCoord, y: BgCoord) {
+        self.push_op(StyleOp::BgPosX(x));
+        self.push_op(StyleOp::BgPosY(y));
+    }
+    #[inline] fn set_bg_repeat(&mut self, r: BgRepeat) { self.push_op(StyleOp::BgRepeat(r)); }
+    #[inline] fn set_bg_size_preset(&mut self, p: BgSizePreset) { self.push_op(StyleOp::BgSizePreset(p)); }
+    #[inline] fn set_bg_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
+        self.push_op(StyleOp::BgSizeX(w));
+        self.push_op(StyleOp::BgSizeY(h));
+    }
+    #[inline] fn set_bg_image_none(&mut self) { self.push_op(StyleOp::BgImageNone); }
+    #[inline] fn set_bg_linear_dir(&mut self, d: GradientDirection) { self.push_op(StyleOp::BgLinearDir(d)); }
+    #[inline] fn set_bg_linear_angle(&mut self, deg: f32) { self.push_op(StyleOp::BgLinearAngle(deg)); }
+    #[inline] fn set_bg_radial(&mut self) { self.push_op(StyleOp::BgRadial); }
+    #[inline] fn set_bg_radial_shape(&mut self, s: RadialShape) { self.push_op(StyleOp::BgRadialShape(s)); }
+    #[inline] fn set_bg_radial_extent(&mut self, e: RadialExtent) { self.push_op(StyleOp::BgRadialExtent(e)); }
+    #[inline] fn set_bg_grad_at(&mut self, x: BgCoord, y: BgCoord) {
+        self.push_op(StyleOp::BgGradAtX(x));
+        self.push_op(StyleOp::BgGradAtY(y));
+    }
+    #[inline] fn set_bg_conic(&mut self, deg: f32) { self.push_op(StyleOp::BgConic(deg)); }
+    #[inline] fn set_bg_interp(&mut self, i: GradientInterp) { self.push_op(StyleOp::BgInterp(i)); }
+    #[inline] fn set_bg_from_color(&mut self, c: IssColor) { self.push_op(StyleOp::BgFromColor(c)); }
+    #[inline] fn set_bg_from_pos(&mut self, p: f32) { self.push_op(StyleOp::BgFromPos(p)); }
+    #[inline] fn set_bg_via_color(&mut self, c: IssColor) { self.push_op(StyleOp::BgViaColor(c)); }
+    #[inline] fn set_bg_via_pos(&mut self, p: f32) { self.push_op(StyleOp::BgViaPos(p)); }
+    #[inline] fn set_bg_via_none(&mut self) { self.push_op(StyleOp::BgViaNone); }
+    #[inline] fn set_bg_to_color(&mut self, c: IssColor) { self.push_op(StyleOp::BgToColor(c)); }
+    #[inline] fn set_bg_to_pos(&mut self, p: f32) { self.push_op(StyleOp::BgToPos(p)); }
+    #[inline]
+    fn set_bg_image_str(&mut self, value: &str) {
+        self.push_op(StyleOp::BgImageStrReset);
+        for chunk in value.as_bytes().chunks(10) {
+            let mut bytes = [0u8; 10];
+            bytes[..chunk.len()].copy_from_slice(chunk);
+            self.push_op(StyleOp::BgImageStrChunk {
+                len: chunk.len() as u8,
+                bytes,
+            });
+        }
+    }
     #[inline] fn set_opacity(&mut self, op: f32) { self.push_op(StyleOp::Opacity(op)); }
     #[inline]
     fn set_border_widths(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
@@ -259,6 +308,13 @@ pub(crate) trait StyleSink {
         if let Some(v) = l { self.push_op(StyleOp::BorderWidth { mask: 0b1000, px: v }); }
     }
     #[inline] fn set_border_color(&mut self, c: IssColor) { self.push_op(StyleOp::BorderColor(c)); }
+    #[inline] fn set_border_side_color(&mut self, mask: u8, color: IssColor) {
+        self.push_op(StyleOp::BorderSideColor { mask, color });
+    }
+    #[inline] fn set_border_color_keyword(&mut self, kw: BorderColorKeyword) {
+        self.push_op(StyleOp::BorderColorKeyword(kw));
+    }
+    #[inline] fn set_border_style(&mut self, s: BorderStyle) { self.push_op(StyleOp::BorderStyle(s)); }
     #[inline]
     fn set_border_radius_corners(&mut self, corners: [Option<f32>; 4]) {
         let mut mask = 0u8;
@@ -294,6 +350,14 @@ pub(crate) trait StyleSink {
     #[inline] fn set_divide_x(&mut self, w: f32) { self.push_op(StyleOp::DivideX(w)); }
     #[inline] fn set_divide_y(&mut self, w: f32) { self.push_op(StyleOp::DivideY(w)); }
     #[inline] fn set_divide_color(&mut self, c: IssColor) { self.push_op(StyleOp::DivideColor(c)); }
+    #[inline] fn set_divide_color_keyword(&mut self, kw: BorderColorKeyword) { self.push_op(StyleOp::DivideColorKeyword(kw)); }
+    #[inline] fn set_divide_style(&mut self, s: BorderStyle) { self.push_op(StyleOp::DivideStyle(s)); }
+    #[inline] fn set_divide_x_reverse(&mut self) { self.push_op(StyleOp::DivideXReverse); }
+    #[inline] fn set_divide_y_reverse(&mut self) { self.push_op(StyleOp::DivideYReverse); }
+    #[inline] fn set_outline_width(&mut self, w: f32) { self.push_op(StyleOp::OutlineWidth(w)); }
+    #[inline] fn set_outline_color(&mut self, c: OutlineColor) { self.push_op(StyleOp::OutlineColor(c)); }
+    #[inline] fn set_outline_style(&mut self, s: OutlineStyle) { self.push_op(StyleOp::OutlineStyle(s)); }
+    #[inline] fn set_outline_offset(&mut self, px: f32) { self.push_op(StyleOp::OutlineOffset(px)); }
     #[inline]
     fn set_font_size(&mut self, sz: f32, paired_lh: Option<f32>) {
         self.push_op(StyleOp::FontSize {
@@ -501,6 +565,42 @@ fn apply_state_token<T: StyleSink>(
         let op = parse_opacity(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
         sink.set_opacity(op);
         return Ok(());
+    }
+    if token == "outline" {
+        sink.set_outline_style(OutlineStyle::Solid);
+        sink.set_outline_width(1.0);
+        return Ok(());
+    }
+    match token {
+        "outline-solid" => { sink.set_outline_style(OutlineStyle::Solid); return Ok(()); }
+        "outline-dashed" => { sink.set_outline_style(OutlineStyle::Dashed); return Ok(()); }
+        "outline-dotted" => { sink.set_outline_style(OutlineStyle::Dotted); return Ok(()); }
+        "outline-double" => { sink.set_outline_style(OutlineStyle::Double); return Ok(()); }
+        "outline-none" => { sink.set_outline_style(OutlineStyle::None); return Ok(()); }
+        "outline-hidden" => { sink.set_outline_style(OutlineStyle::Hidden); return Ok(()); }
+        "outline-inherit" => { sink.set_outline_color(OutlineColor::Inherit); return Ok(()); }
+        "outline-current" => { sink.set_outline_color(OutlineColor::Current); return Ok(()); }
+        _ => {}
+    }
+    let (neg, ptok) = match token.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, token),
+    };
+    if let Some(rest) = ptok.strip_prefix("outline-offset-") {
+        let px = parse_outline_offset(rest, neg).ok_or_else(|| ParseError::unknown(raw_token))?;
+        sink.set_outline_offset(px);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("outline-") {
+        if let Some(w) = parse_border_width(rest) {
+            sink.set_outline_width(w);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            sink.set_outline_color(OutlineColor::Color(color));
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
     }
 
     Err(ParseError::unknown(raw_token))
@@ -1334,6 +1434,46 @@ fn apply_base_token<T: StyleSink>(
             style.set_border_widths(Some(1.0), None, Some(1.0), None);
             return Ok(());
         }
+        "border-s" => {
+            style.set_border_widths(None, None, None, Some(1.0));
+            return Ok(());
+        }
+        "border-e" => {
+            style.set_border_widths(None, Some(1.0), None, None);
+            return Ok(());
+        }
+        "border-solid" => {
+            style.set_border_style(BorderStyle::Solid);
+            return Ok(());
+        }
+        "border-dashed" => {
+            style.set_border_style(BorderStyle::Dashed);
+            return Ok(());
+        }
+        "border-dotted" => {
+            style.set_border_style(BorderStyle::Dotted);
+            return Ok(());
+        }
+        "border-double" => {
+            style.set_border_style(BorderStyle::Double);
+            return Ok(());
+        }
+        "border-hidden" => {
+            style.set_border_style(BorderStyle::Hidden);
+            return Ok(());
+        }
+        "border-none" => {
+            style.set_border_style(BorderStyle::None);
+            return Ok(());
+        }
+        "border-inherit" => {
+            style.set_border_color_keyword(BorderColorKeyword::Inherit);
+            return Ok(());
+        }
+        "border-current" => {
+            style.set_border_color_keyword(BorderColorKeyword::Current);
+            return Ok(());
+        }
         "ring" => {
             style.set_ring_width(1.0);
             return Ok(());
@@ -1344,6 +1484,209 @@ fn apply_base_token<T: StyleSink>(
         }
         "divide-x" => {
             style.set_divide_x(1.0);
+            return Ok(());
+        }
+        "divide-x-reverse" => {
+            style.set_divide_x_reverse();
+            return Ok(());
+        }
+        "divide-y-reverse" => {
+            style.set_divide_y_reverse();
+            return Ok(());
+        }
+        "divide-solid" => {
+            style.set_divide_style(BorderStyle::Solid);
+            return Ok(());
+        }
+        "divide-dashed" => {
+            style.set_divide_style(BorderStyle::Dashed);
+            return Ok(());
+        }
+        "divide-dotted" => {
+            style.set_divide_style(BorderStyle::Dotted);
+            return Ok(());
+        }
+        "divide-double" => {
+            style.set_divide_style(BorderStyle::Double);
+            return Ok(());
+        }
+        "divide-none" => {
+            style.set_divide_style(BorderStyle::None);
+            return Ok(());
+        }
+        "divide-inherit" => {
+            style.set_divide_color_keyword(BorderColorKeyword::Inherit);
+            return Ok(());
+        }
+        "divide-current" => {
+            style.set_divide_color_keyword(BorderColorKeyword::Current);
+            return Ok(());
+        }
+        // Section 7: Outline standalone keywords (#102..#104)
+        "outline" => {
+            style.set_outline_style(OutlineStyle::Solid);
+            style.set_outline_width(1.0);
+            return Ok(());
+        }
+        "outline-solid" => {
+            style.set_outline_style(OutlineStyle::Solid);
+            return Ok(());
+        }
+        "outline-dashed" => {
+            style.set_outline_style(OutlineStyle::Dashed);
+            return Ok(());
+        }
+        "outline-dotted" => {
+            style.set_outline_style(OutlineStyle::Dotted);
+            return Ok(());
+        }
+        "outline-double" => {
+            style.set_outline_style(OutlineStyle::Double);
+            return Ok(());
+        }
+        "outline-none" => {
+            style.set_outline_style(OutlineStyle::None);
+            return Ok(());
+        }
+        "outline-hidden" => {
+            style.set_outline_style(OutlineStyle::Hidden);
+            return Ok(());
+        }
+        "outline-inherit" => {
+            style.set_outline_color(OutlineColor::Inherit);
+            return Ok(());
+        }
+        "outline-current" => {
+            style.set_outline_color(OutlineColor::Current);
+            return Ok(());
+        }
+        // Section 6: Background standalone keywords (#90..#97)
+        "bg-fixed" => {
+            style.set_bg_attachment(BgAttachment::Fixed);
+            return Ok(());
+        }
+        "bg-local" => {
+            style.set_bg_attachment(BgAttachment::Local);
+            return Ok(());
+        }
+        "bg-scroll" => {
+            style.set_bg_attachment(BgAttachment::Scroll);
+            return Ok(());
+        }
+        "bg-clip-border" => {
+            style.set_bg_clip(BgClip::Border);
+            return Ok(());
+        }
+        "bg-clip-padding" => {
+            style.set_bg_clip(BgClip::Padding);
+            return Ok(());
+        }
+        "bg-clip-content" => {
+            style.set_bg_clip(BgClip::Content);
+            return Ok(());
+        }
+        "bg-clip-text" => {
+            style.set_bg_clip(BgClip::Text);
+            return Ok(());
+        }
+        "bg-origin-border" => {
+            style.set_bg_origin(BgOrigin::Border);
+            return Ok(());
+        }
+        "bg-origin-padding" => {
+            style.set_bg_origin(BgOrigin::Padding);
+            return Ok(());
+        }
+        "bg-origin-content" => {
+            style.set_bg_origin(BgOrigin::Content);
+            return Ok(());
+        }
+        "bg-inherit" => {
+            style.set_bg_color_keyword(BgColorKeyword::Inherit);
+            return Ok(());
+        }
+        "bg-current" => {
+            style.set_bg_color_keyword(BgColorKeyword::Current);
+            return Ok(());
+        }
+        "bg-none" => {
+            style.set_bg_image_none();
+            return Ok(());
+        }
+        "bg-top-left" | "bg-left-top" => {
+            style.set_bg_position_preset(BgPositionPreset::TopLeft);
+            return Ok(());
+        }
+        "bg-top" => {
+            style.set_bg_position_preset(BgPositionPreset::Top);
+            return Ok(());
+        }
+        "bg-top-right" | "bg-right-top" => {
+            style.set_bg_position_preset(BgPositionPreset::TopRight);
+            return Ok(());
+        }
+        "bg-left" => {
+            style.set_bg_position_preset(BgPositionPreset::Left);
+            return Ok(());
+        }
+        "bg-center" => {
+            style.set_bg_position_preset(BgPositionPreset::Center);
+            return Ok(());
+        }
+        "bg-right" => {
+            style.set_bg_position_preset(BgPositionPreset::Right);
+            return Ok(());
+        }
+        "bg-bottom-left" | "bg-left-bottom" => {
+            style.set_bg_position_preset(BgPositionPreset::BottomLeft);
+            return Ok(());
+        }
+        "bg-bottom" => {
+            style.set_bg_position_preset(BgPositionPreset::Bottom);
+            return Ok(());
+        }
+        "bg-bottom-right" | "bg-right-bottom" => {
+            style.set_bg_position_preset(BgPositionPreset::BottomRight);
+            return Ok(());
+        }
+        "bg-repeat" => {
+            style.set_bg_repeat(BgRepeat::Repeat);
+            return Ok(());
+        }
+        "bg-no-repeat" => {
+            style.set_bg_repeat(BgRepeat::NoRepeat);
+            return Ok(());
+        }
+        "bg-repeat-x" => {
+            style.set_bg_repeat(BgRepeat::RepeatX);
+            return Ok(());
+        }
+        "bg-repeat-y" => {
+            style.set_bg_repeat(BgRepeat::RepeatY);
+            return Ok(());
+        }
+        "bg-repeat-space" => {
+            style.set_bg_repeat(BgRepeat::Space);
+            return Ok(());
+        }
+        "bg-repeat-round" => {
+            style.set_bg_repeat(BgRepeat::Round);
+            return Ok(());
+        }
+        "bg-auto" => {
+            style.set_bg_size_preset(BgSizePreset::Auto);
+            return Ok(());
+        }
+        "bg-cover" => {
+            style.set_bg_size_preset(BgSizePreset::Cover);
+            return Ok(());
+        }
+        "bg-contain" => {
+            style.set_bg_size_preset(BgSizePreset::Contain);
+            return Ok(());
+        }
+        "via-none" => {
+            style.set_bg_via_none();
             return Ok(());
         }
         "font-thin" => {
@@ -2021,6 +2364,124 @@ fn apply_base_token<T: StyleSink>(
         style.set_space_y(px);
         return Ok(());
     }
+    if let Some(rest) = pos_tok.strip_prefix("outline-offset-") {
+        let px = parse_outline_offset(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_outline_offset(px);
+        return Ok(());
+    }
+
+    // Signed/unsigned gradients: bg-linear-*, -bg-linear-*, bg-gradient-to-*, bg-radial*, bg-conic*, -bg-conic-*
+    if let Some(rest) = pos_tok
+        .strip_prefix("bg-linear-")
+        .or_else(|| (!neg_offset).then(|| token.strip_prefix("bg-gradient-")).flatten())
+    {
+        let (core, interp) = split_gradient_interp(rest)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        if !neg_offset {
+            if let Some(dir) = parse_bg_linear_dir(core) {
+                style.set_bg_linear_dir(dir);
+                if let Some(i) = interp {
+                    style.set_bg_interp(i);
+                }
+                return Ok(());
+            }
+        }
+        if let Some(inner) = core.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let decoded = decode_tailwind_arbitrary_str(inner);
+            let trimmed = decoded.trim();
+            if !neg_offset {
+                if let Some(dir) = parse_css_linear_dir_phrase(trimmed) {
+                    style.set_bg_linear_dir(dir);
+                    if let Some(i) = interp {
+                        style.set_bg_interp(i);
+                    }
+                    return Ok(());
+                }
+            }
+            if let Some(deg) = parse_css_angle_deg(trimmed) {
+                style.set_bg_linear_angle(if neg_offset { -deg } else { deg });
+                if let Some(i) = interp {
+                    style.set_bg_interp(i);
+                }
+                return Ok(());
+            }
+            return Err(ParseError::unknown(raw_token));
+        }
+        if let Some(deg) = parse_nonneg_decimal_token(core) {
+            style.set_bg_linear_angle(if neg_offset { -deg } else { deg });
+            if let Some(i) = interp {
+                style.set_bg_interp(i);
+            }
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+    if !neg_offset && (token == "bg-radial" || token.starts_with("bg-radial/") || token.starts_with("bg-radial-")) {
+        let rest = token.strip_prefix("bg-radial").unwrap_or("");
+        let (core, interp) = split_gradient_interp(rest)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        if core.is_empty() {
+            style.set_bg_radial();
+            if let Some(i) = interp {
+                style.set_bg_interp(i);
+            }
+            return Ok(());
+        }
+        if let Some(inner) = core.strip_prefix("-[").and_then(|s| s.strip_suffix(']')) {
+            let (shape, extent, at) = parse_radial_arbitrary(inner)
+                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            style.set_bg_radial();
+            if let Some(sh) = shape {
+                style.set_bg_radial_shape(sh);
+            }
+            if let Some(ex) = extent {
+                style.set_bg_radial_extent(ex);
+            }
+            if let Some((ax, ay)) = at {
+                style.set_bg_grad_at(ax, ay);
+            }
+            if let Some(i) = interp {
+                style.set_bg_interp(i);
+            }
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+    if pos_tok == "bg-conic" || pos_tok.starts_with("bg-conic/") || pos_tok.starts_with("bg-conic-") {
+        let rest = pos_tok.strip_prefix("bg-conic").unwrap_or("");
+        let (core, interp) = split_gradient_interp(rest)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        if core.is_empty() && !neg_offset {
+            style.set_bg_conic(0.0);
+            if let Some(i) = interp {
+                style.set_bg_interp(i);
+            }
+            return Ok(());
+        }
+        if let Some(inner) = core.strip_prefix("-[").and_then(|s| s.strip_suffix(']')) {
+            let (deg, at) = parse_conic_arbitrary(inner)
+                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            style.set_bg_conic(if neg_offset { -deg } else { deg });
+            if let Some((ax, ay)) = at {
+                style.set_bg_grad_at(ax, ay);
+            }
+            if let Some(i) = interp {
+                style.set_bg_interp(i);
+            }
+            return Ok(());
+        }
+        if let Some(deg_str) = core.strip_prefix('-') {
+            if let Some(deg) = parse_nonneg_decimal_token(deg_str) {
+                style.set_bg_conic(if neg_offset { -deg } else { deg });
+                if let Some(i) = interp {
+                    style.set_bg_interp(i);
+                }
+                return Ok(());
+            }
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
 
     // Padding: p-*, px-*, py-*, pt-*, pr-*, pb-*, pl-*, ps-*, pe-*
     if let Some(rest) = token.strip_prefix("p-") {
@@ -2213,8 +2674,78 @@ fn apply_base_token<T: StyleSink>(
         return Ok(());
     }
 
-    // Background color: bg-*
+    // Gradient color stops: from-*, via-*, to-*
+    if let Some(rest) = token.strip_prefix("from-") {
+        if let Some(pct) = parse_grad_stop_pct(rest) {
+            style.set_bg_from_pos(pct);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_bg_from_color(color);
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+    if let Some(rest) = token.strip_prefix("via-") {
+        if let Some(pct) = parse_grad_stop_pct(rest) {
+            style.set_bg_via_pos(pct);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_bg_via_color(color);
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+    if let Some(rest) = token.strip_prefix("to-") {
+        if let Some(pct) = parse_grad_stop_pct(rest) {
+            style.set_bg_to_pos(pct);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_bg_to_color(color);
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+
+    // Background arbitrary position, size, image, or color: bg-*
+    if let Some(inner) = token
+        .strip_prefix("bg-position-[")
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        let (x, y) = parse_bg_position_arbitrary(inner)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_bg_position_coords(x, y);
+        return Ok(());
+    }
+    if let Some(inner) = token
+        .strip_prefix("bg-size-[")
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        let (w, h) = parse_bg_size_arbitrary(inner)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_bg_size_custom(w, h);
+        return Ok(());
+    }
     if let Some(rest) = token.strip_prefix("bg-") {
+        if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some(len_inner) = inner.strip_prefix("length:") {
+                let (w, h) = parse_bg_size_arbitrary(len_inner)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_bg_size_custom(w, h);
+                return Ok(());
+            }
+            if inner.starts_with("url(")
+                || inner.starts_with("linear-gradient(")
+                || inner.starts_with("radial-gradient(")
+                || inner.starts_with("conic-gradient(")
+            {
+                let decoded = decode_tailwind_arbitrary_str(inner);
+                style.set_bg_image_str(&decoded);
+                return Ok(());
+            }
+        }
         let color = parse_color_token(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_bg(color);
         return Ok(());
@@ -2227,10 +2758,14 @@ fn apply_base_token<T: StyleSink>(
         return Ok(());
     }
 
-    // Per-side and uniform border widths & color: border-t/r/b/l/x/y-*, border-*
+    // Per-side, logical, and uniform border widths & colors: border-t/r/b/l/x/y/s/e-*, border-*
     if let Some(rest) = token.strip_prefix("border-t-") {
         if let Some(w) = parse_border_width(rest) {
             style.set_border_widths(Some(w), None, None, None);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_border_side_color(0b0001, color);
             return Ok(());
         }
         return Err(ParseError::unknown(raw_token));
@@ -2240,11 +2775,19 @@ fn apply_base_token<T: StyleSink>(
             style.set_border_widths(None, Some(w), None, None);
             return Ok(());
         }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_border_side_color(0b0010, color);
+            return Ok(());
+        }
         return Err(ParseError::unknown(raw_token));
     }
     if let Some(rest) = token.strip_prefix("border-b-") {
         if let Some(w) = parse_border_width(rest) {
             style.set_border_widths(None, None, Some(w), None);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_border_side_color(0b0100, color);
             return Ok(());
         }
         return Err(ParseError::unknown(raw_token));
@@ -2254,6 +2797,10 @@ fn apply_base_token<T: StyleSink>(
             style.set_border_widths(None, None, None, Some(w));
             return Ok(());
         }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_border_side_color(0b1000, color);
+            return Ok(());
+        }
         return Err(ParseError::unknown(raw_token));
     }
     if let Some(rest) = token.strip_prefix("border-x-") {
@@ -2261,11 +2808,41 @@ fn apply_base_token<T: StyleSink>(
             style.set_border_widths(None, Some(w), None, Some(w));
             return Ok(());
         }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_border_side_color(0b1010, color);
+            return Ok(());
+        }
         return Err(ParseError::unknown(raw_token));
     }
     if let Some(rest) = token.strip_prefix("border-y-") {
         if let Some(w) = parse_border_width(rest) {
             style.set_border_widths(Some(w), None, Some(w), None);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_border_side_color(0b0101, color);
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+    if let Some(rest) = token.strip_prefix("border-s-") {
+        if let Some(w) = parse_border_width(rest) {
+            style.set_border_widths(None, None, None, Some(w));
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_border_side_color(0b1000, color);
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+    if let Some(rest) = token.strip_prefix("border-e-") {
+        if let Some(w) = parse_border_width(rest) {
+            style.set_border_widths(None, Some(w), None, None);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_border_side_color(0b0010, color);
             return Ok(());
         }
         return Err(ParseError::unknown(raw_token));
@@ -2277,6 +2854,19 @@ fn apply_base_token<T: StyleSink>(
         }
         if let Some(color) = parse_color_token(rest) {
             style.set_border_color(color);
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+
+    // Outline width & color: outline-*
+    if let Some(rest) = token.strip_prefix("outline-") {
+        if let Some(w) = parse_border_width(rest) {
+            style.set_outline_width(w);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_outline_color(OutlineColor::Color(color));
             return Ok(());
         }
         return Err(ParseError::unknown(raw_token));
@@ -2467,35 +3057,35 @@ fn apply_base_token<T: StyleSink>(
     Err(ParseError::unknown(raw_token))
 }
 
-/// Parses uniform and per-corner Tailwind radius classes into `[tl, tr, br, bl]` overrides.
+/// Parses uniform, physical, and logical Tailwind radius classes into `[tl, tr, br, bl]` overrides.
 fn parse_rounded_token(token: &str) -> Option<[Option<f32>; 4]> {
     match token {
         "rounded" => return Some([Some(6.0), Some(6.0), Some(6.0), Some(6.0)]),
         "rounded-t" => return Some([Some(6.0), Some(6.0), None, None]),
-        "rounded-r" => return Some([None, Some(6.0), Some(6.0), None]),
+        "rounded-r" | "rounded-e" => return Some([None, Some(6.0), Some(6.0), None]),
         "rounded-b" => return Some([None, None, Some(6.0), Some(6.0)]),
-        "rounded-l" => return Some([Some(6.0), None, None, Some(6.0)]),
-        "rounded-tl" => return Some([Some(6.0), None, None, None]),
-        "rounded-tr" => return Some([None, Some(6.0), None, None]),
-        "rounded-br" => return Some([None, None, Some(6.0), None]),
-        "rounded-bl" => return Some([None, None, None, Some(6.0)]),
+        "rounded-l" | "rounded-s" => return Some([Some(6.0), None, None, Some(6.0)]),
+        "rounded-tl" | "rounded-ss" => return Some([Some(6.0), None, None, None]),
+        "rounded-tr" | "rounded-se" => return Some([None, Some(6.0), None, None]),
+        "rounded-br" | "rounded-ee" => return Some([None, None, Some(6.0), None]),
+        "rounded-bl" | "rounded-es" => return Some([None, None, None, Some(6.0)]),
         _ => {}
     }
 
     let rest = token.strip_prefix("rounded-")?;
-    if let Some(r_tok) = rest.strip_prefix("tl-") {
+    if let Some(r_tok) = rest.strip_prefix("tl-").or_else(|| rest.strip_prefix("ss-")) {
         let r = parse_border_radius(r_tok)?;
         return Some([Some(r), None, None, None]);
     }
-    if let Some(r_tok) = rest.strip_prefix("tr-") {
+    if let Some(r_tok) = rest.strip_prefix("tr-").or_else(|| rest.strip_prefix("se-")) {
         let r = parse_border_radius(r_tok)?;
         return Some([None, Some(r), None, None]);
     }
-    if let Some(r_tok) = rest.strip_prefix("br-") {
+    if let Some(r_tok) = rest.strip_prefix("br-").or_else(|| rest.strip_prefix("ee-")) {
         let r = parse_border_radius(r_tok)?;
         return Some([None, None, Some(r), None]);
     }
-    if let Some(r_tok) = rest.strip_prefix("bl-") {
+    if let Some(r_tok) = rest.strip_prefix("bl-").or_else(|| rest.strip_prefix("es-")) {
         let r = parse_border_radius(r_tok)?;
         return Some([None, None, None, Some(r)]);
     }
@@ -2503,7 +3093,7 @@ fn parse_rounded_token(token: &str) -> Option<[Option<f32>; 4]> {
         let r = parse_border_radius(r_tok)?;
         return Some([Some(r), Some(r), None, None]);
     }
-    if let Some(r_tok) = rest.strip_prefix("r-") {
+    if let Some(r_tok) = rest.strip_prefix("r-").or_else(|| rest.strip_prefix("e-")) {
         let r = parse_border_radius(r_tok)?;
         return Some([None, Some(r), Some(r), None]);
     }
@@ -2511,7 +3101,7 @@ fn parse_rounded_token(token: &str) -> Option<[Option<f32>; 4]> {
         let r = parse_border_radius(r_tok)?;
         return Some([None, None, Some(r), Some(r)]);
     }
-    if let Some(r_tok) = rest.strip_prefix("l-") {
+    if let Some(r_tok) = rest.strip_prefix("l-").or_else(|| rest.strip_prefix("s-")) {
         let r = parse_border_radius(r_tok)?;
         return Some([Some(r), None, None, Some(r)]);
     }
@@ -2741,13 +3331,281 @@ fn parse_border_width(token: &str) -> Option<f32> {
     if let Some(px) = parse_arbitrary_px(token) {
         return Some(px);
     }
-    match token {
-        "0" => Some(0.0),
-        "2" => Some(2.0),
-        "4" => Some(4.0),
-        "8" => Some(8.0),
+    if let Some(rem) = parse_arbitrary_rem(token) {
+        return Some(rem * 16.0);
+    }
+    if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
+        let n: u16 = token.parse().ok()?;
+        return Some(f32::from(n));
+    }
+    None
+}
+
+fn parse_outline_offset(token: &str, negated: bool) -> Option<f32> {
+    if let Some(px) = parse_signed_arbitrary_length_px(token) {
+        return Some(if negated { -px } else { px });
+    }
+    if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
+        let n: u16 = token.parse().ok()?;
+        let base = f32::from(n);
+        return Some(if negated { -base } else { base });
+    }
+    None
+}
+
+fn split_gradient_interp(rest: &str) -> Option<(&str, Option<GradientInterp>)> {
+    let mut depth: i32 = 0;
+    let mut slash_pos: Option<usize> = None;
+    for (idx, b) in rest.bytes().enumerate() {
+        match b {
+            b'[' => depth += 1,
+            b']' => depth -= 1,
+            b'/' if depth == 0 => {
+                slash_pos = Some(idx);
+                break;
+            }
+            _ => {}
+        }
+    }
+    match slash_pos {
+        Some(pos) => {
+            let core = &rest[..pos];
+            let m = &rest[pos + 1..];
+            let interp = match m {
+                "oklab" => GradientInterp::Oklab,
+                "oklch" => GradientInterp::Oklch,
+                "srgb" => GradientInterp::Srgb,
+                "hsl" => GradientInterp::Hsl,
+                "longer" | "oklch-longer" => GradientInterp::OklchLonger,
+                "shorter" | "oklch-shorter" => GradientInterp::OklchShorter,
+                "hsl-longer" => GradientInterp::HslLonger,
+                "hsl-shorter" => GradientInterp::HslShorter,
+                _ => return None,
+            };
+            Some((core, Some(interp)))
+        }
+        None => Some((rest, None)),
+    }
+}
+
+fn parse_bg_linear_dir(core: &str) -> Option<GradientDirection> {
+    match core {
+        "to-t" => Some(GradientDirection::ToT),
+        "to-tr" => Some(GradientDirection::ToTr),
+        "to-r" => Some(GradientDirection::ToR),
+        "to-br" => Some(GradientDirection::ToBr),
+        "to-b" => Some(GradientDirection::ToB),
+        "to-bl" => Some(GradientDirection::ToBl),
+        "to-l" => Some(GradientDirection::ToL),
+        "to-tl" => Some(GradientDirection::ToTl),
         _ => None,
     }
+}
+
+fn parse_css_linear_dir_phrase(s: &str) -> Option<GradientDirection> {
+    match s {
+        "to top" => Some(GradientDirection::ToT),
+        "to top right" | "to right top" => Some(GradientDirection::ToTr),
+        "to right" => Some(GradientDirection::ToR),
+        "to bottom right" | "to right bottom" => Some(GradientDirection::ToBr),
+        "to bottom" => Some(GradientDirection::ToB),
+        "to bottom left" | "to left bottom" => Some(GradientDirection::ToBl),
+        "to left" => Some(GradientDirection::ToL),
+        "to top left" | "to left top" => Some(GradientDirection::ToTl),
+        _ => None,
+    }
+}
+
+fn parse_css_angle_deg(s: &str) -> Option<f32> {
+    if let Some(n) = s.strip_suffix("deg") {
+        let v: f32 = n.trim().parse().ok()?;
+        return v.is_finite().then_some(v);
+    }
+    if let Some(n) = s.strip_suffix("turn") {
+        let v: f32 = n.trim().parse().ok()?;
+        return v.is_finite().then_some(v * 360.0);
+    }
+    if let Some(n) = s.strip_suffix("rad") {
+        let v: f32 = n.trim().parse().ok()?;
+        return v.is_finite().then_some(v.to_degrees());
+    }
+    if let Some(n) = s.strip_suffix("grad") {
+        let v: f32 = n.trim().parse().ok()?;
+        return v.is_finite().then_some(v * 0.9);
+    }
+    let v: f32 = s.trim().parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn parse_bg_coord_token(tok: &str, vertical: bool) -> Option<BgCoord> {
+    match tok {
+        "left" if !vertical => return Some(BgCoord::Percent(0.0)),
+        "right" if !vertical => return Some(BgCoord::Percent(100.0)),
+        "top" if vertical => return Some(BgCoord::Percent(0.0)),
+        "bottom" if vertical => return Some(BgCoord::Percent(100.0)),
+        "center" => return Some(BgCoord::Percent(50.0)),
+        _ => {}
+    }
+    if let Some(pct) = tok.strip_suffix('%') {
+        let v: f32 = pct.parse().ok()?;
+        return v.is_finite().then_some(BgCoord::Percent(v));
+    }
+    if let Some(px) = parse_signed_css_px(tok) {
+        return Some(BgCoord::Px(px));
+    }
+    None
+}
+
+fn parse_bg_coord_pair(parts: &[&str]) -> Option<(BgCoord, BgCoord)> {
+    match parts {
+        [single] => {
+            if *single == "top" {
+                Some((BgCoord::Percent(50.0), BgCoord::Percent(0.0)))
+            } else if *single == "bottom" {
+                Some((BgCoord::Percent(50.0), BgCoord::Percent(100.0)))
+            } else if *single == "left" {
+                Some((BgCoord::Percent(0.0), BgCoord::Percent(50.0)))
+            } else if *single == "right" {
+                Some((BgCoord::Percent(100.0), BgCoord::Percent(50.0)))
+            } else if *single == "center" {
+                Some((BgCoord::Percent(50.0), BgCoord::Percent(50.0)))
+            } else {
+                let x = parse_bg_coord_token(single, false)?;
+                Some((x, BgCoord::Percent(50.0)))
+            }
+        }
+        [a, b] => {
+            if (*a == "top" || *a == "bottom") && (*b == "left" || *b == "right" || *b == "center") {
+                let x = parse_bg_coord_token(b, false)?;
+                let y = parse_bg_coord_token(a, true)?;
+                Some((x, y))
+            } else {
+                let x = parse_bg_coord_token(a, false)?;
+                let y = parse_bg_coord_token(b, true)?;
+                Some((x, y))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn parse_bg_position_arbitrary(inner: &str) -> Option<(BgCoord, BgCoord)> {
+    let decoded = decode_tailwind_arbitrary_str(inner);
+    let parts: Vec<&str> = decoded.split_whitespace().collect();
+    parse_bg_coord_pair(&parts)
+}
+
+fn parse_bg_size_dim(tok: &str) -> Option<BgSizeDim> {
+    if tok == "auto" {
+        return Some(BgSizeDim::Auto);
+    }
+    if let Some(pct) = tok.strip_suffix('%') {
+        let v: f32 = pct.parse().ok()?;
+        return (v.is_finite() && v >= 0.0).then_some(BgSizeDim::Percent(v));
+    }
+    if let Some(px) = parse_signed_css_px(tok) {
+        return (px >= 0.0).then_some(BgSizeDim::Px(px));
+    }
+    None
+}
+
+fn parse_bg_size_arbitrary(inner: &str) -> Option<(BgSizeDim, BgSizeDim)> {
+    let decoded = decode_tailwind_arbitrary_str(inner);
+    let parts: Vec<&str> = decoded.split_whitespace().collect();
+    match parts.as_slice() {
+        [w] => Some((parse_bg_size_dim(w)?, BgSizeDim::Auto)),
+        [w, h] => Some((parse_bg_size_dim(w)?, parse_bg_size_dim(h)?)),
+        _ => None,
+    }
+}
+
+type RadialSpec = (Option<RadialShape>, Option<RadialExtent>, Option<(BgCoord, BgCoord)>);
+
+fn parse_radial_arbitrary(inner: &str) -> Option<RadialSpec> {
+    let decoded = decode_tailwind_arbitrary_str(inner);
+    let tokens: Vec<&str> = decoded.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let mut shape = None;
+    let mut extent = None;
+    let mut at = None;
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i] {
+            "circle" => {
+                shape = Some(RadialShape::Circle);
+                i += 1;
+            }
+            "ellipse" => {
+                shape = Some(RadialShape::Ellipse);
+                i += 1;
+            }
+            "closest-side" => {
+                extent = Some(RadialExtent::ClosestSide);
+                i += 1;
+            }
+            "farthest-side" => {
+                extent = Some(RadialExtent::FarthestSide);
+                i += 1;
+            }
+            "closest-corner" => {
+                extent = Some(RadialExtent::ClosestCorner);
+                i += 1;
+            }
+            "farthest-corner" => {
+                extent = Some(RadialExtent::FarthestCorner);
+                i += 1;
+            }
+            "at" => {
+                let pos_parts = &tokens[i + 1..];
+                at = Some(parse_bg_coord_pair(pos_parts)?);
+                i = tokens.len();
+            }
+            _ => return None,
+        }
+    }
+    Some((shape, extent, at))
+}
+
+fn parse_conic_arbitrary(inner: &str) -> Option<(f32, Option<(BgCoord, BgCoord)>)> {
+    let decoded = decode_tailwind_arbitrary_str(inner);
+    let tokens: Vec<&str> = decoded.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let mut deg = 0.0f32;
+    let mut at = None;
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i] {
+            "from" => {
+                let next = *tokens.get(i + 1)?;
+                deg = parse_css_angle_deg(next)?;
+                i += 2;
+            }
+            "at" => {
+                let pos_parts = &tokens[i + 1..];
+                at = Some(parse_bg_coord_pair(pos_parts)?);
+                i = tokens.len();
+            }
+            other => {
+                deg = parse_css_angle_deg(other)?;
+                i += 1;
+            }
+        }
+    }
+    Some((deg, at))
+}
+
+fn parse_grad_stop_pct(token: &str) -> Option<f32> {
+    let inner = token
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(token);
+    let pct_str = inner.strip_suffix('%')?;
+    let v: f32 = pct_str.parse().ok()?;
+    (v.is_finite() && (0.0..=100.0).contains(&v)).then_some(v)
 }
 
 fn parse_ring_width(token: &str) -> Option<f32> {
@@ -2768,6 +3626,9 @@ fn parse_border_radius(token: &str) -> Option<f32> {
     if let Some(px) = parse_arbitrary_px(token) {
         return Some(px);
     }
+    if let Some(rem) = parse_arbitrary_rem(token) {
+        return Some(rem * 16.0);
+    }
     match token {
         "none" => Some(0.0),
         "xs" => Some(2.0),
@@ -2777,6 +3638,7 @@ fn parse_border_radius(token: &str) -> Option<f32> {
         "xl" => Some(12.0),
         "2xl" => Some(16.0),
         "3xl" => Some(24.0),
+        "4xl" => Some(32.0),
         "full" => Some(9999.0),
         _ => None,
     }

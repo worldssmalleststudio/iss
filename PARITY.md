@@ -19,7 +19,7 @@
 | `page_09_overflow` | Page 9: Overflow & Clipping (`overflow-hidden`, `overflow-y-auto`, `overflow-x-auto`) | `480x320` | **99.69%** | 99.30% | 0.062 | >= 98.5% | PASS |
 | `page_10_grid_dividers` | Page 10: Grid, Rings & Dividers (`grid-cols-*`, `divide-y`, `ring-*`) | `480x320` | **98.77%** | 97.45% | 0.257 | >= 98.5% | PASS |
 | `page_11_app_shell` | Page 11: Desktop Multi-Pane App Shell (true rounded clip + sidebar + list + grid) | `480x320` | **97.99%** | 91.58% | 0.698 | >= 97.5% | PASS |
-| `page_12_corners_sides` | Page 12: Per-Corner Radii & Per-Side Borders (`rounded-t/b/l/r-*`, `border-b`, `border-l-2`) | `480x320` | **98.73%** | 85.45% | 0.554 | >= 98.5% | PASS |
+| `page_12_corners_sides` | Page 12: Per-Corner Radii & Per-Side Borders (`rounded-t/b/l/r-*`, `border-b`, `border-l-2`) | `480x320` | **98.75%** | 85.47% | 0.556 | >= 98.5% | PASS |
 | `page_13_responsive_narrow` | Page 13a: Responsive Breakpoints at 360px (`base` stacked) | `360x320` | **99.04%** | 96.45% | 0.203 | >= 98.5% | PASS |
 | `page_13_responsive_wide` | Page 13b: Responsive Breakpoints at 720px (`sm:` wide) | `720x320` | **98.76%** | 97.53% | 1.162 | >= 98.5% | PASS |
 | `page_14_dark_mode` | Page 14: Dark Mode (`dark:`) & `IssTheme` (Light vs Dark side-by-side) | `480x320` | **98.16%** | 89.53% | 0.809 | >= 98.0% | PASS |
@@ -41,8 +41,12 @@
 | `page_30_text_decoration` | Page 30: Text Decoration Line, Color, Style, Thickness & Underline Offset | `480x320` | **98.06%** | 96.09% | 0.538 | >= 97.5% | PASS |
 | `page_31_clamp_whitespace_wrap` | Page 31: Line Clamp, Truncate, Overflow, Whitespace, Word Break & Tab Size | `480x320` | **97.52%** | 93.71% | 0.469 | >= 97.5% | PASS |
 | `page_32_lists_indent_align` | Page 32: Lists, Text Indent, Vertical Align, Content & Hyphens | `480x320` | **98.43%** | 96.03% | 0.384 | >= 97.5% | PASS |
+| `page_33_bg_linear_gradients` | Page 33: Linear Gradients, Color Stops & Background Clip | `480x320` | **98.76%** | 76.36% | 0.500 | >= 98.5% | PASS |
+| `page_34_bg_radial_conic_size_pos` | Page 34: Radial & Conic Gradients, Size, Position, Repeat & Origin | `480x320` | **99.29%** | 79.92% | 0.317 | >= 98.0% | PASS |
+| `page_35_border_styles_logical` | Page 35: Border Styles, Per-Side Colors, Logical Borders & Styled Dividers | `480x320` | **98.84%** | 97.26% | 0.413 | >= 98.5% | PASS |
+| `page_36_outlines` | Page 36: Outlines (Widths, Styles, Colors, Offsets & Zero Layout Shift) | `480x320` | **98.72%** | 96.77% | 0.382 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `98.88%` (tolerance match) / `94.87%` (exact 0-diff match) / `0.352` RGB MAE across all 33 fixture runs (Pages 1-32).
+**Overall Mean Parity:** `98.89%` (tolerance match) / `94.08%` (exact 0-diff match) / `0.358` RGB MAE across all 37 fixture runs (Pages 1-36).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -144,3 +148,25 @@
 - [x] `overflow-wrap` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
 - [x] `hyphens` (`page_32_lists_indent_align`) - **98.43%** (DONE)
 - [x] `content` (`page_32_lists_indent_align`) - **98.43%** (DONE)
+
+## Tailwind CSS v4 Backgrounds Docs Sidebar Progress (8/8 DONE)
+
+- [x] `background-attachment` (`bg-fixed/local/scroll`, `page_33_bg_linear_gradients`) - **98.76%** (DONE)
+- [x] `background-clip` (`bg-clip-border/padding/content/text`, `page_33_bg_linear_gradients`) - **98.76%** (DONE)
+- [x] `background-color` (`page_04_backgrounds_colors` + `bg-inherit/current`) - **100.00%** (DONE)
+- [x] `background-image` (`bg-linear-*`, `bg-radial*`, `bg-conic*`, `from/via/to-*`, `page_33` & `page_34`) - **98.76%** / **99.29%** (DONE)
+- [x] `background-origin` (`bg-origin-border/padding/content`, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
+- [x] `background-position` (`bg-top-left`..`bg-bottom-right` + arbitrary, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
+- [x] `background-repeat` (`bg-repeat/no-repeat/repeat-x/y/space/round`, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
+- [x] `background-size` (`bg-auto/cover/contain/size-[...]`, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
+
+## Tailwind CSS v4 Borders Docs Sidebar Progress (8/8 DONE)
+
+- [x] `border-radius` (`page_05`, `page_12`, `rounded-4xl`, logical `rounded-s/e/ss/se/ee/es`, `page_35`) - **98.84%** (DONE)
+- [x] `border-width` (`page_05`, `page_12`, logical `border-s/e`, `divide-x/y-reverse`, `page_35`) - **98.84%** (DONE)
+- [x] `border-color` (`page_05`, per-side `border-t/r/b/l/x/y/s/e-<color>`, `page_35`) - **98.84%** (DONE)
+- [x] `border-style` (`border-solid/dashed/dotted/double/hidden/none`, `divide-*`, `page_35`) - **98.84%** (DONE)
+- [x] `outline-width` (`outline`, `outline-0/1/2/4/8/<N>/[...]`, `page_36_outlines`) - **98.72%** (DONE)
+- [x] `outline-color` (`outline-<color>`, `inherit/current/transparent`, `page_36_outlines`) - **98.72%** (DONE)
+- [x] `outline-style` (`outline-solid/dashed/dotted/double/none/hidden`, `page_36_outlines`) - **98.72%** (DONE)
+- [x] `outline-offset` (`outline-offset-0/1/2/4/8`, negative `-outline-offset-*`, `page_36_outlines`) - **98.72%** (DONE)

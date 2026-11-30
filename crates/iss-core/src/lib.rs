@@ -12,21 +12,24 @@ pub use builder::{Px, TwUnit, VariantBuilder};
 pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
-    compute_features, AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak,
-    BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdLayout, ColdStorage,
-    ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns,
-    CompactGridTrack, CompiledStyle, ContentValue, DecorationColor, Display, FeatureFlags,
-    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
-    FontVariantNumeric, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation, IssLength, IssOffset,
-    IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
-    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition,
-    OptF32, Overflow, OverflowWrap, OverscrollBehavior, Position, ResolvedStyle, ShadowPreset,
-    StateStyle, StaticTypo, StyleFlags, StyleOp, StyleRef, TextAlign, TextColorKeyword,
-    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow, TextStrSlot,
-    TextTransform, TextUnderlineOffset, TextWrap, TwStyle, VariantEntry, VariantKey,
-    VariantStorage, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
-    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    compute_features, compute_features_full, AlignContent, AlignItems, AlignSelf, AspectRatio,
+    BgAttachment, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
+    BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle, BoxDecorationBreak,
+    BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdBackground, ColdBorderOutline,
+    ColdFull, ColdLayout, ColdStorage, ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings,
+    ColdTypography, Columns, CompactGridTrack, CompiledStyle, ContentValue, DecorationColor,
+    Display, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch,
+    FontStyle, FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow,
+    GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation,
+    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
+    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+    OverscrollBehavior, Position, RadialExtent, RadialShape, ResolvedStyle, ShadowPreset,
+    StateStyle, StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef, TextAlign,
+    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, TwStyle, VariantEntry,
+    VariantKey, VariantStorage, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+    DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
 #[cfg(test)]
@@ -1058,5 +1061,83 @@ mod tests {
         assert!(sv_md_dark.to_inline_css().contains("content: none"));
         assert_eq!(sv_md_dark.get_font_family_custom(), Some("Liberation Mono"));
         assert_eq!(sv_md_dark.font_family(), None);
+    }
+
+    #[test]
+    fn milestone9_backgrounds_borders_outlines_and_variants() {
+        // Section 6: linear, radial, conic gradients, interp, stops, clip/origin/pos/repeat/size
+        let g = parse_classes(
+            "bg-linear-45/oklch from-rose-500 from-15% via-amber-400 via-55% to-sky-500 to-95% \
+             bg-clip-content bg-origin-border bg-top-left bg-repeat-x bg-size-[32px_32px] bg-local",
+        )
+        .unwrap();
+        let gref = g.as_style_ref();
+        let cb = gref.cold_bg().expect("cold_bg must be allocated");
+        assert_eq!(cb.image_kind, Some(BgImageKind::LinearAngle));
+        assert_eq!(cb.angle_deg.get(), Some(45.0));
+        assert_eq!(cb.interp, Some(GradientInterp::Oklch));
+        assert_eq!(cb.from_color, Some(palette::ROSE_500));
+        assert_eq!(cb.from_pos.get(), Some(15.0));
+        assert_eq!(cb.via_color, Some(palette::AMBER_400));
+        assert_eq!(cb.via_pos.get(), Some(55.0));
+        assert_eq!(cb.to_color, Some(palette::SKY_500));
+        assert_eq!(cb.to_pos.get(), Some(95.0));
+        assert_eq!(cb.clip, Some(BgClip::Content));
+        assert_eq!(cb.origin, Some(BgOrigin::Border));
+        assert_eq!(cb.repeat, Some(BgRepeat::RepeatX));
+        assert_eq!(cb.attachment, Some(BgAttachment::Local));
+        assert_eq!(
+            cb.size,
+            Some(BgSize::Custom(BgSizeDim::Px(32.0), BgSizeDim::Px(32.0)))
+        );
+        let g_css = g.to_inline_css();
+        assert!(g_css.contains("linear-gradient(45deg in oklch"));
+        assert!(g_css.contains("background-clip: content-box"));
+        assert!(g_css.contains("background-origin: border-box"));
+        assert!(g_css.contains("background-size: 32px 32px"));
+        assert!(g_css.contains("background-repeat: repeat-x"));
+        assert!(g_css.contains("background-attachment: local"));
+
+        // Radial & conic + negative angles + via-none variant
+        let rad = parse_classes("bg-radial-[at_25%_25%] from-white to-indigo-900").unwrap();
+        assert!(rad.to_inline_css().contains("radial-gradient("));
+        assert!(rad.to_inline_css().contains("at 25% 25%"));
+
+        let conic = parse_classes("-bg-conic-90 from-emerald-400 via-sky-500 to-emerald-400 dark:via-none").unwrap();
+        assert_eq!(conic.as_style_ref().cold_bg().unwrap().angle_deg.get(), Some(-90.0));
+        assert!(conic.resolve(800.0, false).as_style_ref().cold_bg().unwrap().via_color.is_some());
+        assert!(conic.resolve(800.0, true).as_style_ref().cold_bg().unwrap().via_color.is_none());
+
+        // Section 7: logical radii/widths, per-side border colors, border styles, outlines
+        let b = parse_classes(
+            "rounded-4xl rounded-s-lg border-s-4 border-e-2 border-t-rose-500 border-b-sky-500 \
+             border-double outline-2 outline-dashed outline-amber-400 -outline-offset-2 \
+             divide-y-2 divide-dotted divide-zinc-700",
+        )
+        .unwrap();
+        let bref = b.as_style_ref();
+        assert_eq!(bref.resolved_border_radius(), [8.0, 32.0, 32.0, 8.0]);
+        assert_eq!(bref.effective_border_widths(), [0.0, 2.0, 0.0, 4.0]);
+        assert_eq!(bref.border_style(), Some(BorderStyle::Double));
+        assert_eq!(bref.divide_style(), Some(BorderStyle::Dotted));
+        let (ow, ost, ocol, ooff) = bref.resolved_outline().expect("outline must resolve");
+        assert_eq!(ow, 2.0);
+        assert_eq!(ost, OutlineStyle::Dashed);
+        assert_eq!(ocol, palette::AMBER_400);
+        assert_eq!(ooff, -2.0);
+        let b_css = b.to_inline_css();
+        assert!(b_css.contains("border-style: double"));
+        assert!(b_css.contains("outline-width: 2px"));
+        assert!(b_css.contains("outline-style: dashed"));
+        assert!(b_css.contains("outline-offset: -2px"));
+
+        // border-none collapses effective border widths to 0
+        let bnone = parse_classes("border-4 border-none").unwrap();
+        assert_eq!(bnone.as_style_ref().effective_border_widths(), [0.0; 4]);
+
+        // Zero cold overhead for plain styles
+        let plain = parse_classes("p-4 bg-zinc-900 border border-zinc-700 rounded-xl").unwrap();
+        assert!(matches!(plain.cold, ColdStorage::None));
+        assert_eq!(plain.as_style_ref().features(), FeatureFlags::NONE);
     }
 }

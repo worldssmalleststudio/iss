@@ -5,9 +5,9 @@ use std::time::Instant;
 use iced::widget::Space;
 use iced::Element;
 use iss::{
-    box_tw, col_tw, row_tw, text_tw, tw, ColdLayout, ColdTextStrings, ColdTypography,
-    FeatureFlags, HotStyle, IssStyle, IssViewport, OptF32, ResolvedStyle, StyleFlags, StyleOp,
-    TwStyle,
+    box_tw, col_tw, row_tw, text_tw, tw, ColdBackground, ColdBorderOutline, ColdLayout,
+    ColdTextStrings, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport, OptF32,
+    ResolvedStyle, StyleFlags, StyleOp, TwStyle,
 };
 
 #[test]
@@ -27,6 +27,8 @@ fn benchmark_core_style_and_view_construction() {
     println!("size_of::<IssStyle>() = {} B", size_of::<IssStyle>());
     println!("size_of::<ResolvedStyle>() = {} B", size_of::<ResolvedStyle>());
     println!("size_of::<ColdLayout>() = {} B", size_of::<ColdLayout>());
+    println!("size_of::<ColdBackground>() = {} B", size_of::<ColdBackground>());
+    println!("size_of::<ColdBorderOutline>() = {} B", size_of::<ColdBorderOutline>());
     println!("size_of::<ColdTypography>() = {} B", size_of::<ColdTypography>());
     println!("size_of::<ColdTextStrings>() = {} B", size_of::<ColdTextStrings>());
 

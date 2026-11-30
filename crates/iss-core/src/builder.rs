@@ -7,17 +7,19 @@
 use crate::color::IssColor;
 use crate::parser::{apply_glass_preset_sink, StyleSink};
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
-    BreakInside, Clear, Columns, CompactGridTrack, ContentValue, DecorationColor, Display,
-    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
-    FontVariantNumeric, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgClip, BgColorKeyword,
+    BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim, BgSizePreset, BorderColorKeyword,
+    BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
+    CompactGridTrack, ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float,
+    FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
     GridTrackBound, Hyphens, Isolation, IssLength, IssOffset, IssStyle, JustifyContent,
     JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage,
-    ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, Overflow, OverflowWrap,
-    OverscrollBehavior, Position, ShadowPreset, StyleOp, TextAlign, TextColorKeyword,
-    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow, TextStrSlot,
-    TextTransform, TextUnderlineOffset, TextWrap, VariantEntry, VariantKey, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak, ZIndex,
+    ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OutlineColor, OutlineStyle,
+    Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape, ShadowPreset,
+    StyleOp, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextStrSlot, TextTransform, TextUnderlineOffset,
+    TextWrap, VariantEntry, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -145,7 +147,7 @@ macro_rules! impl_corner_radius_group {
     (
         $prefix:ident,
         $none:ident, $xs:ident, $sm:ident, $md:ident, $lg:ident,
-        $xl:ident, $r2xl:ident, $r3xl:ident, $full:ident, $px:ident,
+        $xl:ident, $r2xl:ident, $r3xl:ident, $r4xl:ident, $full:ident, $px:ident,
         $mask:expr
     ) => {
         op_fns! {
@@ -158,6 +160,7 @@ macro_rules! impl_corner_radius_group {
             $xl     => StyleOp::BorderRadius { mask: $mask, px: 12.0 };
             $r2xl   => StyleOp::BorderRadius { mask: $mask, px: 16.0 };
             $r3xl   => StyleOp::BorderRadius { mask: $mask, px: 24.0 };
+            $r4xl   => StyleOp::BorderRadius { mask: $mask, px: 32.0 };
             $full   => StyleOp::BorderRadius { mask: $mask, px: 9999.0 };
         }
         #[inline]
@@ -996,10 +999,127 @@ macro_rules! impl_style_builders {
             #[inline] pub fn end_frac(mut self, n: i16, d: u16) -> Self { self.push_op(StyleOp::PosRight(IssOffset::Fraction(n, d))); self }
             #[inline] pub fn z(mut self, z: i16) -> Self { self.push_op(StyleOp::ZIndex(ZIndex::Value(z))); self }
 
-            // Colors, Opacity, Borders, Radius, Ring, Divide, Typography
+            // Colors, Backgrounds, Gradients, Opacity, Borders, Radius, Ring, Divide, Outline, Typography
             #[inline] pub fn bg(mut self, c: IssColor) -> Self { self.push_op(StyleOp::Bg(c)); self }
+            #[inline] pub fn bg_transparent(mut self) -> Self { self.push_op(StyleOp::Bg(IssColor::TRANSPARENT)); self }
+            #[inline] pub fn bg_inherit(mut self) -> Self { self.push_op(StyleOp::BgColorKeyword(BgColorKeyword::Inherit)); self }
+            #[inline] pub fn bg_current(mut self) -> Self { self.push_op(StyleOp::BgColorKeyword(BgColorKeyword::Current)); self }
+            #[inline] pub fn bg_linear_deg(mut self, deg: f32) -> Self { self.push_op(StyleOp::BgLinearAngle(deg)); self }
+            #[inline] pub fn bg_radial_extent(mut self, ex: RadialExtent) -> Self { self.push_op(StyleOp::BgRadialExtent(ex)); self }
+            #[inline] pub fn bg_radial_at(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::BgGradAtX(x)); self.push_op(StyleOp::BgGradAtY(y)); self }
+            #[inline] pub fn bg_conic_deg(mut self, deg: f32) -> Self { self.push_op(StyleOp::BgConic(deg)); self }
+            #[inline] pub fn bg_conic_at(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::BgGradAtX(x)); self.push_op(StyleOp::BgGradAtY(y)); self }
+            #[inline] pub fn bg_interp(mut self, i: GradientInterp) -> Self { self.push_op(StyleOp::BgInterp(i)); self }
+            #[inline] pub fn from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BgFromColor(c)); self }
+            #[inline] pub fn from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::BgFromPos(pct)); self }
+            #[inline] pub fn via_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BgViaColor(c)); self }
+            #[inline] pub fn via_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::BgViaPos(pct)); self }
+            #[inline] pub fn to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BgToColor(c)); self }
+            #[inline] pub fn to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::BgToPos(pct)); self }
+            #[inline] pub fn bg_image_raw(mut self, raw: &str) -> Self { self.set_bg_image_str(raw); self }
+            #[inline] pub fn bg_position(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::BgPosX(x)); self.push_op(StyleOp::BgPosY(y)); self }
+            #[inline] pub fn bg_size(mut self, w: BgSizeDim, h: BgSizeDim) -> Self { self.push_op(StyleOp::BgSizeX(w)); self.push_op(StyleOp::BgSizeY(h)); self }
+            #[inline] pub fn bg_size_px(mut self, w: impl Px, h: impl Px) -> Self { self.push_op(StyleOp::BgSizeX(BgSizeDim::Px(w.to_px_raw()))); self.push_op(StyleOp::BgSizeY(BgSizeDim::Px(h.to_px_raw()))); self }
             #[inline] pub fn opacity(mut self, pct: u8) -> Self { self.push_op(StyleOp::Opacity(f32::from(pct.min(100)) / 100.0)); self }
             #[inline] pub fn opacity_f32(mut self, alpha: f32) -> Self { self.push_op(StyleOp::Opacity(alpha.clamp(0.0, 1.0))); self }
+
+            op_fns! {
+                // Section 6: Backgrounds (#90..#97)
+                bg_fixed => StyleOp::BgAttachment(BgAttachment::Fixed);
+                bg_local => StyleOp::BgAttachment(BgAttachment::Local);
+                bg_scroll => StyleOp::BgAttachment(BgAttachment::Scroll);
+                bg_clip_border => StyleOp::BgClip(BgClip::Border);
+                bg_clip_padding => StyleOp::BgClip(BgClip::Padding);
+                bg_clip_content => StyleOp::BgClip(BgClip::Content);
+                bg_clip_text => StyleOp::BgClip(BgClip::Text);
+                bg_origin_border => StyleOp::BgOrigin(BgOrigin::Border);
+                bg_origin_padding => StyleOp::BgOrigin(BgOrigin::Padding);
+                bg_origin_content => StyleOp::BgOrigin(BgOrigin::Content);
+                bg_none => StyleOp::BgImageNone;
+                bg_linear_to_t => StyleOp::BgLinearDir(GradientDirection::ToT);
+                bg_linear_to_tr => StyleOp::BgLinearDir(GradientDirection::ToTr);
+                bg_linear_to_r => StyleOp::BgLinearDir(GradientDirection::ToR);
+                bg_linear_to_br => StyleOp::BgLinearDir(GradientDirection::ToBr);
+                bg_linear_to_b => StyleOp::BgLinearDir(GradientDirection::ToB);
+                bg_linear_to_bl => StyleOp::BgLinearDir(GradientDirection::ToBl);
+                bg_linear_to_l => StyleOp::BgLinearDir(GradientDirection::ToL);
+                bg_linear_to_tl => StyleOp::BgLinearDir(GradientDirection::ToTl);
+                bg_radial => StyleOp::BgRadial;
+                bg_radial_circle => StyleOp::BgRadialShape(RadialShape::Circle);
+                bg_radial_ellipse => StyleOp::BgRadialShape(RadialShape::Ellipse);
+                bg_conic => StyleOp::BgConic(0.0);
+                bg_interp_oklab => StyleOp::BgInterp(GradientInterp::Oklab);
+                bg_interp_oklch => StyleOp::BgInterp(GradientInterp::Oklch);
+                bg_interp_srgb => StyleOp::BgInterp(GradientInterp::Srgb);
+                bg_interp_hsl => StyleOp::BgInterp(GradientInterp::Hsl);
+                via_none => StyleOp::BgViaNone;
+                bg_top_left => StyleOp::BgPositionPreset(BgPositionPreset::TopLeft);
+                bg_top => StyleOp::BgPositionPreset(BgPositionPreset::Top);
+                bg_top_right => StyleOp::BgPositionPreset(BgPositionPreset::TopRight);
+                bg_left => StyleOp::BgPositionPreset(BgPositionPreset::Left);
+                bg_center => StyleOp::BgPositionPreset(BgPositionPreset::Center);
+                bg_right => StyleOp::BgPositionPreset(BgPositionPreset::Right);
+                bg_bottom_left => StyleOp::BgPositionPreset(BgPositionPreset::BottomLeft);
+                bg_bottom => StyleOp::BgPositionPreset(BgPositionPreset::Bottom);
+                bg_bottom_right => StyleOp::BgPositionPreset(BgPositionPreset::BottomRight);
+                bg_repeat => StyleOp::BgRepeat(BgRepeat::Repeat);
+                bg_no_repeat => StyleOp::BgRepeat(BgRepeat::NoRepeat);
+                bg_repeat_x => StyleOp::BgRepeat(BgRepeat::RepeatX);
+                bg_repeat_y => StyleOp::BgRepeat(BgRepeat::RepeatY);
+                bg_repeat_space => StyleOp::BgRepeat(BgRepeat::Space);
+                bg_repeat_round => StyleOp::BgRepeat(BgRepeat::Round);
+                bg_auto => StyleOp::BgSizePreset(BgSizePreset::Auto);
+                bg_cover => StyleOp::BgSizePreset(BgSizePreset::Cover);
+                bg_contain => StyleOp::BgSizePreset(BgSizePreset::Contain);
+                // Section 7: Border Styles, Divide Styles & Outlines (#101..#105)
+                border_solid => StyleOp::BorderStyle(BorderStyle::Solid);
+                border_dashed => StyleOp::BorderStyle(BorderStyle::Dashed);
+                border_dotted => StyleOp::BorderStyle(BorderStyle::Dotted);
+                border_double => StyleOp::BorderStyle(BorderStyle::Double);
+                border_hidden => StyleOp::BorderStyle(BorderStyle::Hidden);
+                border_none => StyleOp::BorderStyle(BorderStyle::None);
+                border_inherit => StyleOp::BorderColorKeyword(BorderColorKeyword::Inherit);
+                border_current => StyleOp::BorderColorKeyword(BorderColorKeyword::Current);
+                divide_solid => StyleOp::DivideStyle(BorderStyle::Solid);
+                divide_dashed => StyleOp::DivideStyle(BorderStyle::Dashed);
+                divide_dotted => StyleOp::DivideStyle(BorderStyle::Dotted);
+                divide_double => StyleOp::DivideStyle(BorderStyle::Double);
+                divide_none => StyleOp::DivideStyle(BorderStyle::None);
+                divide_x_reverse => StyleOp::DivideXReverse;
+                divide_y_reverse => StyleOp::DivideYReverse;
+                divide_inherit => StyleOp::DivideColorKeyword(BorderColorKeyword::Inherit);
+                divide_current => StyleOp::DivideColorKeyword(BorderColorKeyword::Current);
+                outline_0 => StyleOp::OutlineWidth(0.0);
+                outline_1 => StyleOp::OutlineWidth(1.0);
+                outline_2 => StyleOp::OutlineWidth(2.0);
+                outline_4 => StyleOp::OutlineWidth(4.0);
+                outline_8 => StyleOp::OutlineWidth(8.0);
+                outline_solid => StyleOp::OutlineStyle(OutlineStyle::Solid);
+                outline_dashed => StyleOp::OutlineStyle(OutlineStyle::Dashed);
+                outline_dotted => StyleOp::OutlineStyle(OutlineStyle::Dotted);
+                outline_double => StyleOp::OutlineStyle(OutlineStyle::Double);
+                outline_none => StyleOp::OutlineStyle(OutlineStyle::None);
+                outline_hidden => StyleOp::OutlineStyle(OutlineStyle::Hidden);
+                outline_inherit => StyleOp::OutlineColor(OutlineColor::Inherit);
+                outline_current => StyleOp::OutlineColor(OutlineColor::Current);
+                outline_transparent => StyleOp::OutlineColor(OutlineColor::Color(IssColor::TRANSPARENT));
+                outline_offset_0 => StyleOp::OutlineOffset(0.0);
+                outline_offset_1 => StyleOp::OutlineOffset(1.0);
+                outline_offset_2 => StyleOp::OutlineOffset(2.0);
+                outline_offset_4 => StyleOp::OutlineOffset(4.0);
+                outline_offset_8 => StyleOp::OutlineOffset(8.0);
+            }
+
+            #[inline]
+            pub fn outline(mut self) -> Self {
+                self.push_op(StyleOp::OutlineStyle(OutlineStyle::Solid));
+                self.push_op(StyleOp::OutlineWidth(1.0));
+                self
+            }
+            #[inline] pub fn outline_w(mut self, px: impl Px) -> Self { self.push_op(StyleOp::OutlineWidth(px.to_px_raw())); self }
+            #[inline] pub fn outline_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::OutlineColor(OutlineColor::Color(c))); self }
+            #[inline] pub fn outline_offset(mut self, px: impl Px) -> Self { self.push_op(StyleOp::OutlineOffset(px.to_px_raw())); self }
+            #[inline] pub fn outline_offset_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::OutlineOffset(px.to_px_raw())); self }
 
             impl_border_side_group!(border, border_0, border_2, border_4, border_8, border_w, 0b1111);
             impl_border_side_group!(border_t, border_t_0, border_t_2, border_t_4, border_t_8, border_t_w, 0b0001);
@@ -1008,18 +1128,34 @@ macro_rules! impl_style_builders {
             impl_border_side_group!(border_l, border_l_0, border_l_2, border_l_4, border_l_8, border_l_w, 0b1000);
             impl_border_side_group!(border_x, border_x_0, border_x_2, border_x_4, border_x_8, border_x_w, 0b1010);
             impl_border_side_group!(border_y, border_y_0, border_y_2, border_y_4, border_y_8, border_y_w, 0b0101);
+            impl_border_side_group!(border_s, border_s_0, border_s_2, border_s_4, border_s_8, border_s_w, 0b1000);
+            impl_border_side_group!(border_e, border_e_0, border_e_2, border_e_4, border_e_8, border_e_w, 0b0010);
 
             #[inline] pub fn border_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderColor(c)); self }
+            #[inline] pub fn border_t_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b0001, color: c }); self }
+            #[inline] pub fn border_r_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b0010, color: c }); self }
+            #[inline] pub fn border_b_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b0100, color: c }); self }
+            #[inline] pub fn border_l_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b1000, color: c }); self }
+            #[inline] pub fn border_x_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b1010, color: c }); self }
+            #[inline] pub fn border_y_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b0101, color: c }); self }
+            #[inline] pub fn border_s_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b1000, color: c }); self }
+            #[inline] pub fn border_e_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b0010, color: c }); self }
 
-            impl_corner_radius_group!(rounded, rounded_none, rounded_xs, rounded_sm, rounded_md, rounded_lg, rounded_xl, rounded_2xl, rounded_3xl, rounded_full, rounded_px, 0b1111);
-            impl_corner_radius_group!(rounded_t, rounded_t_none, rounded_t_xs, rounded_t_sm, rounded_t_md, rounded_t_lg, rounded_t_xl, rounded_t_2xl, rounded_t_3xl, rounded_t_full, rounded_t_px, 0b0011);
-            impl_corner_radius_group!(rounded_r, rounded_r_none, rounded_r_xs, rounded_r_sm, rounded_r_md, rounded_r_lg, rounded_r_xl, rounded_r_2xl, rounded_r_3xl, rounded_r_full, rounded_r_px, 0b0110);
-            impl_corner_radius_group!(rounded_b, rounded_b_none, rounded_b_xs, rounded_b_sm, rounded_b_md, rounded_b_lg, rounded_b_xl, rounded_b_2xl, rounded_b_3xl, rounded_b_full, rounded_b_px, 0b1100);
-            impl_corner_radius_group!(rounded_l, rounded_l_none, rounded_l_xs, rounded_l_sm, rounded_l_md, rounded_l_lg, rounded_l_xl, rounded_l_2xl, rounded_l_3xl, rounded_l_full, rounded_l_px, 0b1001);
-            impl_corner_radius_group!(rounded_tl, rounded_tl_none, rounded_tl_xs, rounded_tl_sm, rounded_tl_md, rounded_tl_lg, rounded_tl_xl, rounded_tl_2xl, rounded_tl_3xl, rounded_tl_full, rounded_tl_px, 0b0001);
-            impl_corner_radius_group!(rounded_tr, rounded_tr_none, rounded_tr_xs, rounded_tr_sm, rounded_tr_md, rounded_tr_lg, rounded_tr_xl, rounded_tr_2xl, rounded_tr_3xl, rounded_tr_full, rounded_tr_px, 0b0010);
-            impl_corner_radius_group!(rounded_br, rounded_br_none, rounded_br_xs, rounded_br_sm, rounded_br_md, rounded_br_lg, rounded_br_xl, rounded_br_2xl, rounded_br_3xl, rounded_br_full, rounded_br_px, 0b0100);
-            impl_corner_radius_group!(rounded_bl, rounded_bl_none, rounded_bl_xs, rounded_bl_sm, rounded_bl_md, rounded_bl_lg, rounded_bl_xl, rounded_bl_2xl, rounded_bl_3xl, rounded_bl_full, rounded_bl_px, 0b1000);
+            impl_corner_radius_group!(rounded, rounded_none, rounded_xs, rounded_sm, rounded_md, rounded_lg, rounded_xl, rounded_2xl, rounded_3xl, rounded_4xl, rounded_full, rounded_px, 0b1111);
+            impl_corner_radius_group!(rounded_t, rounded_t_none, rounded_t_xs, rounded_t_sm, rounded_t_md, rounded_t_lg, rounded_t_xl, rounded_t_2xl, rounded_t_3xl, rounded_t_4xl, rounded_t_full, rounded_t_px, 0b0011);
+            impl_corner_radius_group!(rounded_r, rounded_r_none, rounded_r_xs, rounded_r_sm, rounded_r_md, rounded_r_lg, rounded_r_xl, rounded_r_2xl, rounded_r_3xl, rounded_r_4xl, rounded_r_full, rounded_r_px, 0b0110);
+            impl_corner_radius_group!(rounded_b, rounded_b_none, rounded_b_xs, rounded_b_sm, rounded_b_md, rounded_b_lg, rounded_b_xl, rounded_b_2xl, rounded_b_3xl, rounded_b_4xl, rounded_b_full, rounded_b_px, 0b1100);
+            impl_corner_radius_group!(rounded_l, rounded_l_none, rounded_l_xs, rounded_l_sm, rounded_l_md, rounded_l_lg, rounded_l_xl, rounded_l_2xl, rounded_l_3xl, rounded_l_4xl, rounded_l_full, rounded_l_px, 0b1001);
+            impl_corner_radius_group!(rounded_tl, rounded_tl_none, rounded_tl_xs, rounded_tl_sm, rounded_tl_md, rounded_tl_lg, rounded_tl_xl, rounded_tl_2xl, rounded_tl_3xl, rounded_tl_4xl, rounded_tl_full, rounded_tl_px, 0b0001);
+            impl_corner_radius_group!(rounded_tr, rounded_tr_none, rounded_tr_xs, rounded_tr_sm, rounded_tr_md, rounded_tr_lg, rounded_tr_xl, rounded_tr_2xl, rounded_tr_3xl, rounded_tr_4xl, rounded_tr_full, rounded_tr_px, 0b0010);
+            impl_corner_radius_group!(rounded_br, rounded_br_none, rounded_br_xs, rounded_br_sm, rounded_br_md, rounded_br_lg, rounded_br_xl, rounded_br_2xl, rounded_br_3xl, rounded_br_4xl, rounded_br_full, rounded_br_px, 0b0100);
+            impl_corner_radius_group!(rounded_bl, rounded_bl_none, rounded_bl_xs, rounded_bl_sm, rounded_bl_md, rounded_bl_lg, rounded_bl_xl, rounded_bl_2xl, rounded_bl_3xl, rounded_bl_4xl, rounded_bl_full, rounded_bl_px, 0b1000);
+            impl_corner_radius_group!(rounded_s, rounded_s_none, rounded_s_xs, rounded_s_sm, rounded_s_md, rounded_s_lg, rounded_s_xl, rounded_s_2xl, rounded_s_3xl, rounded_s_4xl, rounded_s_full, rounded_s_px, 0b1001);
+            impl_corner_radius_group!(rounded_e, rounded_e_none, rounded_e_xs, rounded_e_sm, rounded_e_md, rounded_e_lg, rounded_e_xl, rounded_e_2xl, rounded_e_3xl, rounded_e_4xl, rounded_e_full, rounded_e_px, 0b0110);
+            impl_corner_radius_group!(rounded_ss, rounded_ss_none, rounded_ss_xs, rounded_ss_sm, rounded_ss_md, rounded_ss_lg, rounded_ss_xl, rounded_ss_2xl, rounded_ss_3xl, rounded_ss_4xl, rounded_ss_full, rounded_ss_px, 0b0001);
+            impl_corner_radius_group!(rounded_se, rounded_se_none, rounded_se_xs, rounded_se_sm, rounded_se_md, rounded_se_lg, rounded_se_xl, rounded_se_2xl, rounded_se_3xl, rounded_se_4xl, rounded_se_full, rounded_se_px, 0b0010);
+            impl_corner_radius_group!(rounded_ee, rounded_ee_none, rounded_ee_xs, rounded_ee_sm, rounded_ee_md, rounded_ee_lg, rounded_ee_xl, rounded_ee_2xl, rounded_ee_3xl, rounded_ee_4xl, rounded_ee_full, rounded_ee_px, 0b0100);
+            impl_corner_radius_group!(rounded_es, rounded_es_none, rounded_es_xs, rounded_es_sm, rounded_es_md, rounded_es_lg, rounded_es_xl, rounded_es_2xl, rounded_es_3xl, rounded_es_4xl, rounded_es_full, rounded_es_px, 0b1000);
 
             #[inline] pub fn ring_w(mut self, px: impl Px) -> Self { self.push_op(StyleOp::RingWidth(px.to_px_raw())); self }
             #[inline] pub fn ring_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::RingColor(c)); self }

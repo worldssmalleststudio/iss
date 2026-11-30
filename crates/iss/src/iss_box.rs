@@ -3,6 +3,7 @@
 //! container-item metadata features into ONE `Box<dyn Widget>` allocation (instead of 4 to 8
 //! nested wrapper widgets).
 
+use iced::advanced::image as adv_image;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer;
@@ -11,13 +12,15 @@ use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::alignment;
 use iced::border::Border;
+use iced::widget::image as widget_image;
 use iced::{
     event, mouse, Background, Color, Element, Event, Length, Padding, Point, Rectangle, Shadow,
     Size, Vector,
 };
 
 use iss_core::{
-    BreakEdge, BreakInside, Clear, Float, IssLength, IssOffset, OverscrollBehavior, Visibility,
+    BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, Float, IssLength, IssOffset,
+    OutlineStyle, OverscrollBehavior, Visibility,
 };
 
 use crate::decorators::{
@@ -65,11 +68,17 @@ pub(crate) struct IssBoxConfig {
     pub(crate) align_x: Option<alignment::Horizontal>,
     pub(crate) align_y: Option<alignment::Vertical>,
     pub(crate) background: Option<Color>,
+    pub(crate) cold_bg: Option<ColdBackground>,
+    pub(crate) opacity: f32,
     pub(crate) border_widths: [f32; 4],
-    pub(crate) border_color: Color,
+    pub(crate) border_colors: [Color; 4],
+    pub(crate) border_style: BorderStyle,
     pub(crate) border_radius: [f32; 4],
     pub(crate) shadow: Shadow,
     pub(crate) text_color: Option<Color>,
+
+    // Outline (`outline-*` / `outline-offset-*`)
+    pub(crate) outline: Option<(f32, OutlineStyle, Color, f32)>,
 
     // Clipping / Overflow / Scroll
     pub(crate) is_scrollable: bool,
@@ -804,97 +813,29 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         }
     }
 
-    fn draw_per_side_borders(
-        &self,
-        renderer: &mut Renderer,
-        bounds: Rectangle,
-        eff_radius: [f32; 4],
-        viewport: &Rectangle,
-    ) where
-        Renderer: iced::advanced::Renderer,
-    {
-        if self.cfg.border_color.a <= 0.0 {
-            return;
+    #[inline]
+    fn has_uniform_solid_border(&self) -> Option<(f32, Color)> {
+        if self.cfg.border_style != BorderStyle::Solid {
+            return None;
         }
-        let [bt, br, bb, bl] = self.cfg.border_widths;
-        let [tl, tr, br_r, bl_r] = eff_radius;
-
-        let draw_edge = |renderer: &mut Renderer, rect: Rectangle, is_rounded: bool, bw: f32| {
-            if rect.width <= 0.0 || rect.height <= 0.0 {
-                return;
-            }
-            if is_rounded {
-                if let Some(clip) = rect.intersection(viewport) {
-                    renderer.with_layer(clip, |renderer| {
-                        renderer.fill_quad(
-                            renderer::Quad {
-                                bounds,
-                                border: Border {
-                                    color: self.cfg.border_color,
-                                    width: bw,
-                                    radius: corners_to_radius(eff_radius),
-                                },
-                                shadow: Shadow::default(),
-                            },
-                            Background::Color(Color::TRANSPARENT),
-                        );
-                    });
-                }
-            } else {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: rect,
-                        border: Border::default(),
-                        shadow: Shadow::default(),
-                    },
-                    Background::Color(self.cfg.border_color),
-                );
-            }
-        };
-
-        if bt > 0.0 {
-            draw_edge(
-                renderer,
-                Rectangle { x: bounds.x, y: bounds.y, width: bounds.width, height: bt },
-                tl > 0.0 || tr > 0.0,
-                bt,
-            );
-        }
-        if bb > 0.0 {
-            draw_edge(
-                renderer,
-                Rectangle { x: bounds.x, y: bounds.y + bounds.height - bb, width: bounds.width, height: bb },
-                bl_r > 0.0 || br_r > 0.0,
-                bb,
-            );
-        }
-        if bl > 0.0 {
-            let y = if tl > 0.0 { bounds.y } else { bounds.y + bt };
-            let h = if tl > 0.0 || bl_r > 0.0 {
-                bounds.height
-            } else {
-                (bounds.height - bt - bb).max(0.0)
-            };
-            draw_edge(
-                renderer,
-                Rectangle { x: bounds.x, y, width: bl, height: h },
-                tl > 0.0 || bl_r > 0.0,
-                bl,
-            );
-        }
-        if br > 0.0 {
-            let y = if tr > 0.0 { bounds.y } else { bounds.y + bt };
-            let h = if tr > 0.0 || br_r > 0.0 {
-                bounds.height
-            } else {
-                (bounds.height - bt - bb).max(0.0)
-            };
-            draw_edge(
-                renderer,
-                Rectangle { x: bounds.x + bounds.width - br, y, width: br, height: h },
-                tr > 0.0 || br_r > 0.0,
-                br,
-            );
+        let bw = self.uniform_border_width()?;
+        let c = self.cfg.border_colors;
+        let same_col = (c[0].r - c[1].r).abs() < 1e-4
+            && (c[0].g - c[1].g).abs() < 1e-4
+            && (c[0].b - c[1].b).abs() < 1e-4
+            && (c[0].a - c[1].a).abs() < 1e-4
+            && (c[1].r - c[2].r).abs() < 1e-4
+            && (c[1].g - c[2].g).abs() < 1e-4
+            && (c[1].b - c[2].b).abs() < 1e-4
+            && (c[1].a - c[2].a).abs() < 1e-4
+            && (c[2].r - c[3].r).abs() < 1e-4
+            && (c[2].g - c[3].g).abs() < 1e-4
+            && (c[2].b - c[3].b).abs() < 1e-4
+            && (c[2].a - c[3].a).abs() < 1e-4;
+        if same_col {
+            Some((bw, c[0]))
+        } else {
+            None
         }
     }
 
@@ -909,7 +850,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) where
-        Renderer: iced::advanced::Renderer,
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
     {
         let bounds = surface_layout.bounds();
         if !bounds.width.is_finite()
@@ -924,7 +865,6 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         };
         let content_layout = surface_layout.children().next().unwrap();
         let eff_radius = clamp_radii_to_clip_stack(bounds, self.cfg.border_radius);
-        let uniform_bw = self.uniform_border_width();
         let has_shadow = self.cfg.shadow.color.a > 0.0;
         let [bt, br, bb, bl] = self.cfg.border_widths;
         let inner_bounds = Rectangle {
@@ -951,53 +891,96 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             );
         };
 
+        let has_custom_bg = self.cfg.cold_bg.is_some();
+
         if !self.cfg.clip_rounded && !(self.cfg.clip_x || self.cfg.clip_y) {
-            if let Some(bw) = uniform_bw {
-                if self.cfg.background.is_some()
-                    || (bw > 0.0 && self.cfg.border_color.a > 0.0)
-                    || has_shadow
-                {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds,
-                            border: Border {
-                                color: self.cfg.border_color,
-                                width: bw,
-                                radius: corners_to_radius(eff_radius),
+            if !has_custom_bg {
+                if let Some((bw, bcol)) = self.has_uniform_solid_border() {
+                    if self.cfg.background.is_some() || (bw > 0.0 && bcol.a > 0.0) || has_shadow {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds,
+                                border: Border {
+                                    color: bcol,
+                                    width: bw,
+                                    radius: corners_to_radius(eff_radius),
+                                },
+                                shadow: self.cfg.shadow,
                             },
-                            shadow: self.cfg.shadow,
-                        },
-                        self.cfg
-                            .background
-                            .map(Background::Color)
-                            .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                            self.cfg
+                                .background
+                                .map(Background::Color)
+                                .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                        );
+                    }
+                    draw_content(renderer, viewport);
+                } else {
+                    if self.cfg.background.is_some() || has_shadow {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds,
+                                border: Border {
+                                    color: Color::TRANSPARENT,
+                                    width: 0.0,
+                                    radius: corners_to_radius(eff_radius),
+                                },
+                                shadow: self.cfg.shadow,
+                            },
+                            self.cfg
+                                .background
+                                .map(Background::Color)
+                                .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                        );
+                    }
+                    draw_content(renderer, viewport);
+                    crate::borders::draw_borders(
+                        renderer,
+                        bounds,
+                        self.cfg.border_widths,
+                        self.cfg.border_colors,
+                        eff_radius,
+                        self.cfg.border_style,
+                        viewport,
                     );
                 }
-                draw_content(renderer, viewport);
             } else {
-                if self.cfg.background.is_some() || has_shadow {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds,
-                            border: Border {
-                                color: Color::TRANSPARENT,
-                                width: 0.0,
-                                radius: corners_to_radius(eff_radius),
-                            },
-                            shadow: self.cfg.shadow,
-                        },
-                        self.cfg
-                            .background
-                            .map(Background::Color)
-                            .unwrap_or(Background::Color(Color::TRANSPARENT)),
-                    );
-                }
+                crate::backgrounds::draw_background(
+                    renderer,
+                    bounds,
+                    self.cfg.border_widths,
+                    self.cfg.user_pad,
+                    eff_radius,
+                    self.cfg.background,
+                    self.cfg.shadow,
+                    self.cfg.cold_bg.as_ref(),
+                    self.cfg.opacity,
+                );
                 draw_content(renderer, viewport);
-                self.draw_per_side_borders(renderer, bounds, eff_radius, viewport);
+                crate::borders::draw_borders(
+                    renderer,
+                    bounds,
+                    self.cfg.border_widths,
+                    self.cfg.border_colors,
+                    eff_radius,
+                    self.cfg.border_style,
+                    viewport,
+                );
             }
         } else {
             // Clipped / rounded-clipped / scrollable path:
-            if self.cfg.background.is_some() || has_shadow {
+            if has_custom_bg {
+                crate::backgrounds::draw_background(
+                    renderer,
+                    bounds,
+                    self.cfg.border_widths,
+                    self.cfg.user_pad,
+                    eff_radius,
+                    self.cfg.background,
+                    self.cfg.shadow,
+                    self.cfg.cold_bg.as_ref(),
+                    self.cfg.opacity,
+                );
+            } else if self.cfg.background.is_some() || has_shadow {
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds,
@@ -1041,24 +1024,29 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 draw_content(renderer, viewport);
             }
 
-            if let Some(bw) = uniform_bw {
-                if bw > 0.0 && self.cfg.border_color.a > 0.0 {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds,
-                            border: Border {
-                                color: self.cfg.border_color,
-                                width: bw,
-                                radius: corners_to_radius(eff_radius),
-                            },
-                            shadow: Shadow::default(),
-                        },
-                        Background::Color(Color::TRANSPARENT),
-                    );
-                }
-            } else {
-                self.draw_per_side_borders(renderer, bounds, eff_radius, viewport);
-            }
+            crate::borders::draw_borders(
+                renderer,
+                bounds,
+                self.cfg.border_widths,
+                self.cfg.border_colors,
+                eff_radius,
+                self.cfg.border_style,
+                viewport,
+            );
+        }
+
+        // CSS outline (`outline-*` + `outline-offset-*`) drawn outside border box with zero layout shift
+        if let Some((ow, ostyle, ocol, ooffset)) = self.cfg.outline {
+            crate::borders::draw_outline(
+                renderer,
+                bounds,
+                self.cfg.border_radius,
+                ow,
+                ostyle,
+                ocol,
+                ooffset,
+                viewport,
+            );
         }
 
         // Outer ring (`ring-*`) drawn outside border box with zero layout shift
@@ -1092,7 +1080,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssBox<'a, Message, Theme, Renderer>
 where
-    Renderer: iced::advanced::Renderer,
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<IssItemMeta>()
@@ -1463,7 +1451,7 @@ impl<'a, Message, Theme, Renderer> From<IssBox<'a, Message, Theme, Renderer>>
 where
     Message: 'a,
     Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'a,
 {
     fn from(b: IssBox<'a, Message, Theme, Renderer>) -> Self {
         Element::new(b)

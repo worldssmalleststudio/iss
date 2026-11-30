@@ -48,6 +48,8 @@ pub(crate) struct FlexGridItemMeta {
     pub(crate) baseline_hint: Option<f32>,
     pub(crate) vertical_align: Option<VerticalAlign>,
     pub(crate) font_size: f32,
+    pub(crate) min_box_x: f32,
+    pub(crate) min_box_y: f32,
 }
 
 fn read_child_meta<Message, Theme, Renderer>(
@@ -361,9 +363,10 @@ where
             item_min_main[i] = imin;
             item_max_main[i] = imax.max(imin);
 
+            let min_box_m = if is_row { m.min_box_x } else { m.min_box_y };
             let base = if let Some(basis_len) = m.flex_basis {
                 if let Some(resolved) = resolve_iss_length(Some(basis_len), avail_main) {
-                    resolved
+                    resolved.max(min_box_m)
                 } else if let Some(fx) = fixed_m {
                     fx
                 } else {

@@ -845,6 +845,273 @@ pub enum ContentValue {
     Text = 2,
 }
 
+// --- Section 6: Backgrounds (#90..#97) ---
+
+/// CSS `background-attachment` (`bg-fixed`, `bg-local`, `bg-scroll`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BgAttachment {
+    Fixed = 1,
+    Local = 2,
+    Scroll = 3,
+}
+
+/// CSS `background-clip` (`bg-clip-border`, `bg-clip-padding`, `bg-clip-content`, `bg-clip-text`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BgClip {
+    Border = 1,
+    Padding = 2,
+    Content = 3,
+    Text = 4,
+}
+
+/// CSS `background-origin` (`bg-origin-border`, `bg-origin-padding`, `bg-origin-content`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BgOrigin {
+    Border = 1,
+    Padding = 2,
+    Content = 3,
+}
+
+/// CSS `background-color` keyword (`bg-inherit`, `bg-current`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BgColorKeyword {
+    Inherit = 1,
+    Current = 2,
+}
+
+/// Single axis coordinate for `background-position` or gradient center (`%` or `px`, `8 bytes`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BgCoord {
+    Percent(f32),
+    Px(f32),
+}
+
+impl BgCoord {
+    /// Resolves CSS `background-position` along an axis of length `area_len` with tile length `tile_len`.
+    #[inline]
+    pub fn resolve_position(self, area_len: f32, tile_len: f32) -> f32 {
+        match self {
+            Self::Percent(p) => (area_len - tile_len) * (p / 100.0),
+            Self::Px(px) => px,
+        }
+    }
+
+    /// Resolves CSS gradient origin (`at <x> <y>`) along a box axis of length `axis_len`.
+    #[inline]
+    pub fn resolve_origin(self, axis_len: f32) -> f32 {
+        match self {
+            Self::Percent(p) => axis_len * (p / 100.0),
+            Self::Px(px) => px,
+        }
+    }
+}
+
+/// Named 9-point `background-position` presets (`bg-top-left`..`bg-bottom-right`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BgPositionPreset {
+    TopLeft = 1,
+    Top = 2,
+    TopRight = 3,
+    Left = 4,
+    Center = 5,
+    Right = 6,
+    BottomLeft = 7,
+    Bottom = 8,
+    BottomRight = 9,
+}
+
+impl BgPositionPreset {
+    #[inline]
+    pub const fn to_coords(self) -> (BgCoord, BgCoord) {
+        match self {
+            Self::TopLeft => (BgCoord::Percent(0.0), BgCoord::Percent(0.0)),
+            Self::Top => (BgCoord::Percent(50.0), BgCoord::Percent(0.0)),
+            Self::TopRight => (BgCoord::Percent(100.0), BgCoord::Percent(0.0)),
+            Self::Left => (BgCoord::Percent(0.0), BgCoord::Percent(50.0)),
+            Self::Center => (BgCoord::Percent(50.0), BgCoord::Percent(50.0)),
+            Self::Right => (BgCoord::Percent(100.0), BgCoord::Percent(50.0)),
+            Self::BottomLeft => (BgCoord::Percent(0.0), BgCoord::Percent(100.0)),
+            Self::Bottom => (BgCoord::Percent(50.0), BgCoord::Percent(100.0)),
+            Self::BottomRight => (BgCoord::Percent(100.0), BgCoord::Percent(100.0)),
+        }
+    }
+}
+
+/// CSS `background-repeat` (`bg-repeat`, `bg-no-repeat`, `bg-repeat-x`, `bg-repeat-y`, `bg-repeat-space`, `bg-repeat-round`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BgRepeat {
+    Repeat = 1,
+    NoRepeat = 2,
+    RepeatX = 3,
+    RepeatY = 4,
+    Space = 5,
+    Round = 6,
+}
+
+/// Single axis dimension for arbitrary `bg-size-[w_h]` (`8 bytes`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BgSizeDim {
+    Auto,
+    Percent(f32),
+    Px(f32),
+}
+
+/// Preset keyword for `background-size` (`bg-auto`, `bg-cover`, `bg-contain`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BgSizePreset {
+    Auto = 1,
+    Cover = 2,
+    Contain = 3,
+}
+
+/// Complete CSS `background-size` value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BgSize {
+    Auto,
+    Cover,
+    Contain,
+    Custom(BgSizeDim, BgSizeDim),
+}
+
+/// Named directional linear gradient (`bg-linear-to-t`..`bg-linear-to-tl` & v3 `bg-gradient-to-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum GradientDirection {
+    ToT = 1,
+    ToTr = 2,
+    ToR = 3,
+    ToBr = 4,
+    ToB = 5,
+    ToBl = 6,
+    ToL = 7,
+    ToTl = 8,
+}
+
+impl GradientDirection {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::ToT => "to top",
+            Self::ToTr => "to top right",
+            Self::ToR => "to right",
+            Self::ToBr => "to bottom right",
+            Self::ToB => "to bottom",
+            Self::ToBl => "to bottom left",
+            Self::ToL => "to left",
+            Self::ToTl => "to top left",
+        }
+    }
+}
+
+/// Radial gradient shape (`ellipse` default, or `circle`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RadialShape {
+    Ellipse = 1,
+    Circle = 2,
+}
+
+/// Radial gradient extent keyword (`farthest-corner` default, `closest-side`, `farthest-side`, `closest-corner`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RadialExtent {
+    ClosestSide = 1,
+    FarthestSide = 2,
+    ClosestCorner = 3,
+    FarthestCorner = 4,
+}
+
+/// CSS Color 4 gradient interpolation color space & hue mode (`/oklab`, `/srgb`, `/oklch`, `/hsl`, `/longer`, `/shorter`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum GradientInterp {
+    Oklab = 1,
+    Oklch = 2,
+    Srgb = 3,
+    Hsl = 4,
+    OklchLonger = 5,
+    OklchShorter = 6,
+    HslLonger = 7,
+    HslShorter = 8,
+}
+
+impl GradientInterp {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Oklab => "in oklab",
+            Self::Oklch => "in oklch",
+            Self::Srgb => "in srgb",
+            Self::Hsl => "in hsl",
+            Self::OklchLonger => "in oklch longer hue",
+            Self::OklchShorter => "in oklch shorter hue",
+            Self::HslLonger => "in hsl longer hue",
+            Self::HslShorter => "in hsl shorter hue",
+        }
+    }
+}
+
+/// Active `background-image` kind inside [`ColdBackground`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BgImageKind {
+    None = 1,
+    LinearDir = 2,
+    LinearAngle = 3,
+    Radial = 4,
+    Conic = 5,
+    Arbitrary = 6,
+}
+
+// --- Section 7: Borders & Outlines (#98..#105) ---
+
+/// CSS `border-style` (`border-solid`, `border-dashed`, `border-dotted`, `border-double`, `border-hidden`, `border-none`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BorderStyle {
+    Solid = 1,
+    Dashed = 2,
+    Dotted = 3,
+    Double = 4,
+    Hidden = 5,
+    None = 6,
+}
+
+/// CSS `outline-style` (`outline-solid`, `outline-dashed`, `outline-dotted`, `outline-double`, `outline-none`, `outline-hidden`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum OutlineStyle {
+    Solid = 1,
+    Dashed = 2,
+    Dotted = 3,
+    Double = 4,
+    None = 5,
+    Hidden = 6,
+}
+
+/// CSS `outline-color` (`outline-<color>`, `outline-inherit`, `outline-current`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutlineColor {
+    Color(IssColor),
+    Inherit,
+    Current,
+}
+
+/// CSS `border-color` / `divide-color` keyword (`inherit`, `currentColor`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BorderColorKeyword {
+    Inherit = 1,
+    Current = 2,
+}
+
 /// Slot selector for compact cold string payloads inside [`ColdTypography`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -1937,6 +2204,10 @@ impl FeatureFlags {
     pub const HAS_SPACE_BETWEEN: Self = Self(1 << 15);
     /// List styling utilities (`list-*`).
     pub const HAS_LIST_STYLE: Self = Self(1 << 16);
+    /// Advanced background features (gradients, `bg-clip-padding/content`, `bg-size`, `bg-position`, `bg-repeat`, `bg-origin`).
+    pub const HAS_BG_EFFECTS: Self = Self(1 << 17);
+    /// Advanced border & outline features (non-solid `border-style`, per-side border colors, `outline-*`).
+    pub const HAS_BORDER_OUTLINE: Self = Self(1 << 18);
 
     /// Container-affecting feature bits (simple boxes ignore typography/list flags on fast path).
     pub const CONTAINER_MASK: u32 = !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0);
@@ -2686,10 +2957,302 @@ impl ColdLayout {
     }
 }
 
+/// Out-of-line background & gradient storage (0 bytes on simple or solid-color widgets).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdBackground {
+    pub attachment: Option<BgAttachment>,
+    pub clip: Option<BgClip>,
+    pub origin: Option<BgOrigin>,
+    pub color_keyword: Option<BgColorKeyword>,
+    pub position_x: Option<BgCoord>,
+    pub position_y: Option<BgCoord>,
+    pub repeat: Option<BgRepeat>,
+    pub size: Option<BgSize>,
+    pub image_kind: Option<BgImageKind>,
+    pub linear_dir: Option<GradientDirection>,
+    pub angle_deg: OptF32,
+    pub radial_shape: Option<RadialShape>,
+    pub radial_extent: Option<RadialExtent>,
+    pub grad_at_x: Option<BgCoord>,
+    pub grad_at_y: Option<BgCoord>,
+    pub interp: Option<GradientInterp>,
+    pub from_color: Option<IssColor>,
+    pub from_pos: OptF32,
+    pub via_color: Option<IssColor>,
+    pub via_pos: OptF32,
+    pub to_color: Option<IssColor>,
+    pub to_pos: OptF32,
+    pub arbitrary_image: InlineStr<96>,
+}
+
+impl Default for ColdBackground {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdBackground {
+    pub const EMPTY: Self = Self {
+        attachment: None,
+        clip: None,
+        origin: None,
+        color_keyword: None,
+        position_x: None,
+        position_y: None,
+        repeat: None,
+        size: None,
+        image_kind: None,
+        linear_dir: None,
+        angle_deg: OptF32::NONE,
+        radial_shape: None,
+        radial_extent: None,
+        grad_at_x: None,
+        grad_at_y: None,
+        interp: None,
+        from_color: None,
+        from_pos: OptF32::NONE,
+        via_color: None,
+        via_pos: OptF32::NONE,
+        to_color: None,
+        to_pos: OptF32::NONE,
+        arbitrary_image: InlineStr::EMPTY,
+    };
+
+    pub const fn is_empty(&self) -> bool {
+        self.attachment.is_none()
+            && self.clip.is_none()
+            && self.origin.is_none()
+            && self.color_keyword.is_none()
+            && self.position_x.is_none()
+            && self.position_y.is_none()
+            && self.repeat.is_none()
+            && self.size.is_none()
+            && self.image_kind.is_none()
+            && self.linear_dir.is_none()
+            && self.angle_deg.is_none()
+            && self.radial_shape.is_none()
+            && self.radial_extent.is_none()
+            && self.grad_at_x.is_none()
+            && self.grad_at_y.is_none()
+            && self.interp.is_none()
+            && self.from_color.is_none()
+            && self.from_pos.is_none()
+            && self.via_color.is_none()
+            && self.via_pos.is_none()
+            && self.to_color.is_none()
+            && self.to_pos.is_none()
+            && self.arbitrary_image.is_empty()
+    }
+
+    #[inline]
+    pub const fn has_gradient(&self) -> bool {
+        matches!(
+            self.image_kind,
+            Some(
+                BgImageKind::LinearDir
+                    | BgImageKind::LinearAngle
+                    | BgImageKind::Radial
+                    | BgImageKind::Conic
+            )
+        )
+    }
+
+    #[inline]
+    pub const fn needs_bg_effects(&self) -> bool {
+        self.has_gradient()
+            || matches!(self.clip, Some(BgClip::Padding | BgClip::Content))
+            || self.origin.is_some()
+            || self.size.is_some()
+            || self.position_x.is_some()
+            || self.position_y.is_some()
+            || self.repeat.is_some()
+    }
+}
+
+/// Out-of-line per-side border color, border style, divide style, and outline storage
+/// (0 bytes on simple or uniform solid-border widgets).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdBorderOutline {
+    /// Per-side border color overrides `[top, right, bottom, left]`.
+    pub side_colors: [Option<IssColor>; 4],
+    pub border_color_keyword: Option<BorderColorKeyword>,
+    pub border_style: Option<BorderStyle>,
+    pub divide_style: Option<BorderStyle>,
+    pub divide_color_keyword: Option<BorderColorKeyword>,
+    pub divide_x_reverse: bool,
+    pub divide_y_reverse: bool,
+    pub outline_width: OptF32,
+    pub outline_color: Option<OutlineColor>,
+    pub outline_style: Option<OutlineStyle>,
+    pub outline_offset: OptF32,
+}
+
+impl Default for ColdBorderOutline {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdBorderOutline {
+    pub const EMPTY: Self = Self {
+        side_colors: [None; 4],
+        border_color_keyword: None,
+        border_style: None,
+        divide_style: None,
+        divide_color_keyword: None,
+        divide_x_reverse: false,
+        divide_y_reverse: false,
+        outline_width: OptF32::NONE,
+        outline_color: None,
+        outline_style: None,
+        outline_offset: OptF32::NONE,
+    };
+
+    pub const fn is_empty(&self) -> bool {
+        self.side_colors[0].is_none()
+            && self.side_colors[1].is_none()
+            && self.side_colors[2].is_none()
+            && self.side_colors[3].is_none()
+            && self.border_color_keyword.is_none()
+            && self.border_style.is_none()
+            && self.divide_style.is_none()
+            && self.divide_color_keyword.is_none()
+            && !self.divide_x_reverse
+            && !self.divide_y_reverse
+            && self.outline_width.is_none()
+            && self.outline_color.is_none()
+            && self.outline_style.is_none()
+            && self.outline_offset.is_none()
+    }
+
+    #[inline]
+    pub const fn has_per_side_colors(&self) -> bool {
+        self.side_colors[0].is_some()
+            || self.side_colors[1].is_some()
+            || self.side_colors[2].is_some()
+            || self.side_colors[3].is_some()
+    }
+
+    #[inline]
+    pub const fn has_visible_outline(&self) -> bool {
+        if matches!(
+            self.outline_style,
+            Some(OutlineStyle::None | OutlineStyle::Hidden)
+        ) {
+            return false;
+        }
+        if self.outline_width.is_some() {
+            return self.outline_width.unwrap_or(0.0) > 0.0;
+        }
+        matches!(
+            self.outline_style,
+            Some(
+                OutlineStyle::Solid
+                    | OutlineStyle::Dashed
+                    | OutlineStyle::Dotted
+                    | OutlineStyle::Double
+            )
+        )
+    }
+
+    #[inline]
+    pub const fn needs_border_outline(&self) -> bool {
+        self.has_per_side_colors()
+            || matches!(
+                self.border_style,
+                Some(
+                    BorderStyle::Dashed
+                        | BorderStyle::Dotted
+                        | BorderStyle::Double
+                        | BorderStyle::Hidden
+                        | BorderStyle::None
+                )
+            )
+            || self.has_visible_outline()
+    }
+}
+
+/// Combined cold bundle allocated only when a widget combines multiple cold families
+/// (e.g. cold layout + gradient background + custom border/outline).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdFull {
+    pub layout: ColdLayout,
+    pub bg: ColdBackground,
+    pub border: ColdBorderOutline,
+}
+
+impl Default for ColdFull {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdFull {
+    pub const EMPTY: Self = Self {
+        layout: ColdLayout::EMPTY,
+        bg: ColdBackground::EMPTY,
+        border: ColdBorderOutline::EMPTY,
+    };
+}
+
+/// Static `.rodata` cold handle stored inside [`CompiledStyle`] (`Copy`, `const`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StaticCold {
+    None,
+    Layout(&'static ColdLayout),
+    Bg(&'static ColdBackground),
+    Border(&'static ColdBorderOutline),
+    Full(&'static ColdFull),
+}
+
+impl StaticCold {
+    #[inline]
+    pub const fn layout(self) -> Option<&'static ColdLayout> {
+        match self {
+            Self::Layout(l) => Some(l),
+            Self::Full(f) => Some(&f.layout),
+            Self::None | Self::Bg(_) | Self::Border(_) => None,
+        }
+    }
+
+    #[inline]
+    pub const fn bg(self) -> Option<&'static ColdBackground> {
+        match self {
+            Self::Bg(b) => Some(b),
+            Self::Full(f) => Some(&f.bg),
+            Self::None | Self::Layout(_) | Self::Border(_) => None,
+        }
+    }
+
+    #[inline]
+    pub const fn border(self) -> Option<&'static ColdBorderOutline> {
+        match self {
+            Self::Border(bo) => Some(bo),
+            Self::Full(f) => Some(&f.border),
+            Self::None | Self::Layout(_) | Self::Bg(_) => None,
+        }
+    }
+}
+
 /// Computes the exact [`FeatureFlags`] bitmask for a `(HotStyle, Option<&ColdLayout>, Option<&ColdTypography>)` triple.
 pub const fn compute_features(
     hot: &HotStyle,
     cold: Option<&ColdLayout>,
+    typo: Option<&ColdTypography>,
+) -> FeatureFlags {
+    compute_features_full(hot, cold, None, None, typo)
+}
+
+/// Computes the exact [`FeatureFlags`] bitmask across hot, cold layout, cold background,
+/// cold border/outline, and cold typography storage.
+pub const fn compute_features_full(
+    hot: &HotStyle,
+    cold: Option<&ColdLayout>,
+    bg: Option<&ColdBackground>,
+    border: Option<&ColdBorderOutline>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
     let mut bits: u32 = 0;
@@ -2864,25 +3427,68 @@ pub const fn compute_features(
         bits |= FeatureFlags::HAS_EXTENDED_TYPOGRAPHY.0;
     }
 
+    if let Some(b) = bg {
+        if b.needs_bg_effects() {
+            bits |= FeatureFlags::HAS_BG_EFFECTS.0;
+        }
+    }
+
+    if let Some(bo) = border {
+        if bo.needs_border_outline() {
+            bits |= FeatureFlags::HAS_BORDER_OUTLINE.0;
+        }
+    }
+
     FeatureFlags(bits)
 }
 
-/// Zero-copy storage for out-of-line [`ColdLayout`].
+/// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdBackground`], and [`ColdBorderOutline`].
+/// Single-pointer payload variants keep `size_of::<ColdStorage>() == 16 B` and `size_of::<IssStyle>() <= 192 B`.
 #[derive(Debug, Clone, Default)]
 pub enum ColdStorage {
     #[default]
     None,
     Static(&'static ColdLayout),
+    StaticBg(&'static ColdBackground),
+    StaticBorder(&'static ColdBorderOutline),
+    StaticFull(&'static ColdFull),
     Owned(Box<ColdLayout>),
+    OwnedBg(Box<ColdBackground>),
+    OwnedBorder(Box<ColdBorderOutline>),
+    OwnedFull(Box<ColdFull>),
 }
 
 impl ColdStorage {
     #[inline]
     pub fn as_ref(&self) -> Option<&ColdLayout> {
         match self {
-            Self::None => None,
             Self::Static(s) => Some(s),
             Self::Owned(b) => Some(b),
+            Self::StaticFull(f) => Some(&f.layout),
+            Self::OwnedFull(f) => Some(&f.layout),
+            Self::None | Self::StaticBg(_) | Self::StaticBorder(_) | Self::OwnedBg(_) | Self::OwnedBorder(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn bg_ref(&self) -> Option<&ColdBackground> {
+        match self {
+            Self::StaticBg(b) => Some(b),
+            Self::OwnedBg(b) => Some(b),
+            Self::StaticFull(f) => Some(&f.bg),
+            Self::OwnedFull(f) => Some(&f.bg),
+            Self::None | Self::Static(_) | Self::StaticBorder(_) | Self::Owned(_) | Self::OwnedBorder(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn border_ref(&self) -> Option<&ColdBorderOutline> {
+        match self {
+            Self::StaticBorder(bo) => Some(bo),
+            Self::OwnedBorder(bo) => Some(bo),
+            Self::StaticFull(f) => Some(&f.border),
+            Self::OwnedFull(f) => Some(&f.border),
+            Self::None | Self::Static(_) | Self::StaticBg(_) | Self::Owned(_) | Self::OwnedBg(_) => None,
         }
     }
 
@@ -2905,15 +3511,234 @@ impl ColdStorage {
                 }
             }
             Self::Owned(b) => b,
+            Self::StaticBg(bg) => {
+                let bg_copy = **bg;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: ColdLayout::EMPTY,
+                    bg: bg_copy,
+                    border: ColdBorderOutline::EMPTY,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.layout,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedBg(bg) => {
+                let bg_copy = **bg;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: ColdLayout::EMPTY,
+                    bg: bg_copy,
+                    border: ColdBorderOutline::EMPTY,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.layout,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticBorder(bo) => {
+                let bo_copy = **bo;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: ColdLayout::EMPTY,
+                    bg: ColdBackground::EMPTY,
+                    border: bo_copy,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.layout,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedBorder(bo) => {
+                let bo_copy = **bo;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: ColdLayout::EMPTY,
+                    bg: ColdBackground::EMPTY,
+                    border: bo_copy,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.layout,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticFull(f) => {
+                let copy = **f;
+                *self = Self::OwnedFull(Box::new(copy));
+                match self {
+                    Self::OwnedFull(ff) => &mut ff.layout,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedFull(f) => &mut f.layout,
+        }
+    }
+
+    #[inline]
+    pub fn make_mut_bg(&mut self) -> &mut ColdBackground {
+        match self {
+            Self::None => {
+                *self = Self::OwnedBg(Box::new(ColdBackground::EMPTY));
+                match self {
+                    Self::OwnedBg(b) => b,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticBg(s) => {
+                let copy = **s;
+                *self = Self::OwnedBg(Box::new(copy));
+                match self {
+                    Self::OwnedBg(b) => b,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedBg(b) => b,
+            Self::Static(l) => {
+                let l_copy = **l;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: l_copy,
+                    bg: ColdBackground::EMPTY,
+                    border: ColdBorderOutline::EMPTY,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.bg,
+                    _ => unreachable!(),
+                }
+            }
+            Self::Owned(l) => {
+                let l_copy = **l;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: l_copy,
+                    bg: ColdBackground::EMPTY,
+                    border: ColdBorderOutline::EMPTY,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.bg,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticBorder(bo) => {
+                let bo_copy = **bo;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: ColdLayout::EMPTY,
+                    bg: ColdBackground::EMPTY,
+                    border: bo_copy,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.bg,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedBorder(bo) => {
+                let bo_copy = **bo;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: ColdLayout::EMPTY,
+                    bg: ColdBackground::EMPTY,
+                    border: bo_copy,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.bg,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticFull(f) => {
+                let copy = **f;
+                *self = Self::OwnedFull(Box::new(copy));
+                match self {
+                    Self::OwnedFull(ff) => &mut ff.bg,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedFull(f) => &mut f.bg,
+        }
+    }
+
+    #[inline]
+    pub fn make_mut_border(&mut self) -> &mut ColdBorderOutline {
+        match self {
+            Self::None => {
+                *self = Self::OwnedBorder(Box::new(ColdBorderOutline::EMPTY));
+                match self {
+                    Self::OwnedBorder(b) => b,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticBorder(s) => {
+                let copy = **s;
+                *self = Self::OwnedBorder(Box::new(copy));
+                match self {
+                    Self::OwnedBorder(b) => b,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedBorder(b) => b,
+            Self::Static(l) => {
+                let l_copy = **l;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: l_copy,
+                    bg: ColdBackground::EMPTY,
+                    border: ColdBorderOutline::EMPTY,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.border,
+                    _ => unreachable!(),
+                }
+            }
+            Self::Owned(l) => {
+                let l_copy = **l;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: l_copy,
+                    bg: ColdBackground::EMPTY,
+                    border: ColdBorderOutline::EMPTY,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.border,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticBg(bg) => {
+                let bg_copy = **bg;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: ColdLayout::EMPTY,
+                    bg: bg_copy,
+                    border: ColdBorderOutline::EMPTY,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.border,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedBg(bg) => {
+                let bg_copy = **bg;
+                *self = Self::OwnedFull(Box::new(ColdFull {
+                    layout: ColdLayout::EMPTY,
+                    bg: bg_copy,
+                    border: ColdBorderOutline::EMPTY,
+                }));
+                match self {
+                    Self::OwnedFull(f) => &mut f.border,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticFull(f) => {
+                let copy = **f;
+                *self = Self::OwnedFull(Box::new(copy));
+                match self {
+                    Self::OwnedFull(ff) => &mut ff.border,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedFull(f) => &mut f.border,
         }
     }
 }
 
 impl PartialEq for ColdStorage {
     fn eq(&self, other: &Self) -> bool {
-        let a = self.as_ref().unwrap_or(&ColdLayout::EMPTY);
-        let b = other.as_ref().unwrap_or(&ColdLayout::EMPTY);
-        a == b
+        let la = self.as_ref().unwrap_or(&ColdLayout::EMPTY);
+        let lb = other.as_ref().unwrap_or(&ColdLayout::EMPTY);
+        let ba = self.bg_ref().unwrap_or(&ColdBackground::EMPTY);
+        let bb = other.bg_ref().unwrap_or(&ColdBackground::EMPTY);
+        let boa = self.border_ref().unwrap_or(&ColdBorderOutline::EMPTY);
+        let bob = other.border_ref().unwrap_or(&ColdBorderOutline::EMPTY);
+        la == lb && ba == bb && boa == bob
     }
 }
 
@@ -3112,17 +3937,58 @@ pub enum StyleOp {
 
     // Backgrounds & Opacity
     Bg(IssColor),
+    BgColorKeyword(BgColorKeyword),
+    BgAttachment(BgAttachment),
+    BgClip(BgClip),
+    BgOrigin(BgOrigin),
+    BgPositionPreset(BgPositionPreset),
+    BgPosX(BgCoord),
+    BgPosY(BgCoord),
+    BgRepeat(BgRepeat),
+    BgSizePreset(BgSizePreset),
+    BgSizeX(BgSizeDim),
+    BgSizeY(BgSizeDim),
+    BgImageNone,
+    BgLinearDir(GradientDirection),
+    BgLinearAngle(f32),
+    BgRadial,
+    BgRadialShape(RadialShape),
+    BgRadialExtent(RadialExtent),
+    BgGradAtX(BgCoord),
+    BgGradAtY(BgCoord),
+    BgConic(f32),
+    BgInterp(GradientInterp),
+    BgFromColor(IssColor),
+    BgFromPos(f32),
+    BgViaColor(IssColor),
+    BgViaPos(f32),
+    BgViaNone,
+    BgToColor(IssColor),
+    BgToPos(f32),
+    BgImageStrReset,
+    BgImageStrChunk { len: u8, bytes: [u8; 10] },
     Opacity(f32),
 
-    // Borders, Radius, Ring, Divide
+    // Borders, Radius, Ring, Divide, Outline
     BorderWidth { mask: u8, px: f32 },
     BorderColor(IssColor),
+    BorderSideColor { mask: u8, color: IssColor },
+    BorderColorKeyword(BorderColorKeyword),
+    BorderStyle(BorderStyle),
     BorderRadius { mask: u8, px: f32 },
     RingWidth(f32),
     RingColor(IssColor),
     DivideX(f32),
     DivideY(f32),
     DivideColor(IssColor),
+    DivideColorKeyword(BorderColorKeyword),
+    DivideStyle(BorderStyle),
+    DivideXReverse,
+    DivideYReverse,
+    OutlineWidth(f32),
+    OutlineColor(OutlineColor),
+    OutlineStyle(OutlineStyle),
+    OutlineOffset(f32),
 
     // Typography
     FontSize { px: f32, paired_lh_idx: u8 },
@@ -3312,7 +4178,7 @@ impl StateStyle {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CompiledStyle {
     pub hot: HotStyle,
-    pub cold: Option<&'static ColdLayout>,
+    pub cold: StaticCold,
     pub typo: StaticTypo,
     pub variants: &'static [VariantEntry],
     pub features: FeatureFlags,
@@ -3321,7 +4187,7 @@ pub struct CompiledStyle {
 impl CompiledStyle {
     pub const EMPTY: Self = Self {
         hot: HotStyle::EMPTY,
-        cold: None,
+        cold: StaticCold::None,
         typo: StaticTypo::None,
         variants: &[],
         features: FeatureFlags::NONE,
@@ -3348,7 +4214,17 @@ impl TwStyle {
 
     #[inline]
     pub const fn cold(self) -> Option<&'static ColdLayout> {
-        self.0.cold
+        self.0.cold.layout()
+    }
+
+    #[inline]
+    pub const fn cold_bg(self) -> Option<&'static ColdBackground> {
+        self.0.cold.bg()
+    }
+
+    #[inline]
+    pub const fn cold_border(self) -> Option<&'static ColdBorderOutline> {
+        self.0.cold.border()
     }
 
     #[inline]
@@ -3382,8 +4258,11 @@ impl TwStyle {
         IssStyle {
             hot: self.0.hot,
             cold: match self.0.cold {
-                Some(c) => ColdStorage::Static(c),
-                None => ColdStorage::None,
+                StaticCold::None => ColdStorage::None,
+                StaticCold::Layout(c) => ColdStorage::Static(c),
+                StaticCold::Bg(b) => ColdStorage::StaticBg(b),
+                StaticCold::Border(bo) => ColdStorage::StaticBorder(bo),
+                StaticCold::Full(f) => ColdStorage::StaticFull(f),
             },
             typo: match self.0.typo {
                 StaticTypo::None => ColdTypoStorage::None,
@@ -3558,7 +4437,12 @@ impl PartialEq for TwStyle {
             return true;
         }
         self.0.hot == other.0.hot
-            && self.0.cold.unwrap_or(&ColdLayout::EMPTY) == other.0.cold.unwrap_or(&ColdLayout::EMPTY)
+            && self.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
+                == other.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
+            && self.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
+                == other.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
+            && self.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
+                == other.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -3570,7 +4454,12 @@ impl PartialEq for TwStyle {
 impl PartialEq<IssStyle> for TwStyle {
     fn eq(&self, other: &IssStyle) -> bool {
         self.0.hot == other.hot
-            && self.0.cold.unwrap_or(&ColdLayout::EMPTY) == other.cold.as_ref().unwrap_or(&ColdLayout::EMPTY)
+            && self.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
+                == other.cold.as_ref().unwrap_or(&ColdLayout::EMPTY)
+            && self.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
+                == other.cold.bg_ref().unwrap_or(&ColdBackground::EMPTY)
+            && self.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
+                == other.cold.border_ref().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -3589,6 +4478,10 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
     fn eq(&self, other: &IssStyle) -> bool {
         self.hot() == &other.hot
             && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.cold.as_ref().unwrap_or(&ColdLayout::EMPTY)
+            && self.cold_bg().unwrap_or(&ColdBackground::EMPTY)
+                == other.cold.bg_ref().unwrap_or(&ColdBackground::EMPTY)
+            && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
+                == other.cold.border_ref().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -3600,7 +4493,12 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
 impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
     fn eq(&self, other: &TwStyle) -> bool {
         self.hot() == &other.0.hot
-            && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.0.cold.unwrap_or(&ColdLayout::EMPTY)
+            && self.cold().unwrap_or(&ColdLayout::EMPTY)
+                == other.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
+            && self.cold_bg().unwrap_or(&ColdBackground::EMPTY)
+                == other.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
+            && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
+                == other.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -3613,6 +4511,10 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
     fn eq(&self, other: &StyleRef<'b>) -> bool {
         self.hot() == other.hot()
             && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.cold().unwrap_or(&ColdLayout::EMPTY)
+            && self.cold_bg().unwrap_or(&ColdBackground::EMPTY)
+                == other.cold_bg().unwrap_or(&ColdBackground::EMPTY)
+            && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
+                == other.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -3637,9 +4539,12 @@ fn has_context_variants(variants: &[VariantEntry], check_bp: bool, check_dark: b
     false
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_into_owned(
     hot: &HotStyle,
     cold: Option<&ColdLayout>,
+    cold_bg: Option<&ColdBackground>,
+    cold_border: Option<&ColdBorderOutline>,
     typo: Option<&ColdTypography>,
     text_strings: Option<&ColdTextStrings>,
     variants: &[VariantEntry],
@@ -3658,12 +4563,20 @@ fn resolve_into_owned(
         (Some(t), None) => ColdTypoStorage::Owned(Box::new(*t)),
         (None, None) => ColdTypoStorage::None,
     };
+    let cold_storage = match (cold, cold_bg, cold_border) {
+        (None, None, None) => ColdStorage::None,
+        (Some(l), None, None) => ColdStorage::Owned(Box::new(*l)),
+        (None, Some(b), None) => ColdStorage::OwnedBg(Box::new(*b)),
+        (None, None, Some(bo)) => ColdStorage::OwnedBorder(Box::new(*bo)),
+        (l, b, bo) => ColdStorage::OwnedFull(Box::new(ColdFull {
+            layout: l.copied().unwrap_or(ColdLayout::EMPTY),
+            bg: b.copied().unwrap_or(ColdBackground::EMPTY),
+            border: bo.copied().unwrap_or(ColdBorderOutline::EMPTY),
+        })),
+    };
     let mut out = IssStyle {
         hot: *hot,
-        cold: match cold {
-            Some(c) => ColdStorage::Owned(Box::new(*c)),
-            None => ColdStorage::None,
-        },
+        cold: cold_storage,
         typo: typo_storage,
         variants: VariantStorage::None,
     };
@@ -3732,9 +4645,27 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn cold(&self) -> Option<&ColdLayout> {
         match self {
-            Self::Static(c) => c.cold,
+            Self::Static(c) => c.cold.layout(),
             Self::Borrowed(s) => s.cold.as_ref(),
             Self::Owned(s) => s.cold.as_ref(),
+        }
+    }
+
+    #[inline]
+    pub fn cold_bg(&self) -> Option<&ColdBackground> {
+        match self {
+            Self::Static(c) => c.cold.bg(),
+            Self::Borrowed(s) => s.cold.bg_ref(),
+            Self::Owned(s) => s.cold.bg_ref(),
+        }
+    }
+
+    #[inline]
+    pub fn cold_border(&self) -> Option<&ColdBorderOutline> {
+        match self {
+            Self::Static(c) => c.cold.border(),
+            Self::Borrowed(s) => s.cold.border_ref(),
+            Self::Owned(s) => s.cold.border_ref(),
         }
     }
 
@@ -3793,6 +4724,8 @@ impl<'a> StyleRef<'a> {
         StyleRef::Owned(resolve_into_owned(
             self.hot(),
             self.cold(),
+            self.cold_bg(),
+            self.cold_border(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -3811,6 +4744,8 @@ impl<'a> StyleRef<'a> {
         StyleRef::Owned(resolve_into_owned(
             self.hot(),
             self.cold(),
+            self.cold_bg(),
+            self.cold_border(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -3829,6 +4764,8 @@ impl<'a> StyleRef<'a> {
         StyleRef::Owned(resolve_into_owned(
             self.hot(),
             self.cold(),
+            self.cold_bg(),
+            self.cold_border(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -4022,9 +4959,52 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn bg(&self) -> Option<IssColor> { self.hot().bg_opt() }
     #[inline]
+    pub fn bg_color_keyword(&self) -> Option<BgColorKeyword> { self.cold_bg().and_then(|b| b.color_keyword) }
+    #[inline]
+    pub fn bg_attachment(&self) -> Option<BgAttachment> { self.cold_bg().and_then(|b| b.attachment) }
+    #[inline]
+    pub fn bg_clip(&self) -> Option<BgClip> { self.cold_bg().and_then(|b| b.clip) }
+    #[inline]
+    pub fn bg_origin(&self) -> Option<BgOrigin> { self.cold_bg().and_then(|b| b.origin) }
+    #[inline]
+    pub fn bg_position(&self) -> Option<(BgCoord, BgCoord)> {
+        let b = self.cold_bg()?;
+        if b.position_x.is_none() && b.position_y.is_none() {
+            return None;
+        }
+        Some((
+            b.position_x.unwrap_or(BgCoord::Percent(50.0)),
+            b.position_y.unwrap_or(BgCoord::Percent(50.0)),
+        ))
+    }
+    #[inline]
+    pub fn bg_repeat(&self) -> Option<BgRepeat> { self.cold_bg().and_then(|b| b.repeat) }
+    #[inline]
+    pub fn bg_size(&self) -> Option<BgSize> { self.cold_bg().and_then(|b| b.size) }
+    #[inline]
+    pub fn bg_image_kind(&self) -> Option<BgImageKind> { self.cold_bg().and_then(|b| b.image_kind) }
+    #[inline]
+    pub fn bg_arbitrary_image(&self) -> Option<&str> {
+        self.cold_bg()
+            .filter(|b| !b.arbitrary_image.is_empty())
+            .map(|b| b.arbitrary_image.as_str())
+    }
+    #[inline]
     pub fn opacity(&self) -> Option<f32> { self.hot().opacity.get() }
     #[inline]
     pub fn border_color(&self) -> Option<IssColor> { self.hot().border_color_opt() }
+    #[inline]
+    pub fn border_side_colors(&self) -> [Option<IssColor>; 4] {
+        self.cold_border().map_or([None; 4], |b| b.side_colors)
+    }
+    #[inline]
+    pub fn border_color_keyword(&self) -> Option<BorderColorKeyword> {
+        self.cold_border().and_then(|b| b.border_color_keyword)
+    }
+    #[inline]
+    pub fn border_style(&self) -> Option<BorderStyle> {
+        self.cold_border().and_then(|b| b.border_style)
+    }
     #[inline]
     pub fn border_radius(&self) -> Option<[f32; 4]> { self.hot().border_radius_opt() }
     #[inline]
@@ -4037,6 +5017,38 @@ impl<'a> StyleRef<'a> {
     pub fn divide_y(&self) -> Option<f32> { self.cold().and_then(|c| c.divide_y.get()) }
     #[inline]
     pub fn divide_color(&self) -> Option<IssColor> { self.cold().and_then(|c| c.divide_color) }
+    #[inline]
+    pub fn divide_color_keyword(&self) -> Option<BorderColorKeyword> {
+        self.cold_border().and_then(|b| b.divide_color_keyword)
+    }
+    #[inline]
+    pub fn divide_style(&self) -> Option<BorderStyle> {
+        self.cold_border().and_then(|b| b.divide_style)
+    }
+    #[inline]
+    pub fn divide_x_reverse(&self) -> bool {
+        self.cold_border().is_some_and(|b| b.divide_x_reverse)
+    }
+    #[inline]
+    pub fn divide_y_reverse(&self) -> bool {
+        self.cold_border().is_some_and(|b| b.divide_y_reverse)
+    }
+    #[inline]
+    pub fn outline_width(&self) -> Option<f32> {
+        self.cold_border().and_then(|b| b.outline_width.get())
+    }
+    #[inline]
+    pub fn outline_color(&self) -> Option<OutlineColor> {
+        self.cold_border().and_then(|b| b.outline_color)
+    }
+    #[inline]
+    pub fn outline_style(&self) -> Option<OutlineStyle> {
+        self.cold_border().and_then(|b| b.outline_style)
+    }
+    #[inline]
+    pub fn outline_offset(&self) -> Option<f32> {
+        self.cold_border().and_then(|b| b.outline_offset.get())
+    }
     #[inline]
     pub fn font_size(&self) -> Option<f32> { self.hot().font_size.get() }
     #[inline]
@@ -4251,6 +5263,65 @@ impl<'a> StyleRef<'a> {
             None => base,
         }
     }
+
+    /// Effective border widths `[top, right, bottom, left]` taking `border-none` / `border-hidden` into account.
+    #[inline]
+    pub fn effective_border_widths(&self) -> [f32; 4] {
+        if matches!(self.border_style(), Some(BorderStyle::None | BorderStyle::Hidden)) {
+            [0.0; 4]
+        } else {
+            self.resolved_border_widths()
+        }
+    }
+
+    /// Resolves per-side border colors `[top, right, bottom, left]` applying uniform fallback + opacity.
+    pub fn resolved_border_side_colors(&self) -> [IssColor; 4] {
+        let fallback = self.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
+        let sides = self.border_side_colors();
+        let op = self.opacity();
+        let apply_op = |c: IssColor| match op {
+            Some(o) => c.with_opacity(o),
+            None => c,
+        };
+        [
+            apply_op(sides[0].unwrap_or(fallback)),
+            apply_op(sides[1].unwrap_or(fallback)),
+            apply_op(sides[2].unwrap_or(fallback)),
+            apply_op(sides[3].unwrap_or(fallback)),
+        ]
+    }
+
+    /// Resolves outline `(width, style, color, offset)` if a visible outline is active.
+    pub fn resolved_outline(&self) -> Option<(f32, OutlineStyle, IssColor, f32)> {
+        let bo = self.cold_border()?;
+        let style = match bo.outline_style {
+            Some(OutlineStyle::None | OutlineStyle::Hidden) => return None,
+            Some(s) => s,
+            None => {
+                if bo.outline_width.is_some() {
+                    OutlineStyle::Solid
+                } else {
+                    return None;
+                }
+            }
+        };
+        let width = bo.outline_width.unwrap_or(3.0);
+        if width <= 0.0 {
+            return None;
+        }
+        let base_color = match bo.outline_color {
+            Some(OutlineColor::Color(c)) => c,
+            Some(OutlineColor::Current | OutlineColor::Inherit) | None => {
+                self.text_color().unwrap_or(IssColor::WHITE)
+            }
+        };
+        let color = match self.opacity() {
+            Some(o) => base_color.with_opacity(o),
+            None => base_color,
+        };
+        let offset = bo.outline_offset.unwrap_or(0.0);
+        Some((width, style, color, offset))
+    }
 }
 
 impl IssStyle {
@@ -4268,7 +5339,13 @@ impl IssStyle {
 
     #[inline]
     pub fn recompute_features(&mut self) {
-        self.hot.features = compute_features(&self.hot, self.cold.as_ref(), self.typo.as_ref());
+        self.hot.features = compute_features_full(
+            &self.hot,
+            self.cold.as_ref(),
+            self.cold.bg_ref(),
+            self.cold.border_ref(),
+            self.typo.as_ref(),
+        );
     }
 
     /// Applies one single-schema [`StyleOp`] onto this style's base hot/cold storage.
@@ -4452,6 +5529,128 @@ impl IssStyle {
             StyleOp::Bg(c) => {
                 self.hot.bg = c;
                 self.hot.flags.set_has_bg(true);
+                if self.cold.bg_ref().is_some_and(|b| b.color_keyword.is_some()) {
+                    self.cold.make_mut_bg().color_keyword = None;
+                }
+            }
+            StyleOp::BgColorKeyword(kw) => {
+                self.hot.flags.set_has_bg(false);
+                self.hot.bg = IssColor::TRANSPARENT;
+                self.cold.make_mut_bg().color_keyword = Some(kw);
+            }
+            StyleOp::BgAttachment(a) => self.cold.make_mut_bg().attachment = Some(a),
+            StyleOp::BgClip(c) => self.cold.make_mut_bg().clip = Some(c),
+            StyleOp::BgOrigin(o) => self.cold.make_mut_bg().origin = Some(o),
+            StyleOp::BgPositionPreset(p) => {
+                let (x, y) = p.to_coords();
+                let b = self.cold.make_mut_bg();
+                b.position_x = Some(x);
+                b.position_y = Some(y);
+            }
+            StyleOp::BgPosX(x) => self.cold.make_mut_bg().position_x = Some(x),
+            StyleOp::BgPosY(y) => self.cold.make_mut_bg().position_y = Some(y),
+            StyleOp::BgRepeat(r) => self.cold.make_mut_bg().repeat = Some(r),
+            StyleOp::BgSizePreset(p) => {
+                let sz = match p {
+                    BgSizePreset::Auto => BgSize::Auto,
+                    BgSizePreset::Cover => BgSize::Cover,
+                    BgSizePreset::Contain => BgSize::Contain,
+                };
+                self.cold.make_mut_bg().size = Some(sz);
+            }
+            StyleOp::BgSizeX(dx) => {
+                let b = self.cold.make_mut_bg();
+                let dy = match b.size {
+                    Some(BgSize::Custom(_, y)) => y,
+                    _ => BgSizeDim::Auto,
+                };
+                b.size = Some(BgSize::Custom(dx, dy));
+            }
+            StyleOp::BgSizeY(dy) => {
+                let b = self.cold.make_mut_bg();
+                let dx = match b.size {
+                    Some(BgSize::Custom(x, _)) => x,
+                    _ => BgSizeDim::Auto,
+                };
+                b.size = Some(BgSize::Custom(dx, dy));
+            }
+            StyleOp::BgImageNone => {
+                let b = self.cold.make_mut_bg();
+                b.image_kind = Some(BgImageKind::None);
+                b.linear_dir = None;
+                b.angle_deg = OptF32::NONE;
+                b.radial_shape = None;
+                b.radial_extent = None;
+                b.grad_at_x = None;
+                b.grad_at_y = None;
+                b.arbitrary_image.clear();
+            }
+            StyleOp::BgLinearDir(dir) => {
+                let b = self.cold.make_mut_bg();
+                b.image_kind = Some(BgImageKind::LinearDir);
+                b.linear_dir = Some(dir);
+                b.angle_deg = OptF32::NONE;
+                b.arbitrary_image.clear();
+            }
+            StyleOp::BgLinearAngle(deg) => {
+                let b = self.cold.make_mut_bg();
+                b.image_kind = Some(BgImageKind::LinearAngle);
+                b.linear_dir = None;
+                b.angle_deg = OptF32::some(deg);
+                b.arbitrary_image.clear();
+            }
+            StyleOp::BgRadial => {
+                let b = self.cold.make_mut_bg();
+                b.image_kind = Some(BgImageKind::Radial);
+                b.linear_dir = None;
+                b.angle_deg = OptF32::NONE;
+                b.radial_shape = None;
+                b.radial_extent = None;
+                b.grad_at_x = None;
+                b.grad_at_y = None;
+                b.arbitrary_image.clear();
+            }
+            StyleOp::BgRadialShape(sh) => {
+                let b = self.cold.make_mut_bg();
+                b.image_kind = Some(BgImageKind::Radial);
+                b.radial_shape = Some(sh);
+            }
+            StyleOp::BgRadialExtent(ex) => {
+                let b = self.cold.make_mut_bg();
+                b.image_kind = Some(BgImageKind::Radial);
+                b.radial_extent = Some(ex);
+            }
+            StyleOp::BgGradAtX(x) => self.cold.make_mut_bg().grad_at_x = Some(x),
+            StyleOp::BgGradAtY(y) => self.cold.make_mut_bg().grad_at_y = Some(y),
+            StyleOp::BgConic(deg) => {
+                let b = self.cold.make_mut_bg();
+                b.image_kind = Some(BgImageKind::Conic);
+                b.linear_dir = None;
+                b.angle_deg = OptF32::some(deg);
+                b.grad_at_x = None;
+                b.grad_at_y = None;
+                b.arbitrary_image.clear();
+            }
+            StyleOp::BgInterp(interp) => self.cold.make_mut_bg().interp = Some(interp),
+            StyleOp::BgFromColor(c) => self.cold.make_mut_bg().from_color = Some(c),
+            StyleOp::BgFromPos(p) => self.cold.make_mut_bg().from_pos = OptF32::some(p),
+            StyleOp::BgViaColor(c) => self.cold.make_mut_bg().via_color = Some(c),
+            StyleOp::BgViaPos(p) => self.cold.make_mut_bg().via_pos = OptF32::some(p),
+            StyleOp::BgViaNone => {
+                let b = self.cold.make_mut_bg();
+                b.via_color = None;
+                b.via_pos = OptF32::NONE;
+            }
+            StyleOp::BgToColor(c) => self.cold.make_mut_bg().to_color = Some(c),
+            StyleOp::BgToPos(p) => self.cold.make_mut_bg().to_pos = OptF32::some(p),
+            StyleOp::BgImageStrReset => {
+                let b = self.cold.make_mut_bg();
+                b.image_kind = Some(BgImageKind::Arbitrary);
+                b.arbitrary_image.clear();
+            }
+            StyleOp::BgImageStrChunk { len, bytes } => {
+                let slice = &bytes[..(len as usize).min(bytes.len())];
+                self.cold.make_mut_bg().arbitrary_image.push_bytes(slice);
             }
             StyleOp::Opacity(op) => self.hot.opacity = OptF32::some(op),
 
@@ -4465,7 +5664,37 @@ impl IssStyle {
             StyleOp::BorderColor(c) => {
                 self.hot.border_color = c;
                 self.hot.flags.set_has_border_color(true);
+                if self.cold.border_ref().is_some_and(|b| b.has_per_side_colors() || b.border_color_keyword.is_some()) {
+                    let b = self.cold.make_mut_border();
+                    b.side_colors = [None; 4];
+                    b.border_color_keyword = None;
+                }
             }
+            StyleOp::BorderSideColor { mask, color } => {
+                if mask == 0b1111 {
+                    self.hot.border_color = color;
+                    self.hot.flags.set_has_border_color(true);
+                    if self.cold.border_ref().is_some_and(|b| b.has_per_side_colors() || b.border_color_keyword.is_some()) {
+                        let b = self.cold.make_mut_border();
+                        b.side_colors = [None; 4];
+                        b.border_color_keyword = None;
+                    }
+                } else {
+                    let b = self.cold.make_mut_border();
+                    if (mask & 1) != 0 { b.side_colors[0] = Some(color); }
+                    if (mask & 2) != 0 { b.side_colors[1] = Some(color); }
+                    if (mask & 4) != 0 { b.side_colors[2] = Some(color); }
+                    if (mask & 8) != 0 { b.side_colors[3] = Some(color); }
+                }
+            }
+            StyleOp::BorderColorKeyword(kw) => {
+                self.hot.flags.set_has_border_color(false);
+                self.hot.border_color = IssColor::TRANSPARENT;
+                let b = self.cold.make_mut_border();
+                b.side_colors = [None; 4];
+                b.border_color_keyword = Some(kw);
+            }
+            StyleOp::BorderStyle(bs) => self.cold.make_mut_border().border_style = Some(bs),
             StyleOp::BorderRadius { mask, px } => {
                 if !self.hot.has_any_border_radius_set() {
                     self.hot.border_radius = [OptF32::some(0.0); 4];
@@ -4480,7 +5709,25 @@ impl IssStyle {
             StyleOp::RingColor(c) => self.cold.make_mut().ring_color = Some(c),
             StyleOp::DivideX(w) => self.cold.make_mut().divide_x = OptF32::some(w),
             StyleOp::DivideY(w) => self.cold.make_mut().divide_y = OptF32::some(w),
-            StyleOp::DivideColor(c) => self.cold.make_mut().divide_color = Some(c),
+            StyleOp::DivideColor(c) => {
+                self.cold.make_mut().divide_color = Some(c);
+                if self.cold.border_ref().is_some_and(|b| b.divide_color_keyword.is_some()) {
+                    self.cold.make_mut_border().divide_color_keyword = None;
+                }
+            }
+            StyleOp::DivideColorKeyword(kw) => {
+                if self.cold.as_ref().is_some_and(|c| c.divide_color.is_some()) {
+                    self.cold.make_mut().divide_color = None;
+                }
+                self.cold.make_mut_border().divide_color_keyword = Some(kw);
+            }
+            StyleOp::DivideStyle(ds) => self.cold.make_mut_border().divide_style = Some(ds),
+            StyleOp::DivideXReverse => self.cold.make_mut_border().divide_x_reverse = true,
+            StyleOp::DivideYReverse => self.cold.make_mut_border().divide_y_reverse = true,
+            StyleOp::OutlineWidth(w) => self.cold.make_mut_border().outline_width = OptF32::some(w),
+            StyleOp::OutlineColor(c) => self.cold.make_mut_border().outline_color = Some(c),
+            StyleOp::OutlineStyle(s) => self.cold.make_mut_border().outline_style = Some(s),
+            StyleOp::OutlineOffset(px) => self.cold.make_mut_border().outline_offset = OptF32::some(px),
 
             StyleOp::FontSize { px, paired_lh_idx } => {
                 self.hot.font_size = OptF32::some(px);
@@ -4774,6 +6021,62 @@ impl IssStyle {
             if oc.divide_color.is_some() { c.divide_color = oc.divide_color; }
         }
 
+        if let Some(ob) = other.cold_bg() {
+            if !ob.is_empty() {
+                let b = self.cold.make_mut_bg();
+                if ob.attachment.is_some() { b.attachment = ob.attachment; }
+                if ob.clip.is_some() { b.clip = ob.clip; }
+                if ob.origin.is_some() { b.origin = ob.origin; }
+                if ob.color_keyword.is_some() {
+                    b.color_keyword = ob.color_keyword;
+                    self.hot.flags.set_has_bg(false);
+                }
+                if ob.position_x.is_some() { b.position_x = ob.position_x; }
+                if ob.position_y.is_some() { b.position_y = ob.position_y; }
+                if ob.repeat.is_some() { b.repeat = ob.repeat; }
+                if ob.size.is_some() { b.size = ob.size; }
+                if ob.image_kind.is_some() {
+                    b.image_kind = ob.image_kind;
+                    b.linear_dir = ob.linear_dir;
+                    b.angle_deg = ob.angle_deg;
+                    b.radial_shape = ob.radial_shape;
+                    b.radial_extent = ob.radial_extent;
+                    b.grad_at_x = ob.grad_at_x;
+                    b.grad_at_y = ob.grad_at_y;
+                    b.arbitrary_image = ob.arbitrary_image;
+                }
+                if ob.interp.is_some() { b.interp = ob.interp; }
+                if ob.from_color.is_some() { b.from_color = ob.from_color; }
+                if ob.from_pos.is_some() { b.from_pos = ob.from_pos; }
+                if ob.via_color.is_some() { b.via_color = ob.via_color; }
+                if ob.via_pos.is_some() { b.via_pos = ob.via_pos; }
+                if ob.to_color.is_some() { b.to_color = ob.to_color; }
+                if ob.to_pos.is_some() { b.to_pos = ob.to_pos; }
+            }
+        }
+
+        if let Some(obo) = other.cold_border() {
+            if !obo.is_empty() {
+                let bo = self.cold.make_mut_border();
+                for i in 0..4 {
+                    if obo.side_colors[i].is_some() { bo.side_colors[i] = obo.side_colors[i]; }
+                }
+                if obo.border_color_keyword.is_some() {
+                    bo.border_color_keyword = obo.border_color_keyword;
+                    self.hot.flags.set_has_border_color(false);
+                }
+                if obo.border_style.is_some() { bo.border_style = obo.border_style; }
+                if obo.divide_style.is_some() { bo.divide_style = obo.divide_style; }
+                if obo.divide_color_keyword.is_some() { bo.divide_color_keyword = obo.divide_color_keyword; }
+                if obo.divide_x_reverse { bo.divide_x_reverse = true; }
+                if obo.divide_y_reverse { bo.divide_y_reverse = true; }
+                if obo.outline_width.is_some() { bo.outline_width = obo.outline_width; }
+                if obo.outline_color.is_some() { bo.outline_color = obo.outline_color; }
+                if obo.outline_style.is_some() { bo.outline_style = obo.outline_style; }
+                if obo.outline_offset.is_some() { bo.outline_offset = obo.outline_offset; }
+            }
+        }
+
         if let Some(ot) = other.typo() {
             let t = self.typo.make_mut();
             if ot.font_weight_custom.is_some() { t.font_weight_custom = ot.font_weight_custom; }
@@ -4848,6 +6151,8 @@ impl IssStyle {
         resolve_into_owned(
             &self.hot,
             self.cold.as_ref(),
+            self.cold.bg_ref(),
+            self.cold.border_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -4864,6 +6169,8 @@ impl IssStyle {
         resolve_into_owned(
             &self.hot,
             self.cold.as_ref(),
+            self.cold.bg_ref(),
+            self.cold.border_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -4880,6 +6187,8 @@ impl IssStyle {
         resolve_into_owned(
             &self.hot,
             self.cold.as_ref(),
+            self.cold.bg_ref(),
+            self.cold.border_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -5036,4 +6345,5 @@ const _: () = assert!(core::mem::size_of::<IssLength>() == 8);
 const _: () = assert!(core::mem::size_of::<Option<IssLength>>() == 8);
 const _: () = assert!(core::mem::size_of::<StyleOp>() <= 16);
 const _: () = assert!(core::mem::size_of::<HotStyle>() <= 128);
+const _: () = assert!(core::mem::size_of::<ColdStorage>() == 16);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

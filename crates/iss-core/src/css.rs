@@ -1,16 +1,19 @@
 //! Exact Tailwind CSS v4 inline CSS emitter for 1:1 HTML parity fixtures.
 
+use crate::color::IssColor;
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
-    BreakInside, Clear, Columns, ContentValue, DecorationColor, Display, FlexDirection, FlexWrap,
-    Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
-    GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, Isolation, IssLength,
-    IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
-    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition,
-    Overflow, OverflowWrap, OverscrollBehavior, Position, ShadowPreset, StyleRef, TextAlign,
-    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
-    TextOverflow, TextTransform, TextUnderlineOffset, TextWrap, VerticalAlign, Visibility,
-    WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgClip, BgColorKeyword,
+    BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim, BorderColorKeyword, BorderStyle,
+    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, ColdBackground, Columns,
+    ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float, FontFamily,
+    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, GradientInterp, GridAutoFlow,
+    GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, Isolation, IssLength, IssOffset,
+    IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OutlineColor,
+    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape,
+    ShadowPreset, StyleRef, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
+    VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
 };
 
 fn fmt_num(v: f32) -> String {
@@ -163,6 +166,121 @@ fn fmt_break_inside(b: BreakInside) -> &'static str {
         BreakInside::Avoid => "avoid",
         BreakInside::AvoidPage => "avoid-page",
         BreakInside::AvoidColumn => "avoid-column",
+    }
+}
+
+fn fmt_bg_coord(c: BgCoord) -> String {
+    match c {
+        BgCoord::Percent(p) => format!("{}%", fmt_num(p)),
+        BgCoord::Px(px) => fmt_px(px),
+    }
+}
+
+fn fmt_bg_size_dim(d: BgSizeDim) -> String {
+    match d {
+        BgSizeDim::Auto => String::from("auto"),
+        BgSizeDim::Percent(p) => format!("{}%", fmt_num(p)),
+        BgSizeDim::Px(px) => fmt_px(px),
+    }
+}
+
+fn fmt_border_style(s: BorderStyle) -> &'static str {
+    match s {
+        BorderStyle::Solid => "solid",
+        BorderStyle::Dashed => "dashed",
+        BorderStyle::Dotted => "dotted",
+        BorderStyle::Double => "double",
+        BorderStyle::Hidden => "hidden",
+        BorderStyle::None => "none",
+    }
+}
+
+fn fmt_gradient_stops(b: &ColdBackground) -> String {
+    let from_c = b.from_color.unwrap_or(IssColor::TRANSPARENT);
+    let to_c = b.to_color.unwrap_or(IssColor::TRANSPARENT);
+    let mut parts: Vec<String> = Vec::with_capacity(3);
+    if let Some(fp) = b.from_pos.get() {
+        parts.push(format!("{} {}%", from_c.to_css(), fmt_num(fp)));
+    } else {
+        parts.push(from_c.to_css());
+    }
+    if let Some(vc) = b.via_color {
+        if let Some(vp) = b.via_pos.get() {
+            parts.push(format!("{} {}%", vc.to_css(), fmt_num(vp)));
+        } else {
+            parts.push(vc.to_css());
+        }
+    }
+    if let Some(tp) = b.to_pos.get() {
+        parts.push(format!("{} {}%", to_c.to_css(), fmt_num(tp)));
+    } else {
+        parts.push(to_c.to_css());
+    }
+    parts.join(", ")
+}
+
+fn fmt_background_image(b: &ColdBackground) -> Option<String> {
+    let kind = b.image_kind?;
+    let interp = b.interp.unwrap_or(GradientInterp::Oklab).to_css();
+    match kind {
+        BgImageKind::None => Some(String::from("none")),
+        BgImageKind::LinearDir => {
+            let dir = b.linear_dir?.to_css();
+            let stops = fmt_gradient_stops(b);
+            Some(format!("linear-gradient({dir} {interp}, {stops})"))
+        }
+        BgImageKind::LinearAngle => {
+            let deg = b.angle_deg.unwrap_or(180.0);
+            let stops = fmt_gradient_stops(b);
+            Some(format!("linear-gradient({}deg {interp}, {stops})", fmt_num(deg)))
+        }
+        BgImageKind::Radial => {
+            let mut head: Vec<String> = Vec::new();
+            if let Some(sh) = b.radial_shape {
+                head.push(match sh {
+                    RadialShape::Circle => String::from("circle"),
+                    RadialShape::Ellipse => String::from("ellipse"),
+                });
+            }
+            if let Some(ex) = b.radial_extent {
+                head.push(match ex {
+                    RadialExtent::ClosestSide => String::from("closest-side"),
+                    RadialExtent::FarthestSide => String::from("farthest-side"),
+                    RadialExtent::ClosestCorner => String::from("closest-corner"),
+                    RadialExtent::FarthestCorner => String::from("farthest-corner"),
+                });
+            }
+            if b.grad_at_x.is_some() || b.grad_at_y.is_some() {
+                let ax = b.grad_at_x.unwrap_or(BgCoord::Percent(50.0));
+                let ay = b.grad_at_y.unwrap_or(BgCoord::Percent(50.0));
+                head.push(format!("at {} {}", fmt_bg_coord(ax), fmt_bg_coord(ay)));
+            }
+            head.push(interp.to_owned());
+            let stops = fmt_gradient_stops(b);
+            Some(format!("radial-gradient({}, {stops})", head.join(" ")))
+        }
+        BgImageKind::Conic => {
+            let deg = b.angle_deg.unwrap_or(0.0);
+            let mut head: Vec<String> = Vec::new();
+            if deg.abs() > 1e-4 {
+                head.push(format!("from {}deg", fmt_num(deg)));
+            }
+            if b.grad_at_x.is_some() || b.grad_at_y.is_some() {
+                let ax = b.grad_at_x.unwrap_or(BgCoord::Percent(50.0));
+                let ay = b.grad_at_y.unwrap_or(BgCoord::Percent(50.0));
+                head.push(format!("at {} {}", fmt_bg_coord(ax), fmt_bg_coord(ay)));
+            }
+            head.push(interp.to_owned());
+            let stops = fmt_gradient_stops(b);
+            Some(format!("conic-gradient({}, {stops})", head.join(" ")))
+        }
+        BgImageKind::Arbitrary => {
+            if b.arbitrary_image.is_empty() {
+                None
+            } else {
+                Some(b.arbitrary_image.as_str().to_owned())
+            }
+        }
     }
 }
 
@@ -656,12 +774,80 @@ impl<'a> StyleRef<'a> {
         // Background & Opacity
         if let Some(bg) = self.bg() {
             decls.push(format!("background-color: {}", bg.to_css()));
+        } else if let Some(kw) = self.bg_color_keyword() {
+            decls.push(match kw {
+                BgColorKeyword::Inherit => String::from("background-color: inherit"),
+                BgColorKeyword::Current => String::from("background-color: currentColor"),
+            });
+        }
+        if let Some(cb) = self.cold_bg() {
+            if let Some(img) = fmt_background_image(cb) {
+                decls.push(format!("background-image: {img}"));
+            }
+            if let Some(att) = cb.attachment {
+                decls.push(match att {
+                    BgAttachment::Fixed => String::from("background-attachment: fixed"),
+                    BgAttachment::Local => String::from("background-attachment: local"),
+                    BgAttachment::Scroll => String::from("background-attachment: scroll"),
+                });
+            }
+            if let Some(clip) = cb.clip {
+                match clip {
+                    BgClip::Border => decls.push(String::from("background-clip: border-box")),
+                    BgClip::Padding => decls.push(String::from("background-clip: padding-box")),
+                    BgClip::Content => decls.push(String::from("background-clip: content-box")),
+                    BgClip::Text => {
+                        decls.push(String::from("-webkit-background-clip: text"));
+                        decls.push(String::from("background-clip: text"));
+                    }
+                }
+            }
+            if let Some(orig) = cb.origin {
+                decls.push(match orig {
+                    BgOrigin::Border => String::from("background-origin: border-box"),
+                    BgOrigin::Padding => String::from("background-origin: padding-box"),
+                    BgOrigin::Content => String::from("background-origin: content-box"),
+                });
+            }
+            if cb.position_x.is_some() || cb.position_y.is_some() {
+                let px = cb.position_x.unwrap_or(BgCoord::Percent(50.0));
+                let py = cb.position_y.unwrap_or(BgCoord::Percent(50.0));
+                decls.push(format!(
+                    "background-position: {} {}",
+                    fmt_bg_coord(px),
+                    fmt_bg_coord(py)
+                ));
+            }
+            if let Some(rep) = cb.repeat {
+                decls.push(match rep {
+                    BgRepeat::Repeat => String::from("background-repeat: repeat"),
+                    BgRepeat::NoRepeat => String::from("background-repeat: no-repeat"),
+                    BgRepeat::RepeatX => String::from("background-repeat: repeat-x"),
+                    BgRepeat::RepeatY => String::from("background-repeat: repeat-y"),
+                    BgRepeat::Space => String::from("background-repeat: space"),
+                    BgRepeat::Round => String::from("background-repeat: round"),
+                });
+            }
+            if let Some(sz) = cb.size {
+                match sz {
+                    BgSize::Auto => decls.push(String::from("background-size: auto")),
+                    BgSize::Cover => decls.push(String::from("background-size: cover")),
+                    BgSize::Contain => decls.push(String::from("background-size: contain")),
+                    BgSize::Custom(w, h) => decls.push(format!(
+                        "background-size: {} {}",
+                        fmt_bg_size_dim(w),
+                        fmt_bg_size_dim(h)
+                    )),
+                }
+            }
         }
         if let Some(op) = self.opacity() {
             decls.push(format!("opacity: {}", fmt_num(op)));
         }
 
-        // Borders (uniform or per-side)
+        // Borders (uniform or per-side widths, styles, and per-side colors)
+        let side_colors = self.border_side_colors();
+        let has_side_colors = side_colors.iter().any(Option::is_some);
         if self.has_any_border_width_set() {
             let [bt, br, bb, bl] = self.resolved_border_widths();
             if let Some(bw) = self.uniform_border_width() {
@@ -672,11 +858,97 @@ impl<'a> StyleRef<'a> {
                 decls.push(format!("border-bottom-width: {}", fmt_px(bb)));
                 decls.push(format!("border-left-width: {}", fmt_px(bl)));
             }
-            decls.push(String::from("border-style: solid"));
-            let bc = self.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
-            decls.push(format!("border-color: {}", bc.to_css()));
-        } else if let Some(bc) = self.border_color() {
-            decls.push(format!("border-color: {}", bc.to_css()));
+            let bs = self.border_style().unwrap_or(BorderStyle::Solid);
+            decls.push(format!("border-style: {}", fmt_border_style(bs)));
+            if has_side_colors {
+                let fallback = self.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
+                decls.push(format!(
+                    "border-top-color: {}",
+                    side_colors[0].unwrap_or(fallback).to_css()
+                ));
+                decls.push(format!(
+                    "border-right-color: {}",
+                    side_colors[1].unwrap_or(fallback).to_css()
+                ));
+                decls.push(format!(
+                    "border-bottom-color: {}",
+                    side_colors[2].unwrap_or(fallback).to_css()
+                ));
+                decls.push(format!(
+                    "border-left-color: {}",
+                    side_colors[3].unwrap_or(fallback).to_css()
+                ));
+            } else if let Some(kw) = self.border_color_keyword() {
+                decls.push(match kw {
+                    BorderColorKeyword::Inherit => String::from("border-color: inherit"),
+                    BorderColorKeyword::Current => String::from("border-color: currentColor"),
+                });
+            } else {
+                let bc = self.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
+                decls.push(format!("border-color: {}", bc.to_css()));
+            }
+        } else {
+            if let Some(bs) = self.border_style() {
+                decls.push(format!("border-style: {}", fmt_border_style(bs)));
+            }
+            if has_side_colors {
+                if let Some(c) = side_colors[0] { decls.push(format!("border-top-color: {}", c.to_css())); }
+                if let Some(c) = side_colors[1] { decls.push(format!("border-right-color: {}", c.to_css())); }
+                if let Some(c) = side_colors[2] { decls.push(format!("border-bottom-color: {}", c.to_css())); }
+                if let Some(c) = side_colors[3] { decls.push(format!("border-left-color: {}", c.to_css())); }
+            } else if let Some(bc) = self.border_color() {
+                decls.push(format!("border-color: {}", bc.to_css()));
+            } else if let Some(kw) = self.border_color_keyword() {
+                decls.push(match kw {
+                    BorderColorKeyword::Inherit => String::from("border-color: inherit"),
+                    BorderColorKeyword::Current => String::from("border-color: currentColor"),
+                });
+            }
+        }
+
+        // Outlines (#102..#105)
+        if let Some(bo) = self.cold_border() {
+            match bo.outline_style {
+                Some(OutlineStyle::Hidden) => {
+                    decls.push(String::from("outline: 2px solid transparent"));
+                    decls.push(String::from("outline-offset: 2px"));
+                }
+                Some(OutlineStyle::None) => {
+                    decls.push(String::from("outline-style: none"));
+                    if let Some(ow) = bo.outline_width.get() {
+                        decls.push(format!("outline-width: {}", fmt_px(ow)));
+                    }
+                    if let Some(off) = bo.outline_offset.get() {
+                        decls.push(format!("outline-offset: {}", fmt_px(off)));
+                    }
+                }
+                other => {
+                    let eff_style = other.or_else(|| bo.outline_width.is_some().then_some(OutlineStyle::Solid));
+                    if let Some(os) = eff_style {
+                        decls.push(match os {
+                            OutlineStyle::Solid => String::from("outline-style: solid"),
+                            OutlineStyle::Dashed => String::from("outline-style: dashed"),
+                            OutlineStyle::Dotted => String::from("outline-style: dotted"),
+                            OutlineStyle::Double => String::from("outline-style: double"),
+                            OutlineStyle::None => String::from("outline-style: none"),
+                            OutlineStyle::Hidden => String::from("outline-style: solid"),
+                        });
+                    }
+                    if let Some(ow) = bo.outline_width.get() {
+                        decls.push(format!("outline-width: {}", fmt_px(ow)));
+                    }
+                    if let Some(oc) = bo.outline_color {
+                        decls.push(match oc {
+                            OutlineColor::Color(c) => format!("outline-color: {}", c.to_css()),
+                            OutlineColor::Inherit => String::from("outline-color: inherit"),
+                            OutlineColor::Current => String::from("outline-color: currentColor"),
+                        });
+                    }
+                    if let Some(off) = bo.outline_offset.get() {
+                        decls.push(format!("outline-offset: {}", fmt_px(off)));
+                    }
+                }
+            }
         }
 
         // Per-Corner Border Radius
@@ -1003,23 +1275,51 @@ impl<'a> StyleRef<'a> {
         if w <= 0.0 {
             return None;
         }
+        let dstyle = self.divide_style();
+        if matches!(dstyle, Some(BorderStyle::None | BorderStyle::Hidden)) {
+            return None;
+        }
         let c = self.resolved_divide_color().to_css();
-        if vertical_stack {
-            Some((
-                w,
-                format!(
-                    "width: 100%; height: {}; background-color: {c}; flex-shrink: 0;",
-                    fmt_px(w)
-                ),
-            ))
-        } else {
-            Some((
-                w,
-                format!(
-                    "width: {}; align-self: stretch; background-color: {c}; flex-shrink: 0;",
-                    fmt_px(w)
-                ),
-            ))
+        match dstyle {
+            None | Some(BorderStyle::Solid) => {
+                if vertical_stack {
+                    Some((
+                        w,
+                        format!(
+                            "width: 100%; height: {}; background-color: {c}; flex-shrink: 0;",
+                            fmt_px(w)
+                        ),
+                    ))
+                } else {
+                    Some((
+                        w,
+                        format!(
+                            "width: {}; align-self: stretch; background-color: {c}; flex-shrink: 0;",
+                            fmt_px(w)
+                        ),
+                    ))
+                }
+            }
+            Some(st) => {
+                let st_css = fmt_border_style(st);
+                if vertical_stack {
+                    Some((
+                        w,
+                        format!(
+                            "width: 100%; height: 0; border-top: {} {st_css} {c}; flex-shrink: 0;",
+                            fmt_px(w)
+                        ),
+                    ))
+                } else {
+                    Some((
+                        w,
+                        format!(
+                            "width: 0; align-self: stretch; border-left: {} {st_css} {c}; flex-shrink: 0;",
+                            fmt_px(w)
+                        ),
+                    ))
+                }
+            }
         }
     }
 }
