@@ -2537,5 +2537,31 @@ mod tests {
             box_tw(Space::new(80, 40), COMPILE_TIME_M9_BG);
         let _border_card: Element<'_, (), iced::Theme, iced::Renderer> =
             box_tw(Space::new(80, 40), COMPILE_TIME_M9_BORDERS);
+
+        // Milestone 9.opt: `bg-clip-text` dispatches to ExtendedText while plain text stays fast-path
+        let plain_label: IssText<'_, iced::Theme, iced::Renderer> =
+            text_tw("Plain", tw!("text-sm font-semibold text-white"));
+        assert!(plain_label.is_fast_path());
+        let clip_label: IssText<'_, iced::Theme, iced::Renderer> = text_tw(
+            "Gradient Heading",
+            tw!("text-xl font-bold bg-linear-to-r from-pink-500 to-violet-500 bg-clip-text text-transparent"),
+        );
+        assert!(!clip_label.is_fast_path());
+        let _clip_el: Element<'_, (), iced::Theme, iced::Renderer> = clip_label.into();
+
+        // Milestone 9.opt: tw!() vs typed builder parity for /increasing, /decreasing, bg-[position:...], outline-hidden
+        let m9_opt_macro = tw!(
+            "bg-conic/decreasing from-violet-700 via-lime-300 to-violet-700 bg-[position:10px_20px] outline-hidden outline-offset-4"
+        );
+        let m9_opt_typed = IssStyle::new()
+            .bg_conic()
+            .bg_interp_decreasing()
+            .from_color(palette::VIOLET_700)
+            .via_color(palette::LIME_300)
+            .to_color(palette::VIOLET_700)
+            .bg_position(BgCoord::Px(10.0), BgCoord::Px(20.0))
+            .outline_hidden()
+            .outline_offset_4();
+        assert_eq!(m9_opt_macro, m9_opt_typed);
     }
 }

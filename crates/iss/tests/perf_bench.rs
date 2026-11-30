@@ -187,4 +187,43 @@ fn benchmark_core_style_and_view_construction() {
     }
     let ext_text_us = t6.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
     println!("1000-node extended text_tw() [extended path] = {:.2} us", ext_text_us);
+
+    // Benchmark 7: 1,000x Milestone 9 gradient + dashed border + outline box_tw() view()
+    let m9_style = tw!(
+        "p-4 bg-linear-to-r from-indigo-500 via-sky-500 to-emerald-500 \
+         border-2 border-dashed border-t-rose-500 border-b-amber-400 \
+         outline-2 outline-sky-400 outline-offset-2 rounded-xl"
+    );
+    for _ in 0..10 {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m9_style));
+        }
+        black_box(nodes);
+    }
+    let t7 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m9_style));
+        }
+        black_box(nodes);
+    }
+    let m9_box_us = t7.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000-node M9 gradient+dashed+outline box_tw() = {:.2} us", m9_box_us);
+
+    // Benchmark 8: 1,000x Milestone 9 responsive + dark gradient/outline resolve()
+    let m9_resp_style = tw!(
+        "bg-linear-to-r from-indigo-500 via-sky-500 to-emerald-500 md:bg-linear-to-b dark:via-none \
+         border-2 border-dashed dark:border-solid outline-2 outline-sky-400 dark:outline-none rounded-xl"
+    );
+    let t8 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..1000 {
+            let r = vp.resolve(black_box(m9_resp_style));
+            black_box(r);
+        }
+    }
+    let m9_resp_resolve_us = t8.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000x M9 responsive+dark gradient+outline resolve() = {:.2} us", m9_resp_resolve_us);
 }

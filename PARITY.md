@@ -41,12 +41,12 @@
 | `page_30_text_decoration` | Page 30: Text Decoration Line, Color, Style, Thickness & Underline Offset | `480x320` | **98.06%** | 96.09% | 0.538 | >= 97.5% | PASS |
 | `page_31_clamp_whitespace_wrap` | Page 31: Line Clamp, Truncate, Overflow, Whitespace, Word Break & Tab Size | `480x320` | **97.52%** | 93.71% | 0.469 | >= 97.5% | PASS |
 | `page_32_lists_indent_align` | Page 32: Lists, Text Indent, Vertical Align, Content & Hyphens | `480x320` | **98.43%** | 96.03% | 0.384 | >= 97.5% | PASS |
-| `page_33_bg_linear_gradients` | Page 33: Linear Gradients, Color Stops & Background Clip | `480x320` | **98.76%** | 76.36% | 0.500 | >= 98.5% | PASS |
-| `page_34_bg_radial_conic_size_pos` | Page 34: Radial & Conic Gradients, Size, Position, Repeat & Origin | `480x320` | **99.29%** | 79.92% | 0.317 | >= 98.0% | PASS |
+| `page_33_bg_linear_gradients` | Page 33: Linear Gradients, Color Stops & Background Clip | `480x320` | **98.93%** | 78.41% | 0.424 | >= 98.5% | PASS |
+| `page_34_bg_radial_conic_size_pos` | Page 34: Radial & Conic Gradients, Size, Position, Repeat & Origin | `480x320` | **99.29%** | 79.91% | 0.317 | >= 98.0% | PASS |
 | `page_35_border_styles_logical` | Page 35: Border Styles, Per-Side Colors, Logical Borders & Styled Dividers | `480x320` | **98.84%** | 97.26% | 0.413 | >= 98.5% | PASS |
-| `page_36_outlines` | Page 36: Outlines (Widths, Styles, Colors, Offsets & Zero Layout Shift) | `480x320` | **98.72%** | 96.77% | 0.382 | >= 98.5% | PASS |
+| `page_36_outlines` | Page 36: Outlines (Widths, Styles, Colors, Offsets & Zero Layout Shift) | `480x320` | **98.83%** | 96.83% | 0.331 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `98.89%` (tolerance match) / `94.08%` (exact 0-diff match) / `0.358` RGB MAE across all 37 fixture runs (Pages 1-36).
+**Overall Mean Parity:** `98.89%` (tolerance match) / `94.14%` (exact 0-diff match) / `0.354` RGB MAE across all 37 fixture runs (Pages 1-36).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -151,10 +151,10 @@
 
 ## Tailwind CSS v4 Backgrounds Docs Sidebar Progress (8/8 DONE)
 
-- [x] `background-attachment` (`bg-fixed/local/scroll`, `page_33_bg_linear_gradients`) - **98.76%** (DONE)
-- [x] `background-clip` (`bg-clip-border/padding/content/text`, `page_33_bg_linear_gradients`) - **98.76%** (DONE)
+- [x] `background-attachment` (`bg-fixed/local/scroll`, `page_33_bg_linear_gradients`) - **98.93%** (DONE)
+- [x] `background-clip` (`bg-clip-border/padding/content/text`, `page_33_bg_linear_gradients`) - **98.93%** (DONE)
 - [x] `background-color` (`page_04_backgrounds_colors` + `bg-inherit/current`) - **100.00%** (DONE)
-- [x] `background-image` (`bg-linear-*`, `bg-radial*`, `bg-conic*`, `from/via/to-*`, `page_33` & `page_34`) - **98.76%** / **99.29%** (DONE)
+- [x] `background-image` (`bg-linear-*`, `bg-radial*`, `bg-conic*`, `from/via/to-*`, `page_33` & `page_34`) - **98.93%** / **99.29%** (DONE)
 - [x] `background-origin` (`bg-origin-border/padding/content`, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
 - [x] `background-position` (`bg-top-left`..`bg-bottom-right` + arbitrary, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
 - [x] `background-repeat` (`bg-repeat/no-repeat/repeat-x/y/space/round`, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
@@ -166,7 +166,7 @@
 - [x] `border-width` (`page_05`, `page_12`, logical `border-s/e`, `divide-x/y-reverse`, `page_35`) - **98.84%** (DONE)
 - [x] `border-color` (`page_05`, per-side `border-t/r/b/l/x/y/s/e-<color>`, `page_35`) - **98.84%** (DONE)
 - [x] `border-style` (`border-solid/dashed/dotted/double/hidden/none`, `divide-*`, `page_35`) - **98.84%** (DONE)
-- [x] `outline-width` (`outline`, `outline-0/1/2/4/8/<N>/[...]`, `page_36_outlines`) - **98.72%** (DONE)
-- [x] `outline-color` (`outline-<color>`, `inherit/current/transparent`, `page_36_outlines`) - **98.72%** (DONE)
-- [x] `outline-style` (`outline-solid/dashed/dotted/double/none/hidden`, `page_36_outlines`) - **98.72%** (DONE)
-- [x] `outline-offset` (`outline-offset-0/1/2/4/8`, negative `-outline-offset-*`, `page_36_outlines`) - **98.72%** (DONE)
+- [x] `outline-width` (`outline`, `outline-0/1/2/4/8/<N>/[...]`, `page_36_outlines`) - **98.83%** (DONE)
+- [x] `outline-color` (`outline-<color>`, `inherit/current/transparent`, `page_36_outlines`) - **98.83%** (DONE)
+- [x] `outline-style` (`outline-solid/dashed/dotted/double/none/hidden`, `page_36_outlines`) - **98.83%** (DONE)
+- [x] `outline-offset` (`outline-offset-0/1/2/4/8`, negative `-outline-offset-*`, `page_36_outlines`) - **98.83%** (DONE)

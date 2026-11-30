@@ -1052,6 +1052,10 @@ macro_rules! impl_style_builders {
                 bg_interp_oklch => StyleOp::BgInterp(GradientInterp::Oklch);
                 bg_interp_srgb => StyleOp::BgInterp(GradientInterp::Srgb);
                 bg_interp_hsl => StyleOp::BgInterp(GradientInterp::Hsl);
+                bg_interp_longer => StyleOp::BgInterp(GradientInterp::OklchLonger);
+                bg_interp_shorter => StyleOp::BgInterp(GradientInterp::OklchShorter);
+                bg_interp_increasing => StyleOp::BgInterp(GradientInterp::OklchIncreasing);
+                bg_interp_decreasing => StyleOp::BgInterp(GradientInterp::OklchDecreasing);
                 via_none => StyleOp::BgViaNone;
                 bg_top_left => StyleOp::BgPositionPreset(BgPositionPreset::TopLeft);
                 bg_top => StyleOp::BgPositionPreset(BgPositionPreset::Top);

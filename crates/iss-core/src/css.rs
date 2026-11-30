@@ -196,15 +196,15 @@ fn fmt_border_style(s: BorderStyle) -> &'static str {
 }
 
 fn fmt_gradient_stops(b: &ColdBackground) -> String {
-    let from_c = b.from_color.unwrap_or(IssColor::TRANSPARENT);
-    let to_c = b.to_color.unwrap_or(IssColor::TRANSPARENT);
+    let from_c = b.from_color().unwrap_or(IssColor::TRANSPARENT);
+    let to_c = b.to_color().unwrap_or(IssColor::TRANSPARENT);
     let mut parts: Vec<String> = Vec::with_capacity(3);
     if let Some(fp) = b.from_pos.get() {
         parts.push(format!("{} {}%", from_c.to_css(), fmt_num(fp)));
     } else {
         parts.push(from_c.to_css());
     }
-    if let Some(vc) = b.via_color {
+    if let Some(vc) = b.via_color() {
         if let Some(vp) = b.via_pos.get() {
             parts.push(format!("{} {}%", vc.to_css(), fmt_num(vp)));
         } else {
@@ -219,7 +219,7 @@ fn fmt_gradient_stops(b: &ColdBackground) -> String {
     parts.join(", ")
 }
 
-fn fmt_background_image(b: &ColdBackground) -> Option<String> {
+fn fmt_background_image(b: &ColdBackground, custom_image: Option<&str>) -> Option<String> {
     let kind = b.image_kind?;
     let interp = b.interp.unwrap_or(GradientInterp::Oklab).to_css();
     match kind {
@@ -250,9 +250,11 @@ fn fmt_background_image(b: &ColdBackground) -> Option<String> {
                     RadialExtent::FarthestCorner => String::from("farthest-corner"),
                 });
             }
-            if b.grad_at_x.is_some() || b.grad_at_y.is_some() {
-                let ax = b.grad_at_x.unwrap_or(BgCoord::Percent(50.0));
-                let ay = b.grad_at_y.unwrap_or(BgCoord::Percent(50.0));
+            let gx = b.grad_at_x();
+            let gy = b.grad_at_y();
+            if gx.is_some() || gy.is_some() {
+                let ax = gx.unwrap_or(BgCoord::Percent(50.0));
+                let ay = gy.unwrap_or(BgCoord::Percent(50.0));
                 head.push(format!("at {} {}", fmt_bg_coord(ax), fmt_bg_coord(ay)));
             }
             head.push(interp.to_owned());
@@ -265,22 +267,18 @@ fn fmt_background_image(b: &ColdBackground) -> Option<String> {
             if deg.abs() > 1e-4 {
                 head.push(format!("from {}deg", fmt_num(deg)));
             }
-            if b.grad_at_x.is_some() || b.grad_at_y.is_some() {
-                let ax = b.grad_at_x.unwrap_or(BgCoord::Percent(50.0));
-                let ay = b.grad_at_y.unwrap_or(BgCoord::Percent(50.0));
+            let gx = b.grad_at_x();
+            let gy = b.grad_at_y();
+            if gx.is_some() || gy.is_some() {
+                let ax = gx.unwrap_or(BgCoord::Percent(50.0));
+                let ay = gy.unwrap_or(BgCoord::Percent(50.0));
                 head.push(format!("at {} {}", fmt_bg_coord(ax), fmt_bg_coord(ay)));
             }
             head.push(interp.to_owned());
             let stops = fmt_gradient_stops(b);
             Some(format!("conic-gradient({}, {stops})", head.join(" ")))
         }
-        BgImageKind::Arbitrary => {
-            if b.arbitrary_image.is_empty() {
-                None
-            } else {
-                Some(b.arbitrary_image.as_str().to_owned())
-            }
-        }
+        BgImageKind::Arbitrary => custom_image.map(str::to_owned),
     }
 }
 
@@ -781,7 +779,7 @@ impl<'a> StyleRef<'a> {
             });
         }
         if let Some(cb) = self.cold_bg() {
-            if let Some(img) = fmt_background_image(cb) {
+            if let Some(img) = fmt_background_image(cb, self.bg_arbitrary_image()) {
                 decls.push(format!("background-image: {img}"));
             }
             if let Some(att) = cb.attachment {
@@ -809,9 +807,11 @@ impl<'a> StyleRef<'a> {
                     BgOrigin::Content => String::from("background-origin: content-box"),
                 });
             }
-            if cb.position_x.is_some() || cb.position_y.is_some() {
-                let px = cb.position_x.unwrap_or(BgCoord::Percent(50.0));
-                let py = cb.position_y.unwrap_or(BgCoord::Percent(50.0));
+            let pos_x = cb.position_x();
+            let pos_y = cb.position_y();
+            if pos_x.is_some() || pos_y.is_some() {
+                let px = pos_x.unwrap_or(BgCoord::Percent(50.0));
+                let py = pos_y.unwrap_or(BgCoord::Percent(50.0));
                 decls.push(format!(
                     "background-position: {} {}",
                     fmt_bg_coord(px),
@@ -828,7 +828,7 @@ impl<'a> StyleRef<'a> {
                     BgRepeat::Round => String::from("background-repeat: round"),
                 });
             }
-            if let Some(sz) = cb.size {
+            if let Some(sz) = cb.size() {
                 match sz {
                     BgSize::Auto => decls.push(String::from("background-size: auto")),
                     BgSize::Cover => decls.push(String::from("background-size: cover")),
@@ -907,13 +907,12 @@ impl<'a> StyleRef<'a> {
         }
 
         // Outlines (#102..#105)
+        // Per Tailwind CSS v4 docs (`tailwindcss.com/docs/outline-style`):
+        // - `outline-none` -> `outline-style: none`
+        // - `outline-hidden` -> `outline-style: none` (plus `@media (forced-colors: active)` fallback)
         if let Some(bo) = self.cold_border() {
             match bo.outline_style {
-                Some(OutlineStyle::Hidden) => {
-                    decls.push(String::from("outline: 2px solid transparent"));
-                    decls.push(String::from("outline-offset: 2px"));
-                }
-                Some(OutlineStyle::None) => {
+                Some(OutlineStyle::Hidden | OutlineStyle::None) => {
                     decls.push(String::from("outline-style: none"));
                     if let Some(ow) = bo.outline_width.get() {
                         decls.push(format!("outline-width: {}", fmt_px(ow)));

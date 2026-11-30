@@ -852,7 +852,26 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     ) where
         Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
     {
-        let bounds = surface_layout.bounds();
+        let raw_bounds = surface_layout.bounds();
+        let snap_for_outline_or_styled_border = self.cfg.outline.is_some()
+            || matches!(
+                self.cfg.border_style,
+                BorderStyle::Dashed | BorderStyle::Dotted | BorderStyle::Double
+            );
+        let bounds = if snap_for_outline_or_styled_border {
+            let x0 = raw_bounds.x.round();
+            let y0 = raw_bounds.y.round();
+            let x1 = (raw_bounds.x + raw_bounds.width).round();
+            let y1 = (raw_bounds.y + raw_bounds.height).round();
+            Rectangle {
+                x: x0,
+                y: y0,
+                width: (x1 - x0).max(0.0),
+                height: (y1 - y0).max(0.0),
+            }
+        } else {
+            raw_bounds
+        };
         if !bounds.width.is_finite()
             || !bounds.height.is_finite()
             || bounds.width <= 0.0

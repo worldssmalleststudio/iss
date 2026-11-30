@@ -24,11 +24,11 @@ use iced::widget::{text, Text};
 use iced::{mouse, Background, Color, Element, Length, Pixels, Point, Rectangle, Shadow, Size};
 
 use iss_core::{
-    ContentValue, DecorationColor, FeatureFlags, FontFamily, FontStretch, FontStyle,
-    FontVariantNumeric, FontWeight, Hyphens, IssLength, LetterSpacing, LineClamp, LineHeight,
-    ListStylePosition, ListStyleType, OverflowWrap, StyleRef, TextAlign, TextDecorationLine,
-    TextDecorationStyle, TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset,
-    TextWrap, WhiteSpace, WordBreak,
+    BgClip, ColdBackground, ContentValue, DecorationColor, FeatureFlags, FontFamily, FontStretch,
+    FontStyle, FontVariantNumeric, FontWeight, Hyphens, IssLength, LetterSpacing, LineClamp,
+    LineHeight, ListStylePosition, ListStyleType, OverflowWrap, StyleRef, TextAlign,
+    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow, TextTransform,
+    TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
 };
 
 use crate::to_iced_color;
@@ -449,6 +449,8 @@ struct ExtendedConfig<'a> {
     underline_offset: TextUnderlineOffset,
     clip_overflow: bool,
     fast_wrapping: text::Wrapping,
+    bg_clip_gradient: Option<ColdBackground>,
+    opacity: f32,
 }
 
 struct PlacedSpan<P: Paragraph> {
@@ -914,6 +916,7 @@ fn build_line_spans<P: Paragraph<Font = Font>>(
     tabular_nums: bool,
     max_digit_w: f32,
     tracking_px: f32,
+    per_char: bool,
     font: Font,
     font_sz: f32,
     iced_lh: adv_text::LineHeight,
@@ -927,6 +930,7 @@ fn build_line_spans<P: Paragraph<Font = Font>>(
         && !is_last_in_paragraph
         && tracking_px.abs() < 1e-4
         && !tabular_nums
+        && !per_char
     {
         let words: Vec<&str> = line_text.split_whitespace().collect();
         if words.len() >= 2 {
@@ -952,7 +956,7 @@ fn build_line_spans<P: Paragraph<Font = Font>>(
     }
 
     // 2. Fast single-paragraph line (decorations, clamp, transform, whitespace, indent, etc.)
-    if !tabular_nums && tracking_px.abs() < 1e-4 {
+    if !tabular_nums && tracking_px.abs() < 1e-4 && !per_char {
         let (_, p) = measure_str_plain::<P>(line_text, font, font_sz, iced_lh);
         return vec![PlacedSpan {
             x_offset: 0.0,
@@ -969,7 +973,7 @@ fn build_line_spans<P: Paragraph<Font = Font>>(
             if run.is_empty() {
                 return;
             }
-            if tracking_px.abs() < 1e-4 {
+            if tracking_px.abs() < 1e-4 && !per_char {
                 let (rw, rp) = measure_str_plain::<P>(run, font, font_sz, iced_lh);
                 spans.push(PlacedSpan {
                     x_offset: *cx,
@@ -1033,6 +1037,7 @@ where
             && !matches!(self.cfg.hyphens, Some(Hyphens::Manual | Hyphens::Auto))
             && matches!(self.cfg.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
             && !self.cfg.clip_overflow
+            && self.cfg.bg_clip_gradient.is_none()
     }
 
     fn layout_lines(
@@ -1279,6 +1284,7 @@ where
                 self.cfg.tabular_nums,
                 max_digit_w,
                 tracking_px,
+                self.cfg.bg_clip_gradient.is_some(),
                 resolved_font,
                 font_sz,
                 iced_lh,
@@ -1528,10 +1534,43 @@ where
                 let ly = bounds.y + (idx as f32) * state.line_h_px;
                 let ty = ly + text_y_cal;
                 for span in &line.spans {
+                    let span_color = if let Some(ref cb) = self.cfg.bg_clip_gradient {
+                        if color.a < 0.999 {
+                            let sx = lx + span.x_offset + span.para.min_width() * 0.5;
+                            let sy = ly + state.line_h_px * 0.5;
+                            let g = crate::backgrounds::sample_bg_gradient_color(
+                                cb,
+                                bounds,
+                                sx,
+                                sy,
+                                self.cfg.opacity,
+                            );
+                            if color.a < 0.001 {
+                                g
+                            } else {
+                                let inv = 1.0 - color.a;
+                                let out_a = (color.a + g.a * inv).clamp(0.0, 1.0);
+                                if out_a <= 1e-6 {
+                                    Color::TRANSPARENT
+                                } else {
+                                    Color::from_rgba(
+                                        (color.r * color.a + g.r * g.a * inv) / out_a,
+                                        (color.g * color.a + g.g * g.a * inv) / out_a,
+                                        (color.b * color.a + g.b * g.a * inv) / out_a,
+                                        out_a,
+                                    )
+                                }
+                            }
+                        } else {
+                            color
+                        }
+                    } else {
+                        color
+                    };
                     renderer.fill_paragraph(
                         &span.para,
                         Point::new(lx + span.x_offset, ty),
-                        color,
+                        span_color,
                         clip,
                     );
                 }
@@ -1691,6 +1730,25 @@ where
             None => Length::Shrink,
         };
 
+        let is_bg_clip_text = style.bg_clip() == Some(BgClip::Text);
+        let bg_clip_gradient = if is_bg_clip_text {
+            style
+                .cold_bg()
+                .filter(|b| b.has_gradient())
+                .copied()
+        } else {
+            None
+        };
+        let resolved_text_col = style.resolved_text_color(None);
+        let text_color = if is_bg_clip_text
+            && bg_clip_gradient.is_none()
+            && resolved_text_col.is_none_or(|c| c.a == 0)
+        {
+            style.resolved_bg(None).map(to_iced_color)
+        } else {
+            resolved_text_col.map(to_iced_color)
+        };
+
         let cfg = ExtendedConfig {
             content: transformed,
             width,
@@ -1699,7 +1757,7 @@ where
             font_size: style.font_size(),
             line_height: style.resolved_line_height(),
             font: resolve_iced_font(style),
-            color: style.resolved_text_color(None).map(to_iced_color),
+            color: text_color,
             text_align: style.text_align().unwrap_or(TextAlign::Left),
             white_space: ws,
             truncate: style.truncate(),
@@ -1730,6 +1788,8 @@ where
                     Some(TextOverflow::Clip | TextOverflow::Ellipsis)
                 ),
             fast_wrapping,
+            bg_clip_gradient,
+            opacity: style.opacity().unwrap_or(1.0),
         };
 
         Self {

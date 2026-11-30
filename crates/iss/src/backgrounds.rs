@@ -1,11 +1,12 @@
 //! Modular background & CSS gradient renderer for ISS (`Section 6: Backgrounds #90..#97`).
 //!
 //! - Uses zero-allocation native `iced::Background::Gradient(Gradient::Linear)` for cardinal
-//!   full-box linear gradients (including 8-stop OKLAB/OKLCH/HSL sampling).
-//! - Uses a bounded thread-local RGBA cache (`iced::widget::image::Handle::from_rgba`) for
-//!   diagonal/arbitrary-angle linear gradients (exact CSS `|W sin θ| + |H cos θ|` line length),
-//!   radial gradients, conic gradients, `bg-size`, `bg-position`, `bg-repeat`, `bg-origin`,
-//!   `bg-clip-padding` / `bg-clip-content`, and analytical SDF anti-aliased rounded corners.
+//!   full-box sRGB linear gradients (where `iced_tiny_skia` matches CSS sRGB exactly).
+//! - Uses a bounded LRU thread-local RGBA cache (`iced::widget::image::Handle::from_rgba`) with
+//!   a 256-entry exact CSS Color 4 LUT for OKLab/OKLCH/HSL gradients, diagonal/arbitrary-angle
+//!   linear gradients (exact CSS `|W sin θ| + |H cos θ|` line length), radial gradients, conic
+//!   gradients, `bg-size`, `bg-position`, `bg-repeat`, `bg-origin`, `bg-clip-padding` /
+//!   `bg-clip-content`, and analytical SDF anti-aliased rounded corners.
 
 use std::cell::RefCell;
 use std::f32::consts::TAU;
@@ -13,7 +14,7 @@ use std::f32::consts::TAU;
 use iced::advanced::image as adv_image;
 use iced::advanced::renderer;
 use iced::border::Border;
-use iced::gradient::{ColorStop, Linear};
+use iced::gradient::Linear;
 use iced::widget::image as widget_image;
 use iced::{Background, Color, Gradient, Padding, Radians, Rectangle, Shadow};
 
@@ -93,10 +94,10 @@ fn hash_cold_bg(b: &ColdBackground) -> u64 {
 
     push_u8(&mut h, b.clip.map_or(0, |v| v as u8));
     push_u8(&mut h, b.origin.map_or(0, |v| v as u8));
-    push_coord(&mut h, b.position_x);
-    push_coord(&mut h, b.position_y);
+    push_coord(&mut h, b.position_x());
+    push_coord(&mut h, b.position_y());
     push_u8(&mut h, b.repeat.map_or(0, |v| v as u8));
-    match b.size {
+    match b.size() {
         None => push_u8(&mut h, 0),
         Some(BgSize::Auto) => push_u8(&mut h, 1),
         Some(BgSize::Cover) => push_u8(&mut h, 2),
@@ -112,18 +113,15 @@ fn hash_cold_bg(b: &ColdBackground) -> u64 {
     push_f32(&mut h, b.angle_deg.unwrap_or(f32::NAN));
     push_u8(&mut h, b.radial_shape.map_or(0, |v| v as u8));
     push_u8(&mut h, b.radial_extent.map_or(0, |v| v as u8));
-    push_coord(&mut h, b.grad_at_x);
-    push_coord(&mut h, b.grad_at_y);
+    push_coord(&mut h, b.grad_at_x());
+    push_coord(&mut h, b.grad_at_y());
     push_u8(&mut h, b.interp.map_or(0, |v| v as u8));
-    push_color(&mut h, b.from_color);
+    push_color(&mut h, b.from_color());
     push_f32(&mut h, b.from_pos.unwrap_or(-1.0));
-    push_color(&mut h, b.via_color);
+    push_color(&mut h, b.via_color());
     push_f32(&mut h, b.via_pos.unwrap_or(-1.0));
-    push_color(&mut h, b.to_color);
+    push_color(&mut h, b.to_color());
     push_f32(&mut h, b.to_pos.unwrap_or(-1.0));
-    if !b.arbitrary_image.is_empty() {
-        fnv1a_u64(&mut h, b.arbitrary_image.as_str().as_bytes());
-    }
     h
 }
 
@@ -322,13 +320,21 @@ fn try_native_cardinal_linear(
     if !rects_match(clip_rect, origin_rect) {
         return None;
     }
-    if matches!(cb.size, Some(BgSize::Custom(_, _))) {
+    if matches!(cb.size(), Some(BgSize::Custom(_, _))) {
         return None;
     }
-    if cb.position_x.is_some() || cb.position_y.is_some() {
+    if cb.position_x().is_some() || cb.position_y().is_some() {
         return None;
     }
     if matches!(cb.repeat, Some(BgRepeat::Space | BgRepeat::Round)) {
+        return None;
+    }
+
+    // `iced_tiny_skia` interpolates native linear gradients strictly in sRGB.
+    // Route OKLab / OKLCH / HSL through the cached 256-entry exact CSS Color 4 LUT
+    // so curved polar/perceptual trajectories have 0 piecewise-sRGB chord error.
+    let interp = cb.interp.unwrap_or(GradientInterp::Oklab);
+    if interp != GradientInterp::Srgb {
         return None;
     }
 
@@ -357,38 +363,12 @@ fn try_native_cardinal_linear(
         _ => return None,
     };
 
-    let stops = build_stop_list(cb);
-    let interp = cb.interp.unwrap_or(GradientInterp::Oklab);
+    let (stops, stop_len) = build_stop_list(cb);
     let mut linear = Linear::new(Radians(deg.to_radians()));
-
-    if interp == GradientInterp::Srgb {
-        for (pos, rgba) in stops {
-            let a = (rgba[3] * opacity).clamp(0.0, 1.0);
-            linear = linear.add_stop(pos.clamp(0.0, 1.0), Color::from_rgba(rgba[0], rgba[1], rgba[2], a));
-        }
-        return Some(linear);
+    for &(pos, rgba) in &stops[..stop_len] {
+        let a = (rgba[3] * opacity).clamp(0.0, 1.0);
+        linear = linear.add_stop(pos.clamp(0.0, 1.0), Color::from_rgba(rgba[0], rgba[1], rgba[2], a));
     }
-
-    // For non-sRGB color spaces (oklab / oklch / hsl), check if stop positions are exact 0..1
-    // with no sharp jump; sample 8 evenly spaced points so native `Gradient::Linear` matches
-    // Chromium's OKLAB/OKLCH curve to within <= 1/255 with zero image allocation.
-    let min_pos = stops.first().map_or(0.0, |s| s.0);
-    let max_pos = stops.last().map_or(1.0, |s| s.0);
-    if min_pos > 1e-3 || max_pos < 1.0 - 1e-3 || stops.len() > 2 {
-        // Custom stop percentages or 3-stop via gradients: rasterize accurately so stop knees are exact.
-        return None;
-    }
-
-    let mut sample_stops = [None; 8];
-    for (i, slot) in sample_stops.iter_mut().enumerate() {
-        let t = (i as f32) / 7.0;
-        let rgba = eval_stops(&stops, t, interp);
-        *slot = Some(ColorStop {
-            offset: t,
-            color: Color::from_rgba(rgba[0], rgba[1], rgba[2], (rgba[3] * opacity).clamp(0.0, 1.0)),
-        });
-    }
-    linear.stops = sample_stops;
     Some(linear)
 }
 
@@ -424,8 +404,11 @@ fn get_or_rasterize_bg(
     BG_RASTER_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(pos) = cache.iter().position(|e| e.key == key) {
-            let handle = cache[pos].handle.clone();
-            return handle;
+            let last = cache.len() - 1;
+            if pos != last {
+                cache[pos..].rotate_left(1);
+            }
+            return cache[last].handle.clone();
         }
         let pixels = rasterize_gradient_rgba(
             cb,
@@ -499,7 +482,7 @@ fn rasterize_gradient_rgba(
     let has_radii = clip_radii[0] > 0.0 || clip_radii[1] > 0.0 || clip_radii[2] > 0.0 || clip_radii[3] > 0.0;
 
     // Resolve tile size from `background-size`.
-    let (raw_tw, raw_th) = match cb.size {
+    let (raw_tw, raw_th) = match cb.size() {
         None | Some(BgSize::Auto | BgSize::Cover | BgSize::Contain) => (origin_w, origin_h),
         Some(BgSize::Custom(dx, dy)) => {
             let tw = match dx {
@@ -548,25 +531,25 @@ fn rasterize_gradient_rgba(
         let px = if nx >= 2.0 {
             0.0
         } else {
-            cb.position_x
+            cb.position_x()
                 .unwrap_or(BgCoord::Percent(0.0))
                 .resolve_position(origin_w, tw)
         };
         let py = if ny >= 2.0 {
             0.0
         } else {
-            cb.position_y
+            cb.position_y()
                 .unwrap_or(BgCoord::Percent(0.0))
                 .resolve_position(origin_h, th)
         };
         (px, py)
     } else {
         let px = cb
-            .position_x
+            .position_x()
             .unwrap_or(BgCoord::Percent(0.0))
             .resolve_position(origin_w, tw);
         let py = cb
-            .position_y
+            .position_y()
             .unwrap_or(BgCoord::Percent(0.0))
             .resolve_position(origin_h, th);
         (px, py)
@@ -577,7 +560,8 @@ fn rasterize_gradient_rgba(
     let stride_x = tw + space_gap_x;
     let stride_y = th + space_gap_y;
 
-    let stops = build_stop_list(cb);
+    let (stops_arr, stop_len) = build_stop_list(cb);
+    let stops = &stops_arr[..stop_len];
     let interp = cb.interp.unwrap_or(GradientInterp::Oklab);
     let kind = cb.image_kind.unwrap_or(BgImageKind::None);
 
@@ -620,10 +604,10 @@ fn rasterize_gradient_rgba(
     };
 
     let grad_cx = cb
-        .grad_at_x
+        .grad_at_x()
         .map_or(tw * 0.5, |c| c.resolve_origin(tw));
     let grad_cy = cb
-        .grad_at_y
+        .grad_at_y()
         .map_or(th * 0.5, |c| c.resolve_origin(th));
 
     let (rad_inv_rx, rad_inv_ry) = if kind == BgImageKind::Radial {
@@ -676,7 +660,7 @@ fn rasterize_gradient_rgba(
     let mut lut = [[0.0f32; 4]; 257];
     for (i, slot) in lut.iter_mut().enumerate() {
         let t = (i as f32) / 256.0;
-        *slot = eval_stops(&stops, t, interp);
+        *slot = eval_stops(stops, t, interp);
     }
 
     let mut out = vec![0u8; (w * h * 4) as usize];
@@ -763,7 +747,12 @@ fn rasterize_gradient_rgba(
                 BgImageKind::Conic => {
                     let dx = tx - grad_cx;
                     let dy = ty - grad_cy;
-                    let a = dx.atan2(-dy);
+                    // Guard exact center against IEEE-754 `0.0_f32.atan2(-0.0) == +PI`.
+                    let a = if dx == 0.0 && dy == 0.0 {
+                        0.0
+                    } else {
+                        dx.atan2(-dy)
+                    };
                     (a - conic_from_rad).rem_euclid(TAU) / TAU
                 }
                 _ => 0.0,
@@ -801,23 +790,105 @@ fn color_to_rgba_f32(c: IssColor) -> [f32; 4] {
     ]
 }
 
-fn build_stop_list(cb: &ColdBackground) -> Vec<(f32, [f32; 4])> {
-    let from_c = color_to_rgba_f32(cb.from_color.unwrap_or(IssColor::TRANSPARENT));
-    let to_c = color_to_rgba_f32(cb.to_color.unwrap_or(IssColor::TRANSPARENT));
+fn build_stop_list(cb: &ColdBackground) -> ([(f32, [f32; 4]); 3], usize) {
+    let from_c = color_to_rgba_f32(cb.from_color().unwrap_or(IssColor::TRANSPARENT));
+    let to_c = color_to_rgba_f32(cb.to_color().unwrap_or(IssColor::TRANSPARENT));
     let from_p = cb.from_pos.get().map_or(0.0, |p| (p / 100.0).clamp(0.0, 1.0));
     let to_p = cb.to_pos.get().map_or(1.0, |p| (p / 100.0).clamp(0.0, 1.0));
 
-    let mut stops = Vec::with_capacity(3);
-    stops.push((from_p, from_c));
-    if let Some(vc) = cb.via_color {
+    let mut stops = [(0.0f32, [0.0f32; 4]); 3];
+    stops[0] = (from_p, from_c);
+    if let Some(vc) = cb.via_color() {
         let via_p = cb
             .via_pos
             .get()
             .map_or((from_p + to_p) * 0.5, |p| (p / 100.0).clamp(0.0, 1.0));
-        stops.push((via_p, color_to_rgba_f32(vc)));
+        stops[1] = (via_p, color_to_rgba_f32(vc));
+        stops[2] = (to_p, to_c);
+        (stops, 3)
+    } else {
+        stops[1] = (to_p, to_c);
+        (stops, 2)
     }
-    stops.push((to_p, to_c));
-    stops
+}
+
+/// Evaluates the exact CSS gradient color at point `(px, py)` inside `bounds` with zero heap
+/// allocations. Used by `ExtendedText` to render `bg-clip-text` gradient text.
+pub(crate) fn sample_bg_gradient_color(
+    cb: &ColdBackground,
+    bounds: Rectangle,
+    px: f32,
+    py: f32,
+    opacity: f32,
+) -> Color {
+    let tw = bounds.width.max(1.0);
+    let th = bounds.height.max(1.0);
+    let tx = (px - bounds.x).clamp(0.0, tw);
+    let ty = (py - bounds.y).clamp(0.0, th);
+    let (stops_arr, stop_len) = build_stop_list(cb);
+    let stops = &stops_arr[..stop_len];
+    let interp = cb.interp.unwrap_or(GradientInterp::Oklab);
+    let kind = cb.image_kind.unwrap_or(BgImageKind::None);
+
+    let t = match kind {
+        BgImageKind::LinearDir => {
+            let (rx, ry) = match cb.linear_dir.unwrap_or(GradientDirection::ToB) {
+                GradientDirection::ToT => (0.0f32, -1.0f32),
+                GradientDirection::ToB => (0.0, 1.0),
+                GradientDirection::ToR => (1.0, 0.0),
+                GradientDirection::ToL => (-1.0, 0.0),
+                GradientDirection::ToTr => {
+                    let l = (tw * tw + th * th).sqrt().max(1e-4);
+                    (th / l, -tw / l)
+                }
+                GradientDirection::ToBr => {
+                    let l = (tw * tw + th * th).sqrt().max(1e-4);
+                    (th / l, tw / l)
+                }
+                GradientDirection::ToBl => {
+                    let l = (tw * tw + th * th).sqrt().max(1e-4);
+                    (-th / l, tw / l)
+                }
+                GradientDirection::ToTl => {
+                    let l = (tw * tw + th * th).sqrt().max(1e-4);
+                    (-th / l, -tw / l)
+                }
+            };
+            let d = (tw * 0.5) * rx.abs() + (th * 0.5) * ry.abs();
+            let inv_2d = 1.0 / (2.0 * d).max(1e-4);
+            0.5 + ((tx - tw * 0.5) * rx + (ty - th * 0.5) * ry) * inv_2d
+        }
+        BgImageKind::LinearAngle => {
+            let rad = cb.angle_deg.unwrap_or(180.0).to_radians();
+            let rx = rad.sin();
+            let ry = -rad.cos();
+            let d = (tw * 0.5) * rx.abs() + (th * 0.5) * ry.abs();
+            let inv_2d = 1.0 / (2.0 * d).max(1e-4);
+            0.5 + ((tx - tw * 0.5) * rx + (ty - th * 0.5) * ry) * inv_2d
+        }
+        BgImageKind::Radial => {
+            let cx = cb.grad_at_x().map_or(tw * 0.5, |c| c.resolve_origin(tw));
+            let cy = cb.grad_at_y().map_or(th * 0.5, |c| c.resolve_origin(th));
+            let rx = cx.abs().max((tw - cx).abs()).max(1e-4) * std::f32::consts::SQRT_2;
+            let ry = cy.abs().max((th - cy).abs()).max(1e-4) * std::f32::consts::SQRT_2;
+            let nx = (tx - cx) / rx;
+            let ny = (ty - cy) / ry;
+            (nx * nx + ny * ny).sqrt()
+        }
+        BgImageKind::Conic => {
+            let cx = cb.grad_at_x().map_or(tw * 0.5, |c| c.resolve_origin(tw));
+            let cy = cb.grad_at_y().map_or(th * 0.5, |c| c.resolve_origin(th));
+            let dx = tx - cx;
+            let dy = ty - cy;
+            let a = if dx == 0.0 && dy == 0.0 { 0.0 } else { dx.atan2(-dy) };
+            let from_rad = cb.angle_deg.unwrap_or(0.0).to_radians();
+            (a - from_rad).rem_euclid(TAU) / TAU
+        }
+        _ => 0.0,
+    };
+
+    let rgba = eval_stops(stops, t.clamp(0.0, 1.0), interp);
+    Color::from_rgba(rgba[0], rgba[1], rgba[2], (rgba[3] * opacity).clamp(0.0, 1.0))
 }
 
 fn eval_stops(stops: &[(f32, [f32; 4])], t: f32, interp: GradientInterp) -> [f32; 4] {
@@ -948,17 +1019,38 @@ fn hsl_to_srgb(h: f32, s: f32, l: f32) -> [f32; 3] {
     ]
 }
 
+#[derive(Clone, Copy)]
+enum HueMode {
+    Shorter,
+    Longer,
+    Increasing,
+    Decreasing,
+}
+
 #[inline]
-fn lerp_hue(h0: f32, h1: f32, t: f32, longer: bool, period: f32) -> f32 {
+fn lerp_hue(h0: f32, h1: f32, t: f32, mode: HueMode, period: f32) -> f32 {
     let mut d = (h1 - h0).rem_euclid(period);
-    if !longer {
-        if d > period * 0.5 {
-            d -= period;
+    match mode {
+        HueMode::Shorter => {
+            if d > period * 0.5 {
+                d -= period;
+            }
         }
-    } else if d > 0.0 && d < period * 0.5 {
-        d -= period;
-    } else if d == 0.0 {
-        d = period;
+        HueMode::Longer => {
+            if d > 0.0 && d < period * 0.5 {
+                d -= period;
+            } else if d == 0.0 {
+                d = period;
+            }
+        }
+        HueMode::Increasing => {
+            // `d` is already in `[0, period)` -> monotonically increasing hue.
+        }
+        HueMode::Decreasing => {
+            if d > 0.0 {
+                d -= period;
+            }
+        }
     }
     (h0 + d * t).rem_euclid(period)
 }
@@ -988,36 +1080,54 @@ fn interpolate_color(c0: [f32; 4], c1: [f32; 4], t: f32, interp: GradientInterp)
             let rgb = oklab_to_srgb(l, oa, ob);
             [rgb[0], rgb[1], rgb[2], a]
         }
-        GradientInterp::Oklch | GradientInterp::OklchShorter | GradientInterp::OklchLonger => {
+        GradientInterp::Oklch
+        | GradientInterp::OklchShorter
+        | GradientInterp::OklchLonger
+        | GradientInterp::OklchIncreasing
+        | GradientInterp::OklchDecreasing => {
             let lab0 = srgb_to_oklab(c0[0], c0[1], c0[2]);
             let lab1 = srgb_to_oklab(c1[0], c1[1], c1[2]);
             let ch0 = (lab0[1] * lab0[1] + lab0[2] * lab0[2]).sqrt();
             let ch1 = (lab1[1] * lab1[1] + lab1[2] * lab1[2]).sqrt();
             let h0 = lab0[2].atan2(lab0[1]).rem_euclid(TAU);
             let h1 = lab1[2].atan2(lab1[1]).rem_euclid(TAU);
-            let longer = interp == GradientInterp::OklchLonger;
+            let mode = match interp {
+                GradientInterp::OklchLonger => HueMode::Longer,
+                GradientInterp::OklchIncreasing => HueMode::Increasing,
+                GradientInterp::OklchDecreasing => HueMode::Decreasing,
+                _ => HueMode::Shorter,
+            };
             let h = if ch0 < 1e-4 {
                 h1
             } else if ch1 < 1e-4 {
                 h0
             } else {
-                lerp_hue(h0, h1, t, longer, TAU)
+                lerp_hue(h0, h1, t, mode, TAU)
             };
             let l = (lab0[0] * a0 + (lab1[0] * a1 - lab0[0] * a0) * t) * inv_a;
             let ch = (ch0 * a0 + (ch1 * a1 - ch0 * a0) * t) * inv_a;
             let rgb = oklab_to_srgb(l, ch * h.cos(), ch * h.sin());
             [rgb[0], rgb[1], rgb[2], a]
         }
-        GradientInterp::Hsl | GradientInterp::HslShorter | GradientInterp::HslLonger => {
+        GradientInterp::Hsl
+        | GradientInterp::HslShorter
+        | GradientInterp::HslLonger
+        | GradientInterp::HslIncreasing
+        | GradientInterp::HslDecreasing => {
             let hsl0 = srgb_to_hsl(c0[0], c0[1], c0[2]);
             let hsl1 = srgb_to_hsl(c1[0], c1[1], c1[2]);
-            let longer = interp == GradientInterp::HslLonger;
+            let mode = match interp {
+                GradientInterp::HslLonger => HueMode::Longer,
+                GradientInterp::HslIncreasing => HueMode::Increasing,
+                GradientInterp::HslDecreasing => HueMode::Decreasing,
+                _ => HueMode::Shorter,
+            };
             let h = if hsl0[1] < 1e-4 {
                 hsl1[0]
             } else if hsl1[1] < 1e-4 {
                 hsl0[0]
             } else {
-                lerp_hue(hsl0[0], hsl1[0], t, longer, 360.0)
+                lerp_hue(hsl0[0], hsl1[0], t, mode, 360.0)
             };
             let s = (hsl0[1] * a0 + (hsl1[1] * a1 - hsl0[1] * a0) * t) * inv_a;
             let l = (hsl0[2] * a0 + (hsl1[2] * a1 - hsl0[2] * a0) * t) * inv_a;

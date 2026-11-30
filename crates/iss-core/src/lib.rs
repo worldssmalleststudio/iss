@@ -1076,18 +1076,18 @@ mod tests {
         assert_eq!(cb.image_kind, Some(BgImageKind::LinearAngle));
         assert_eq!(cb.angle_deg.get(), Some(45.0));
         assert_eq!(cb.interp, Some(GradientInterp::Oklch));
-        assert_eq!(cb.from_color, Some(palette::ROSE_500));
+        assert_eq!(cb.from_color(), Some(palette::ROSE_500));
         assert_eq!(cb.from_pos.get(), Some(15.0));
-        assert_eq!(cb.via_color, Some(palette::AMBER_400));
+        assert_eq!(cb.via_color(), Some(palette::AMBER_400));
         assert_eq!(cb.via_pos.get(), Some(55.0));
-        assert_eq!(cb.to_color, Some(palette::SKY_500));
+        assert_eq!(cb.to_color(), Some(palette::SKY_500));
         assert_eq!(cb.to_pos.get(), Some(95.0));
         assert_eq!(cb.clip, Some(BgClip::Content));
         assert_eq!(cb.origin, Some(BgOrigin::Border));
         assert_eq!(cb.repeat, Some(BgRepeat::RepeatX));
         assert_eq!(cb.attachment, Some(BgAttachment::Local));
         assert_eq!(
-            cb.size,
+            cb.size(),
             Some(BgSize::Custom(BgSizeDim::Px(32.0), BgSizeDim::Px(32.0)))
         );
         let g_css = g.to_inline_css();
@@ -1105,8 +1105,8 @@ mod tests {
 
         let conic = parse_classes("-bg-conic-90 from-emerald-400 via-sky-500 to-emerald-400 dark:via-none").unwrap();
         assert_eq!(conic.as_style_ref().cold_bg().unwrap().angle_deg.get(), Some(-90.0));
-        assert!(conic.resolve(800.0, false).as_style_ref().cold_bg().unwrap().via_color.is_some());
-        assert!(conic.resolve(800.0, true).as_style_ref().cold_bg().unwrap().via_color.is_none());
+        assert!(conic.resolve(800.0, false).as_style_ref().cold_bg().unwrap().via_color().is_some());
+        assert!(conic.resolve(800.0, true).as_style_ref().cold_bg().unwrap().via_color().is_none());
 
         // Section 7: logical radii/widths, per-side border colors, border styles, outlines
         let b = parse_classes(
@@ -1131,13 +1131,116 @@ mod tests {
         assert!(b_css.contains("outline-style: dashed"));
         assert!(b_css.contains("outline-offset: -2px"));
 
-        // border-none collapses effective border widths to 0
+        // border-none and border-hidden collapse effective border widths to 0
         let bnone = parse_classes("border-4 border-none").unwrap();
         assert_eq!(bnone.as_style_ref().effective_border_widths(), [0.0; 4]);
+        let bhidden = parse_classes("border-4 border-hidden").unwrap();
+        assert_eq!(bhidden.as_style_ref().effective_border_widths(), [0.0; 4]);
 
         // Zero cold overhead for plain styles
         let plain = parse_classes("p-4 bg-zinc-900 border border-zinc-700 rounded-xl").unwrap();
         assert!(matches!(plain.cold, ColdStorage::None));
         assert_eq!(plain.as_style_ref().features(), FeatureFlags::NONE);
+    }
+
+    #[test]
+    fn milestone9_opt_tailwind_v4_discrepancy_audit_and_memory_budgets() {
+        // Hard cold struct size budgets
+        const {
+            assert!(core::mem::size_of::<ColdBackground>() <= 72);
+            assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
+            assert!(core::mem::size_of::<ColdStorage>() == 16);
+            assert!(StyleFlags::FREE_BITS >= 20);
+        }
+
+        // 1. `from-*` without `to-*` fades to transparent (Tailwind CSS v4)
+        let from_only = parse_classes("bg-linear-to-r from-indigo-500").unwrap();
+        let from_only_css = from_only.to_inline_css();
+        let expected_from_only = format!(
+            "linear-gradient(to right in oklab, {}, {})",
+            palette::INDIGO_500.to_css(),
+            IssColor::TRANSPARENT.to_css()
+        );
+        assert!(
+            from_only_css.contains(&expected_from_only),
+            "unexpected from-only CSS: {from_only_css}"
+        );
+
+        // 2. Polar hue interpolation modifiers: /increasing, /decreasing, /longer, /shorter
+        let conic_dec = parse_classes("bg-conic/decreasing from-violet-700 via-lime-300 to-violet-700").unwrap();
+        assert_eq!(conic_dec.as_style_ref().cold_bg().unwrap().interp, Some(GradientInterp::OklchDecreasing));
+        assert!(conic_dec.to_inline_css().contains("in oklch decreasing hue"));
+        let lin_inc = parse_classes("bg-linear-to-r/increasing from-blue-500 to-yellow-400").unwrap();
+        assert_eq!(lin_inc.as_style_ref().cold_bg().unwrap().interp, Some(GradientInterp::OklchIncreasing));
+        assert!(lin_inc.to_inline_css().contains("in oklch increasing hue"));
+        let typed_inc = IssStyle::new().bg_linear_to_r().bg_interp_increasing().from_color(palette::BLUE_500).to_color(palette::YELLOW_400);
+        assert_eq!(lin_inc, typed_inc);
+
+        // 3. `bg-[position:...]` and `bg-position-[...]`, `bg-[length:...]` and `bg-size-[...]`
+        let pos_typed = parse_classes("bg-[position:12px_24px]").unwrap();
+        let pos_v4 = parse_classes("bg-position-[12px_24px]").unwrap();
+        assert_eq!(pos_typed, pos_v4);
+        assert_eq!(pos_typed.as_style_ref().bg_position(), Some((BgCoord::Px(12.0), BgCoord::Px(24.0))));
+        assert!(pos_typed.to_inline_css().contains("background-position: 12px 24px"));
+        let len_typed = parse_classes("bg-[length:24px_16px]").unwrap();
+        let len_v4 = parse_classes("bg-size-[24px_16px]").unwrap();
+        assert_eq!(len_typed, len_v4);
+        assert!(len_typed.to_inline_css().contains("background-size: 24px 16px"));
+        let https_url = parse_classes("bg-[url('https://example.com/bg.png')]").unwrap();
+        assert_eq!(https_url.as_style_ref().bg_arbitrary_image(), Some("url('https://example.com/bg.png')"));
+
+        // 4. `outline-hidden` vs `outline-none` (Tailwind v4: outline-style: none, preserving explicit offset)
+        let oh = parse_classes("outline-hidden outline-offset-4").unwrap();
+        let oh_css = oh.to_inline_css();
+        assert!(oh_css.contains("outline-style: none"));
+        assert!(oh_css.contains("outline-offset: 4px"));
+        assert!(oh.as_style_ref().resolved_outline().is_none());
+
+        // 5. `bg-clip-text` sets both HAS_BG_EFFECTS and HAS_EXTENDED_TYPOGRAPHY
+        let clip_text = parse_classes("bg-linear-to-r from-pink-500 to-violet-500 bg-clip-text text-transparent").unwrap();
+        assert!(clip_text.as_style_ref().features().contains(FeatureFlags::HAS_BG_EFFECTS));
+        assert!(clip_text.as_style_ref().features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY));
+        assert!(clip_text.to_inline_css().contains("background-clip: text"));
+
+        // 6. Arbitrary `bg-[url(...)]` stored in ColdTextStrings without bloating ColdBackground
+        let bg_url = parse_classes("bg-[url('/img/hero.png')] dark:bg-none").unwrap();
+        assert_eq!(bg_url.as_style_ref().bg_arbitrary_image(), Some("url('/img/hero.png')"));
+        assert!(bg_url.to_inline_css().contains("background-image: url('/img/hero.png')"));
+        let bg_url_dark = bg_url.resolve(800.0, true);
+        assert_eq!(bg_url_dark.as_style_ref().bg_arbitrary_image(), None);
+        assert!(bg_url_dark.to_inline_css().contains("background-image: none"));
+
+        // 7. `mix()` preserves `via-none` clearing and uniform border-color clearing per-side colors
+        let base_grad = parse_classes("bg-linear-to-r from-rose-500 via-amber-400 to-sky-500").unwrap();
+        let cleared = base_grad.mix(IssStyle::new().via_none());
+        assert_eq!(cleared.as_style_ref().cold_bg().unwrap().via_color(), None);
+        let side_border = parse_classes("border-2 border-t-rose-500 border-b-sky-500").unwrap();
+        let uniform_override = side_border.mix(IssStyle::new().border_color(palette::EMERALD_500));
+        assert_eq!(uniform_override.as_style_ref().border_color(), Some(palette::EMERALD_500));
+        assert_eq!(uniform_override.as_style_ref().border_side_colors(), [None; 4]);
+
+        // 8. Responsive + dark variant overlays & resets across #90..#105
+        let var_style = parse_classes(
+            "bg-linear-to-r from-indigo-500 via-sky-500 to-emerald-500 \
+             dark:bg-none sm:bg-linear-to-b md:via-none \
+             border-2 border-dashed border-t-rose-500 dark:border-solid dark:border-emerald-400 \
+             outline-2 outline-sky-500 dark:outline-none",
+        )
+        .unwrap();
+        let light_base = var_style.resolve(400.0, false);
+        assert_eq!(light_base.as_style_ref().bg_image_kind(), Some(BgImageKind::LinearDir));
+        assert_eq!(light_base.as_style_ref().border_style(), Some(BorderStyle::Dashed));
+        assert!(light_base.as_style_ref().resolved_outline().is_some());
+
+        let light_md = var_style.resolve(800.0, false);
+        assert_eq!(light_md.as_style_ref().cold_bg().unwrap().linear_dir, Some(GradientDirection::ToB));
+        assert_eq!(light_md.as_style_ref().cold_bg().unwrap().via_color(), None);
+
+        let dark_base = var_style.resolve(400.0, true);
+        assert_eq!(dark_base.as_style_ref().bg_image_kind(), Some(BgImageKind::None));
+        assert_eq!(dark_base.as_style_ref().border_style(), Some(BorderStyle::Solid));
+        assert_eq!(dark_base.as_style_ref().border_color(), Some(palette::EMERALD_400));
+        assert_eq!(dark_base.as_style_ref().border_side_colors(), [None; 4]);
+        assert!(dark_base.as_style_ref().resolved_outline().is_none());
     }
 }

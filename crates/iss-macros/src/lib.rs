@@ -7,7 +7,7 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AspectRatio, BgCoord, BgSize, BgSizeDim, ColdBackground, ColdBorderOutline,
+    parse_classes, AspectRatio, BgCoord, BgSizeDim, ColdBackground, ColdBorderOutline,
     ColdLayout, ColdTextStrings, ColdTypography, Columns, CompactGridTrack, DecorationColor,
     FontStretch, FontWeight, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle, IssColor,
     IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp, LineHeight, OptF32, OutlineColor,
@@ -416,6 +416,7 @@ fn emit_cold_text_strings(s: &ColdTextStrings) -> String {
     if !s.list_style_type_custom.is_empty() { f.push(format!("list_style_type_custom:_i::InlineStr::from_str({:?})", s.list_style_type_custom.as_str())); }
     if !s.list_style_image_custom.is_empty() { f.push(format!("list_style_image_custom:_i::InlineStr::from_str({:?})", s.list_style_image_custom.as_str())); }
     if !s.content_str.is_empty() { f.push(format!("content_str:_i::InlineStr::from_str({:?})", s.content_str.as_str())); }
+    if !s.bg_image_custom.is_empty() { f.push(format!("bg_image_custom:_i::InlineStr::from_str({:?})", s.bg_image_custom.as_str())); }
 
     format!("_i::ColdTextStrings{{{},.._i::ColdTextStrings::EMPTY}}", f.join(","))
 }
@@ -435,17 +436,6 @@ fn emit_bg_size_dim(d: BgSizeDim) -> String {
     }
 }
 
-fn emit_bg_size(s: BgSize) -> String {
-    match s {
-        BgSize::Auto => String::from("_i::BgSize::Auto"),
-        BgSize::Cover => String::from("_i::BgSize::Cover"),
-        BgSize::Contain => String::from("_i::BgSize::Contain"),
-        BgSize::Custom(w, h) => {
-            format!("_i::BgSize::Custom({},{})", emit_bg_size_dim(w), emit_bg_size_dim(h))
-        }
-    }
-}
-
 fn emit_outline_color(c: OutlineColor) -> String {
     match c {
         OutlineColor::Color(col) => format!("_i::OutlineColor::Color({})", emit_color(col)),
@@ -456,34 +446,32 @@ fn emit_outline_color(c: OutlineColor) -> String {
 
 fn emit_cold_bg(b: &ColdBackground) -> String {
     let mut f: Vec<String> = Vec::new();
+    if b.pos_x_val.is_some() { f.push(format!("pos_x_val:{}", emit_opt_f32(b.pos_x_val))); }
+    if b.pos_y_val.is_some() { f.push(format!("pos_y_val:{}", emit_opt_f32(b.pos_y_val))); }
+    if b.size_x_val.is_some() { f.push(format!("size_x_val:{}", emit_opt_f32(b.size_x_val))); }
+    if b.size_y_val.is_some() { f.push(format!("size_y_val:{}", emit_opt_f32(b.size_y_val))); }
+    if b.angle_deg.is_some() { f.push(format!("angle_deg:{}", emit_opt_f32(b.angle_deg))); }
+    if b.grad_at_x_val.is_some() { f.push(format!("grad_at_x_val:{}", emit_opt_f32(b.grad_at_x_val))); }
+    if b.grad_at_y_val.is_some() { f.push(format!("grad_at_y_val:{}", emit_opt_f32(b.grad_at_y_val))); }
+    if b.from_pos.is_some() { f.push(format!("from_pos:{}", emit_opt_f32(b.from_pos))); }
+    if b.via_pos.is_some() { f.push(format!("via_pos:{}", emit_opt_f32(b.via_pos))); }
+    if b.to_pos.is_some() { f.push(format!("to_pos:{}", emit_opt_f32(b.to_pos))); }
+    if b.from_color().is_some() { f.push(format!("from_color_raw:{}", emit_color(b.from_color_raw))); }
+    if b.via_color().is_some() { f.push(format!("via_color_raw:{}", emit_color(b.via_color_raw))); }
+    if b.to_color().is_some() { f.push(format!("to_color_raw:{}", emit_color(b.to_color_raw))); }
     if let Some(v) = b.attachment { f.push(format!("attachment:Some(_i::BgAttachment::{v:?})")); }
     if let Some(v) = b.clip { f.push(format!("clip:Some(_i::BgClip::{v:?})")); }
     if let Some(v) = b.origin { f.push(format!("origin:Some(_i::BgOrigin::{v:?})")); }
     if let Some(v) = b.color_keyword { f.push(format!("color_keyword:Some(_i::BgColorKeyword::{v:?})")); }
-    if let Some(v) = b.position_x { f.push(format!("position_x:Some({})", emit_bg_coord(v))); }
-    if let Some(v) = b.position_y { f.push(format!("position_y:Some({})", emit_bg_coord(v))); }
     if let Some(v) = b.repeat { f.push(format!("repeat:Some(_i::BgRepeat::{v:?})")); }
-    if let Some(v) = b.size { f.push(format!("size:Some({})", emit_bg_size(v))); }
     if let Some(v) = b.image_kind { f.push(format!("image_kind:Some(_i::BgImageKind::{v:?})")); }
     if let Some(v) = b.linear_dir { f.push(format!("linear_dir:Some(_i::GradientDirection::{v:?})")); }
-    if b.angle_deg.is_some() { f.push(format!("angle_deg:{}", emit_opt_f32(b.angle_deg))); }
     if let Some(v) = b.radial_shape { f.push(format!("radial_shape:Some(_i::RadialShape::{v:?})")); }
     if let Some(v) = b.radial_extent { f.push(format!("radial_extent:Some(_i::RadialExtent::{v:?})")); }
-    if let Some(v) = b.grad_at_x { f.push(format!("grad_at_x:Some({})", emit_bg_coord(v))); }
-    if let Some(v) = b.grad_at_y { f.push(format!("grad_at_y:Some({})", emit_bg_coord(v))); }
     if let Some(v) = b.interp { f.push(format!("interp:Some(_i::GradientInterp::{v:?})")); }
-    if let Some(v) = b.from_color { f.push(format!("from_color:Some({})", emit_color(v))); }
-    if b.from_pos.is_some() { f.push(format!("from_pos:{}", emit_opt_f32(b.from_pos))); }
-    if let Some(v) = b.via_color { f.push(format!("via_color:Some({})", emit_color(v))); }
-    if b.via_pos.is_some() { f.push(format!("via_pos:{}", emit_opt_f32(b.via_pos))); }
-    if let Some(v) = b.to_color { f.push(format!("to_color:Some({})", emit_color(v))); }
-    if b.to_pos.is_some() { f.push(format!("to_pos:{}", emit_opt_f32(b.to_pos))); }
-    if !b.arbitrary_image.is_empty() {
-        f.push(format!(
-            "arbitrary_image:_i::InlineStr::from_str({:?})",
-            b.arbitrary_image.as_str()
-        ));
-    }
+    if b.coord_units != 0 { f.push(format!("coord_units:{}", b.coord_units)); }
+    if b.size_meta != 0 { f.push(format!("size_meta:{}", b.size_meta)); }
+    if b.color_mask != 0 { f.push(format!("color_mask:{}", b.color_mask)); }
     if f.is_empty() {
         String::from("_i::ColdBackground::EMPTY")
     } else {

@@ -475,11 +475,24 @@ fn parse_variant_prefix(prefix: &str) -> Option<VariantKey> {
     }
 }
 
+fn split_variant_colon(s: &str) -> Option<(&str, &str)> {
+    let mut depth: i32 = 0;
+    for (idx, b) in s.bytes().enumerate() {
+        match b {
+            b'[' => depth += 1,
+            b']' => depth = depth.saturating_sub(1),
+            b':' if depth == 0 => return Some((&s[..idx], &s[idx + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn apply_token(style: &mut IssStyle, raw_token: &str) -> Result<(), ParseError> {
     let mut key = VariantKey::BASE;
     let mut rest = raw_token;
 
-    while let Some((prefix, next)) = rest.split_once(':') {
+    while let Some((prefix, next)) = split_variant_colon(rest) {
         if next.is_empty() {
             return Err(ParseError::unknown(raw_token));
         }
@@ -2736,6 +2749,12 @@ fn apply_base_token<T: StyleSink>(
                 style.set_bg_size_custom(w, h);
                 return Ok(());
             }
+            if let Some(pos_inner) = inner.strip_prefix("position:") {
+                let (x, y) = parse_bg_position_arbitrary(pos_inner)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_bg_position_coords(x, y);
+                return Ok(());
+            }
             if inner.starts_with("url(")
                 || inner.starts_with("linear-gradient(")
                 || inner.starts_with("radial-gradient(")
@@ -3378,8 +3397,12 @@ fn split_gradient_interp(rest: &str) -> Option<(&str, Option<GradientInterp>)> {
                 "hsl" => GradientInterp::Hsl,
                 "longer" | "oklch-longer" => GradientInterp::OklchLonger,
                 "shorter" | "oklch-shorter" => GradientInterp::OklchShorter,
+                "increasing" | "oklch-increasing" => GradientInterp::OklchIncreasing,
+                "decreasing" | "oklch-decreasing" => GradientInterp::OklchDecreasing,
                 "hsl-longer" => GradientInterp::HslLonger,
                 "hsl-shorter" => GradientInterp::HslShorter,
+                "hsl-increasing" => GradientInterp::HslIncreasing,
+                "hsl-decreasing" => GradientInterp::HslDecreasing,
                 _ => return None,
             };
             Some((core, Some(interp)))

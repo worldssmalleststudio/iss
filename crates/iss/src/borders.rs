@@ -810,11 +810,15 @@ fn get_or_rasterize_patterned_border(
     };
 
     if let Some(hit) = BORDER_RASTER_CACHE.with(|cache| {
-        cache
-            .borrow()
-            .iter()
-            .find(|e| e.key == key)
-            .map(|e| e.handle.clone())
+        let mut cache = cache.borrow_mut();
+        if let Some(pos) = cache.iter().position(|e| e.key == key) {
+            let last = cache.len() - 1;
+            if pos != last {
+                cache[pos..].rotate_left(1);
+            }
+            return Some(cache[last].handle.clone());
+        }
+        None
     }) {
         return hit;
     }

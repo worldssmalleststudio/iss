@@ -1028,7 +1028,8 @@ pub enum RadialExtent {
     FarthestCorner = 4,
 }
 
-/// CSS Color 4 gradient interpolation color space & hue mode (`/oklab`, `/srgb`, `/oklch`, `/hsl`, `/longer`, `/shorter`).
+/// CSS Color 4 gradient interpolation color space & hue mode
+/// (`/oklab`, `/srgb`, `/oklch`, `/hsl`, `/longer`, `/shorter`, `/increasing`, `/decreasing`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum GradientInterp {
@@ -1040,6 +1041,10 @@ pub enum GradientInterp {
     OklchShorter = 6,
     HslLonger = 7,
     HslShorter = 8,
+    OklchIncreasing = 9,
+    OklchDecreasing = 10,
+    HslIncreasing = 11,
+    HslDecreasing = 12,
 }
 
 impl GradientInterp {
@@ -1054,6 +1059,10 @@ impl GradientInterp {
             Self::OklchShorter => "in oklch shorter hue",
             Self::HslLonger => "in hsl longer hue",
             Self::HslShorter => "in hsl shorter hue",
+            Self::OklchIncreasing => "in oklch increasing hue",
+            Self::OklchDecreasing => "in oklch decreasing hue",
+            Self::HslIncreasing => "in hsl increasing hue",
+            Self::HslDecreasing => "in hsl decreasing hue",
         }
     }
 }
@@ -2579,7 +2588,8 @@ impl ColdTypography {
 }
 
 /// Rare arbitrary inline UTF-8 string payloads for custom font families, OpenType feature settings,
-/// custom list markers/images, and `content-['...']` (0 bytes unless explicitly set).
+/// custom list markers/images, `content-['...']`, and rare `bg-[url(...)]` / arbitrary `background-image`
+/// values (0 bytes unless explicitly set).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColdTextStrings {
     pub font_family_custom: InlineStr<48>,
@@ -2587,6 +2597,7 @@ pub struct ColdTextStrings {
     pub list_style_type_custom: InlineStr<32>,
     pub list_style_image_custom: InlineStr<64>,
     pub content_str: InlineStr<64>,
+    pub bg_image_custom: InlineStr<96>,
 }
 
 impl Default for ColdTextStrings {
@@ -2603,6 +2614,7 @@ impl ColdTextStrings {
         list_style_type_custom: InlineStr::EMPTY,
         list_style_image_custom: InlineStr::EMPTY,
         content_str: InlineStr::EMPTY,
+        bg_image_custom: InlineStr::EMPTY,
     };
 
     pub const fn is_empty(&self) -> bool {
@@ -2611,6 +2623,7 @@ impl ColdTextStrings {
             && self.list_style_type_custom.is_empty()
             && self.list_style_image_custom.is_empty()
             && self.content_str.is_empty()
+            && self.bg_image_custom.is_empty()
     }
 }
 
@@ -2957,32 +2970,44 @@ impl ColdLayout {
     }
 }
 
-/// Out-of-line background & gradient storage (0 bytes on simple or solid-color widgets).
+/// Out-of-line background & gradient storage (`<= 72 bytes`, 0 bytes on simple or solid-color widgets).
+/// Rare arbitrary `bg-[url(...)]` string payloads live out-of-line in [`ColdTextStrings::bg_image_custom`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdBackground {
+    pub pos_x_val: OptF32,
+    pub pos_y_val: OptF32,
+    pub size_x_val: OptF32,
+    pub size_y_val: OptF32,
+    pub angle_deg: OptF32,
+    pub grad_at_x_val: OptF32,
+    pub grad_at_y_val: OptF32,
+    pub from_pos: OptF32,
+    pub via_pos: OptF32,
+    pub to_pos: OptF32,
+    pub from_color_raw: IssColor,
+    pub via_color_raw: IssColor,
+    pub to_color_raw: IssColor,
     pub attachment: Option<BgAttachment>,
     pub clip: Option<BgClip>,
     pub origin: Option<BgOrigin>,
     pub color_keyword: Option<BgColorKeyword>,
-    pub position_x: Option<BgCoord>,
-    pub position_y: Option<BgCoord>,
     pub repeat: Option<BgRepeat>,
-    pub size: Option<BgSize>,
     pub image_kind: Option<BgImageKind>,
     pub linear_dir: Option<GradientDirection>,
-    pub angle_deg: OptF32,
     pub radial_shape: Option<RadialShape>,
     pub radial_extent: Option<RadialExtent>,
-    pub grad_at_x: Option<BgCoord>,
-    pub grad_at_y: Option<BgCoord>,
     pub interp: Option<GradientInterp>,
-    pub from_color: Option<IssColor>,
-    pub from_pos: OptF32,
-    pub via_color: Option<IssColor>,
-    pub via_pos: OptF32,
-    pub to_color: Option<IssColor>,
-    pub to_pos: OptF32,
-    pub arbitrary_image: InlineStr<96>,
+    /// Bitflags for `BgCoord` unit (`0 = Percent`, `1 = Px`):
+    /// bit 0: `pos_x`, bit 1: `pos_y`, bit 2: `grad_at_x`, bit 3: `grad_at_y`.
+    pub coord_units: u8,
+    /// Encodes `Option<BgSize>`:
+    /// bits 0..3: kind (`0=None, 1=Auto, 2=Cover, 3=Contain, 4=Custom`)
+    /// bits 3..5: custom width dim (`0=Auto, 1=Percent, 2=Px`)
+    /// bits 5..7: custom height dim (`0=Auto, 1=Percent, 2=Px`)
+    pub size_meta: u8,
+    /// Bitflags for gradient stop colors:
+    /// bit 0: `has_from`, bit 1: `has_via`, bit 2: `has_to`, bit 3: `via_cleared`.
+    pub color_mask: u8,
 }
 
 impl Default for ColdBackground {
@@ -2993,56 +3018,300 @@ impl Default for ColdBackground {
 }
 
 impl ColdBackground {
+    const COORD_POS_X_PX: u8 = 1 << 0;
+    const COORD_POS_Y_PX: u8 = 1 << 1;
+    const COORD_AT_X_PX: u8 = 1 << 2;
+    const COORD_AT_Y_PX: u8 = 1 << 3;
+
+    const COLOR_FROM: u8 = 1 << 0;
+    const COLOR_VIA: u8 = 1 << 1;
+    const COLOR_TO: u8 = 1 << 2;
+    const COLOR_VIA_CLEARED: u8 = 1 << 3;
+
     pub const EMPTY: Self = Self {
+        pos_x_val: OptF32::NONE,
+        pos_y_val: OptF32::NONE,
+        size_x_val: OptF32::NONE,
+        size_y_val: OptF32::NONE,
+        angle_deg: OptF32::NONE,
+        grad_at_x_val: OptF32::NONE,
+        grad_at_y_val: OptF32::NONE,
+        from_pos: OptF32::NONE,
+        via_pos: OptF32::NONE,
+        to_pos: OptF32::NONE,
+        from_color_raw: IssColor::TRANSPARENT,
+        via_color_raw: IssColor::TRANSPARENT,
+        to_color_raw: IssColor::TRANSPARENT,
         attachment: None,
         clip: None,
         origin: None,
         color_keyword: None,
-        position_x: None,
-        position_y: None,
         repeat: None,
-        size: None,
         image_kind: None,
         linear_dir: None,
-        angle_deg: OptF32::NONE,
         radial_shape: None,
         radial_extent: None,
-        grad_at_x: None,
-        grad_at_y: None,
         interp: None,
-        from_color: None,
-        from_pos: OptF32::NONE,
-        via_color: None,
-        via_pos: OptF32::NONE,
-        to_color: None,
-        to_pos: OptF32::NONE,
-        arbitrary_image: InlineStr::EMPTY,
+        coord_units: 0,
+        size_meta: 0,
+        color_mask: 0,
     };
+
+    #[inline]
+    const fn decode_coord(val: OptF32, is_px: bool) -> Option<BgCoord> {
+        match val.get() {
+            Some(v) => {
+                if is_px {
+                    Some(BgCoord::Px(v))
+                } else {
+                    Some(BgCoord::Percent(v))
+                }
+            }
+            None => None,
+        }
+    }
+
+    #[inline]
+    const fn encode_coord(coord: Option<BgCoord>) -> (OptF32, bool) {
+        match coord {
+            Some(BgCoord::Percent(v)) => (OptF32::some(v), false),
+            Some(BgCoord::Px(v)) => (OptF32::some(v), true),
+            None => (OptF32::NONE, false),
+        }
+    }
+
+    #[inline]
+    pub const fn position_x(&self) -> Option<BgCoord> {
+        Self::decode_coord(self.pos_x_val, (self.coord_units & Self::COORD_POS_X_PX) != 0)
+    }
+
+    #[inline]
+    pub const fn set_position_x(&mut self, v: Option<BgCoord>) {
+        let (val, is_px) = Self::encode_coord(v);
+        self.pos_x_val = val;
+        if is_px {
+            self.coord_units |= Self::COORD_POS_X_PX;
+        } else {
+            self.coord_units &= !Self::COORD_POS_X_PX;
+        }
+    }
+
+    #[inline]
+    pub const fn position_y(&self) -> Option<BgCoord> {
+        Self::decode_coord(self.pos_y_val, (self.coord_units & Self::COORD_POS_Y_PX) != 0)
+    }
+
+    #[inline]
+    pub const fn set_position_y(&mut self, v: Option<BgCoord>) {
+        let (val, is_px) = Self::encode_coord(v);
+        self.pos_y_val = val;
+        if is_px {
+            self.coord_units |= Self::COORD_POS_Y_PX;
+        } else {
+            self.coord_units &= !Self::COORD_POS_Y_PX;
+        }
+    }
+
+    #[inline]
+    pub const fn grad_at_x(&self) -> Option<BgCoord> {
+        Self::decode_coord(self.grad_at_x_val, (self.coord_units & Self::COORD_AT_X_PX) != 0)
+    }
+
+    #[inline]
+    pub const fn set_grad_at_x(&mut self, v: Option<BgCoord>) {
+        let (val, is_px) = Self::encode_coord(v);
+        self.grad_at_x_val = val;
+        if is_px {
+            self.coord_units |= Self::COORD_AT_X_PX;
+        } else {
+            self.coord_units &= !Self::COORD_AT_X_PX;
+        }
+    }
+
+    #[inline]
+    pub const fn grad_at_y(&self) -> Option<BgCoord> {
+        Self::decode_coord(self.grad_at_y_val, (self.coord_units & Self::COORD_AT_Y_PX) != 0)
+    }
+
+    #[inline]
+    pub const fn set_grad_at_y(&mut self, v: Option<BgCoord>) {
+        let (val, is_px) = Self::encode_coord(v);
+        self.grad_at_y_val = val;
+        if is_px {
+            self.coord_units |= Self::COORD_AT_Y_PX;
+        } else {
+            self.coord_units &= !Self::COORD_AT_Y_PX;
+        }
+    }
+
+    #[inline]
+    const fn decode_size_dim(code: u8, val: OptF32) -> BgSizeDim {
+        match code {
+            1 => BgSizeDim::Percent(val.unwrap_or(0.0)),
+            2 => BgSizeDim::Px(val.unwrap_or(0.0)),
+            _ => BgSizeDim::Auto,
+        }
+    }
+
+    #[inline]
+    const fn encode_size_dim(dim: BgSizeDim) -> (u8, OptF32) {
+        match dim {
+            BgSizeDim::Auto => (0, OptF32::NONE),
+            BgSizeDim::Percent(v) => (1, OptF32::some(v)),
+            BgSizeDim::Px(v) => (2, OptF32::some(v)),
+        }
+    }
+
+    #[inline]
+    pub const fn size(&self) -> Option<BgSize> {
+        match self.size_meta & 0x7 {
+            1 => Some(BgSize::Auto),
+            2 => Some(BgSize::Cover),
+            3 => Some(BgSize::Contain),
+            4 => {
+                let w = Self::decode_size_dim((self.size_meta >> 3) & 0x3, self.size_x_val);
+                let h = Self::decode_size_dim((self.size_meta >> 5) & 0x3, self.size_y_val);
+                Some(BgSize::Custom(w, h))
+            }
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_size(&mut self, v: Option<BgSize>) {
+        match v {
+            None => {
+                self.size_meta = 0;
+                self.size_x_val = OptF32::NONE;
+                self.size_y_val = OptF32::NONE;
+            }
+            Some(BgSize::Auto) => {
+                self.size_meta = 1;
+                self.size_x_val = OptF32::NONE;
+                self.size_y_val = OptF32::NONE;
+            }
+            Some(BgSize::Cover) => {
+                self.size_meta = 2;
+                self.size_x_val = OptF32::NONE;
+                self.size_y_val = OptF32::NONE;
+            }
+            Some(BgSize::Contain) => {
+                self.size_meta = 3;
+                self.size_x_val = OptF32::NONE;
+                self.size_y_val = OptF32::NONE;
+            }
+            Some(BgSize::Custom(w, h)) => {
+                let (wc, wv) = Self::encode_size_dim(w);
+                let (hc, hv) = Self::encode_size_dim(h);
+                self.size_meta = 4 | ((wc & 0x3) << 3) | ((hc & 0x3) << 5);
+                self.size_x_val = wv;
+                self.size_y_val = hv;
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn from_color(&self) -> Option<IssColor> {
+        if (self.color_mask & Self::COLOR_FROM) != 0 {
+            Some(self.from_color_raw)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn set_from_color(&mut self, v: Option<IssColor>) {
+        match v {
+            Some(c) => {
+                self.from_color_raw = c;
+                self.color_mask |= Self::COLOR_FROM;
+            }
+            None => {
+                self.from_color_raw = IssColor::TRANSPARENT;
+                self.color_mask &= !Self::COLOR_FROM;
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn via_color(&self) -> Option<IssColor> {
+        if (self.color_mask & Self::COLOR_VIA) != 0 {
+            Some(self.via_color_raw)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn set_via_color(&mut self, v: Option<IssColor>) {
+        match v {
+            Some(c) => {
+                self.via_color_raw = c;
+                self.color_mask = (self.color_mask | Self::COLOR_VIA) & !Self::COLOR_VIA_CLEARED;
+            }
+            None => {
+                self.via_color_raw = IssColor::TRANSPARENT;
+                self.color_mask &= !Self::COLOR_VIA;
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn clear_via(&mut self) {
+        self.via_color_raw = IssColor::TRANSPARENT;
+        self.via_pos = OptF32::NONE;
+        self.color_mask = (self.color_mask & !Self::COLOR_VIA) | Self::COLOR_VIA_CLEARED;
+    }
+
+    #[inline]
+    pub const fn via_cleared(&self) -> bool {
+        (self.color_mask & Self::COLOR_VIA_CLEARED) != 0
+    }
+
+    #[inline]
+    pub const fn to_color(&self) -> Option<IssColor> {
+        if (self.color_mask & Self::COLOR_TO) != 0 {
+            Some(self.to_color_raw)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn set_to_color(&mut self, v: Option<IssColor>) {
+        match v {
+            Some(c) => {
+                self.to_color_raw = c;
+                self.color_mask |= Self::COLOR_TO;
+            }
+            None => {
+                self.to_color_raw = IssColor::TRANSPARENT;
+                self.color_mask &= !Self::COLOR_TO;
+            }
+        }
+    }
 
     pub const fn is_empty(&self) -> bool {
         self.attachment.is_none()
             && self.clip.is_none()
             && self.origin.is_none()
             && self.color_keyword.is_none()
-            && self.position_x.is_none()
-            && self.position_y.is_none()
+            && self.pos_x_val.is_none()
+            && self.pos_y_val.is_none()
             && self.repeat.is_none()
-            && self.size.is_none()
+            && (self.size_meta & 0x7) == 0
             && self.image_kind.is_none()
             && self.linear_dir.is_none()
             && self.angle_deg.is_none()
             && self.radial_shape.is_none()
             && self.radial_extent.is_none()
-            && self.grad_at_x.is_none()
-            && self.grad_at_y.is_none()
+            && self.grad_at_x_val.is_none()
+            && self.grad_at_y_val.is_none()
             && self.interp.is_none()
-            && self.from_color.is_none()
+            && self.color_mask == 0
             && self.from_pos.is_none()
-            && self.via_color.is_none()
             && self.via_pos.is_none()
-            && self.to_color.is_none()
             && self.to_pos.is_none()
-            && self.arbitrary_image.is_empty()
     }
 
     #[inline]
@@ -3061,11 +3330,11 @@ impl ColdBackground {
     #[inline]
     pub const fn needs_bg_effects(&self) -> bool {
         self.has_gradient()
-            || matches!(self.clip, Some(BgClip::Padding | BgClip::Content))
+            || matches!(self.clip, Some(BgClip::Padding | BgClip::Content | BgClip::Text))
             || self.origin.is_some()
-            || self.size.is_some()
-            || self.position_x.is_some()
-            || self.position_y.is_some()
+            || (self.size_meta & 0x7) != 0
+            || self.pos_x_val.is_some()
+            || self.pos_y_val.is_some()
             || self.repeat.is_some()
     }
 }
@@ -3423,7 +3692,8 @@ pub const fn compute_features_full(
         Some(t) => t.needs_extended_text(),
         None => false,
     };
-    if hot_ext_typo || cold_ext_typo {
+    let bg_clip_text = matches!(bg, Some(b) if matches!(b.clip, Some(BgClip::Text)));
+    if hot_ext_typo || cold_ext_typo || bg_clip_text {
         bits |= FeatureFlags::HAS_EXTENDED_TYPOGRAPHY.0;
     }
 
@@ -4969,25 +5239,27 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn bg_position(&self) -> Option<(BgCoord, BgCoord)> {
         let b = self.cold_bg()?;
-        if b.position_x.is_none() && b.position_y.is_none() {
+        let px = b.position_x();
+        let py = b.position_y();
+        if px.is_none() && py.is_none() {
             return None;
         }
         Some((
-            b.position_x.unwrap_or(BgCoord::Percent(50.0)),
-            b.position_y.unwrap_or(BgCoord::Percent(50.0)),
+            px.unwrap_or(BgCoord::Percent(50.0)),
+            py.unwrap_or(BgCoord::Percent(50.0)),
         ))
     }
     #[inline]
     pub fn bg_repeat(&self) -> Option<BgRepeat> { self.cold_bg().and_then(|b| b.repeat) }
     #[inline]
-    pub fn bg_size(&self) -> Option<BgSize> { self.cold_bg().and_then(|b| b.size) }
+    pub fn bg_size(&self) -> Option<BgSize> { self.cold_bg().and_then(|b| b.size()) }
     #[inline]
     pub fn bg_image_kind(&self) -> Option<BgImageKind> { self.cold_bg().and_then(|b| b.image_kind) }
     #[inline]
     pub fn bg_arbitrary_image(&self) -> Option<&str> {
-        self.cold_bg()
-            .filter(|b| !b.arbitrary_image.is_empty())
-            .map(|b| b.arbitrary_image.as_str())
+        self.text_strings()
+            .filter(|s| !s.bg_image_custom.is_empty())
+            .map(|s| s.bg_image_custom.as_str())
     }
     #[inline]
     pub fn opacity(&self) -> Option<f32> { self.hot().opacity.get() }
@@ -5544,11 +5816,11 @@ impl IssStyle {
             StyleOp::BgPositionPreset(p) => {
                 let (x, y) = p.to_coords();
                 let b = self.cold.make_mut_bg();
-                b.position_x = Some(x);
-                b.position_y = Some(y);
+                b.set_position_x(Some(x));
+                b.set_position_y(Some(y));
             }
-            StyleOp::BgPosX(x) => self.cold.make_mut_bg().position_x = Some(x),
-            StyleOp::BgPosY(y) => self.cold.make_mut_bg().position_y = Some(y),
+            StyleOp::BgPosX(x) => self.cold.make_mut_bg().set_position_x(Some(x)),
+            StyleOp::BgPosY(y) => self.cold.make_mut_bg().set_position_y(Some(y)),
             StyleOp::BgRepeat(r) => self.cold.make_mut_bg().repeat = Some(r),
             StyleOp::BgSizePreset(p) => {
                 let sz = match p {
@@ -5556,23 +5828,23 @@ impl IssStyle {
                     BgSizePreset::Cover => BgSize::Cover,
                     BgSizePreset::Contain => BgSize::Contain,
                 };
-                self.cold.make_mut_bg().size = Some(sz);
+                self.cold.make_mut_bg().set_size(Some(sz));
             }
             StyleOp::BgSizeX(dx) => {
                 let b = self.cold.make_mut_bg();
-                let dy = match b.size {
+                let dy = match b.size() {
                     Some(BgSize::Custom(_, y)) => y,
                     _ => BgSizeDim::Auto,
                 };
-                b.size = Some(BgSize::Custom(dx, dy));
+                b.set_size(Some(BgSize::Custom(dx, dy)));
             }
             StyleOp::BgSizeY(dy) => {
                 let b = self.cold.make_mut_bg();
-                let dx = match b.size {
+                let dx = match b.size() {
                     Some(BgSize::Custom(x, _)) => x,
                     _ => BgSizeDim::Auto,
                 };
-                b.size = Some(BgSize::Custom(dx, dy));
+                b.set_size(Some(BgSize::Custom(dx, dy)));
             }
             StyleOp::BgImageNone => {
                 let b = self.cold.make_mut_bg();
@@ -5581,23 +5853,38 @@ impl IssStyle {
                 b.angle_deg = OptF32::NONE;
                 b.radial_shape = None;
                 b.radial_extent = None;
-                b.grad_at_x = None;
-                b.grad_at_y = None;
-                b.arbitrary_image.clear();
+                b.set_grad_at_x(None);
+                b.set_grad_at_y(None);
+                b.interp = None;
+                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
+                }
             }
             StyleOp::BgLinearDir(dir) => {
                 let b = self.cold.make_mut_bg();
                 b.image_kind = Some(BgImageKind::LinearDir);
                 b.linear_dir = Some(dir);
                 b.angle_deg = OptF32::NONE;
-                b.arbitrary_image.clear();
+                b.radial_shape = None;
+                b.radial_extent = None;
+                b.set_grad_at_x(None);
+                b.set_grad_at_y(None);
+                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
+                }
             }
             StyleOp::BgLinearAngle(deg) => {
                 let b = self.cold.make_mut_bg();
                 b.image_kind = Some(BgImageKind::LinearAngle);
                 b.linear_dir = None;
                 b.angle_deg = OptF32::some(deg);
-                b.arbitrary_image.clear();
+                b.radial_shape = None;
+                b.radial_extent = None;
+                b.set_grad_at_x(None);
+                b.set_grad_at_y(None);
+                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
+                }
             }
             StyleOp::BgRadial => {
                 let b = self.cold.make_mut_bg();
@@ -5606,9 +5893,11 @@ impl IssStyle {
                 b.angle_deg = OptF32::NONE;
                 b.radial_shape = None;
                 b.radial_extent = None;
-                b.grad_at_x = None;
-                b.grad_at_y = None;
-                b.arbitrary_image.clear();
+                b.set_grad_at_x(None);
+                b.set_grad_at_y(None);
+                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
+                }
             }
             StyleOp::BgRadialShape(sh) => {
                 let b = self.cold.make_mut_bg();
@@ -5620,37 +5909,43 @@ impl IssStyle {
                 b.image_kind = Some(BgImageKind::Radial);
                 b.radial_extent = Some(ex);
             }
-            StyleOp::BgGradAtX(x) => self.cold.make_mut_bg().grad_at_x = Some(x),
-            StyleOp::BgGradAtY(y) => self.cold.make_mut_bg().grad_at_y = Some(y),
+            StyleOp::BgGradAtX(x) => self.cold.make_mut_bg().set_grad_at_x(Some(x)),
+            StyleOp::BgGradAtY(y) => self.cold.make_mut_bg().set_grad_at_y(Some(y)),
             StyleOp::BgConic(deg) => {
                 let b = self.cold.make_mut_bg();
                 b.image_kind = Some(BgImageKind::Conic);
                 b.linear_dir = None;
                 b.angle_deg = OptF32::some(deg);
-                b.grad_at_x = None;
-                b.grad_at_y = None;
-                b.arbitrary_image.clear();
+                b.radial_shape = None;
+                b.radial_extent = None;
+                b.set_grad_at_x(None);
+                b.set_grad_at_y(None);
+                if self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.bg_image_custom.clear();
+                }
             }
             StyleOp::BgInterp(interp) => self.cold.make_mut_bg().interp = Some(interp),
-            StyleOp::BgFromColor(c) => self.cold.make_mut_bg().from_color = Some(c),
+            StyleOp::BgFromColor(c) => self.cold.make_mut_bg().set_from_color(Some(c)),
             StyleOp::BgFromPos(p) => self.cold.make_mut_bg().from_pos = OptF32::some(p),
-            StyleOp::BgViaColor(c) => self.cold.make_mut_bg().via_color = Some(c),
+            StyleOp::BgViaColor(c) => self.cold.make_mut_bg().set_via_color(Some(c)),
             StyleOp::BgViaPos(p) => self.cold.make_mut_bg().via_pos = OptF32::some(p),
-            StyleOp::BgViaNone => {
-                let b = self.cold.make_mut_bg();
-                b.via_color = None;
-                b.via_pos = OptF32::NONE;
-            }
-            StyleOp::BgToColor(c) => self.cold.make_mut_bg().to_color = Some(c),
+            StyleOp::BgViaNone => self.cold.make_mut_bg().clear_via(),
+            StyleOp::BgToColor(c) => self.cold.make_mut_bg().set_to_color(Some(c)),
             StyleOp::BgToPos(p) => self.cold.make_mut_bg().to_pos = OptF32::some(p),
             StyleOp::BgImageStrReset => {
                 let b = self.cold.make_mut_bg();
                 b.image_kind = Some(BgImageKind::Arbitrary);
-                b.arbitrary_image.clear();
+                b.linear_dir = None;
+                b.angle_deg = OptF32::NONE;
+                b.radial_shape = None;
+                b.radial_extent = None;
+                b.set_grad_at_x(None);
+                b.set_grad_at_y(None);
+                self.typo.make_mut_with_strings().1.bg_image_custom.clear();
             }
             StyleOp::BgImageStrChunk { len, bytes } => {
                 let slice = &bytes[..(len as usize).min(bytes.len())];
-                self.cold.make_mut_bg().arbitrary_image.push_bytes(slice);
+                self.typo.make_mut_with_strings().1.bg_image_custom.push_bytes(slice);
             }
             StyleOp::Opacity(op) => self.hot.opacity = OptF32::some(op),
 
@@ -5915,14 +6210,25 @@ impl IssStyle {
         if oh.flags.has_bg() {
             self.hot.bg = oh.bg;
             self.hot.flags.set_has_bg(true);
+            if self.cold.bg_ref().is_some_and(|b| b.color_keyword.is_some()) {
+                self.cold.make_mut_bg().color_keyword = None;
+            }
         }
         if oh.flags.has_border_color() {
             self.hot.border_color = oh.border_color;
             self.hot.flags.set_has_border_color(true);
+            if self.cold.border_ref().is_some_and(|b| b.has_per_side_colors() || b.border_color_keyword.is_some()) {
+                let bo = self.cold.make_mut_border();
+                bo.side_colors = [None; 4];
+                bo.border_color_keyword = None;
+            }
         }
         if oh.flags.has_text_color() {
             self.hot.text_color = oh.text_color;
             self.hot.flags.set_has_text_color(true);
+            if self.typo.as_ref().is_some_and(|t| t.text_color_keyword.is_some()) {
+                self.typo.make_mut().text_color_keyword = None;
+            }
         }
         if oh.font_size.is_some() {
             self.hot.font_size = oh.font_size;
@@ -6031,26 +6337,37 @@ impl IssStyle {
                     b.color_keyword = ob.color_keyword;
                     self.hot.flags.set_has_bg(false);
                 }
-                if ob.position_x.is_some() { b.position_x = ob.position_x; }
-                if ob.position_y.is_some() { b.position_y = ob.position_y; }
+                if let Some(px) = ob.position_x() { b.set_position_x(Some(px)); }
+                if let Some(py) = ob.position_y() { b.set_position_y(Some(py)); }
                 if ob.repeat.is_some() { b.repeat = ob.repeat; }
-                if ob.size.is_some() { b.size = ob.size; }
+                if let Some(sz) = ob.size() { b.set_size(Some(sz)); }
                 if ob.image_kind.is_some() {
                     b.image_kind = ob.image_kind;
                     b.linear_dir = ob.linear_dir;
                     b.angle_deg = ob.angle_deg;
                     b.radial_shape = ob.radial_shape;
                     b.radial_extent = ob.radial_extent;
-                    b.grad_at_x = ob.grad_at_x;
-                    b.grad_at_y = ob.grad_at_y;
-                    b.arbitrary_image = ob.arbitrary_image;
+                    b.set_grad_at_x(ob.grad_at_x());
+                    b.set_grad_at_y(ob.grad_at_y());
+                    if ob.image_kind == Some(BgImageKind::None) {
+                        b.interp = None;
+                    }
+                    if ob.image_kind != Some(BgImageKind::Arbitrary)
+                        && self.typo.strings_ref().is_some_and(|s| !s.bg_image_custom.is_empty())
+                    {
+                        self.typo.make_mut_with_strings().1.bg_image_custom.clear();
+                    }
                 }
                 if ob.interp.is_some() { b.interp = ob.interp; }
-                if ob.from_color.is_some() { b.from_color = ob.from_color; }
+                if let Some(fc) = ob.from_color() { b.set_from_color(Some(fc)); }
                 if ob.from_pos.is_some() { b.from_pos = ob.from_pos; }
-                if ob.via_color.is_some() { b.via_color = ob.via_color; }
+                if ob.via_cleared() {
+                    b.clear_via();
+                } else if let Some(vc) = ob.via_color() {
+                    b.set_via_color(Some(vc));
+                }
                 if ob.via_pos.is_some() { b.via_pos = ob.via_pos; }
-                if ob.to_color.is_some() { b.to_color = ob.to_color; }
+                if let Some(tc) = ob.to_color() { b.set_to_color(Some(tc)); }
                 if ob.to_pos.is_some() { b.to_pos = ob.to_pos; }
             }
         }
@@ -6129,6 +6446,7 @@ impl IssStyle {
                 if !os.list_style_type_custom.is_empty() { s.list_style_type_custom = os.list_style_type_custom; }
                 if !os.list_style_image_custom.is_empty() { s.list_style_image_custom = os.list_style_image_custom; }
                 if !os.content_str.is_empty() { s.content_str = os.content_str; }
+                if !os.bg_image_custom.is_empty() { s.bg_image_custom = os.bg_image_custom; }
             }
         }
 
@@ -6340,10 +6658,13 @@ impl IssStyle {
 const _: () = assert!(core::mem::size_of::<TwStyle>() == 8);
 const _: () = assert!(core::mem::size_of::<OptF32>() == 4);
 const _: () = assert!(core::mem::size_of::<StyleFlags>() == 12);
+const _: () = assert!(StyleFlags::FREE_BITS >= 20);
 const _: () = assert!(core::mem::size_of::<FeatureFlags>() == 4);
 const _: () = assert!(core::mem::size_of::<IssLength>() == 8);
 const _: () = assert!(core::mem::size_of::<Option<IssLength>>() == 8);
 const _: () = assert!(core::mem::size_of::<StyleOp>() <= 16);
 const _: () = assert!(core::mem::size_of::<HotStyle>() <= 128);
 const _: () = assert!(core::mem::size_of::<ColdStorage>() == 16);
+const _: () = assert!(core::mem::size_of::<ColdBackground>() <= 72);
+const _: () = assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);
