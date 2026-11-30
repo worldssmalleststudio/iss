@@ -9,7 +9,7 @@ pub mod parser;
 pub mod style;
 
 pub use builder::{Px, TwUnit, VariantBuilder};
-pub use color::IssColor;
+pub use color::{parse_alpha_modifier_value, parse_arbitrary_color, IssColor};
 pub use parser::{parse_classes, ParseError};
 pub use style::{
     compute_features, compute_features_all, compute_features_full, AccentColor, AlignContent,
@@ -18,7 +18,7 @@ pub use style::{
     BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
     BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
     Breakpoint, CaptionSide, CaretColor, Clear, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdFilters, ColdFull, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdStorage,
+    ColdFilters, ColdFull, ColdGrid, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdStorage,
     ColdTextStrings, ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography,
     ColorScheme, Columns, CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, Cursor,
     DecorationColor, Display, DropShadowPreset, FeatureFlags, FieldSizing, FlexDirection, FlexWrap,
@@ -56,7 +56,8 @@ mod tests {
             assert!(core::mem::size_of::<StyleOp>() <= 16);
             assert!(core::mem::size_of::<HotStyle>() <= 128);
             assert!(core::mem::size_of::<IssStyle>() <= 192);
-            assert!(core::mem::size_of::<ColdLayout>() <= 480);
+            assert!(core::mem::size_of::<ColdLayout>() <= 256);
+            assert!(core::mem::size_of::<ColdGrid>() <= 208);
             assert!(core::mem::size_of::<ColdBackground>() <= 72);
             assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
             assert!(core::mem::size_of::<ColdEffects>() <= 128);
@@ -2483,5 +2484,323 @@ mod tests {
             .unwrap()
             .mix(parse_classes("touch-pan-y").unwrap());
         assert_eq!(ta_mix2.to_inline_css(), "touch-action: pan-y");
+    }
+
+    #[test]
+    fn milestone15_uniform_color_alpha_and_arbitrary_matrix() {
+        // 1. Uniform `/alpha` (0..100, `/[0.37]`, `/[37%]`), arbitrary `#rgb`, `#rgba`, `#rrggbb`,
+        //    `#rrggbbaa`, `rgb(...)`, `hsl(...)`, `oklch(...)`, `[color:...]`, `transparent`,
+        //    `current`, `inherit` across all 22 color utilities.
+        let alpha_37_u8 = (0.37_f32 * 255.0).round() as u8;
+        let expected_sky_37 = palette::SKY_500.with_opacity(0.37);
+        assert_eq!(expected_sky_37.a, alpha_37_u8);
+        assert_eq!(
+            parse_classes("bg-sky-500/[0.37]").unwrap().get_bg(),
+            Some(expected_sky_37)
+        );
+        assert_eq!(
+            parse_classes("bg-sky-500/[37%]").unwrap().get_bg(),
+            Some(expected_sky_37)
+        );
+        assert_eq!(
+            parse_classes("bg-[#0f88]").unwrap().get_bg(),
+            Some(IssColor::rgba(0x00, 0xff, 0x88, 0x88))
+        );
+        assert_eq!(
+            parse_classes("bg-[#141416cc]").unwrap().get_bg(),
+            Some(IssColor::rgba(0x14, 0x14, 0x16, 0xcc))
+        );
+        assert_eq!(
+            parse_classes("bg-[rgb(14_165_233_/_0.5)]").unwrap().get_bg(),
+            Some(IssColor::rgba(14, 165, 233, 128))
+        );
+        assert_eq!(
+            parse_classes("bg-[hsl(210_100%_50%_/_0.5)]").unwrap().get_bg(),
+            Some(IssColor::rgba(0, 128, 255, 128))
+        );
+        // W3C CSS Color 4 oklch(0.623 0.214 259.815) ~ Tailwind blue-500 (#2b7fff / #3b82f6)
+        let oklch_c = parse_classes("bg-[oklch(0.623_0.214_259.815)]")
+            .unwrap()
+            .get_bg()
+            .unwrap();
+        assert!(oklch_c.b > 220 && oklch_c.r < 90 && oklch_c.a == 255);
+        let oklch_half = parse_classes("bg-[oklch(0.623_0.214_259.815)]/50")
+            .unwrap()
+            .get_bg()
+            .unwrap();
+        assert_eq!(oklch_half.a, 128);
+        assert_eq!(
+            parse_classes("text-[rgb(14_165_233_/_0.5)]").unwrap().get_text_color(),
+            Some(IssColor::rgba(14, 165, 233, 128))
+        );
+        assert_eq!(
+            parse_classes("bg-[color:#0ea5e9]/[37%]").unwrap().get_bg(),
+            Some(IssColor::rgba(0x0e, 0xa5, 0xe9, alpha_37_u8))
+        );
+
+        let all_22_prefixes = [
+            "bg",
+            "text",
+            "border",
+            "border-t",
+            "border-r",
+            "border-b",
+            "border-l",
+            "border-x",
+            "border-y",
+            "border-s",
+            "border-e",
+            "divide",
+            "ring",
+            "inset-ring",
+            "outline",
+            "decoration",
+            "from",
+            "via",
+            "to",
+            "shadow",
+            "inset-shadow",
+            "text-shadow",
+            "drop-shadow",
+            "fill",
+            "stroke",
+            "accent",
+            "caret",
+            "scrollbar-thumb",
+            "scrollbar-track",
+        ];
+        for p in all_22_prefixes {
+            for suffix in [
+                "sky-500/50",
+                "sky-500/[0.37]",
+                "sky-500/[37%]",
+                "[#0af]",
+                "[#0af8]",
+                "[#0ea5e9]",
+                "[#0ea5e980]",
+                "[rgb(14_165_233_/_0.5)]",
+                "[oklch(0.623_0.214_259.815)]",
+                "[color:#0ea5e9]/50",
+                "transparent",
+                "current",
+                "inherit",
+            ] {
+                let cls = format!("{p}-{suffix}");
+                let parsed = parse_classes(&cls);
+                assert!(parsed.is_ok(), "color matrix failed on '{cls}': {parsed:?}");
+            }
+        }
+
+        // Verify per-side border current/inherit & gradient stop current/inherit CSS emission & typed parity.
+        let bs_kw = parse_classes("border border-t-current border-b-inherit").unwrap();
+        assert_eq!(
+            bs_kw,
+            IssStyle::new().border().border_t_current().border_b_inherit()
+        );
+        let bs_css = bs_kw.to_inline_css();
+        assert!(bs_css.contains("border-top-color: currentColor"));
+        assert!(bs_css.contains("border-bottom-color: inherit"));
+
+        let grad_kw = parse_classes("bg-linear-to-r from-current via-inherit to-sky-500/[37%]").unwrap();
+        assert_eq!(
+            grad_kw,
+            IssStyle::new()
+                .bg_linear_to_r()
+                .from_current()
+                .via_inherit()
+                .to_color(expected_sky_37)
+        );
+        let grad_css = grad_kw.to_inline_css();
+        assert!(grad_css.contains("currentColor, inherit,"));
+    }
+
+    #[test]
+    fn milestone15_important_modifier_v4_and_v3_precedence() {
+        // Tailwind v4 trailing `!` and v3 leading `!` both override later non-important utilities.
+        let s1 = parse_classes("bg-red-500! bg-blue-500").unwrap();
+        assert_eq!(s1.get_bg(), Some(palette::RED_500));
+        assert!(s1.variants.is_empty(), "standalone base important must stay 0-variant static");
+
+        let s2 = parse_classes("!bg-red-500 bg-blue-500").unwrap();
+        assert_eq!(s2.get_bg(), Some(palette::RED_500));
+        assert_eq!(s1, s2);
+
+        // Two important classes: later important wins.
+        let s3 = parse_classes("bg-red-500! bg-emerald-500! bg-blue-500").unwrap();
+        assert_eq!(s3.get_bg(), Some(palette::EMERALD_500));
+
+        // Base `!important` beats non-important responsive/dark overrides.
+        let s4 = parse_classes("p-4! md:p-8 dark:p-10").unwrap();
+        let r4 = s4.resolve(1024.0, true);
+        assert_eq!(r4.pad_top(), Some(16.0));
+        assert!(r4.variants.is_empty());
+
+        // Responsive `!important` beats larger non-important breakpoint; larger `!important` beats smaller `!important`.
+        let s5 = parse_classes("p-2 md:p-4! lg:p-8").unwrap();
+        assert_eq!(s5.resolve(480.0, false).pad_top(), Some(8.0));
+        assert_eq!(s5.resolve(1200.0, false).pad_top(), Some(16.0));
+
+        let s6 = parse_classes("p-2 md:!p-4 lg:p-8!").unwrap();
+        assert_eq!(s6.resolve(800.0, false).pad_top(), Some(16.0));
+        assert_eq!(s6.resolve(1200.0, false).pad_top(), Some(32.0));
+
+        // Hover `!important` overrides non-important hover.
+        let s7 = parse_classes("hover:bg-sky-500! hover:bg-zinc-800").unwrap();
+        assert_eq!(s7.hover_state().bg, Some(palette::SKY_500));
+
+        // Reject malformed double bangs.
+        assert!(parse_classes("!!p-4").is_err());
+        assert!(parse_classes("p-4!!").is_err());
+        assert!(parse_classes("!p-4!").is_err());
+        assert!(parse_classes("!").is_err());
+    }
+
+    #[test]
+    fn milestone15_bracket_safe_calc_vars_and_negative_arbitrary() {
+        // Bracket-safe calc() expressions for spacing, sizing, offsets, transforms.
+        assert_eq!(parse_classes("p-[calc(1rem+4px)]").unwrap().pad_top(), Some(20.0));
+        assert_eq!(parse_classes("w-[calc(100px+2rem)]").unwrap().width(), Some(IssLength::Px(132.0)));
+        assert_eq!(parse_classes("w-[calc(50%+25%)]").unwrap().width(), Some(IssLength::Percent(75.0)));
+        assert_eq!(parse_classes("-m-[calc(8px+4px)]").unwrap().margin_top(), Some(-12.0));
+        assert_eq!(parse_classes("rotate-[calc(45deg*2)]").unwrap().get_rotate(), Some(90.0));
+        assert_eq!(parse_classes("-rotate-[15deg]").unwrap().get_rotate(), Some(-15.0));
+
+        // Negative arbitrary offsets including % and rem!
+        assert_eq!(parse_classes("-m-[12px]").unwrap().margin_top(), Some(-12.0));
+        assert_eq!(parse_classes("-top-[50%]").unwrap().pos_top(), Some(IssOffset::Fraction(-1, 2)));
+        assert_eq!(parse_classes("-top-[1rem]").unwrap().pos_top(), Some(IssOffset::Px(-16.0)));
+        assert_eq!(
+            parse_classes("-translate-x-[50%]").unwrap().get_translate_x(),
+            Some(BgCoord::Percent(-50.0))
+        );
+
+        // Colons inside brackets / parens do not split as variant prefixes.
+        let colon_safe = parse_classes("md:bg-[color:#0ea5e9]/50 dark:bg-[url(https://example.com/a.png)]").unwrap();
+        let resolved = colon_safe.resolve(800.0, true);
+        assert_eq!(resolved.get_bg(), Some(IssColor::rgba(0x0e, 0xa5, 0xe9, 128)));
+        assert_eq!(
+            resolved.as_style_ref().bg_arbitrary_image(),
+            Some("url(https://example.com/a.png)")
+        );
+
+        // CSS variable shorthand `(--my-var)` with variants.
+        let var_s = parse_classes("dark:cursor-(--my-cur) md:accent-(--brand)").unwrap();
+        let var_r = var_s.resolve(800.0, true);
+        assert_eq!(var_r.as_style_ref().cursor_custom(), Some("var(--my-cur)"));
+        assert_eq!(var_r.as_style_ref().accent_color_custom(), Some("var(--brand)"));
+    }
+
+    #[test]
+    fn milestone15_cross_section_variant_stress_all_15_sections() {
+        // Exercises all 15 Tailwind v4 sections across sm/md/lg/xl/2xl, dark, hover, focus,
+        // focus-visible, active, disabled, and stacked combinations.
+        let cls = "\
+            p-2 sm:p-3 md:p-4 lg:p-5 xl:p-6 2xl:p-8 \
+            grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 \
+            flex-col lg:flex-row \
+            w-full xl:max-w-4xl \
+            text-sm hover:underline focus:tracking-wide \
+            bg-white dark:bg-zinc-950 sm:dark:hover:bg-sky-500 \
+            border border-zinc-200 dark:border-zinc-800 hover:border-dashed \
+            dark:focus-visible:outline-2 dark:focus-visible:outline-sky-400 \
+            shadow-sm hover:shadow-lg \
+            blur-none hover:blur-xs \
+            table-auto md:table-fixed \
+            transition duration-150 hover:duration-300 \
+            scale-100 hover:scale-105 active:translate-y-0.5 \
+            cursor-default hover:cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed \
+            fill-zinc-400 hover:fill-sky-400 \
+            sr-only md:not-sr-only";
+
+        let s = parse_classes(cls).unwrap();
+
+        // Breakpoints including 2xl (1536px)
+        assert_eq!(s.resolve(480.0, false).pad_top(), Some(8.0));
+        assert_eq!(s.resolve(640.0, false).pad_top(), Some(12.0));
+        assert_eq!(s.resolve(768.0, false).pad_top(), Some(16.0));
+        assert_eq!(s.resolve(1024.0, false).pad_top(), Some(20.0));
+        assert_eq!(s.resolve(1280.0, false).pad_top(), Some(24.0));
+        assert_eq!(s.resolve(1536.0, false).pad_top(), Some(32.0));
+        assert_eq!(
+            s.resolve(1536.0, false).grid_template_columns(),
+            Some(GridTemplate::RepeatEqual(4))
+        );
+
+        // Stacked sm:dark:hover + hover across all sections via resolve_with_states
+        let hovered = s.resolve_with_states(800.0, true, VariantKey::HOVER);
+        assert_eq!(hovered.get_bg(), Some(palette::SKY_500));
+        assert_eq!(hovered.get_decoration_line(), TextDecorationLine::UNDERLINE);
+        assert_eq!(hovered.as_style_ref().border_style(), Some(BorderStyle::Dashed));
+        assert_eq!(hovered.shadow(), Some(ShadowPreset::Lg));
+        assert_eq!(hovered.as_style_ref().filter_blur(), Some(4.0));
+        assert_eq!(hovered.get_scale_x(), Some(1.05));
+        assert_eq!(hovered.get_transition_duration_ms(), Some(300.0));
+        assert_eq!(hovered.get_cursor(), Some(Cursor::Pointer));
+        assert_eq!(hovered.get_svg_fill(), Some(SvgPaint::Color(palette::SKY_400)));
+        assert!(hovered.is_not_sr_only());
+
+        // dark:focus-visible
+        let fv_dark = s.resolve_with_states(800.0, true, VariantKey::FOCUS_VISIBLE);
+        assert_eq!(fv_dark.as_style_ref().outline_width(), Some(2.0));
+        assert_eq!(
+            fv_dark.as_style_ref().outline_color(),
+            Some(OutlineColor::Color(palette::SKY_400))
+        );
+        assert_eq!(
+            s.resolve(800.0, true).focus_visible_state().outline_width,
+            Some(2.0)
+        );
+
+        // active & disabled
+        let act = s.resolve_with_states(800.0, false, VariantKey::ACTIVE);
+        assert_eq!(act.get_translate_y(), Some(BgCoord::Px(2.0)));
+        let dis = s.resolve_with_states(800.0, false, VariantKey::DISABLED);
+        assert_eq!(dis.get_opacity(), Some(0.5));
+        assert_eq!(dis.get_cursor(), Some(Cursor::NotAllowed));
+
+        // Typed composable stacked variants match tw parser bit-identically!
+        let stacked_parsed = parse_classes("sm:dark:hover:bg-sky-500 2xl:p-8 dark:focus-visible:outline-2").unwrap();
+        let stacked_typed = IssStyle::new()
+            .sm(|s| s.dark(|s| s.hover(|s| s.bg(palette::SKY_500))))
+            .xxl(|s| s.p(8))
+            .dark_focus_visible(|s| s.outline_2());
+        assert_eq!(stacked_parsed, stacked_typed);
+
+        // mix() preserves ColdGrid and variants
+        let mixed = parse_classes("grid-cols-2 gap-4")
+            .unwrap()
+            .mix(parse_classes("grid-rows-3 2xl:grid-cols-4").unwrap());
+        assert_eq!(mixed.grid_template_columns(), Some(GridTemplate::RepeatEqual(2)));
+        assert_eq!(
+            mixed.as_style_ref().grid_template_rows(),
+            Some(GridTemplate::RepeatEqual(3))
+        );
+        assert_eq!(
+            mixed.resolve(1536.0, false).grid_template_columns(),
+            Some(GridTemplate::RepeatEqual(4))
+        );
+    }
+
+    #[test]
+    fn milestone15_helpful_parse_error_diagnostics_and_typo_suggestions() {
+        let e1 = parse_classes("p-4 bg-blu-500").unwrap_err();
+        assert_eq!(e1.token, "bg-blu-500");
+        assert!(e1.diagnostic().contains("bg-blu-500"));
+        assert!(e1.diagnostic().contains("bg-blue-500"), "got: {}", e1.diagnostic());
+
+        let e2 = parse_classes("hovr:p-4").unwrap_err();
+        assert_eq!(e2.token, "hovr:p-4");
+        assert!(e2.diagnostic().contains("hover:p-4"), "got: {}", e2.diagnostic());
+
+        let e3 = parse_classes("bg-opacity-50").unwrap_err();
+        assert!(e3.diagnostic().contains("bg-<color>/50"), "got: {}", e3.diagnostic());
+
+        let e4 = parse_classes("flex-cl").unwrap_err();
+        assert!(e4.diagnostic().contains("flex-col"), "got: {}", e4.diagnostic());
+
+        let e5 = parse_classes("unknown-cls").unwrap_err();
+        assert_eq!(e5.token, "unknown-cls");
+        assert!(e5.diagnostic().contains("unknown-cls"));
+        assert!(e5.diagnostic().contains("hint:"), "got: {}", e5.diagnostic());
     }
 }

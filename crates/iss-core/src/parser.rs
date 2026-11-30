@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crate::color::{parse_color_token, IssColor};
+use crate::color::{parse_alpha_modifier_value, parse_arbitrary_color, parse_color_token, IssColor};
 use crate::style::{
     encode_paired_line_height, AccentColor, AlignContent, AlignItems, AlignSelf, AnimationPreset,
     Appearance, AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip,
@@ -40,9 +40,13 @@ pub struct ParseError {
 
 impl ParseError {
     pub fn unknown(token: &str) -> Self {
+        let message = match suggest_class_fix(token) {
+            Some(hint) => format!("unknown Tailwind class '{token}' ({hint})"),
+            None => format!("unknown Tailwind class '{token}'"),
+        };
         Self {
             token: token.to_owned(),
-            message: format!("unknown Tailwind class '{token}'"),
+            message,
         }
     }
 
@@ -52,6 +56,223 @@ impl ParseError {
             message: format!("invalid Tailwind class '{token}': {reason}"),
         }
     }
+
+    /// Formats a rich compile-time diagnostic message for `tw!(...)`, always naming the
+    /// offending token and providing either a typo suggestion or a concise fix hint.
+    pub fn diagnostic(&self) -> String {
+        if self.message.contains("(did you mean ") || self.message.contains("(hint:") {
+            format!("tw! error: {}", self.message)
+        } else {
+            format!(
+                "tw! error: {} (hint: check Tailwind CSS v4 utility spelling or use arbitrary syntax like 'prop-[value]')",
+                self.message
+            )
+        }
+    }
+}
+
+fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> Option<usize> {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len().abs_diff(bb.len()) > max_dist {
+        return None;
+    }
+    let m = bb.len();
+    let mut prev: Vec<usize> = (0..=m).collect();
+    let mut curr = vec![0usize; m + 1];
+    for (i, &ac) in ab.iter().enumerate() {
+        curr[0] = i + 1;
+        let mut row_min = curr[0];
+        for (j, &bc) in bb.iter().enumerate() {
+            let cost = usize::from(ac != bc);
+            let val = (prev[j + 1] + 1)
+                .min(curr[j] + 1)
+                .min(prev[j] + cost);
+            curr[j + 1] = val;
+            if val < row_min {
+                row_min = val;
+            }
+        }
+        if row_min > max_dist {
+            return None;
+        }
+        core::mem::swap(&mut prev, &mut curr);
+    }
+    let d = prev[m];
+    (d <= max_dist).then_some(d)
+}
+
+fn suggest_class_fix(raw_token: &str) -> Option<String> {
+    const VARIANTS: &[&str] = &[
+        "sm", "md", "lg", "xl", "2xl", "dark", "hover", "active", "focus", "focus-visible",
+        "disabled",
+    ];
+    const COLOR_FAMILIES: &[&str] = &[
+        "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber", "yellow", "lime",
+        "green", "emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple",
+        "fuchsia", "pink", "rose",
+    ];
+    const COLOR_PREFIXES: &[&str] = &[
+        "bg-", "text-", "border-t-", "border-r-", "border-b-", "border-l-", "border-x-",
+        "border-y-", "border-s-", "border-e-", "border-", "divide-", "inset-ring-", "ring-",
+        "outline-", "decoration-", "from-", "via-", "to-", "inset-shadow-", "text-shadow-",
+        "drop-shadow-", "shadow-", "fill-", "stroke-", "accent-", "caret-",
+        "scrollbar-thumb-", "scrollbar-track-",
+    ];
+    const COMMON_CLASSES: &[&str] = &[
+        "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "hidden",
+        "contents", "table", "relative", "absolute", "fixed", "sticky", "static",
+        "flex-row", "flex-col", "flex-row-reverse", "flex-col-reverse", "flex-wrap", "flex-nowrap",
+        "flex-1", "flex-auto", "flex-initial", "flex-none", "grow", "grow-0", "shrink", "shrink-0",
+        "items-start", "items-center", "items-end", "items-stretch", "items-baseline",
+        "justify-start", "justify-center", "justify-end", "justify-between", "justify-around",
+        "justify-evenly", "justify-stretch", "place-items-center", "place-content-center",
+        "self-auto", "self-start", "self-center", "self-end", "self-stretch",
+        "overflow-hidden", "overflow-clip", "overflow-auto", "overflow-scroll", "overflow-visible",
+        "w-full", "w-auto", "w-fit", "w-min", "w-max", "w-screen",
+        "h-full", "h-auto", "h-fit", "h-min", "h-max", "h-screen",
+        "rounded", "rounded-none", "rounded-xs", "rounded-sm", "rounded-md", "rounded-lg",
+        "rounded-xl", "rounded-2xl", "rounded-3xl", "rounded-full",
+        "border", "border-solid", "border-dashed", "border-dotted", "border-double", "border-none",
+        "outline", "outline-none", "outline-hidden", "outline-solid", "outline-dashed",
+        "shadow-2xs", "shadow-xs", "shadow-sm", "shadow-md", "shadow-lg", "shadow-xl",
+        "shadow-2xl", "shadow-none",
+        "opacity-0", "opacity-25", "opacity-50", "opacity-75", "opacity-100",
+        "font-thin", "font-light", "font-normal", "font-medium", "font-semibold", "font-bold",
+        "font-extrabold", "font-black", "font-sans", "font-serif", "font-mono",
+        "italic", "not-italic", "underline", "overline", "line-through", "no-underline",
+        "uppercase", "lowercase", "capitalize", "normal-case", "truncate", "whitespace-nowrap",
+        "text-left", "text-center", "text-right", "text-justify", "text-xs", "text-sm",
+        "text-base", "text-lg", "text-xl", "text-2xl", "text-3xl",
+        "leading-none", "leading-tight", "leading-snug", "leading-normal", "leading-relaxed",
+        "leading-loose", "tracking-tighter", "tracking-tight", "tracking-normal", "tracking-wide",
+        "tracking-wider", "tracking-widest",
+        "cursor-pointer", "cursor-default", "cursor-not-allowed", "cursor-text", "cursor-grab",
+        "pointer-events-none", "pointer-events-auto", "select-none", "select-text", "select-all",
+        "sr-only", "not-sr-only", "visible", "invisible", "collapse", "isolate",
+        "transition", "transition-all", "transition-colors", "transition-opacity",
+        "transition-transform", "transition-none", "animate-spin", "animate-ping",
+        "animate-pulse", "animate-bounce", "animate-none",
+        "backdrop-blur-sm", "backdrop-blur-md", "backdrop-blur-lg", "backdrop-blur-xl",
+    ];
+
+    // 1. Check variant prefix typo (e.g. `hovr:p-4`, `drak:bg-zinc-900`, `focus-visble:outline-2`).
+    let mut prefix_acc = String::new();
+    let mut rest = raw_token;
+    while let Some((p, next)) = split_variant_colon(rest) {
+        if parse_variant_prefix(p).is_none() {
+            let mut best: Option<(&str, usize)> = None;
+            for &v in VARIANTS {
+                if let Some(d) = levenshtein_bounded(p, v, 2) {
+                    if best.is_none_or(|(_, bd)| d < bd) {
+                        best = Some((v, d));
+                    }
+                }
+            }
+            if let Some((v, _)) = best {
+                return Some(format!("did you mean '{prefix_acc}{v}:{next}'?"));
+            }
+            return None;
+        }
+        prefix_acc.push_str(p);
+        prefix_acc.push(':');
+        rest = next;
+    }
+
+    let (imp_prefix, core, imp_suffix) = if let Some(s) = rest.strip_suffix('!') {
+        ("", s, "!")
+    } else if let Some(s) = rest.strip_prefix('!') {
+        ("!", s, "")
+    } else {
+        ("", rest, "")
+    };
+
+    // 2. Common Tailwind v3 -> v4 migration hints.
+    if core.starts_with("bg-opacity-") {
+        return Some(String::from(
+            "hint: Tailwind v4 uses color opacity modifiers like 'bg-<color>/50'",
+        ));
+    }
+    if core.starts_with("text-opacity-") {
+        return Some(String::from(
+            "hint: Tailwind v4 uses color opacity modifiers like 'text-<color>/50'",
+        ));
+    }
+    if core.starts_with("border-opacity-") {
+        return Some(String::from(
+            "hint: Tailwind v4 uses color opacity modifiers like 'border-<color>/50'",
+        ));
+    }
+    if core.starts_with("ring-opacity-") {
+        return Some(String::from(
+            "hint: Tailwind v4 uses color opacity modifiers like 'ring-<color>/50'",
+        ));
+    }
+    if core == "flex-grow" || core == "flex-grow-1" {
+        return Some(format!("did you mean '{prefix_acc}{imp_prefix}grow{imp_suffix}'?"));
+    }
+    if core == "flex-grow-0" {
+        return Some(format!("did you mean '{prefix_acc}{imp_prefix}grow-0{imp_suffix}'?"));
+    }
+    if core == "flex-shrink" || core == "flex-shrink-1" {
+        return Some(format!("did you mean '{prefix_acc}{imp_prefix}shrink{imp_suffix}'?"));
+    }
+    if core == "flex-shrink-0" {
+        return Some(format!("did you mean '{prefix_acc}{imp_prefix}shrink-0{imp_suffix}'?"));
+    }
+    if core == "overflow-ellipsis" {
+        return Some(format!("did you mean '{prefix_acc}{imp_prefix}text-ellipsis{imp_suffix}'?"));
+    }
+
+    // 3. Color family / shade typo on color utilities (e.g. `bg-blu-500` -> `bg-blue-500`).
+    for &cp in COLOR_PREFIXES {
+        if let Some(col_rest) = core.strip_prefix(cp) {
+            let (base_col, alpha_part) = match split_top_level_slash(col_rest) {
+                Some((l, r)) => (l, Some(r)),
+                None => (col_rest, None),
+            };
+            if let Some((fam, shade)) = base_col.rsplit_once('-') {
+                let valid_shades = [
+                    "50", "100", "200", "300", "400", "500", "600", "700", "800", "900", "950",
+                ];
+                if COLOR_FAMILIES.contains(&fam) && !valid_shades.contains(&shade) {
+                    return Some(String::from(
+                        "hint: valid Tailwind color shades are 50, 100..900, 950",
+                    ));
+                }
+                if valid_shades.contains(&shade) {
+                    let max_d = if fam.len() <= 3 { 1 } else { 2 };
+                    let mut best: Option<(&str, usize)> = None;
+                    for &cf in COLOR_FAMILIES {
+                        if let Some(d) = levenshtein_bounded(fam, cf, max_d) {
+                            if best.is_none_or(|(_, bd)| d < bd) {
+                                best = Some((cf, d));
+                            }
+                        }
+                    }
+                    if let Some((cf, _)) = best {
+                        let alpha_s = alpha_part.map_or(String::new(), |a| format!("/{a}"));
+                        return Some(format!(
+                            "did you mean '{prefix_acc}{imp_prefix}{cp}{cf}-{shade}{alpha_s}{imp_suffix}'?"
+                        ));
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    // 4. Common utility class typos (Levenshtein distance <= 2).
+    let max_d = if core.len() <= 4 { 1 } else { 2 };
+    let mut best: Option<(&str, usize)> = None;
+    for &cand in COMMON_CLASSES {
+        if let Some(d) = levenshtein_bounded(core, cand, max_d) {
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((cand, d));
+            }
+        }
+    }
+    best.map(|(cand, _)| format!("did you mean '{prefix_acc}{imp_prefix}{cand}{imp_suffix}'?"))
 }
 
 impl fmt::Display for ParseError {
@@ -282,11 +503,14 @@ pub(crate) trait StyleSink {
     #[inline] fn set_bg_conic(&mut self, deg: f32) { self.push_op(StyleOp::BgConic(deg)); }
     #[inline] fn set_bg_interp(&mut self, i: GradientInterp) { self.push_op(StyleOp::BgInterp(i)); }
     #[inline] fn set_bg_from_color(&mut self, c: IssColor) { self.push_op(StyleOp::BgFromColor(c)); }
+    #[inline] fn set_bg_from_color_keyword(&mut self, kw: BgColorKeyword) { self.push_op(StyleOp::BgFromColorKeyword(kw)); }
     #[inline] fn set_bg_from_pos(&mut self, p: f32) { self.push_op(StyleOp::BgFromPos(p)); }
     #[inline] fn set_bg_via_color(&mut self, c: IssColor) { self.push_op(StyleOp::BgViaColor(c)); }
+    #[inline] fn set_bg_via_color_keyword(&mut self, kw: BgColorKeyword) { self.push_op(StyleOp::BgViaColorKeyword(kw)); }
     #[inline] fn set_bg_via_pos(&mut self, p: f32) { self.push_op(StyleOp::BgViaPos(p)); }
     #[inline] fn set_bg_via_none(&mut self) { self.push_op(StyleOp::BgViaNone); }
     #[inline] fn set_bg_to_color(&mut self, c: IssColor) { self.push_op(StyleOp::BgToColor(c)); }
+    #[inline] fn set_bg_to_color_keyword(&mut self, kw: BgColorKeyword) { self.push_op(StyleOp::BgToColorKeyword(kw)); }
     #[inline] fn set_bg_to_pos(&mut self, p: f32) { self.push_op(StyleOp::BgToPos(p)); }
     #[inline]
     fn set_bg_image_str(&mut self, value: &str) {
@@ -317,6 +541,9 @@ pub(crate) trait StyleSink {
     #[inline] fn set_border_color(&mut self, c: IssColor) { self.push_op(StyleOp::BorderColor(c)); }
     #[inline] fn set_border_side_color(&mut self, mask: u8, color: IssColor) {
         self.push_op(StyleOp::BorderSideColor { mask, color });
+    }
+    #[inline] fn set_border_side_color_keyword(&mut self, mask: u8, kw: BorderColorKeyword) {
+        self.push_op(StyleOp::BorderSideColorKeyword { mask, kw });
     }
     #[inline] fn set_border_color_keyword(&mut self, kw: BorderColorKeyword) {
         self.push_op(StyleOp::BorderColorKeyword(kw));
@@ -510,6 +737,44 @@ impl StyleSink for IssStyle {
     }
 }
 
+/// Batch sink used by [`parse_classes`] to defer `recompute_features()` until all tokens finish.
+struct BatchSink<'a>(&'a mut IssStyle);
+
+impl<'a> StyleSink for BatchSink<'a> {
+    #[inline]
+    fn push_op(&mut self, op: StyleOp) {
+        self.0.apply_op_raw(op);
+    }
+
+    #[inline]
+    fn push_variant_op(&mut self, key: VariantKey, op: StyleOp) {
+        self.0.variants.push(VariantEntry { key, op });
+    }
+}
+
+/// Dual sink for base `!important` tokens when conditional variants are also present:
+/// updates base storage AND records a `VariantKey::IMPORTANT` override so `p-4!` beats `md:p-8`.
+struct BaseImportantSink<'a>(&'a mut IssStyle);
+
+impl<'a> StyleSink for BaseImportantSink<'a> {
+    #[inline]
+    fn push_op(&mut self, op: StyleOp) {
+        self.0.apply_op_raw(op);
+        self.0.variants.push(VariantEntry {
+            key: VariantKey::IMPORTANT,
+            op,
+        });
+    }
+
+    #[inline]
+    fn push_variant_op(&mut self, sub_key: VariantKey, op: StyleOp) {
+        self.0.variants.push(VariantEntry {
+            key: sub_key.union(VariantKey::IMPORTANT),
+            op,
+        });
+    }
+}
+
 struct VariantSink<'a> {
     key: VariantKey,
     style: &'a mut IssStyle,
@@ -531,13 +796,46 @@ impl<'a> StyleSink for VariantSink<'a> {
 }
 
 /// Parses a whitespace-separated list of Tailwind CSS v4 utility classes into an [`IssStyle`].
+///
+/// Supports both Tailwind v4 trailing `!` (`bg-red-500!`, `md:p-4!`) and Tailwind v3 leading `!`
+/// (`!bg-red-500`, `md:!p-4`) important modifiers, stacked responsive/dark/interactive variants
+/// across all 15 Tailwind CSS v4 sections, and bracket-safe arbitrary values.
 pub fn parse_classes(input: &str) -> Result<IssStyle, ParseError> {
     let mut style = IssStyle::EMPTY;
 
-    for token in input.split_whitespace() {
-        apply_token(&mut style, token)?;
+    if !input.contains('!') {
+        for token in input.split_whitespace() {
+            let (key, util, _) = parse_token_header(token)?;
+            apply_parsed_token(&mut style, key, util, token, false, false)?;
+        }
+        style.recompute_features();
+        return Ok(style);
     }
 
+    let mut parsed: Vec<(VariantKey, &str, bool, &str)> = Vec::new();
+    let mut has_any_variant = false;
+    for token in input.split_whitespace() {
+        let (key, util, important) = parse_token_header(token)?;
+        if key != VariantKey::BASE {
+            has_any_variant = true;
+        }
+        parsed.push((key, util, important, token));
+    }
+
+    // Pass 1: apply non-important tokens in source order.
+    for &(key, util, important, raw) in &parsed {
+        if !important {
+            apply_parsed_token(&mut style, key, util, raw, false, has_any_variant)?;
+        }
+    }
+    // Pass 2: apply `!important` tokens so they take cascade precedence over non-important utilities.
+    for &(key, util, important, raw) in &parsed {
+        if important {
+            apply_parsed_token(&mut style, key, util, raw, true, has_any_variant)?;
+        }
+    }
+
+    style.recompute_features();
     Ok(style)
 }
 
@@ -547,10 +845,12 @@ fn parse_variant_prefix(prefix: &str) -> Option<VariantKey> {
         "md" => Some(VariantKey::MD),
         "lg" => Some(VariantKey::LG),
         "xl" => Some(VariantKey::XL),
+        "2xl" => Some(VariantKey::XXL),
         "dark" => Some(VariantKey::DARK),
         "hover" => Some(VariantKey::HOVER),
         "active" => Some(VariantKey::ACTIVE),
         "focus" => Some(VariantKey::FOCUS),
+        "focus-visible" => Some(VariantKey::FOCUS_VISIBLE),
         "disabled" => Some(VariantKey::DISABLED),
         _ => None,
     }
@@ -560,8 +860,8 @@ fn split_variant_colon(s: &str) -> Option<(&str, &str)> {
     let mut depth: i32 = 0;
     for (idx, b) in s.bytes().enumerate() {
         match b {
-            b'[' => depth += 1,
-            b']' => depth = depth.saturating_sub(1),
+            b'[' | b'(' => depth += 1,
+            b']' | b')' => depth = depth.saturating_sub(1),
             b':' if depth == 0 => return Some((&s[..idx], &s[idx + 1..])),
             _ => {}
         }
@@ -569,7 +869,7 @@ fn split_variant_colon(s: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn apply_token(style: &mut IssStyle, raw_token: &str) -> Result<(), ParseError> {
+fn parse_token_header(raw_token: &str) -> Result<(VariantKey, &str, bool), ParseError> {
     let mut key = VariantKey::BASE;
     let mut rest = raw_token;
 
@@ -587,159 +887,48 @@ fn apply_token(style: &mut IssStyle, raw_token: &str) -> Result<(), ParseError> 
         rest = next;
     }
 
-    if key == VariantKey::BASE {
-        return apply_base_token(style, rest, raw_token);
-    }
-
-    let mut sink = VariantSink { key, style };
-    if key.has_states() {
-        apply_state_token(&mut sink, rest, raw_token)
+    // Tailwind v4 trailing `!` (`bg-red-500!`, `md:p-4!`) or v3 leading `!` (`!bg-red-500`, `md:!p-4`).
+    let (important, util) = if let Some(stripped) = rest.strip_suffix('!') {
+        if stripped.is_empty() || stripped.starts_with('!') || stripped.ends_with('!') {
+            return Err(ParseError::unknown(raw_token));
+        }
+        (true, stripped)
+    } else if let Some(stripped) = rest.strip_prefix('!') {
+        if stripped.is_empty() || stripped.starts_with('!') || stripped.ends_with('!') {
+            return Err(ParseError::unknown(raw_token));
+        }
+        (true, stripped)
     } else {
-        apply_base_token(&mut sink, rest, raw_token)
-    }
+        (false, rest)
+    };
+
+    Ok((key, util, important))
 }
 
-fn apply_state_token<T: StyleSink>(
-    sink: &mut T,
-    token: &str,
+fn apply_parsed_token(
+    style: &mut IssStyle,
+    key: VariantKey,
+    util: &str,
     raw_token: &str,
+    important: bool,
+    has_any_variant: bool,
 ) -> Result<(), ParseError> {
-    if let Some(rest) = token.strip_prefix("bg-") {
-        let color = parse_color_token(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.set_bg(color);
-        return Ok(());
-    }
-    if let Some(rest) = token.strip_prefix("text-shadow-") {
-        apply_text_shadow_rest(sink, rest, raw_token)?;
-        return Ok(());
-    }
-    if let Some(rest) = token.strip_prefix("text-") {
-        if let Some(color) = parse_color_token(rest) {
-            sink.set_text_color(color);
-            return Ok(());
+    if key == VariantKey::BASE {
+        if important && has_any_variant {
+            let mut sink = BaseImportantSink(style);
+            return apply_base_token(&mut sink, util, raw_token);
         }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if token == "border" {
-        sink.set_border_widths(Some(1.0), Some(1.0), Some(1.0), Some(1.0));
-        return Ok(());
-    }
-    if try_apply_table_transform_token(sink, token, raw_token)? {
-        return Ok(());
-    }
-    if try_apply_motion_svg_a11y_token(sink, token, raw_token)? {
-        return Ok(());
+        let mut sink = BatchSink(style);
+        return apply_base_token(&mut sink, util, raw_token);
     }
 
-    if let Some(rest) = token.strip_prefix("border-") {
-        if let Some(w) = parse_border_width(rest) {
-            sink.set_border_widths(Some(w), Some(w), Some(w), Some(w));
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            sink.set_border_color(color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if token == "ring" {
-        sink.set_ring_width(1.0);
-        return Ok(());
-    }
-    if token == "ring-inset" {
-        sink.set_ring_inset();
-        return Ok(());
-    }
-    if token == "ring-inherit" {
-        sink.set_ring_color_keyword(BorderColorKeyword::Inherit);
-        return Ok(());
-    }
-    if token == "ring-current" {
-        sink.set_ring_color_keyword(BorderColorKeyword::Current);
-        return Ok(());
-    }
-    if let Some(rest) = token.strip_prefix("ring-") {
-        if let Some(w) = parse_ring_width(rest) {
-            sink.set_ring_width(w);
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            sink.set_ring_color(color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if token == "inset-ring" {
-        sink.set_inset_ring_width(1.0);
-        return Ok(());
-    }
-    if let Some(rest) = token.strip_prefix("inset-ring-") {
-        apply_inset_ring_rest(sink, rest, raw_token)?;
-        return Ok(());
-    }
-    if let Some(rest) = token.strip_prefix("inset-shadow-") {
-        apply_inset_shadow_rest(sink, rest, raw_token)?;
-        return Ok(());
-    }
-    if let Some(corners) = parse_rounded_token(token) {
-        sink.set_border_radius_corners(corners);
-        return Ok(());
-    }
-    if let Some(rest) = token.strip_prefix("shadow-") {
-        apply_outer_shadow_rest(sink, rest, raw_token)?;
-        return Ok(());
-    }
-    if let Some(rest) = token.strip_prefix("opacity-") {
-        let op = parse_opacity(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.set_opacity(op);
-        return Ok(());
-    }
-    if token == "outline" {
-        sink.set_outline_style(OutlineStyle::Solid);
-        sink.set_outline_width(1.0);
-        return Ok(());
-    }
-    match token {
-        "outline-solid" => { sink.set_outline_style(OutlineStyle::Solid); return Ok(()); }
-        "outline-dashed" => { sink.set_outline_style(OutlineStyle::Dashed); return Ok(()); }
-        "outline-dotted" => { sink.set_outline_style(OutlineStyle::Dotted); return Ok(()); }
-        "outline-double" => { sink.set_outline_style(OutlineStyle::Double); return Ok(()); }
-        "outline-none" => { sink.set_outline_style(OutlineStyle::None); return Ok(()); }
-        "outline-hidden" => { sink.set_outline_style(OutlineStyle::Hidden); return Ok(()); }
-        "outline-inherit" => { sink.set_outline_color(OutlineColor::Inherit); return Ok(()); }
-        "outline-current" => { sink.set_outline_color(OutlineColor::Current); return Ok(()); }
-        _ => {}
-    }
-    let (neg, ptok) = match token.strip_prefix('-') {
-        Some(r) => (true, r),
-        None => (false, token),
+    let eff_key = if important {
+        key.union(VariantKey::IMPORTANT)
+    } else {
+        key
     };
-    if let Some(rest) = ptok.strip_prefix("outline-offset-") {
-        let px = parse_outline_offset(rest, neg).ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.set_outline_offset(px);
-        return Ok(());
-    }
-    if let Some(rest) = token.strip_prefix("outline-") {
-        if let Some(w) = parse_border_width(rest) {
-            sink.set_outline_width(w);
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            sink.set_outline_color(OutlineColor::Color(color));
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-
-    if try_apply_filter_token(sink, token, raw_token)? {
-        return Ok(());
-    }
-
-    if try_apply_interactivity_token(sink, token, raw_token)? {
-        return Ok(());
-    }
-
-    Err(ParseError::unknown(raw_token))
+    let mut sink = VariantSink { key: eff_key, style };
+    apply_base_token(&mut sink, util, raw_token)
 }
 
 /// Applies ISS Desktop Extension glass presets (calibrated for `wgpu` linear-sRGB compositing).
@@ -3174,6 +3363,14 @@ fn apply_base_token<T: StyleSink>(
 
     // Gradient color stops: from-*, via-*, to-*
     if let Some(rest) = token.strip_prefix("from-") {
+        if rest == "inherit" {
+            style.set_bg_from_color_keyword(BgColorKeyword::Inherit);
+            return Ok(());
+        }
+        if rest == "current" {
+            style.set_bg_from_color_keyword(BgColorKeyword::Current);
+            return Ok(());
+        }
         if let Some(pct) = parse_grad_stop_pct(rest) {
             style.set_bg_from_pos(pct);
             return Ok(());
@@ -3185,6 +3382,14 @@ fn apply_base_token<T: StyleSink>(
         return Err(ParseError::unknown(raw_token));
     }
     if let Some(rest) = token.strip_prefix("via-") {
+        if rest == "inherit" {
+            style.set_bg_via_color_keyword(BgColorKeyword::Inherit);
+            return Ok(());
+        }
+        if rest == "current" {
+            style.set_bg_via_color_keyword(BgColorKeyword::Current);
+            return Ok(());
+        }
         if let Some(pct) = parse_grad_stop_pct(rest) {
             style.set_bg_via_pos(pct);
             return Ok(());
@@ -3196,6 +3401,14 @@ fn apply_base_token<T: StyleSink>(
         return Err(ParseError::unknown(raw_token));
     }
     if let Some(rest) = token.strip_prefix("to-") {
+        if rest == "inherit" {
+            style.set_bg_to_color_keyword(BgColorKeyword::Inherit);
+            return Ok(());
+        }
+        if rest == "current" {
+            style.set_bg_to_color_keyword(BgColorKeyword::Current);
+            return Ok(());
+        }
         if let Some(pct) = parse_grad_stop_pct(rest) {
             style.set_bg_to_pos(pct);
             return Ok(());
@@ -3263,93 +3476,40 @@ fn apply_base_token<T: StyleSink>(
     }
 
     // Per-side, logical, and uniform border widths & colors: border-t/r/b/l/x/y/s/e-*, border-*
-    if let Some(rest) = token.strip_prefix("border-t-") {
-        if let Some(w) = parse_border_width(rest) {
-            style.set_border_widths(Some(w), None, None, None);
-            return Ok(());
+    for (prefix, mask) in [
+        ("border-t-", 0b0001u8),
+        ("border-r-", 0b0010u8),
+        ("border-b-", 0b0100u8),
+        ("border-l-", 0b1000u8),
+        ("border-x-", 0b1010u8),
+        ("border-y-", 0b0101u8),
+        ("border-s-", 0b1000u8),
+        ("border-e-", 0b0010u8),
+    ] {
+        if let Some(rest) = token.strip_prefix(prefix) {
+            if rest == "inherit" {
+                style.set_border_side_color_keyword(mask, BorderColorKeyword::Inherit);
+                return Ok(());
+            }
+            if rest == "current" {
+                style.set_border_side_color_keyword(mask, BorderColorKeyword::Current);
+                return Ok(());
+            }
+            if let Some(w) = parse_border_width(rest) {
+                style.set_border_widths(
+                    ((mask & 1) != 0).then_some(w),
+                    ((mask & 2) != 0).then_some(w),
+                    ((mask & 4) != 0).then_some(w),
+                    ((mask & 8) != 0).then_some(w),
+                );
+                return Ok(());
+            }
+            if let Some(color) = parse_color_token(rest) {
+                style.set_border_side_color(mask, color);
+                return Ok(());
+            }
+            return Err(ParseError::unknown(raw_token));
         }
-        if let Some(color) = parse_color_token(rest) {
-            style.set_border_side_color(0b0001, color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if let Some(rest) = token.strip_prefix("border-r-") {
-        if let Some(w) = parse_border_width(rest) {
-            style.set_border_widths(None, Some(w), None, None);
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            style.set_border_side_color(0b0010, color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if let Some(rest) = token.strip_prefix("border-b-") {
-        if let Some(w) = parse_border_width(rest) {
-            style.set_border_widths(None, None, Some(w), None);
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            style.set_border_side_color(0b0100, color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if let Some(rest) = token.strip_prefix("border-l-") {
-        if let Some(w) = parse_border_width(rest) {
-            style.set_border_widths(None, None, None, Some(w));
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            style.set_border_side_color(0b1000, color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if let Some(rest) = token.strip_prefix("border-x-") {
-        if let Some(w) = parse_border_width(rest) {
-            style.set_border_widths(None, Some(w), None, Some(w));
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            style.set_border_side_color(0b1010, color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if let Some(rest) = token.strip_prefix("border-y-") {
-        if let Some(w) = parse_border_width(rest) {
-            style.set_border_widths(Some(w), None, Some(w), None);
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            style.set_border_side_color(0b0101, color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if let Some(rest) = token.strip_prefix("border-s-") {
-        if let Some(w) = parse_border_width(rest) {
-            style.set_border_widths(None, None, None, Some(w));
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            style.set_border_side_color(0b1000, color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
-    }
-    if let Some(rest) = token.strip_prefix("border-e-") {
-        if let Some(w) = parse_border_width(rest) {
-            style.set_border_widths(None, Some(w), None, None);
-            return Ok(());
-        }
-        if let Some(color) = parse_color_token(rest) {
-            style.set_border_side_color(0b0010, color);
-            return Ok(());
-        }
-        return Err(ParseError::unknown(raw_token));
     }
     // Section 10 Tables (#140..#143) MUST run before generic `border-*` color/width match!
     if (matches!(
@@ -3553,7 +3713,7 @@ fn apply_base_token<T: StyleSink>(
 
     // Typography: text-* (size+paired line-height, size/leading modifier, or color)
     if let Some(rest) = token.strip_prefix("text-") {
-        if let Some((lhs, rhs)) = rest.split_once('/') {
+        if let Some((lhs, rhs)) = split_top_level_slash(rest) {
             if let Some((sz, paired_lh)) = parse_font_size(lhs) {
                 let lh = parse_line_height(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
                 style.set_font_size(sz, paired_lh);
@@ -3655,6 +3815,173 @@ fn parse_rounded_token(token: &str) -> Option<[Option<f32>; 4]> {
 }
 
 /// Parses a signed positioning offset (`0`, `1.5`, `4`, `1/2`, `2/3`, `full`, `auto`, `[10px]`, `[-6px]`) with optional negation.
+fn gcd_u16(mut a: u16, mut b: u16) -> u16 {
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a.max(1)
+}
+
+fn percent_to_offset(pct: f32) -> Option<IssOffset> {
+    if !pct.is_finite() {
+        return None;
+    }
+    // Store percentage as a reduced Fraction (up to 0.1% precision, exact for integers like 50% -> 1/2).
+    let scaled = (pct * 10.0).round();
+    if scaled < i16::MIN as f32 || scaled > i16::MAX as f32 {
+        return None;
+    }
+    let num = scaled as i16;
+    let g = gcd_u16(num.unsigned_abs(), 1000);
+    Some(IssOffset::Fraction(num / (g as i16), 1000 / g))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CalcUnit {
+    Px,
+    Percent,
+    Deg,
+}
+
+#[derive(Clone, Copy)]
+struct CalcVal {
+    v: f32,
+    has_unit: bool,
+}
+
+fn eval_css_calc(raw: &str, unit: CalcUnit) -> Option<f32> {
+    let decoded = decode_tailwind_arbitrary_str(raw);
+    let trimmed = decoded.trim();
+    let inner = trimmed.strip_prefix("calc(")?.strip_suffix(')')?.trim();
+    if inner.is_empty() {
+        return None;
+    }
+    let bytes = inner.as_bytes();
+    let mut pos = 0usize;
+    let res = parse_calc_add_sub(bytes, &mut pos, unit, 0)?;
+    skip_ws(bytes, &mut pos);
+    if pos != bytes.len() || !res.v.is_finite() || (!res.has_unit && res.v != 0.0) {
+        return None;
+    }
+    Some(res.v)
+}
+
+fn skip_ws(b: &[u8], pos: &mut usize) {
+    while *pos < b.len() && b[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+}
+
+fn parse_calc_add_sub(b: &[u8], pos: &mut usize, unit: CalcUnit, depth: u8) -> Option<CalcVal> {
+    if depth > 16 {
+        return None;
+    }
+    let mut lhs = parse_calc_mul_div(b, pos, unit, depth + 1)?;
+    loop {
+        skip_ws(b, pos);
+        if *pos >= b.len() {
+            break;
+        }
+        let op = b[*pos];
+        if op != b'+' && op != b'-' {
+            break;
+        }
+        *pos += 1;
+        let rhs = parse_calc_mul_div(b, pos, unit, depth + 1)?;
+        lhs.v = if op == b'+' { lhs.v + rhs.v } else { lhs.v - rhs.v };
+        lhs.has_unit = lhs.has_unit || rhs.has_unit;
+    }
+    Some(lhs)
+}
+
+fn parse_calc_mul_div(b: &[u8], pos: &mut usize, unit: CalcUnit, depth: u8) -> Option<CalcVal> {
+    let mut lhs = parse_calc_unary(b, pos, unit, depth + 1)?;
+    loop {
+        skip_ws(b, pos);
+        if *pos >= b.len() {
+            break;
+        }
+        let op = b[*pos];
+        if op != b'*' && op != b'/' {
+            break;
+        }
+        *pos += 1;
+        let rhs = parse_calc_unary(b, pos, unit, depth + 1)?;
+        if op == b'*' {
+            lhs.v *= rhs.v;
+            lhs.has_unit = lhs.has_unit || rhs.has_unit;
+        } else {
+            if rhs.v.abs() < 1e-12 {
+                return None;
+            }
+            lhs.v /= rhs.v;
+        }
+    }
+    Some(lhs)
+}
+
+fn parse_calc_unary(b: &[u8], pos: &mut usize, unit: CalcUnit, depth: u8) -> Option<CalcVal> {
+    skip_ws(b, pos);
+    if *pos >= b.len() {
+        return None;
+    }
+    if b[*pos] == b'+' {
+        *pos += 1;
+        return parse_calc_unary(b, pos, unit, depth + 1);
+    }
+    if b[*pos] == b'-' {
+        *pos += 1;
+        let mut inner = parse_calc_unary(b, pos, unit, depth + 1)?;
+        inner.v = -inner.v;
+        return Some(inner);
+    }
+    if b[*pos] == b'(' {
+        *pos += 1;
+        let inner = parse_calc_add_sub(b, pos, unit, depth + 1)?;
+        skip_ws(b, pos);
+        if *pos >= b.len() || b[*pos] != b')' {
+            return None;
+        }
+        *pos += 1;
+        return Some(inner);
+    }
+    let num_start = *pos;
+    let mut has_digit = false;
+    while *pos < b.len() && (b[*pos].is_ascii_digit() || b[*pos] == b'.') {
+        if b[*pos].is_ascii_digit() {
+            has_digit = true;
+        }
+        *pos += 1;
+    }
+    if !has_digit {
+        return None;
+    }
+    let num_str = core::str::from_utf8(&b[num_start..*pos]).ok()?;
+    let n: f32 = num_str.parse().ok()?;
+    if !n.is_finite() {
+        return None;
+    }
+    let unit_start = *pos;
+    while *pos < b.len() && (b[*pos].is_ascii_alphabetic() || b[*pos] == b'%') {
+        *pos += 1;
+    }
+    let suffix = core::str::from_utf8(&b[unit_start..*pos]).ok()?;
+    match (unit, suffix) {
+        (_, "") => Some(CalcVal { v: n, has_unit: false }),
+        (CalcUnit::Px, "px") => Some(CalcVal { v: n, has_unit: true }),
+        (CalcUnit::Px, "rem" | "em") => Some(CalcVal { v: n * 16.0, has_unit: true }),
+        (CalcUnit::Percent, "%") => Some(CalcVal { v: n, has_unit: true }),
+        (CalcUnit::Deg, "deg") => Some(CalcVal { v: n, has_unit: true }),
+        (CalcUnit::Deg, "turn") => Some(CalcVal { v: n * 360.0, has_unit: true }),
+        (CalcUnit::Deg, "grad") => Some(CalcVal { v: n * 0.9, has_unit: true }),
+        (CalcUnit::Deg, "rad") => Some(CalcVal { v: n.to_degrees(), has_unit: true }),
+        _ => None,
+    }
+}
+
+/// Parses a signed positioning offset (`0`, `1.5`, `4`, `1/2`, `2/3`, `full`, `auto`, `[10px]`, `[1rem]`, `[50%]`, `[calc(...)]`) with optional negation.
 fn parse_signed_offset(token: &str, negated: bool) -> Option<IssOffset> {
     if !negated && token == "auto" {
         return Some(IssOffset::Auto);
@@ -3662,30 +3989,32 @@ fn parse_signed_offset(token: &str, negated: bool) -> Option<IssOffset> {
     if token == "full" {
         return Some(IssOffset::Fraction(if negated { -1 } else { 1 }, 1));
     }
-    if let Some((n_str, d_str)) = token.split_once('/') {
-        let n: i16 = n_str.parse().ok()?;
-        let d: u16 = d_str.parse().ok()?;
-        if n > 0 && d > 0 {
-            return Some(IssOffset::Fraction(if negated { -n } else { n }, d));
+    if !token.starts_with('[') {
+        if let Some((n_str, d_str)) = token.split_once('/') {
+            let n: i16 = n_str.parse().ok()?;
+            let d: u16 = d_str.parse().ok()?;
+            if n > 0 && d > 0 {
+                return Some(IssOffset::Fraction(if negated { -n } else { n }, d));
+            }
+            return None;
+        }
+    }
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let s = inner.trim();
+        if let Some(pct_str) = s.strip_suffix('%') {
+            let p: f32 = pct_str.trim().parse().ok()?;
+            return percent_to_offset(if negated { -p } else { p });
+        }
+        if let Some(p) = eval_css_calc(s, CalcUnit::Percent) {
+            return percent_to_offset(if negated { -p } else { p });
+        }
+        if let Some(px) = parse_signed_css_px(s) {
+            return Some(IssOffset::Px(if negated { -px } else { px }));
         }
         return None;
     }
-    if let Some(px) = parse_signed_arbitrary_px(token) {
-        return Some(IssOffset::Px(if negated { -px } else { px }));
-    }
     let px = parse_spacing_value(token)?;
     Some(IssOffset::Px(if negated { -px } else { px }))
-}
-
-fn parse_signed_arbitrary_px(token: &str) -> Option<f32> {
-    let inner = token.strip_prefix('[')?.strip_suffix(']')?;
-    let num_str = inner.strip_suffix("px")?;
-    let v: f32 = num_str.parse().ok()?;
-    if v.is_finite() {
-        Some(v)
-    } else {
-        None
-    }
 }
 
 fn parse_z_index(token: &str, negated: bool) -> Option<ZIndex> {
@@ -3708,7 +4037,7 @@ fn parse_z_index(token: &str, negated: bool) -> Option<ZIndex> {
     Some(ZIndex::Value(if negated { -base } else { base }))
 }
 
-/// Parses a Tailwind v4 spacing scale token (`px`, numeric multiplier `0`, `0.5`, `4`, `17`, ..., or arbitrary `[Npx]` / `[Nrem]`) into pixels (`1 = 4px`).
+/// Parses a Tailwind v4 spacing scale token (`px`, numeric multiplier `0`, `0.5`, `4`, `17`, ..., or arbitrary `[Npx]` / `[Nrem]` / `[calc(...)]`) into pixels (`1 = 4px`).
 pub fn parse_spacing_value(token: &str) -> Option<f32> {
     if token == "px" {
         return Some(1.0);
@@ -3718,6 +4047,11 @@ pub fn parse_spacing_value(token: &str) -> Option<f32> {
     }
     if let Some(rem) = parse_arbitrary_rem(token) {
         return Some(rem * 16.0);
+    }
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(px) = eval_css_calc(inner, CalcUnit::Px) {
+            return (px.is_finite() && px >= 0.0).then_some(px);
+        }
     }
     let units = parse_nonneg_decimal_token(token)?;
     Some(units * 4.0)
@@ -3769,15 +4103,19 @@ fn parse_signed_arbitrary_length_px(token: &str) -> Option<f32> {
 }
 
 fn parse_signed_css_px(inner: &str) -> Option<f32> {
-    if let Some(num_str) = inner.strip_suffix("px") {
+    let s = inner.trim();
+    if let Some(px) = eval_css_calc(s, CalcUnit::Px) {
+        return Some(px);
+    }
+    if let Some(num_str) = s.strip_suffix("px") {
         let v: f32 = num_str.parse().ok()?;
         return v.is_finite().then_some(v);
     }
-    if let Some(num_str) = inner.strip_suffix("rem") {
+    if let Some(num_str) = s.strip_suffix("rem") {
         let v: f32 = num_str.parse().ok()?;
         return v.is_finite().then_some(v * 16.0);
     }
-    if inner == "0" {
+    if s == "0" {
         return Some(0.0);
     }
     None
@@ -3815,16 +4153,21 @@ fn parse_size_length(token: &str, allow_none: bool) -> Option<IssLength> {
         _ => {}
     }
 
-    if let Some((n_str, d_str)) = token.split_once('/') {
-        let n: u16 = n_str.parse().ok()?;
-        let d: u16 = d_str.parse().ok()?;
-        if n > 0 && d > 0 {
-            return Some(IssLength::Fraction(n, d));
+    if !token.starts_with('[') {
+        if let Some((n_str, d_str)) = token.split_once('/') {
+            let n: u16 = n_str.parse().ok()?;
+            let d: u16 = d_str.parse().ok()?;
+            if n > 0 && d > 0 {
+                return Some(IssLength::Fraction(n, d));
+            }
+            return None;
         }
-        return None;
     }
 
     if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(pct) = eval_css_calc(inner, CalcUnit::Percent) {
+            return (pct.is_finite() && pct >= 0.0).then_some(IssLength::Percent(pct));
+        }
         if let Some(pct_str) = inner.strip_suffix('%') {
             let v: f32 = pct_str.parse().ok()?;
             return (v.is_finite() && v >= 0.0).then_some(IssLength::Percent(v));
@@ -3965,6 +4308,9 @@ fn parse_css_linear_dir_phrase(s: &str) -> Option<GradientDirection> {
 }
 
 fn parse_css_angle_deg(s: &str) -> Option<f32> {
+    if let Some(deg) = eval_css_calc(s, CalcUnit::Deg) {
+        return Some(deg);
+    }
     if let Some(n) = s.strip_suffix("deg") {
         let v: f32 = n.trim().parse().ok()?;
         return v.is_finite().then_some(v);
@@ -4434,7 +4780,7 @@ fn parse_opacity(token: &str) -> Option<f32> {
 }
 
 fn parse_alpha_modifier(rhs: &str) -> Option<f32> {
-    parse_opacity(rhs)
+    parse_alpha_modifier_value(rhs)
 }
 
 fn split_top_level_slash(rest: &str) -> Option<(&str, &str)> {
@@ -4484,46 +4830,7 @@ fn split_ws_respecting_parens(s: &str) -> Vec<&str> {
 }
 
 fn parse_css_color_value(tok: &str) -> Option<IssColor> {
-    let t = tok.trim();
-    if t.starts_with('#') {
-        return parse_color_token(&format!("[{t}]"));
-    }
-    if let Some(inner) = t
-        .strip_prefix("rgba(")
-        .or_else(|| t.strip_prefix("rgb("))
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let normalized = inner.replace(',', " ").replace('/', " / ");
-        let parts: Vec<&str> = normalized.split_whitespace().collect();
-        let mut nums: Vec<f32> = Vec::new();
-        for p in parts {
-            if p == "/" {
-                continue;
-            }
-            if let Some(pct) = p.strip_suffix('%') {
-                let v: f32 = pct.parse().ok()?;
-                nums.push(if nums.len() < 3 {
-                    (v / 100.0) * 255.0
-                } else {
-                    v / 100.0
-                });
-            } else {
-                nums.push(p.parse::<f32>().ok()?);
-            }
-        }
-        if nums.len() == 3 || nums.len() == 4 {
-            let r = nums[0].round().clamp(0.0, 255.0) as u8;
-            let g = nums[1].round().clamp(0.0, 255.0) as u8;
-            let b = nums[2].round().clamp(0.0, 255.0) as u8;
-            let a = if nums.len() == 4 {
-                (nums[3].clamp(0.0, 1.0) * 255.0).round() as u8
-            } else {
-                255
-            };
-            return Some(IssColor::rgba(r, g, b, a));
-        }
-    }
-    parse_color_token(t)
+    parse_arbitrary_color(tok).or_else(|| parse_color_token(tok.trim()))
 }
 
 fn parse_arbitrary_shadow(inner: &str, allow_spread: bool) -> Option<(bool, CompactShadow)> {
@@ -4675,6 +4982,13 @@ fn apply_inset_shadow_rest<T: StyleSink>(
             return Ok(());
         }
         if let Some(inner) = lhs.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some(col_inner) = inner.strip_prefix("color:") {
+                let c = parse_css_color_value(col_inner)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+                sink.set_inset_shadow_color(ShadowColor::Color(c.with_opacity(a)));
+                return Ok(());
+            }
             if let Some((_, cs)) = parse_arbitrary_shadow(inner, true) {
                 let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
                 sink.set_inset_shadow_custom(cs);
@@ -4766,6 +5080,13 @@ fn apply_text_shadow_rest<T: StyleSink>(
             return Ok(());
         }
         if let Some(inner) = lhs.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some(col_inner) = inner.strip_prefix("color:") {
+                let c = parse_css_color_value(col_inner)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+                sink.set_text_shadow_color(ShadowColor::Color(c.with_opacity(a)));
+                return Ok(());
+            }
             if let Some((_, cs)) = parse_arbitrary_shadow(inner, false) {
                 let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
                 sink.set_text_shadow_custom(cs);
@@ -5867,7 +6188,7 @@ fn parse_origin_arbitrary(inner: &str) -> Option<(BgCoord, BgCoord, Option<f32>)
 
 fn parse_transform_angle_deg(rest: &str, neg: bool) -> Option<f32> {
     let deg = if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        parse_filter_angle_deg(inner)?
+        eval_css_calc(inner, CalcUnit::Deg).or_else(|| parse_filter_angle_deg(inner))?
     } else {
         let v: f32 = rest.parse().ok()?;
         if !v.is_finite() || v < 0.0 {
@@ -5920,6 +6241,9 @@ fn parse_translate_coord(rest: &str, neg: bool) -> Option<BgCoord> {
     }
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let s = inner.trim();
+        if let Some(p) = eval_css_calc(s, CalcUnit::Percent) {
+            return Some(BgCoord::Percent(if neg { -p } else { p }));
+        }
         if let Some(pct_s) = s.strip_suffix('%') {
             let p: f32 = pct_s.trim().parse().ok()?;
             if p.is_finite() {

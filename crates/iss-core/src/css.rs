@@ -201,26 +201,50 @@ fn fmt_border_style(s: BorderStyle) -> &'static str {
     }
 }
 
+fn fmt_bg_kw(kw: BgColorKeyword) -> &'static str {
+    match kw {
+        BgColorKeyword::Inherit => "inherit",
+        BgColorKeyword::Current => "currentColor",
+    }
+}
+
 fn fmt_gradient_stops(b: &ColdBackground) -> String {
-    let from_c = b.from_color().unwrap_or(IssColor::TRANSPARENT);
-    let to_c = b.to_color().unwrap_or(IssColor::TRANSPARENT);
+    let from_c = if let Some(c) = b.from_color() {
+        c.to_css()
+    } else if let Some(kw) = b.from_color_keyword() {
+        String::from(fmt_bg_kw(kw))
+    } else {
+        IssColor::TRANSPARENT.to_css()
+    };
+    let to_c = if let Some(c) = b.to_color() {
+        c.to_css()
+    } else if let Some(kw) = b.to_color_keyword() {
+        String::from(fmt_bg_kw(kw))
+    } else {
+        IssColor::TRANSPARENT.to_css()
+    };
+    let via_opt = if let Some(vc) = b.via_color() {
+        Some(vc.to_css())
+    } else {
+        b.via_color_keyword().map(|kw| String::from(fmt_bg_kw(kw)))
+    };
     let mut parts: Vec<String> = Vec::with_capacity(3);
     if let Some(fp) = b.from_pos.get() {
-        parts.push(format!("{} {}%", from_c.to_css(), fmt_num(fp)));
+        parts.push(format!("{from_c} {}%", fmt_num(fp)));
     } else {
-        parts.push(from_c.to_css());
+        parts.push(from_c);
     }
-    if let Some(vc) = b.via_color() {
+    if let Some(vc) = via_opt {
         if let Some(vp) = b.via_pos.get() {
-            parts.push(format!("{} {}%", vc.to_css(), fmt_num(vp)));
+            parts.push(format!("{vc} {}%", fmt_num(vp)));
         } else {
-            parts.push(vc.to_css());
+            parts.push(vc);
         }
     }
     if let Some(tp) = b.to_pos.get() {
-        parts.push(format!("{} {}%", to_c.to_css(), fmt_num(tp)));
+        parts.push(format!("{to_c} {}%", fmt_num(tp)));
     } else {
-        parts.push(to_c.to_css());
+        parts.push(to_c);
     }
     parts.join(", ")
 }
@@ -976,9 +1000,23 @@ impl<'a> StyleRef<'a> {
             decls.push(format!("opacity: {}", fmt_num(op)));
         }
 
-        // Borders (uniform or per-side widths, styles, and per-side colors)
+        // Borders (uniform or per-side widths, styles, and per-side colors/keywords)
         let side_colors = self.border_side_colors();
-        let has_side_colors = side_colors.iter().any(Option::is_some);
+        let side_kws = self.border_side_color_keywords();
+        let has_side_colors =
+            side_colors.iter().any(Option::is_some) || side_kws.iter().any(Option::is_some);
+        let fmt_side_color = |idx: usize, fallback: Option<&str>| -> Option<String> {
+            if let Some(c) = side_colors[idx] {
+                Some(c.to_css())
+            } else if let Some(kw) = side_kws[idx] {
+                Some(String::from(match kw {
+                    BorderColorKeyword::Inherit => "inherit",
+                    BorderColorKeyword::Current => "currentColor",
+                }))
+            } else {
+                fallback.map(str::to_owned)
+            }
+        };
         if self.has_any_border_width_set() {
             let [bt, br, bb, bl] = self.resolved_border_widths();
             if let Some(bw) = self.uniform_border_width() {
@@ -992,22 +1030,29 @@ impl<'a> StyleRef<'a> {
             let bs = self.border_style().unwrap_or(BorderStyle::Solid);
             decls.push(format!("border-style: {}", fmt_border_style(bs)));
             if has_side_colors {
-                let fallback = self.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
+                let fallback_css = if let Some(kw) = self.border_color_keyword() {
+                    String::from(match kw {
+                        BorderColorKeyword::Inherit => "inherit",
+                        BorderColorKeyword::Current => "currentColor",
+                    })
+                } else {
+                    self.border_color().unwrap_or(DEFAULT_BORDER_COLOR).to_css()
+                };
                 decls.push(format!(
                     "border-top-color: {}",
-                    side_colors[0].unwrap_or(fallback).to_css()
+                    fmt_side_color(0, Some(&fallback_css)).unwrap()
                 ));
                 decls.push(format!(
                     "border-right-color: {}",
-                    side_colors[1].unwrap_or(fallback).to_css()
+                    fmt_side_color(1, Some(&fallback_css)).unwrap()
                 ));
                 decls.push(format!(
                     "border-bottom-color: {}",
-                    side_colors[2].unwrap_or(fallback).to_css()
+                    fmt_side_color(2, Some(&fallback_css)).unwrap()
                 ));
                 decls.push(format!(
                     "border-left-color: {}",
-                    side_colors[3].unwrap_or(fallback).to_css()
+                    fmt_side_color(3, Some(&fallback_css)).unwrap()
                 ));
             } else if let Some(kw) = self.border_color_keyword() {
                 decls.push(match kw {
@@ -1023,10 +1068,10 @@ impl<'a> StyleRef<'a> {
                 decls.push(format!("border-style: {}", fmt_border_style(bs)));
             }
             if has_side_colors {
-                if let Some(c) = side_colors[0] { decls.push(format!("border-top-color: {}", c.to_css())); }
-                if let Some(c) = side_colors[1] { decls.push(format!("border-right-color: {}", c.to_css())); }
-                if let Some(c) = side_colors[2] { decls.push(format!("border-bottom-color: {}", c.to_css())); }
-                if let Some(c) = side_colors[3] { decls.push(format!("border-left-color: {}", c.to_css())); }
+                if let Some(c) = fmt_side_color(0, None) { decls.push(format!("border-top-color: {c}")); }
+                if let Some(c) = fmt_side_color(1, None) { decls.push(format!("border-right-color: {c}")); }
+                if let Some(c) = fmt_side_color(2, None) { decls.push(format!("border-bottom-color: {c}")); }
+                if let Some(c) = fmt_side_color(3, None) { decls.push(format!("border-left-color: {c}")); }
             } else if let Some(bc) = self.border_color() {
                 decls.push(format!("border-color: {}", bc.to_css()));
             } else if let Some(kw) = self.border_color_keyword() {

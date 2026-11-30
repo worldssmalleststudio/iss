@@ -91,7 +91,7 @@ pub use iss_core::{
     BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
     BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
     Breakpoint, CaptionSide, CaretColor, Clear, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdFilters, ColdFull, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdStorage,
+    ColdFilters, ColdFull, ColdGrid, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdStorage,
     ColdTextStrings, ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography,
     ColorScheme, Columns, CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, Cursor,
     DecorationColor, Display, DropShadowPreset, FeatureFlags, FieldSizing, FlexDirection, FlexWrap,
@@ -641,29 +641,6 @@ where
         return IssHidden::new().into();
     }
 
-    let extra = content_box_extra(style);
-    let (width, height, needs_sized) = resolve_box_lengths(style);
-    let bg = style.resolved_bg(None).map(to_iced_color);
-    let border_widths = style.effective_border_widths();
-    let border_color = resolve_border_color(style);
-    let border_radius = style.resolved_border_radius();
-    let has_radius = style.has_border_radius();
-    let shadow = style
-        .shadow()
-        .map(|sh| to_iced_shadow(sh, style.opacity()))
-        .unwrap_or_default();
-    let text_color = style.resolved_text_color(None).map(to_iced_color);
-    let max_width = match style.effective_max_width() {
-        Some(IssLength::Px(mw)) => mw + extra.width,
-        Some(IssLength::Ch(c)) => c * 8.0 + extra.width,
-        _ => f32::INFINITY,
-    };
-    let max_height = match style.effective_max_height() {
-        Some(IssLength::Px(mh)) => mh + extra.height,
-        Some(IssLength::Ch(c)) => c * 8.0 + extra.height,
-        _ => f32::INFINITY,
-    };
-
     // Zero-overhead native Iced `Container` fast path when no custom container ISS features are active.
     let container_features = FeatureFlags(style.features().0 & FeatureFlags::CONTAINER_MASK);
     let eff_features = if align_x_override.is_none() && align_y_override.is_none() {
@@ -672,9 +649,20 @@ where
         container_features
     };
 
-    let has_hover_cursor = !style.variants().is_empty() && style.hover_state().cursor.is_some();
+    let hover_state = if !style.variants().is_empty() {
+        let hs = style.hover_state();
+        if hs.is_empty() { None } else { Some(hs) }
+    } else {
+        None
+    };
 
-    if !force_iss_box && !skip_user_padding && eff_features.is_none() && !has_hover_cursor {
+    if !force_iss_box && !skip_user_padding && eff_features.is_none() && hover_state.is_none() {
+        let (width, height, _) = resolve_box_lengths(style);
+        let max_width = match style.effective_max_width() {
+            Some(IssLength::Px(mw)) => mw,
+            Some(IssLength::Ch(c)) => c * 8.0,
+            _ => f32::INFINITY,
+        };
         let mut c = Container::new(content)
             .padding(effective_padding(style))
             .width(width)
@@ -682,12 +670,24 @@ where
         if max_width.is_finite() {
             c = c.max_width(max_width);
         }
+        let bg = style.resolved_bg(None).map(to_iced_color);
         let bw = style.uniform_border_width().unwrap_or(0.0);
+        let border_color = if bw > 0.0 {
+            resolve_border_color(style)
+        } else {
+            Color::TRANSPARENT
+        };
+        let shadow = match style.shadow() {
+            Some(sh) => to_iced_shadow(sh, style.opacity()),
+            None => Shadow::default(),
+        };
+        let text_color = style.resolved_text_color(None).map(to_iced_color);
         let has_visual = bg.is_some()
             || (bw > 0.0 && border_color.a > 0.0)
             || shadow.color.a > 0.0
             || text_color.is_some();
         if has_visual {
+            let border_radius = style.resolved_border_radius();
             c = c.style(move |_theme: &Theme| {
                 if current_z_pass().is_some_and(|z| z != 0) {
                     return container::Style::default();
@@ -715,6 +715,22 @@ where
         }
         return c.into();
     }
+
+    let extra = content_box_extra(style);
+    let (width, height, needs_sized) = resolve_box_lengths(style);
+    let border_widths = style.effective_border_widths();
+    let border_radius = style.resolved_border_radius();
+    let has_radius = style.has_border_radius();
+    let max_width = match style.effective_max_width() {
+        Some(IssLength::Px(mw)) => mw + extra.width,
+        Some(IssLength::Ch(c)) => c * 8.0 + extra.width,
+        _ => f32::INFINITY,
+    };
+    let max_height = match style.effective_max_height() {
+        Some(IssLength::Px(mh)) => mh + extra.height,
+        Some(IssLength::Ch(c)) => c * 8.0 + extra.height,
+        _ => f32::INFINITY,
+    };
 
     // Unified single-allocation `IssBox` path (1 `Box<dyn Widget>` instead of 4-8 wrappers).
     let u_pad = if skip_user_padding {
@@ -964,7 +980,8 @@ where
         pos_left: style.pos_left(),
         cursor: style.cursor(),
         cursor_custom: style.cursor_custom().map(str::to_owned),
-        hover_cursor: style.hover_state().cursor,
+        hover_cursor: hover_state.and_then(|hs| hs.cursor),
+        hover_state: hover_state.map(Box::new),
         pointer_events: style.pointer_events(),
         meta: IssItemMeta {
             has_position,
@@ -1579,11 +1596,14 @@ where
 
     let (box_w, box_h, _) = resolve_box_lengths(&style);
     let pos = style.position();
+    let has_flex_grow = style.flex_grow().is_some_and(|g| g > 0.0);
     let outer_has_width = !matches!(box_w, Length::Shrink)
+        || has_flex_grow
         || (is_out_of_flow_position(pos)
             && style.pos_left().is_some_and(IssOffset::is_definite)
             && style.pos_right().is_some_and(IssOffset::is_definite));
     let outer_has_height = !matches!(box_h, Length::Shrink)
+        || has_flex_grow
         || (is_out_of_flow_position(pos)
             && style.pos_top().is_some_and(IssOffset::is_definite)
             && style.pos_bottom().is_some_and(IssOffset::is_definite));
@@ -1818,7 +1838,10 @@ where
         pos_left: style.pos_left(),
         cursor: style.cursor(),
         cursor_custom: style.cursor_custom().map(str::to_owned),
-        hover_cursor: style.hover_state().cursor,
+        hover_cursor: (!style.variants().is_empty())
+            .then(|| style.hover_state().cursor)
+            .flatten(),
+        hover_state: (!style.variants().is_empty()).then(|| style.hover_state()).filter(|hs| !hs.is_empty()).map(Box::new),
         pointer_events: style.pointer_events(),
         meta: IssItemMeta {
             has_position: pos_mode != PosMode::None,
@@ -2000,6 +2023,22 @@ impl InteractiveSnapshot {
             let [t, r, b, l] = style.resolved_border_widths();
             t.max(r).max(b).max(l)
         });
+        let has_variants = !style.variants().is_empty();
+        let (hover, active, focus, disabled) = if has_variants {
+            (
+                style.hover_state(),
+                style.active_state(),
+                style.focus_state().merge(&style.focus_visible_state()),
+                style.disabled_state(),
+            )
+        } else {
+            (
+                StateStyle::EMPTY,
+                StateStyle::EMPTY,
+                StateStyle::EMPTY,
+                StateStyle::EMPTY,
+            )
+        };
         Self {
             bg: style.bg(),
             text_color: style.text_color(),
@@ -2011,10 +2050,10 @@ impl InteractiveSnapshot {
             opacity: style.opacity(),
             caret_selection: crate::interactivity::resolve_caret_selection_tint(style),
             is_appearance_none: style.appearance() == Some(Appearance::None),
-            hover: style.hover_state(),
-            active: style.active_state(),
-            focus: style.focus_state(),
-            disabled: style.disabled_state(),
+            hover,
+            active,
+            focus,
+            disabled,
         }
     }
 
@@ -3559,6 +3598,44 @@ mod tests {
         assert!(
             tri_msgs.is_empty(),
             "innermost pointer-events-none inside pointer-events-auto must block button presses"
+        );
+    }
+
+    #[test]
+    fn milestone15_tw_macro_new_features_and_compactness() {
+        // Verify compile-time tw!() handles trailing `!`, `2xl:`, `focus-visible:`, `calc()`,
+        // `/[37%]`, `oklch()`, stacked variants, and zero cold slabs on simple styles.
+        let simple = tw!("p-4 bg-zinc-900 rounded-xl");
+        assert!(simple.cold().is_none());
+        assert!(simple.cold_grid().is_none());
+        assert!(simple.cold_bg().is_none());
+        assert!(simple.typo().is_none());
+        assert!(simple.variants().is_empty());
+
+        let grid_only = tw!("grid grid-cols-3 gap-2");
+        assert!(grid_only.cold().is_none(), "grid-only style must not emit ColdLayout");
+        assert!(grid_only.cold_grid().is_some(), "grid-only style must emit ColdGrid");
+
+        let rich = tw!(
+            "p-[calc(1rem+4px)] bg-sky-500/[37%] bg-red-500! bg-blue-500 \
+             2xl:p-8 sm:dark:hover:bg-amber-500 sm:dark:hover:bg-emerald-500! dark:focus-visible:outline-2"
+        );
+        assert_eq!(rich.pad_top(), Some(20.0));
+        assert_eq!(rich.bg(), Some(palette::RED_500));
+        assert_eq!(rich.resolve(1536.0, false).pad_top(), Some(32.0));
+        assert_eq!(
+            rich.resolve_with_states(800.0, true, VariantKey::HOVER).bg(),
+            Some(palette::EMERALD_500)
+        );
+        // Non-important hover does NOT beat base `!important`
+        let imp_wins = tw!("bg-red-500! sm:dark:hover:bg-emerald-500");
+        assert_eq!(
+            imp_wins.resolve_with_states(800.0, true, VariantKey::HOVER).bg(),
+            Some(palette::RED_500)
+        );
+        assert_eq!(
+            rich.resolve_with_states(800.0, true, VariantKey::FOCUS_VISIBLE).outline_width(),
+            Some(2.0)
         );
     }
 }

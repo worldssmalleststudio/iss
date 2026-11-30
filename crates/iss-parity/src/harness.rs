@@ -530,7 +530,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-52).\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-53).\n",
         results.len()
     ));
 
@@ -908,6 +908,12 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
             score_for(page_id)
         ));
     }
+
+    md.push_str("\n## Cross-Section Kitchen-Sink Stress Verification\n\n");
+    md.push_str(&format!(
+        "- [x] All 15 sections combined (`page_53_kitchen_sink_stress`) - **{}** (DONE)\n",
+        score_for("page_53_kitchen_sink_stress")
+    ));
 
     md
 }

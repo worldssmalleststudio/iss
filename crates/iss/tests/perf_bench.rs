@@ -7,9 +7,9 @@ use iced::Element;
 use iss::{
     box_tw, col_tw, eval_animation, interpolate_styles, row_tw, svg_tw, table_caption_tw,
     table_cell_tw, table_row_tw, table_with_caption_tw, text_tw, tw, ColdBackground,
-    ColdBorderOutline, ColdEffects, ColdFilters, ColdInteractivity, ColdLayout, ColdMotionSvg,
-    ColdTextStrings, ColdTransforms, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport,
-    OptF32, ResolvedStyle, StyleFlags, StyleOp, SvgScene, TwStyle,
+    ColdBorderOutline, ColdEffects, ColdFilters, ColdGrid, ColdInteractivity, ColdLayout,
+    ColdMotionSvg, ColdTextStrings, ColdTransforms, ColdTypography, FeatureFlags, HotStyle,
+    IssStyle, IssViewport, OptF32, ResolvedStyle, StyleFlags, StyleOp, SvgScene, TwStyle,
 };
 
 #[test]
@@ -29,6 +29,7 @@ fn benchmark_core_style_and_view_construction() {
     println!("size_of::<IssStyle>() = {} B", size_of::<IssStyle>());
     println!("size_of::<ResolvedStyle>() = {} B", size_of::<ResolvedStyle>());
     println!("size_of::<ColdLayout>() = {} B", size_of::<ColdLayout>());
+    println!("size_of::<ColdGrid>() = {} B", size_of::<ColdGrid>());
     println!("size_of::<ColdBackground>() = {} B", size_of::<ColdBackground>());
     println!("size_of::<ColdBorderOutline>() = {} B", size_of::<ColdBorderOutline>());
     println!("size_of::<ColdEffects>() = {} B", size_of::<ColdEffects>());
@@ -461,6 +462,8 @@ fn benchmark_core_style_and_view_construction() {
     let m14_resp_us = t19.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
     println!("1000x M14 responsive+dark interactivity resolve() = {:.2} us", m14_resp_us);
 
+    assert!(size_of::<ColdLayout>() <= 256);
+    assert!(size_of::<ColdGrid>() <= 208);
     assert!(size_of::<ColdEffects>() <= 128);
     assert!(size_of::<ColdFilters>() <= 64);
     assert!(size_of::<ColdTransforms>() <= 64);

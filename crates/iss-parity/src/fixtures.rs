@@ -1323,7 +1323,7 @@ impl ParityFixture {
     }
 }
 
-/// Returns all 36 Tailwind CSS v4 Docs parity fixtures (Pages 1-36, with Page 13 tested at both 360px and 720px: 37 runs).
+/// Returns all 54 Tailwind CSS v4 Docs parity fixture runs (Pages 1-53, with Page 13 tested at both 360px and 720px).
 pub fn all_fixtures() -> Vec<ParityFixture> {
     vec![
         page_01_spacing(),
@@ -1379,6 +1379,7 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_50_interactivity_controls(),
         page_51_interactivity_scroll_snap(),
         page_52_interactivity_cursor_pointer(),
+        page_53_kitchen_sink_stress(),
     ]
 }
 
@@ -6264,6 +6265,143 @@ pub fn page_52_interactivity_cursor_pointer() -> ParityFixture {
                     ],
                 ),
             ],
+        ),
+    )
+}
+
+/// Page 53: Milestone 15 Cross-Section Kitchen-Sink Stress Scene combining all 15 Tailwind CSS v4
+/// sections on one realistic dashboard card (Grid + Flex + Logical Sizing + Extended Typography +
+/// Linear Gradient + Dashed Border + Outline + Outer & Inset Shadow + Opacity + Frosted-Glass
+/// `backdrop-blur` + 2D Transform + Vector SVG Icon with `A/a` elliptical arc + `sr-only` +
+/// Scrollbar/Cursor styling + Tailwind v4 `!` important & `/alpha` opacity modifiers).
+pub fn page_53_kitchen_sink_stress() -> ParityFixture {
+    let moon_arc_icon = SvgScene::new(24.0, 24.0)
+        .line_cap(SvgLineCap::Round)
+        .line_join(SvgLineJoin::Round)
+        .path("M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z");
+
+    ParityFixture::standard(
+        "page_53_kitchen_sink_stress",
+        "Page 53: Cross-Section Kitchen-Sink Stress (All 15 Sections Combined)",
+        98.5,
+        ParityNode::col(
+            "w-full h-full p-3 bg-zinc-950",
+            vec![ParityNode::col(
+                "w-full h-full p-3 gap-2.5 bg-zinc-900! border border-zinc-800 rounded-2xl shadow-lg",
+                vec![
+                    // Header bar: Flex + Logical padding + Linear Gradient + Inset Shadow + Arc SVG + Tracking/Underline + sr-only + Outline + Cursor
+                    ParityNode::row(
+                        "w-full ps-3 pe-3 py-2 gap-2.5 items-center justify-between bg-linear-to-r from-indigo-600 via-sky-600 to-emerald-500 rounded-xl inset-shadow-sm cursor-pointer",
+                        vec![
+                            ParityNode::row(
+                                "gap-2 items-center",
+                                vec![
+                                    ParityNode::svg(
+                                        moon_arc_icon,
+                                        "w-5 h-5 fill-amber-300 stroke-white stroke-1",
+                                    ),
+                                    ParityNode::text(
+                                        "ISS Dashboard",
+                                        "text-sm font-bold tracking-wide underline decoration-sky-200 text-white",
+                                    ),
+                                    ParityNode::text("Screen reader summary", "sr-only"),
+                                ],
+                            ),
+                            ParityNode::box_with(
+                                "px-2.5 py-0.5 bg-zinc-950/60 rounded-full outline-2 outline-offset-2 outline-white/70 cursor-pointer",
+                                ParityNode::text("LIVE", "text-xs font-bold text-emerald-300"),
+                            ),
+                        ],
+                    ),
+                    // Main 2-column Grid combining Glass + 2D Transform + Line-Clamp (Left) and Dashed Border + Logical Sizing + Shadows + Opacity + Scrollbar (Right)
+                    ParityNode::grid(
+                        "w-full flex-1 grid-cols-2 gap-2.5 items-stretch",
+                        vec![
+                            // Left panel: Frosted-glass backdrop-blur over vibrant gradient + shapes + 2D transform + opacity + line-clamp-2
+                            ParityNode::stack(
+                                "w-full h-full isolate rounded-xl overflow-hidden bg-linear-to-br from-rose-500 via-amber-400 to-sky-500",
+                                vec![
+                                    ParityNode::empty_box(
+                                        "absolute top-3 left-3 w-12 h-20 bg-indigo-700 rounded-lg",
+                                    ),
+                                    ParityNode::empty_box(
+                                        "absolute bottom-3 right-4 w-16 h-16 bg-emerald-500 rounded-full",
+                                    ),
+                                    ParityNode::col(
+                                        "absolute inset-0 p-2.5 gap-2 items-start justify-between bg-zinc-950/35 backdrop-blur-sm",
+                                        vec![
+                                            ParityNode::row(
+                                                "w-full justify-between items-center",
+                                                vec![
+                                                    ParityNode::text(
+                                                        "Glass",
+                                                        "text-xs font-semibold text-zinc-200",
+                                                    ),
+                                                    ParityNode::box_with(
+                                                        "w-7 h-7 bg-sky-500 rounded-md rotate-6 scale-105 opacity-90 items-center justify-center",
+                                                        ParityNode::empty_box(
+                                                            "w-3 h-3 bg-white/80 rounded-xs",
+                                                        ),
+                                                    ),
+                                                ],
+                                            ),
+                                            ParityNode::text(
+                                                "Frosted glass with arc SVG and logical sizing clamped cleanly here.",
+                                                "w-28 text-xs leading-4 line-clamp-2 text-zinc-300",
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                            // Right panel: Logical sizing + Dashed border + Scrollbar/Cursor styling + Outer/Inset Shadow + Opacity + Linear gradient pill
+                            ParityNode::col(
+                                "inline-full block-full p-2.5 gap-2 bg-zinc-950 border border-zinc-800 rounded-xl overflow-y-auto scrollbar-thin scrollbar-thumb-sky-500 scrollbar-track-zinc-800 cursor-pointer",
+                                vec![
+                                    ParityNode::text(
+                                        "Matrix",
+                                        "text-xs font-semibold tracking-wider text-sky-300",
+                                    ),
+                                    ParityNode::row(
+                                        "w-full gap-1.5 items-stretch",
+                                        vec![
+                                            ParityNode::box_with(
+                                                "flex-1 block-10 bg-emerald-600/80 rounded-lg inset-shadow-sm items-center justify-center",
+                                                ParityNode::empty_box(
+                                                    "w-4 h-4 bg-emerald-200/75 rounded-sm",
+                                                ),
+                                            ),
+                                            ParityNode::box_with(
+                                                "flex-1 block-10 bg-violet-600/80 rounded-lg shadow-md opacity-80 items-center justify-center",
+                                                ParityNode::empty_box(
+                                                    "w-4 h-4 bg-violet-200/75 rounded-full",
+                                                ),
+                                            ),
+                                            ParityNode::box_with(
+                                                "flex-1 block-10 bg-amber-500/85 rounded-lg items-center justify-center",
+                                                ParityNode::empty_box(
+                                                    "w-4 h-4 bg-zinc-950/70 rounded-sm",
+                                                ),
+                                            ),
+                                        ],
+                                    ),
+                                    ParityNode::row(
+                                        "w-full ps-2 pe-2 py-2 bg-zinc-900 border-2 border-dashed border-sky-500/70 rounded-lg justify-between items-center",
+                                        vec![
+                                            ParityNode::text(
+                                                "184 / 184",
+                                                "text-xs font-medium text-zinc-300",
+                                            ),
+                                            ParityNode::empty_box(
+                                                "inline-12 block-4 bg-linear-to-r from-emerald-500 to-sky-500 rounded-full",
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                ],
+            )],
         ),
     )
 }

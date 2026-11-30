@@ -94,21 +94,61 @@ impl IssColor {
     }
 }
 
-/// Parses a Tailwind color token, optionally with `/opacity` (e.g. `zinc-900/50`, `white/10`, `[#F5E027]`, `[#F5E027]/50`).
-pub fn parse_color_token(token: &str) -> Option<IssColor> {
-    let (base, alpha_override) = match token.split_once('/') {
-        Some((c, op)) => {
-            let pct: u8 = op.parse().ok()?;
-            if pct > 100 {
-                return None;
+/// Splits a Tailwind color token on the top-level `/` outside `[...]` and `(...)`.
+fn split_top_level_color_slash(token: &str) -> Option<(&str, &str)> {
+    let mut bracket_depth: i32 = 0;
+    let mut paren_depth: i32 = 0;
+    for (idx, b) in token.bytes().enumerate() {
+        match b {
+            b'[' => bracket_depth += 1,
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            b'(' => paren_depth += 1,
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b'/' if bracket_depth == 0 && paren_depth == 0 => {
+                return Some((&token[..idx], &token[idx + 1..]));
             }
-            (c, Some((pct as f32) / 100.0))
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parses a Tailwind v4 color opacity modifier RHS (`0..=100`, decimal `2.5`, arbitrary `[0.37]` or `[37%]`).
+pub fn parse_alpha_modifier_value(op: &str) -> Option<f32> {
+    if op.is_empty() {
+        return None;
+    }
+    if let Some(inner) = op.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let trimmed = inner.trim();
+        if let Some(pct_str) = trimmed.strip_suffix('%') {
+            let v: f32 = pct_str.trim().parse().ok()?;
+            return (v.is_finite() && (0.0..=100.0).contains(&v)).then_some(v / 100.0);
+        }
+        let v: f32 = trimmed.parse().ok()?;
+        return (v.is_finite() && (0.0..=1.0).contains(&v)).then_some(v);
+    }
+    if op.starts_with('-') || op.starts_with('+') {
+        return None;
+    }
+    let v: f32 = op.parse().ok()?;
+    (v.is_finite() && (0.0..=100.0).contains(&v)).then_some(v / 100.0)
+}
+
+/// Parses a Tailwind color token, optionally with `/opacity`
+/// (e.g. `zinc-900/50`, `sky-500/[0.37]`, `sky-500/[37%]`, `white/10`,
+/// `[#F5E027]`, `[#F5E027]/50`, `[#F5E027]/[0.37]`, `[rgb(14_165_233)]`,
+/// `[oklch(68.5%_0.169_237.323)]/50`, `[color:#ff0000]`).
+pub fn parse_color_token(token: &str) -> Option<IssColor> {
+    let (base, alpha_override) = match split_top_level_color_slash(token) {
+        Some((c, op)) => {
+            let alpha = parse_alpha_modifier_value(op)?;
+            (c, Some(alpha))
         }
         None => (token, None),
     };
 
     let color = if let Some(inner) = base.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        parse_arbitrary_hex(inner)?
+        parse_arbitrary_color(inner)?
     } else {
         lookup_named_color(base)?
     };
@@ -119,7 +159,226 @@ pub fn parse_color_token(token: &str) -> Option<IssColor> {
     })
 }
 
-/// Parses `#RGB`, `#RRGGBB`, or `#RRGGBBAA`.
+/// Parses an arbitrary CSS color value inside Tailwind `[...]` brackets:
+/// optional `color:` prefix, `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`,
+/// `rgb(...)`, `rgba(...)`, `hsl(...)`, `hsla(...)`, `oklch(...)`,
+/// or CSS keywords `black`/`white`/`transparent`.
+pub fn parse_arbitrary_color(inner: &str) -> Option<IssColor> {
+    let mut decoded = String::with_capacity(inner.len());
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek() == Some(&'_') {
+            chars.next();
+            decoded.push('_');
+        } else if c == '_' {
+            decoded.push(' ');
+        } else {
+            decoded.push(c);
+        }
+    }
+    let trimmed = decoded.trim();
+    let trimmed = trimmed
+        .strip_prefix("color:")
+        .map(str::trim)
+        .unwrap_or(trimmed);
+
+    if trimmed.starts_with('#') {
+        return parse_arbitrary_hex(trimmed);
+    }
+    if let Some(rgb_inner) = trimmed
+        .strip_prefix("rgba(")
+        .or_else(|| trimmed.strip_prefix("rgb("))
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return parse_css_rgb(rgb_inner);
+    }
+    if let Some(hsl_inner) = trimmed
+        .strip_prefix("hsla(")
+        .or_else(|| trimmed.strip_prefix("hsl("))
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return parse_css_hsl(hsl_inner);
+    }
+    if let Some(oklch_inner) = trimmed
+        .strip_prefix("oklch(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return parse_css_oklch(oklch_inner);
+    }
+    match trimmed {
+        "black" => Some(palette::BLACK),
+        "white" => Some(palette::WHITE),
+        "transparent" => Some(palette::TRANSPARENT),
+        _ => None,
+    }
+}
+
+fn parse_css_alpha_channel(tok: &str) -> Option<f32> {
+    let t = tok.trim();
+    if let Some(pct) = t.strip_suffix('%') {
+        let v: f32 = pct.trim().parse().ok()?;
+        return v.is_finite().then_some((v / 100.0).clamp(0.0, 1.0));
+    }
+    let v: f32 = t.parse().ok()?;
+    v.is_finite().then_some(v.clamp(0.0, 1.0))
+}
+
+fn parse_css_hue_deg(tok: &str) -> Option<f32> {
+    let t = tok.trim();
+    let deg = if let Some(s) = t.strip_suffix("deg") {
+        s.trim().parse::<f32>().ok()?
+    } else if let Some(s) = t.strip_suffix("turn") {
+        s.trim().parse::<f32>().ok()? * 360.0
+    } else if let Some(s) = t.strip_suffix("rad") {
+        s.trim().parse::<f32>().ok()?.to_degrees()
+    } else if let Some(s) = t.strip_suffix("grad") {
+        s.trim().parse::<f32>().ok()? * 0.9
+    } else {
+        t.parse::<f32>().ok()?
+    };
+    deg.is_finite().then_some(deg)
+}
+
+fn parse_css_rgb(inner: &str) -> Option<IssColor> {
+    let normalized = inner.replace(',', " ").replace('/', " / ");
+    let parts: Vec<&str> = normalized.split_whitespace().filter(|&p| p != "/").collect();
+    if parts.len() != 3 && parts.len() != 4 {
+        return None;
+    }
+    let mut rgb = [0u8; 3];
+    for i in 0..3 {
+        let p = parts[i];
+        let v = if let Some(pct) = p.strip_suffix('%') {
+            let f: f32 = pct.parse().ok()?;
+            if !f.is_finite() {
+                return None;
+            }
+            (f / 100.0) * 255.0
+        } else {
+            let f: f32 = p.parse().ok()?;
+            if !f.is_finite() {
+                return None;
+            }
+            f
+        };
+        rgb[i] = v.round().clamp(0.0, 255.0) as u8;
+    }
+    let a = if parts.len() == 4 {
+        (parse_css_alpha_channel(parts[3])? * 255.0).round() as u8
+    } else {
+        255
+    };
+    Some(IssColor::rgba(rgb[0], rgb[1], rgb[2], a))
+}
+
+fn parse_css_hsl(inner: &str) -> Option<IssColor> {
+    let normalized = inner.replace(',', " ").replace('/', " / ");
+    let parts: Vec<&str> = normalized.split_whitespace().filter(|&p| p != "/").collect();
+    if parts.len() != 3 && parts.len() != 4 {
+        return None;
+    }
+    let h = parse_css_hue_deg(parts[0])?.rem_euclid(360.0);
+    let s = (parts[1].strip_suffix('%')?.parse::<f32>().ok()? / 100.0).clamp(0.0, 1.0);
+    let l = (parts[2].strip_suffix('%')?.parse::<f32>().ok()? / 100.0).clamp(0.0, 1.0);
+    if !s.is_finite() || !l.is_finite() {
+        return None;
+    }
+    let a = if parts.len() == 4 {
+        (parse_css_alpha_channel(parts[3])? * 255.0).round() as u8
+    } else {
+        255
+    };
+
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r1, g1, b1) = if hp < 1.0 {
+        (c, x, 0.0)
+    } else if hp < 2.0 {
+        (x, c, 0.0)
+    } else if hp < 3.0 {
+        (0.0, c, x)
+    } else if hp < 4.0 {
+        (0.0, x, c)
+    } else if hp < 5.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    let m = l - c * 0.5;
+    Some(IssColor::rgba(
+        ((r1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        ((g1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        ((b1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        a,
+    ))
+}
+
+#[inline]
+fn linear_to_srgb_u8(c: f32) -> u8 {
+    let clamped = c.clamp(0.0, 1.0);
+    let s = if clamped <= 0.0031308 {
+        12.92 * clamped
+    } else {
+        1.055 * clamped.powf(1.0 / 2.4) - 0.055
+    };
+    (s.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Converts CSS Color 4 `oklch(L C H [/ A])` to sRGB using exact Ottosson OKLab matrices.
+fn parse_css_oklch(inner: &str) -> Option<IssColor> {
+    let normalized = inner.replace(',', " ").replace('/', " / ");
+    let parts: Vec<&str> = normalized.split_whitespace().filter(|&p| p != "/").collect();
+    if parts.len() != 3 && parts.len() != 4 {
+        return None;
+    }
+    let l = if let Some(pct) = parts[0].strip_suffix('%') {
+        pct.parse::<f32>().ok()? / 100.0
+    } else {
+        parts[0].parse::<f32>().ok()?
+    };
+    let c = if let Some(pct) = parts[1].strip_suffix('%') {
+        (pct.parse::<f32>().ok()? / 100.0) * 0.4
+    } else {
+        parts[1].parse::<f32>().ok()?
+    };
+    let h_deg = parse_css_hue_deg(parts[2])?;
+    if !l.is_finite() || !c.is_finite() || c < 0.0 {
+        return None;
+    }
+    let alpha = if parts.len() == 4 {
+        (parse_css_alpha_channel(parts[3])? * 255.0).round() as u8
+    } else {
+        255
+    };
+
+    let l = f64::from(l);
+    let c = f64::from(c);
+    let h_rad = f64::from(h_deg).to_radians();
+    let a = c * h_rad.cos();
+    let b = c * h_rad.sin();
+
+    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
+
+    let l3 = l_ * l_ * l_;
+    let m3 = m_ * m_ * m_;
+    let s3 = s_ * s_ * s_;
+
+    let r_lin = (4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3) as f32;
+    let g_lin = (-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3) as f32;
+    let b_lin = (-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3) as f32;
+
+    Some(IssColor::rgba(
+        linear_to_srgb_u8(r_lin),
+        linear_to_srgb_u8(g_lin),
+        linear_to_srgb_u8(b_lin),
+        alpha,
+    ))
+}
+
+/// Parses `#RGB`, `#RGBA`, `#RRGGBB`, or `#RRGGBBAA`.
 pub fn parse_arbitrary_hex(s: &str) -> Option<IssColor> {
     let hex = s.strip_prefix('#')?;
     match hex.len() {
@@ -128,6 +387,13 @@ pub fn parse_arbitrary_hex(s: &str) -> Option<IssColor> {
             let g = u8::from_str_radix(&hex[1..2], 16).ok()?;
             let b = u8::from_str_radix(&hex[2..3], 16).ok()?;
             Some(IssColor::rgba(r * 17, g * 17, b * 17, 255))
+        }
+        4 => {
+            let r = u8::from_str_radix(&hex[0..1], 16).ok()?;
+            let g = u8::from_str_radix(&hex[1..2], 16).ok()?;
+            let b = u8::from_str_radix(&hex[2..3], 16).ok()?;
+            let a = u8::from_str_radix(&hex[3..4], 16).ok()?;
+            Some(IssColor::rgba(r * 17, g * 17, b * 17, a * 17))
         }
         6 => {
             let r = u8::from_str_radix(&hex[0..2], 16).ok()?;

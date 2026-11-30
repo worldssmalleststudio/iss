@@ -1195,10 +1195,16 @@ macro_rules! impl_style_builders {
             #[inline] pub fn bg_conic_at(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::BgGradAtX(x)); self.push_op(StyleOp::BgGradAtY(y)); self }
             #[inline] pub fn bg_interp(mut self, i: GradientInterp) -> Self { self.push_op(StyleOp::BgInterp(i)); self }
             #[inline] pub fn from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BgFromColor(c)); self }
+            #[inline] pub fn from_inherit(mut self) -> Self { self.push_op(StyleOp::BgFromColorKeyword(BgColorKeyword::Inherit)); self }
+            #[inline] pub fn from_current(mut self) -> Self { self.push_op(StyleOp::BgFromColorKeyword(BgColorKeyword::Current)); self }
             #[inline] pub fn from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::BgFromPos(pct)); self }
             #[inline] pub fn via_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BgViaColor(c)); self }
+            #[inline] pub fn via_inherit(mut self) -> Self { self.push_op(StyleOp::BgViaColorKeyword(BgColorKeyword::Inherit)); self }
+            #[inline] pub fn via_current(mut self) -> Self { self.push_op(StyleOp::BgViaColorKeyword(BgColorKeyword::Current)); self }
             #[inline] pub fn via_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::BgViaPos(pct)); self }
             #[inline] pub fn to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BgToColor(c)); self }
+            #[inline] pub fn to_inherit(mut self) -> Self { self.push_op(StyleOp::BgToColorKeyword(BgColorKeyword::Inherit)); self }
+            #[inline] pub fn to_current(mut self) -> Self { self.push_op(StyleOp::BgToColorKeyword(BgColorKeyword::Current)); self }
             #[inline] pub fn to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::BgToPos(pct)); self }
             #[inline] pub fn bg_image_raw(mut self, raw: &str) -> Self { self.set_bg_image_str(raw); self }
             #[inline] pub fn bg_position(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::BgPosX(x)); self.push_op(StyleOp::BgPosY(y)); self }
@@ -1268,6 +1274,22 @@ macro_rules! impl_style_builders {
                 border_none => StyleOp::BorderStyle(BorderStyle::None);
                 border_inherit => StyleOp::BorderColorKeyword(BorderColorKeyword::Inherit);
                 border_current => StyleOp::BorderColorKeyword(BorderColorKeyword::Current);
+                border_t_inherit => StyleOp::BorderSideColorKeyword { mask: 0b0001, kw: BorderColorKeyword::Inherit };
+                border_t_current => StyleOp::BorderSideColorKeyword { mask: 0b0001, kw: BorderColorKeyword::Current };
+                border_r_inherit => StyleOp::BorderSideColorKeyword { mask: 0b0010, kw: BorderColorKeyword::Inherit };
+                border_r_current => StyleOp::BorderSideColorKeyword { mask: 0b0010, kw: BorderColorKeyword::Current };
+                border_b_inherit => StyleOp::BorderSideColorKeyword { mask: 0b0100, kw: BorderColorKeyword::Inherit };
+                border_b_current => StyleOp::BorderSideColorKeyword { mask: 0b0100, kw: BorderColorKeyword::Current };
+                border_l_inherit => StyleOp::BorderSideColorKeyword { mask: 0b1000, kw: BorderColorKeyword::Inherit };
+                border_l_current => StyleOp::BorderSideColorKeyword { mask: 0b1000, kw: BorderColorKeyword::Current };
+                border_x_inherit => StyleOp::BorderSideColorKeyword { mask: 0b1010, kw: BorderColorKeyword::Inherit };
+                border_x_current => StyleOp::BorderSideColorKeyword { mask: 0b1010, kw: BorderColorKeyword::Current };
+                border_y_inherit => StyleOp::BorderSideColorKeyword { mask: 0b0101, kw: BorderColorKeyword::Inherit };
+                border_y_current => StyleOp::BorderSideColorKeyword { mask: 0b0101, kw: BorderColorKeyword::Current };
+                border_s_inherit => StyleOp::BorderSideColorKeyword { mask: 0b1000, kw: BorderColorKeyword::Inherit };
+                border_s_current => StyleOp::BorderSideColorKeyword { mask: 0b1000, kw: BorderColorKeyword::Current };
+                border_e_inherit => StyleOp::BorderSideColorKeyword { mask: 0b0010, kw: BorderColorKeyword::Inherit };
+                border_e_current => StyleOp::BorderSideColorKeyword { mask: 0b0010, kw: BorderColorKeyword::Current };
                 divide_solid => StyleOp::DivideStyle(BorderStyle::Solid);
                 divide_dashed => StyleOp::DivideStyle(BorderStyle::Dashed);
                 divide_dotted => StyleOp::DivideStyle(BorderStyle::Dotted);
@@ -1833,6 +1855,29 @@ macro_rules! impl_style_builders {
 impl_style_builders!(IssStyle);
 impl_style_builders!(VariantBuilder);
 
+impl VariantBuilder {
+    /// Stacks another [`VariantKey`] layer on top of this builder (e.g. `.sm(|s| s.dark(|s| s.hover(|s| ...)))`).
+    #[inline]
+    pub fn variant(mut self, key: VariantKey, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+        let entries = f(VariantBuilder::new(self.key.union(key))).into_entries();
+        self.entries.extend(entries);
+        self
+    }
+
+    #[inline] pub fn hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::HOVER, f) }
+    #[inline] pub fn active(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::ACTIVE, f) }
+    #[inline] pub fn focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::FOCUS, f) }
+    #[inline] pub fn focus_visible(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::FOCUS_VISIBLE, f) }
+    #[inline] pub fn disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DISABLED, f) }
+    #[inline] pub fn sm(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::SM, f) }
+    #[inline] pub fn md(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::MD, f) }
+    #[inline] pub fn lg(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::LG, f) }
+    #[inline] pub fn xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::XL, f) }
+    #[inline] pub fn xxl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::XXL, f) }
+    #[inline] pub fn dark(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK, f) }
+    #[inline] pub fn important(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::IMPORTANT, f) }
+}
+
 impl IssStyle {
     /// Creates an empty [`IssStyle`] ready for typed fluent composition.
     #[inline]
@@ -1851,16 +1896,32 @@ impl IssStyle {
     #[inline] pub fn hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::HOVER, f) }
     #[inline] pub fn active(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::ACTIVE, f) }
     #[inline] pub fn focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::FOCUS, f) }
+    #[inline] pub fn focus_visible(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::FOCUS_VISIBLE, f) }
     #[inline] pub fn disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DISABLED, f) }
 
     #[inline] pub fn sm(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::SM, f) }
     #[inline] pub fn md(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::MD, f) }
     #[inline] pub fn lg(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::LG, f) }
     #[inline] pub fn xl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::XL, f) }
+    #[inline] pub fn xxl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::XXL, f) }
 
     #[inline] pub fn dark(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK, f) }
     #[inline] pub fn dark_hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK.union(VariantKey::HOVER), f) }
     #[inline] pub fn dark_active(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK.union(VariantKey::ACTIVE), f) }
     #[inline] pub fn dark_focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK.union(VariantKey::FOCUS), f) }
+    #[inline] pub fn dark_focus_visible(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK.union(VariantKey::FOCUS_VISIBLE), f) }
     #[inline] pub fn dark_disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.variant(VariantKey::DARK.union(VariantKey::DISABLED), f) }
+    /// Applies unconditional Tailwind v4 `!important` utilities both to the immediate base style
+    /// (matching `tw!("bg-zinc-900!")` even without calling `.resolve()`) and into `VariantKey::IMPORTANT`
+    /// so important declarations still outrank subsequent non-important variant overrides on `.resolve()`.
+    #[inline]
+    pub fn important(mut self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+        let entries = f(VariantBuilder::new(VariantKey::IMPORTANT)).into_entries();
+        for entry in &entries {
+            self.apply_op_raw(entry.op);
+        }
+        self.recompute_features();
+        self.variants.extend_from_slice(&entries);
+        self
+    }
 }

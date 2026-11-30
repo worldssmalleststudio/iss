@@ -1499,7 +1499,7 @@ pub enum BoxDecorationBreak {
     Slice = 2,
 }
 
-/// Tailwind CSS v4 responsive breakpoints (`sm`, `md`, `lg`, `xl`).
+/// Tailwind CSS v4 responsive breakpoints (`sm`, `md`, `lg`, `xl`, `2xl`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Breakpoint {
     Base,
@@ -1507,6 +1507,7 @@ pub enum Breakpoint {
     Md,
     Lg,
     Xl,
+    Xxl,
 }
 
 impl Breakpoint {
@@ -1514,10 +1515,13 @@ impl Breakpoint {
     pub const MD_PX: f32 = 768.0;
     pub const LG_PX: f32 = 1024.0;
     pub const XL_PX: f32 = 1280.0;
+    pub const XXL_PX: f32 = 1536.0;
 
     #[inline]
     pub fn from_width(viewport_width: f32) -> Self {
-        if viewport_width >= Self::XL_PX {
+        if viewport_width >= Self::XXL_PX {
+            Self::Xxl
+        } else if viewport_width >= Self::XL_PX {
             Self::Xl
         } else if viewport_width >= Self::LG_PX {
             Self::Lg
@@ -3393,7 +3397,106 @@ impl PartialEq for ColdTypoStorage {
     }
 }
 
-/// Out-of-line cold layout & decoration storage (0 bytes on simple or typography-only widgets).
+/// Out-of-line cold CSS Grid storage (`<= 208 bytes`, 0 bytes on non-grid widgets).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdGrid {
+    pub grid_template_columns: Option<GridTemplate>,
+    pub grid_template_rows: Option<GridTemplate>,
+    pub grid_auto_columns_raw: CompactGridTrack,
+    pub grid_auto_rows_raw: CompactGridTrack,
+    pub grid_col_start: Option<GridLine>,
+    pub grid_col_end: Option<GridLine>,
+    pub grid_row_start: Option<GridLine>,
+    pub grid_row_end: Option<GridLine>,
+    pub grid_auto_flow: Option<GridAutoFlow>,
+    /// Presence bits: bit 0 = `has_auto_cols`, bit 1 = `has_auto_rows`.
+    pub flags: u8,
+}
+
+impl Default for ColdGrid {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdGrid {
+    pub const HAS_AUTO_COLS: u8 = 1 << 0;
+    pub const HAS_AUTO_ROWS: u8 = 1 << 1;
+
+    pub const EMPTY: Self = Self {
+        grid_template_columns: None,
+        grid_template_rows: None,
+        grid_auto_columns_raw: CompactGridTrack::AUTO,
+        grid_auto_rows_raw: CompactGridTrack::AUTO,
+        grid_col_start: None,
+        grid_col_end: None,
+        grid_row_start: None,
+        grid_row_end: None,
+        grid_auto_flow: None,
+        flags: 0,
+    };
+
+    #[inline]
+    pub const fn grid_auto_columns(&self) -> Option<GridTrack> {
+        if (self.flags & Self::HAS_AUTO_COLS) != 0 {
+            Some(self.grid_auto_columns_raw.to_track())
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn set_grid_auto_columns(&mut self, tr: Option<CompactGridTrack>) {
+        match tr {
+            Some(c) => {
+                self.grid_auto_columns_raw = c;
+                self.flags |= Self::HAS_AUTO_COLS;
+            }
+            None => {
+                self.grid_auto_columns_raw = CompactGridTrack::AUTO;
+                self.flags &= !Self::HAS_AUTO_COLS;
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn grid_auto_rows(&self) -> Option<GridTrack> {
+        if (self.flags & Self::HAS_AUTO_ROWS) != 0 {
+            Some(self.grid_auto_rows_raw.to_track())
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn set_grid_auto_rows(&mut self, tr: Option<CompactGridTrack>) {
+        match tr {
+            Some(c) => {
+                self.grid_auto_rows_raw = c;
+                self.flags |= Self::HAS_AUTO_ROWS;
+            }
+            None => {
+                self.grid_auto_rows_raw = CompactGridTrack::AUTO;
+                self.flags &= !Self::HAS_AUTO_ROWS;
+            }
+        }
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.grid_template_columns.is_none()
+            && self.grid_template_rows.is_none()
+            && self.grid_col_start.is_none()
+            && self.grid_col_end.is_none()
+            && self.grid_row_start.is_none()
+            && self.grid_row_end.is_none()
+            && self.grid_auto_flow.is_none()
+            && self.flags == 0
+    }
+}
+
+/// Out-of-line cold layout & decoration storage (`<= 256 bytes`, 0 bytes on simple or typography-only widgets).
+/// CSS Grid templates and placements live separately in [`ColdGrid`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdLayout {
     pub min_width: Option<IssLength>,
@@ -3406,48 +3509,44 @@ pub struct ColdLayout {
     pub block_size: Option<IssLength>,
     pub min_block_size: Option<IssLength>,
     pub max_block_size: Option<IssLength>,
-    pub space_x: OptF32,
-    pub space_y: OptF32,
-    pub space_x_reverse: bool,
-    pub space_y_reverse: bool,
-    pub aspect_ratio: Option<AspectRatio>,
-    pub columns: Option<Columns>,
-    pub break_before: Option<BreakEdge>,
-    pub break_after: Option<BreakEdge>,
-    pub break_inside: Option<BreakInside>,
-    pub box_decoration_break: Option<BoxDecorationBreak>,
-    pub box_sizing: Option<BoxSizing>,
-    pub visibility: Option<Visibility>,
-    pub isolation: Option<Isolation>,
-    pub overscroll_x: Option<OverscrollBehavior>,
-    pub overscroll_y: Option<OverscrollBehavior>,
-    pub float: Option<Float>,
-    pub clear: Option<Clear>,
-    pub object_fit: Option<ObjectFit>,
-    pub object_position: Option<ObjectPosition>,
     pub flex_basis: Option<IssLength>,
-    pub flex_grow: OptF32,
-    pub flex_shrink: OptF32,
-    pub order: Option<i32>,
-    pub grid_template_columns: Option<GridTemplate>,
-    pub grid_template_rows: Option<GridTemplate>,
-    pub grid_col_start: Option<GridLine>,
-    pub grid_col_end: Option<GridLine>,
-    pub grid_row_start: Option<GridLine>,
-    pub grid_row_end: Option<GridLine>,
-    pub grid_auto_flow: Option<GridAutoFlow>,
-    pub grid_auto_columns: Option<GridTrack>,
-    pub grid_auto_rows: Option<GridTrack>,
     pub pos_top: Option<IssOffset>,
     pub pos_right: Option<IssOffset>,
     pub pos_bottom: Option<IssOffset>,
     pub pos_left: Option<IssOffset>,
-    pub z_index: Option<ZIndex>,
+    pub space_x: OptF32,
+    pub space_y: OptF32,
+    pub flex_grow: OptF32,
+    pub flex_shrink: OptF32,
     pub ring_width: OptF32,
-    pub ring_color: Option<IssColor>,
     pub divide_x: OptF32,
     pub divide_y: OptF32,
-    pub divide_color: Option<IssColor>,
+    pub aspect_ratio: Option<AspectRatio>,
+    pub columns: Option<Columns>,
+    /// Bitpacked layout enums and presence flags (41/64 bits used):
+    /// - bits `0..4`:   `break_before` (`BreakEdge` `1..=8`, `0 = None`)
+    /// - bits `4..8`:   `break_after` (`BreakEdge` `1..=8`, `0 = None`)
+    /// - bits `8..11`:  `break_inside` (`BreakInside` `1..=4`, `0 = None`)
+    /// - bits `11..13`: `box_decoration_break` (`1..=2`, `0 = None`)
+    /// - bits `13..15`: `box_sizing` (`1..=2`, `0 = None`)
+    /// - bits `15..17`: `visibility` (`1..=3`, `0 = None`)
+    /// - bits `17..19`: `isolation` (`1..=2`, `0 = None`)
+    /// - bits `19..21`: `overscroll_x` (`1..=3`, `0 = None`)
+    /// - bits `21..23`: `overscroll_y` (`1..=3`, `0 = None`)
+    /// - bits `23..26`: `float` (`1..=5`, `0 = None`)
+    /// - bits `26..29`: `clear` (`1..=6`, `0 = None`)
+    /// - bits `29..32`: `object_fit` (`1..=5`, `0 = None`)
+    /// - bits `32..36`: `object_position` (`1..=9`, `0 = None`)
+    /// - bit `36`: `space_x_reverse`
+    /// - bit `37`: `space_y_reverse`
+    /// - bit `38`: `has_ring_color`
+    /// - bit `39`: `has_divide_color`
+    /// - bit `40`: `has_order`
+    pub flags: u64,
+    pub ring_color_raw: IssColor,
+    pub divide_color_raw: IssColor,
+    pub z_index: Option<ZIndex>,
+    pub order_raw: i16,
 }
 
 impl Default for ColdLayout {
@@ -3458,6 +3557,25 @@ impl Default for ColdLayout {
 }
 
 impl ColdLayout {
+    const BREAK_BEFORE_SHIFT: u32 = 0;
+    const BREAK_AFTER_SHIFT: u32 = 4;
+    const BREAK_INSIDE_SHIFT: u32 = 8;
+    const BOX_DEC_SHIFT: u32 = 11;
+    const BOX_SIZING_SHIFT: u32 = 13;
+    const VISIBILITY_SHIFT: u32 = 15;
+    const ISOLATION_SHIFT: u32 = 17;
+    const OVERSCROLL_X_SHIFT: u32 = 19;
+    const OVERSCROLL_Y_SHIFT: u32 = 21;
+    const FLOAT_SHIFT: u32 = 23;
+    const CLEAR_SHIFT: u32 = 26;
+    const OBJECT_FIT_SHIFT: u32 = 29;
+    const OBJECT_POS_SHIFT: u32 = 32;
+    const SPACE_X_REV_BIT: u64 = 1u64 << 36;
+    const SPACE_Y_REV_BIT: u64 = 1u64 << 37;
+    const HAS_RING_COLOR_BIT: u64 = 1u64 << 38;
+    const HAS_DIVIDE_COLOR_BIT: u64 = 1u64 << 39;
+    const HAS_ORDER_BIT: u64 = 1u64 << 40;
+
     pub const EMPTY: Self = Self {
         min_width: None,
         max_width: None,
@@ -3469,49 +3587,412 @@ impl ColdLayout {
         block_size: None,
         min_block_size: None,
         max_block_size: None,
-        space_x: OptF32::NONE,
-        space_y: OptF32::NONE,
-        space_x_reverse: false,
-        space_y_reverse: false,
-        aspect_ratio: None,
-        columns: None,
-        break_before: None,
-        break_after: None,
-        break_inside: None,
-        box_decoration_break: None,
-        box_sizing: None,
-        visibility: None,
-        isolation: None,
-        overscroll_x: None,
-        overscroll_y: None,
-        float: None,
-        clear: None,
-        object_fit: None,
-        object_position: None,
         flex_basis: None,
-        flex_grow: OptF32::NONE,
-        flex_shrink: OptF32::NONE,
-        order: None,
-        grid_template_columns: None,
-        grid_template_rows: None,
-        grid_col_start: None,
-        grid_col_end: None,
-        grid_row_start: None,
-        grid_row_end: None,
-        grid_auto_flow: None,
-        grid_auto_columns: None,
-        grid_auto_rows: None,
         pos_top: None,
         pos_right: None,
         pos_bottom: None,
         pos_left: None,
-        z_index: None,
+        space_x: OptF32::NONE,
+        space_y: OptF32::NONE,
+        flex_grow: OptF32::NONE,
+        flex_shrink: OptF32::NONE,
         ring_width: OptF32::NONE,
-        ring_color: None,
         divide_x: OptF32::NONE,
         divide_y: OptF32::NONE,
-        divide_color: None,
+        aspect_ratio: None,
+        columns: None,
+        flags: 0,
+        ring_color_raw: IssColor::TRANSPARENT,
+        divide_color_raw: IssColor::TRANSPARENT,
+        z_index: None,
+        order_raw: 0,
     };
+
+    #[inline]
+    const fn encode_break_edge(v: Option<BreakEdge>) -> u64 {
+        match v {
+            None => 0,
+            Some(BreakEdge::Auto) => 1,
+            Some(BreakEdge::Avoid) => 2,
+            Some(BreakEdge::All) => 3,
+            Some(BreakEdge::AvoidPage) => 4,
+            Some(BreakEdge::Page) => 5,
+            Some(BreakEdge::Left) => 6,
+            Some(BreakEdge::Right) => 7,
+            Some(BreakEdge::Column) => 8,
+        }
+    }
+
+    #[inline]
+    const fn decode_break_edge(code: u64) -> Option<BreakEdge> {
+        match code {
+            1 => Some(BreakEdge::Auto),
+            2 => Some(BreakEdge::Avoid),
+            3 => Some(BreakEdge::All),
+            4 => Some(BreakEdge::AvoidPage),
+            5 => Some(BreakEdge::Page),
+            6 => Some(BreakEdge::Left),
+            7 => Some(BreakEdge::Right),
+            8 => Some(BreakEdge::Column),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn break_before(&self) -> Option<BreakEdge> {
+        Self::decode_break_edge((self.flags >> Self::BREAK_BEFORE_SHIFT) & 0xF)
+    }
+
+    #[inline]
+    pub const fn set_break_before(&mut self, v: Option<BreakEdge>) {
+        self.flags = (self.flags & !(0xFu64 << Self::BREAK_BEFORE_SHIFT))
+            | (Self::encode_break_edge(v) << Self::BREAK_BEFORE_SHIFT);
+    }
+
+    #[inline]
+    pub const fn break_after(&self) -> Option<BreakEdge> {
+        Self::decode_break_edge((self.flags >> Self::BREAK_AFTER_SHIFT) & 0xF)
+    }
+
+    #[inline]
+    pub const fn set_break_after(&mut self, v: Option<BreakEdge>) {
+        self.flags = (self.flags & !(0xFu64 << Self::BREAK_AFTER_SHIFT))
+            | (Self::encode_break_edge(v) << Self::BREAK_AFTER_SHIFT);
+    }
+
+    #[inline]
+    pub const fn break_inside(&self) -> Option<BreakInside> {
+        match (self.flags >> Self::BREAK_INSIDE_SHIFT) & 0x7 {
+            1 => Some(BreakInside::Auto),
+            2 => Some(BreakInside::Avoid),
+            3 => Some(BreakInside::AvoidPage),
+            4 => Some(BreakInside::AvoidColumn),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_break_inside(&mut self, v: Option<BreakInside>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(BreakInside::Auto) => 1,
+            Some(BreakInside::Avoid) => 2,
+            Some(BreakInside::AvoidPage) => 3,
+            Some(BreakInside::AvoidColumn) => 4,
+        };
+        self.flags = (self.flags & !(0x7u64 << Self::BREAK_INSIDE_SHIFT))
+            | (code << Self::BREAK_INSIDE_SHIFT);
+    }
+
+    #[inline]
+    pub const fn box_decoration_break(&self) -> Option<BoxDecorationBreak> {
+        match (self.flags >> Self::BOX_DEC_SHIFT) & 0x3 {
+            1 => Some(BoxDecorationBreak::Clone),
+            2 => Some(BoxDecorationBreak::Slice),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_box_decoration_break(&mut self, v: Option<BoxDecorationBreak>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(b) => b as u64,
+        };
+        self.flags = (self.flags & !(0x3u64 << Self::BOX_DEC_SHIFT)) | (code << Self::BOX_DEC_SHIFT);
+    }
+
+    #[inline]
+    pub const fn box_sizing(&self) -> Option<BoxSizing> {
+        match (self.flags >> Self::BOX_SIZING_SHIFT) & 0x3 {
+            1 => Some(BoxSizing::Border),
+            2 => Some(BoxSizing::Content),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_box_sizing(&mut self, v: Option<BoxSizing>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(b) => b as u64,
+        };
+        self.flags =
+            (self.flags & !(0x3u64 << Self::BOX_SIZING_SHIFT)) | (code << Self::BOX_SIZING_SHIFT);
+    }
+
+    #[inline]
+    pub const fn visibility(&self) -> Option<Visibility> {
+        match (self.flags >> Self::VISIBILITY_SHIFT) & 0x3 {
+            1 => Some(Visibility::Visible),
+            2 => Some(Visibility::Hidden),
+            3 => Some(Visibility::Collapse),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_visibility(&mut self, v: Option<Visibility>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(vis) => vis as u64,
+        };
+        self.flags =
+            (self.flags & !(0x3u64 << Self::VISIBILITY_SHIFT)) | (code << Self::VISIBILITY_SHIFT);
+    }
+
+    #[inline]
+    pub const fn isolation(&self) -> Option<Isolation> {
+        match (self.flags >> Self::ISOLATION_SHIFT) & 0x3 {
+            1 => Some(Isolation::Auto),
+            2 => Some(Isolation::Isolate),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_isolation(&mut self, v: Option<Isolation>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(iso) => iso as u64,
+        };
+        self.flags =
+            (self.flags & !(0x3u64 << Self::ISOLATION_SHIFT)) | (code << Self::ISOLATION_SHIFT);
+    }
+
+    #[inline]
+    const fn decode_overscroll(code: u64) -> Option<OverscrollBehavior> {
+        match code {
+            1 => Some(OverscrollBehavior::Auto),
+            2 => Some(OverscrollBehavior::Contain),
+            3 => Some(OverscrollBehavior::None),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn overscroll_x(&self) -> Option<OverscrollBehavior> {
+        Self::decode_overscroll((self.flags >> Self::OVERSCROLL_X_SHIFT) & 0x3)
+    }
+
+    #[inline]
+    pub const fn set_overscroll_x(&mut self, v: Option<OverscrollBehavior>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(o) => o as u64,
+        };
+        self.flags = (self.flags & !(0x3u64 << Self::OVERSCROLL_X_SHIFT))
+            | (code << Self::OVERSCROLL_X_SHIFT);
+    }
+
+    #[inline]
+    pub const fn overscroll_y(&self) -> Option<OverscrollBehavior> {
+        Self::decode_overscroll((self.flags >> Self::OVERSCROLL_Y_SHIFT) & 0x3)
+    }
+
+    #[inline]
+    pub const fn set_overscroll_y(&mut self, v: Option<OverscrollBehavior>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(o) => o as u64,
+        };
+        self.flags = (self.flags & !(0x3u64 << Self::OVERSCROLL_Y_SHIFT))
+            | (code << Self::OVERSCROLL_Y_SHIFT);
+    }
+
+    #[inline]
+    pub const fn float(&self) -> Option<Float> {
+        match (self.flags >> Self::FLOAT_SHIFT) & 0x7 {
+            1 => Some(Float::None),
+            2 => Some(Float::Left),
+            3 => Some(Float::Right),
+            4 => Some(Float::Start),
+            5 => Some(Float::End),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_float(&mut self, v: Option<Float>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(fl) => fl as u64,
+        };
+        self.flags = (self.flags & !(0x7u64 << Self::FLOAT_SHIFT)) | (code << Self::FLOAT_SHIFT);
+    }
+
+    #[inline]
+    pub const fn clear(&self) -> Option<Clear> {
+        match (self.flags >> Self::CLEAR_SHIFT) & 0x7 {
+            1 => Some(Clear::None),
+            2 => Some(Clear::Left),
+            3 => Some(Clear::Right),
+            4 => Some(Clear::Both),
+            5 => Some(Clear::Start),
+            6 => Some(Clear::End),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_clear(&mut self, v: Option<Clear>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(cl) => cl as u64,
+        };
+        self.flags = (self.flags & !(0x7u64 << Self::CLEAR_SHIFT)) | (code << Self::CLEAR_SHIFT);
+    }
+
+    #[inline]
+    pub const fn object_fit(&self) -> Option<ObjectFit> {
+        match (self.flags >> Self::OBJECT_FIT_SHIFT) & 0x7 {
+            1 => Some(ObjectFit::Contain),
+            2 => Some(ObjectFit::Cover),
+            3 => Some(ObjectFit::Fill),
+            4 => Some(ObjectFit::None),
+            5 => Some(ObjectFit::ScaleDown),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_object_fit(&mut self, v: Option<ObjectFit>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(of) => of as u64,
+        };
+        self.flags =
+            (self.flags & !(0x7u64 << Self::OBJECT_FIT_SHIFT)) | (code << Self::OBJECT_FIT_SHIFT);
+    }
+
+    #[inline]
+    pub const fn object_position(&self) -> Option<ObjectPosition> {
+        match (self.flags >> Self::OBJECT_POS_SHIFT) & 0xF {
+            1 => Some(ObjectPosition::Center),
+            2 => Some(ObjectPosition::Top),
+            3 => Some(ObjectPosition::Bottom),
+            4 => Some(ObjectPosition::Left),
+            5 => Some(ObjectPosition::Right),
+            6 => Some(ObjectPosition::TopLeft),
+            7 => Some(ObjectPosition::TopRight),
+            8 => Some(ObjectPosition::BottomLeft),
+            9 => Some(ObjectPosition::BottomRight),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_object_position(&mut self, v: Option<ObjectPosition>) {
+        let code: u64 = match v {
+            None => 0,
+            Some(op) => op as u64,
+        };
+        self.flags =
+            (self.flags & !(0xFu64 << Self::OBJECT_POS_SHIFT)) | (code << Self::OBJECT_POS_SHIFT);
+    }
+
+    #[inline]
+    pub const fn space_x_reverse(&self) -> bool {
+        (self.flags & Self::SPACE_X_REV_BIT) != 0
+    }
+
+    #[inline]
+    pub const fn set_space_x_reverse(&mut self, v: bool) {
+        if v {
+            self.flags |= Self::SPACE_X_REV_BIT;
+        } else {
+            self.flags &= !Self::SPACE_X_REV_BIT;
+        }
+    }
+
+    #[inline]
+    pub const fn space_y_reverse(&self) -> bool {
+        (self.flags & Self::SPACE_Y_REV_BIT) != 0
+    }
+
+    #[inline]
+    pub const fn set_space_y_reverse(&mut self, v: bool) {
+        if v {
+            self.flags |= Self::SPACE_Y_REV_BIT;
+        } else {
+            self.flags &= !Self::SPACE_Y_REV_BIT;
+        }
+    }
+
+    #[inline]
+    pub const fn ring_color(&self) -> Option<IssColor> {
+        if (self.flags & Self::HAS_RING_COLOR_BIT) != 0 {
+            Some(self.ring_color_raw)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn set_ring_color(&mut self, c: Option<IssColor>) {
+        match c {
+            Some(col) => {
+                self.ring_color_raw = col;
+                self.flags |= Self::HAS_RING_COLOR_BIT;
+            }
+            None => {
+                self.ring_color_raw = IssColor::TRANSPARENT;
+                self.flags &= !Self::HAS_RING_COLOR_BIT;
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn divide_color(&self) -> Option<IssColor> {
+        if (self.flags & Self::HAS_DIVIDE_COLOR_BIT) != 0 {
+            Some(self.divide_color_raw)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn set_divide_color(&mut self, c: Option<IssColor>) {
+        match c {
+            Some(col) => {
+                self.divide_color_raw = col;
+                self.flags |= Self::HAS_DIVIDE_COLOR_BIT;
+            }
+            None => {
+                self.divide_color_raw = IssColor::TRANSPARENT;
+                self.flags &= !Self::HAS_DIVIDE_COLOR_BIT;
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn order(&self) -> Option<i32> {
+        if (self.flags & Self::HAS_ORDER_BIT) != 0 {
+            Some(self.order_raw as i32)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn set_order(&mut self, o: Option<i32>) {
+        match o {
+            Some(v) => {
+                self.order_raw = if v > i16::MAX as i32 {
+                    i16::MAX
+                } else if v < i16::MIN as i32 {
+                    i16::MIN
+                } else {
+                    v as i16
+                };
+                self.flags |= Self::HAS_ORDER_BIT;
+            }
+            None => {
+                self.order_raw = 0;
+                self.flags &= !Self::HAS_ORDER_BIT;
+            }
+        }
+    }
 
     pub const fn is_empty(&self) -> bool {
         self.min_width.is_none()
@@ -3524,48 +4005,22 @@ impl ColdLayout {
             && self.block_size.is_none()
             && self.min_block_size.is_none()
             && self.max_block_size.is_none()
-            && self.space_x.is_none()
-            && self.space_y.is_none()
-            && !self.space_x_reverse
-            && !self.space_y_reverse
-            && self.aspect_ratio.is_none()
-            && self.columns.is_none()
-            && self.break_before.is_none()
-            && self.break_after.is_none()
-            && self.break_inside.is_none()
-            && self.box_decoration_break.is_none()
-            && self.box_sizing.is_none()
-            && self.visibility.is_none()
-            && self.isolation.is_none()
-            && self.overscroll_x.is_none()
-            && self.overscroll_y.is_none()
-            && self.float.is_none()
-            && self.clear.is_none()
-            && self.object_fit.is_none()
-            && self.object_position.is_none()
             && self.flex_basis.is_none()
-            && self.flex_grow.is_none()
-            && self.flex_shrink.is_none()
-            && self.order.is_none()
-            && self.grid_template_columns.is_none()
-            && self.grid_template_rows.is_none()
-            && self.grid_col_start.is_none()
-            && self.grid_col_end.is_none()
-            && self.grid_row_start.is_none()
-            && self.grid_row_end.is_none()
-            && self.grid_auto_flow.is_none()
-            && self.grid_auto_columns.is_none()
-            && self.grid_auto_rows.is_none()
             && self.pos_top.is_none()
             && self.pos_right.is_none()
             && self.pos_bottom.is_none()
             && self.pos_left.is_none()
-            && self.z_index.is_none()
+            && self.space_x.is_none()
+            && self.space_y.is_none()
+            && self.flex_grow.is_none()
+            && self.flex_shrink.is_none()
             && self.ring_width.is_none()
-            && self.ring_color.is_none()
             && self.divide_x.is_none()
             && self.divide_y.is_none()
-            && self.divide_color.is_none()
+            && self.aspect_ratio.is_none()
+            && self.columns.is_none()
+            && self.flags == 0
+            && self.z_index.is_none()
     }
 }
 
@@ -3607,6 +4062,9 @@ pub struct ColdBackground {
     /// Bitflags for gradient stop colors:
     /// bit 0: `has_from`, bit 1: `has_via`, bit 2: `has_to`, bit 3: `via_cleared`.
     pub color_mask: u8,
+    /// Packed stop color keywords (`0=none/color, 1=inherit, 2=current`):
+    /// bits `0..2`: `from`, bits `2..4`: `via`, bits `4..6`: `to`.
+    pub stop_keywords: u8,
 }
 
 impl Default for ColdBackground {
@@ -3654,7 +4112,68 @@ impl ColdBackground {
         coord_units: 0,
         size_meta: 0,
         color_mask: 0,
+        stop_keywords: 0,
     };
+
+    #[inline]
+    const fn decode_stop_kw(code: u8) -> Option<BgColorKeyword> {
+        match code {
+            1 => Some(BgColorKeyword::Inherit),
+            2 => Some(BgColorKeyword::Current),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    const fn encode_stop_kw(kw: Option<BgColorKeyword>) -> u8 {
+        match kw {
+            None => 0,
+            Some(BgColorKeyword::Inherit) => 1,
+            Some(BgColorKeyword::Current) => 2,
+        }
+    }
+
+    #[inline]
+    pub const fn from_color_keyword(&self) -> Option<BgColorKeyword> {
+        Self::decode_stop_kw(self.stop_keywords & 0x3)
+    }
+
+    #[inline]
+    pub const fn set_from_color_keyword(&mut self, kw: Option<BgColorKeyword>) {
+        self.stop_keywords = (self.stop_keywords & !0x3) | Self::encode_stop_kw(kw);
+        if kw.is_some() {
+            self.from_color_raw = IssColor::TRANSPARENT;
+            self.color_mask &= !Self::COLOR_FROM;
+        }
+    }
+
+    #[inline]
+    pub const fn via_color_keyword(&self) -> Option<BgColorKeyword> {
+        Self::decode_stop_kw((self.stop_keywords >> 2) & 0x3)
+    }
+
+    #[inline]
+    pub const fn set_via_color_keyword(&mut self, kw: Option<BgColorKeyword>) {
+        self.stop_keywords = (self.stop_keywords & !(0x3 << 2)) | (Self::encode_stop_kw(kw) << 2);
+        if kw.is_some() {
+            self.via_color_raw = IssColor::TRANSPARENT;
+            self.color_mask &= !(Self::COLOR_VIA | Self::COLOR_VIA_CLEARED);
+        }
+    }
+
+    #[inline]
+    pub const fn to_color_keyword(&self) -> Option<BgColorKeyword> {
+        Self::decode_stop_kw((self.stop_keywords >> 4) & 0x3)
+    }
+
+    #[inline]
+    pub const fn set_to_color_keyword(&mut self, kw: Option<BgColorKeyword>) {
+        self.stop_keywords = (self.stop_keywords & !(0x3 << 4)) | (Self::encode_stop_kw(kw) << 4);
+        if kw.is_some() {
+            self.to_color_raw = IssColor::TRANSPARENT;
+            self.color_mask &= !Self::COLOR_TO;
+        }
+    }
 
     #[inline]
     const fn decode_coord(val: OptF32, is_px: bool) -> Option<BgCoord> {
@@ -3824,6 +4343,7 @@ impl ColdBackground {
             Some(c) => {
                 self.from_color_raw = c;
                 self.color_mask |= Self::COLOR_FROM;
+                self.stop_keywords &= !0x3;
             }
             None => {
                 self.from_color_raw = IssColor::TRANSPARENT;
@@ -3847,6 +4367,7 @@ impl ColdBackground {
             Some(c) => {
                 self.via_color_raw = c;
                 self.color_mask = (self.color_mask | Self::COLOR_VIA) & !Self::COLOR_VIA_CLEARED;
+                self.stop_keywords &= !(0x3 << 2);
             }
             None => {
                 self.via_color_raw = IssColor::TRANSPARENT;
@@ -3860,6 +4381,7 @@ impl ColdBackground {
         self.via_color_raw = IssColor::TRANSPARENT;
         self.via_pos = OptF32::NONE;
         self.color_mask = (self.color_mask & !Self::COLOR_VIA) | Self::COLOR_VIA_CLEARED;
+        self.stop_keywords &= !(0x3 << 2);
     }
 
     #[inline]
@@ -3882,6 +4404,7 @@ impl ColdBackground {
             Some(c) => {
                 self.to_color_raw = c;
                 self.color_mask |= Self::COLOR_TO;
+                self.stop_keywords &= !(0x3 << 4);
             }
             None => {
                 self.to_color_raw = IssColor::TRANSPARENT;
@@ -3908,6 +4431,7 @@ impl ColdBackground {
             && self.grad_at_y_val.is_none()
             && self.interp.is_none()
             && self.color_mask == 0
+            && self.stop_keywords == 0
             && self.from_pos.is_none()
             && self.via_pos.is_none()
             && self.to_pos.is_none()
@@ -3939,11 +4463,14 @@ impl ColdBackground {
 }
 
 /// Out-of-line per-side border color, border style, divide style, and outline storage
-/// (0 bytes on simple or uniform solid-border widgets).
+/// (`<= 40 bytes`, 0 bytes on simple or uniform solid-border widgets).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdBorderOutline {
-    /// Per-side border color overrides `[top, right, bottom, left]`.
-    pub side_colors: [Option<IssColor>; 4],
+    /// Per-side border color payloads `[top, right, bottom, left]`.
+    pub side_colors_raw: [IssColor; 4],
+    /// 2-bit per-side state (`0=none, 1=color, 2=current, 3=inherit`):
+    /// bits `0..2` top, `2..4` right, `4..6` bottom, `6..8` left.
+    pub side_color_meta: u8,
     pub border_color_keyword: Option<BorderColorKeyword>,
     pub border_style: Option<BorderStyle>,
     pub divide_style: Option<BorderStyle>,
@@ -3965,7 +4492,8 @@ impl Default for ColdBorderOutline {
 
 impl ColdBorderOutline {
     pub const EMPTY: Self = Self {
-        side_colors: [None; 4],
+        side_colors_raw: [IssColor::TRANSPARENT; 4],
+        side_color_meta: 0,
         border_color_keyword: None,
         border_style: None,
         divide_style: None,
@@ -3978,11 +4506,82 @@ impl ColdBorderOutline {
         outline_offset: OptF32::NONE,
     };
 
+    #[inline]
+    pub const fn side_color(&self, side: usize) -> Option<IssColor> {
+        if ((self.side_color_meta >> (side * 2)) & 0x3) == 1 {
+            Some(self.side_colors_raw[side])
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn side_color_keyword(&self, side: usize) -> Option<BorderColorKeyword> {
+        match (self.side_color_meta >> (side * 2)) & 0x3 {
+            2 => Some(BorderColorKeyword::Current),
+            3 => Some(BorderColorKeyword::Inherit),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn side_colors(&self) -> [Option<IssColor>; 4] {
+        [
+            self.side_color(0),
+            self.side_color(1),
+            self.side_color(2),
+            self.side_color(3),
+        ]
+    }
+
+    #[inline]
+    pub const fn side_color_keywords(&self) -> [Option<BorderColorKeyword>; 4] {
+        [
+            self.side_color_keyword(0),
+            self.side_color_keyword(1),
+            self.side_color_keyword(2),
+            self.side_color_keyword(3),
+        ]
+    }
+
+    #[inline]
+    pub const fn set_side_color(&mut self, mask: u8, color: IssColor) {
+        let mut i = 0;
+        while i < 4 {
+            if (mask & (1u8 << i)) != 0 {
+                self.side_colors_raw[i] = color;
+                let shift = i * 2;
+                self.side_color_meta = (self.side_color_meta & !(0x3 << shift)) | (1 << shift);
+            }
+            i += 1;
+        }
+    }
+
+    #[inline]
+    pub const fn set_side_color_keyword(&mut self, mask: u8, kw: BorderColorKeyword) {
+        let code: u8 = match kw {
+            BorderColorKeyword::Current => 2,
+            BorderColorKeyword::Inherit => 3,
+        };
+        let mut i = 0;
+        while i < 4 {
+            if (mask & (1u8 << i)) != 0 {
+                self.side_colors_raw[i] = IssColor::TRANSPARENT;
+                let shift = i * 2;
+                self.side_color_meta = (self.side_color_meta & !(0x3 << shift)) | (code << shift);
+            }
+            i += 1;
+        }
+    }
+
+    #[inline]
+    pub const fn clear_side_colors(&mut self) {
+        self.side_colors_raw = [IssColor::TRANSPARENT; 4];
+        self.side_color_meta = 0;
+    }
+
     pub const fn is_empty(&self) -> bool {
-        self.side_colors[0].is_none()
-            && self.side_colors[1].is_none()
-            && self.side_colors[2].is_none()
-            && self.side_colors[3].is_none()
+        self.side_color_meta == 0
             && self.border_color_keyword.is_none()
             && self.border_style.is_none()
             && self.divide_style.is_none()
@@ -3997,10 +4596,7 @@ impl ColdBorderOutline {
 
     #[inline]
     pub const fn has_per_side_colors(&self) -> bool {
-        self.side_colors[0].is_some()
-            || self.side_colors[1].is_some()
-            || self.side_colors[2].is_some()
-            || self.side_colors[3].is_some()
+        self.side_color_meta != 0
     }
 
     #[inline]
@@ -8053,10 +8649,11 @@ impl ColdInteractivity {
 }
 
 /// Combined cold bundle allocated only when a widget combines multiple cold families
-/// (e.g. cold layout + gradient background + custom border/outline + effects + filters + transforms + motion/svg).
+/// (e.g. cold layout + grid + gradient background + custom border/outline + effects + filters + transforms + motion/svg).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdFull {
     pub layout: ColdLayout,
+    pub grid: ColdGrid,
     pub bg: ColdBackground,
     pub border: ColdBorderOutline,
     pub effects: ColdEffects,
@@ -8076,6 +8673,7 @@ impl Default for ColdFull {
 impl ColdFull {
     pub const EMPTY: Self = Self {
         layout: ColdLayout::EMPTY,
+        grid: ColdGrid::EMPTY,
         bg: ColdBackground::EMPTY,
         border: ColdBorderOutline::EMPTY,
         effects: ColdEffects::EMPTY,
@@ -8091,6 +8689,7 @@ impl ColdFull {
 pub enum StaticCold {
     None,
     Layout(&'static ColdLayout),
+    Grid(&'static ColdGrid),
     Bg(&'static ColdBackground),
     Border(&'static ColdBorderOutline),
     Effects(&'static ColdEffects),
@@ -8107,14 +8706,16 @@ impl StaticCold {
         match self {
             Self::Layout(l) => Some(l),
             Self::Full(f) => Some(&f.layout),
-            Self::None
-            | Self::Bg(_)
-            | Self::Border(_)
-            | Self::Effects(_)
-            | Self::Filters(_)
-            | Self::Transforms(_)
-            | Self::Motion(_)
-            | Self::Interactivity(_) => None,
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn grid(self) -> Option<&'static ColdGrid> {
+        match self {
+            Self::Grid(g) => Some(g),
+            Self::Full(f) => Some(&f.grid),
+            _ => None,
         }
     }
 
@@ -8123,14 +8724,7 @@ impl StaticCold {
         match self {
             Self::Bg(b) => Some(b),
             Self::Full(f) => Some(&f.bg),
-            Self::None
-            | Self::Layout(_)
-            | Self::Border(_)
-            | Self::Effects(_)
-            | Self::Filters(_)
-            | Self::Transforms(_)
-            | Self::Motion(_)
-            | Self::Interactivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8139,14 +8733,7 @@ impl StaticCold {
         match self {
             Self::Border(bo) => Some(bo),
             Self::Full(f) => Some(&f.border),
-            Self::None
-            | Self::Layout(_)
-            | Self::Bg(_)
-            | Self::Effects(_)
-            | Self::Filters(_)
-            | Self::Transforms(_)
-            | Self::Motion(_)
-            | Self::Interactivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8155,14 +8742,7 @@ impl StaticCold {
         match self {
             Self::Effects(e) => Some(e),
             Self::Full(f) => Some(&f.effects),
-            Self::None
-            | Self::Layout(_)
-            | Self::Bg(_)
-            | Self::Border(_)
-            | Self::Filters(_)
-            | Self::Transforms(_)
-            | Self::Motion(_)
-            | Self::Interactivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8171,14 +8751,7 @@ impl StaticCold {
         match self {
             Self::Filters(fi) => Some(fi),
             Self::Full(f) => Some(&f.filters),
-            Self::None
-            | Self::Layout(_)
-            | Self::Bg(_)
-            | Self::Border(_)
-            | Self::Effects(_)
-            | Self::Transforms(_)
-            | Self::Motion(_)
-            | Self::Interactivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8187,14 +8760,7 @@ impl StaticCold {
         match self {
             Self::Transforms(tr) => Some(tr),
             Self::Full(f) => Some(&f.transforms),
-            Self::None
-            | Self::Layout(_)
-            | Self::Bg(_)
-            | Self::Border(_)
-            | Self::Effects(_)
-            | Self::Filters(_)
-            | Self::Motion(_)
-            | Self::Interactivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8203,14 +8769,7 @@ impl StaticCold {
         match self {
             Self::Motion(m) => Some(m),
             Self::Full(f) => Some(&f.motion),
-            Self::None
-            | Self::Layout(_)
-            | Self::Bg(_)
-            | Self::Border(_)
-            | Self::Effects(_)
-            | Self::Filters(_)
-            | Self::Transforms(_)
-            | Self::Interactivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8219,14 +8778,7 @@ impl StaticCold {
         match self {
             Self::Interactivity(ia) => Some(ia),
             Self::Full(f) => Some(&f.interactivity),
-            Self::None
-            | Self::Layout(_)
-            | Self::Bg(_)
-            | Self::Border(_)
-            | Self::Effects(_)
-            | Self::Filters(_)
-            | Self::Transforms(_)
-            | Self::Motion(_) => None,
+            _ => None,
         }
     }
 }
@@ -8237,7 +8789,7 @@ pub const fn compute_features(
     cold: Option<&ColdLayout>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_all(hot, cold, None, None, None, None, None, None, None, typo)
+    compute_features_all(hot, cold, None, None, None, None, None, None, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot, cold layout, cold background,
@@ -8250,15 +8802,16 @@ pub const fn compute_features_full(
     effects: Option<&ColdEffects>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_all(hot, cold, bg, border, effects, None, None, None, None, typo)
+    compute_features_all(hot, cold, None, bg, border, effects, None, None, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot and ALL cold storage families
-/// (layout, background, border/outline, effects, filters, transforms, motion/svg, interactivity, and typography).
+/// (layout, grid, background, border/outline, effects, filters, transforms, motion/svg, interactivity, and typography).
 #[allow(clippy::too_many_arguments)]
 pub const fn compute_features_all(
     hot: &HotStyle,
     cold: Option<&ColdLayout>,
+    grid: Option<&ColdGrid>,
     bg: Option<&ColdBackground>,
     border: Option<&ColdBorderOutline>,
     effects: Option<&ColdEffects>,
@@ -8303,7 +8856,7 @@ pub const fn compute_features_all(
                 || c.block_size.is_some()
                 || c.min_block_size.is_some()
                 || c.max_block_size.is_some()
-                || matches!(c.box_sizing, Some(BoxSizing::Content))
+                || matches!(c.box_sizing(), Some(BoxSizing::Content))
                 || matches!(
                     c.max_width,
                     Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_))
@@ -8319,16 +8872,20 @@ pub const fn compute_features_all(
         if c.ring_width.is_some() && c.ring_width.unwrap_or(0.0) > 0.0 {
             bits |= FeatureFlags::HAS_RING.0;
         }
-        if c.space_x.is_some() || c.space_y.is_some() || c.space_x_reverse || c.space_y_reverse {
+        if c.space_x.is_some()
+            || c.space_y.is_some()
+            || c.space_x_reverse()
+            || c.space_y_reverse()
+        {
             bits |= FeatureFlags::HAS_SPACE_BETWEEN.0;
         }
-        if matches!(c.visibility, Some(Visibility::Hidden | Visibility::Collapse)) {
+        if matches!(c.visibility(), Some(Visibility::Hidden | Visibility::Collapse)) {
             bits |= FeatureFlags::HAS_VISIBILITY_OR_HIDDEN.0;
         }
-        if matches!(c.isolation, Some(Isolation::Isolate)) {
+        if matches!(c.isolation(), Some(Isolation::Isolate)) {
             bits |= FeatureFlags::HAS_ISOLATION.0;
         }
-        if c.float.is_some() || c.clear.is_some() {
+        if c.float().is_some() || c.clear().is_some() {
             bits |= FeatureFlags::HAS_FLOAT_OR_CLEAR.0;
         }
     }
@@ -8348,7 +8905,7 @@ pub const fn compute_features_all(
 
     let cold_breaks = match cold {
         Some(c) => {
-            c.break_before.is_some() || c.break_after.is_some() || c.break_inside.is_some()
+            c.break_before().is_some() || c.break_after().is_some() || c.break_inside().is_some()
         }
         None => false,
     };
@@ -8361,11 +8918,7 @@ pub const fn compute_features_all(
             c.flex_basis.is_some()
                 || c.flex_grow.is_some()
                 || c.flex_shrink.is_some()
-                || c.order.is_some()
-                || c.grid_col_start.is_some()
-                || c.grid_col_end.is_some()
-                || c.grid_row_start.is_some()
-                || c.grid_row_end.is_some()
+                || c.order().is_some()
                 || c.min_width.is_some()
                 || c.min_height.is_some()
                 || c.max_height.is_some()
@@ -8376,11 +8929,21 @@ pub const fn compute_features_all(
         }
         None => false,
     };
+    let grid_item_meta = match grid {
+        Some(g) => {
+            g.grid_col_start.is_some()
+                || g.grid_col_end.is_some()
+                || g.grid_row_start.is_some()
+                || g.grid_row_end.is_some()
+        }
+        None => false,
+    };
     let typo_flex_grid = match typo {
         Some(t) => t.vertical_align.is_some(),
         None => false,
     };
     if cold_flex_grid
+        || grid_item_meta
         || typo_flex_grid
         || hot.flags.align_self().is_some()
         || hot.flags.justify_self().is_some()
@@ -8506,7 +9069,7 @@ pub const fn compute_features_all(
     FeatureFlags(bits)
 }
 
-/// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdBackground`], [`ColdBorderOutline`],
+/// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdGrid`], [`ColdBackground`], [`ColdBorderOutline`],
 /// [`ColdEffects`], [`ColdFilters`], [`ColdTransforms`], [`ColdMotionSvg`], and [`ColdInteractivity`].
 /// Single-pointer payload variants keep `size_of::<ColdStorage>() == 16 B` and `size_of::<IssStyle>() <= 192 B`.
 #[derive(Debug, Clone, Default)]
@@ -8514,6 +9077,7 @@ pub enum ColdStorage {
     #[default]
     None,
     Static(&'static ColdLayout),
+    StaticGrid(&'static ColdGrid),
     StaticBg(&'static ColdBackground),
     StaticBorder(&'static ColdBorderOutline),
     StaticEffects(&'static ColdEffects),
@@ -8523,6 +9087,7 @@ pub enum ColdStorage {
     StaticInteractivity(&'static ColdInteractivity),
     StaticFull(&'static ColdFull),
     Owned(Box<ColdLayout>),
+    OwnedGrid(Box<ColdGrid>),
     OwnedBg(Box<ColdBackground>),
     OwnedBorder(Box<ColdBorderOutline>),
     OwnedEffects(Box<ColdEffects>),
@@ -8541,21 +9106,18 @@ impl ColdStorage {
             Self::Owned(b) => Some(b),
             Self::StaticFull(f) => Some(&f.layout),
             Self::OwnedFull(f) => Some(&f.layout),
-            Self::None
-            | Self::StaticBg(_)
-            | Self::StaticBorder(_)
-            | Self::StaticEffects(_)
-            | Self::StaticFilters(_)
-            | Self::StaticTransforms(_)
-            | Self::StaticMotion(_)
-            | Self::StaticInteractivity(_)
-            | Self::OwnedBg(_)
-            | Self::OwnedBorder(_)
-            | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_)
-            | Self::OwnedInteractivity(_) => None,
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn grid_ref(&self) -> Option<&ColdGrid> {
+        match self {
+            Self::StaticGrid(g) => Some(g),
+            Self::OwnedGrid(g) => Some(g),
+            Self::StaticFull(f) => Some(&f.grid),
+            Self::OwnedFull(f) => Some(&f.grid),
+            _ => None,
         }
     }
 
@@ -8566,21 +9128,7 @@ impl ColdStorage {
             Self::OwnedBg(b) => Some(b),
             Self::StaticFull(f) => Some(&f.bg),
             Self::OwnedFull(f) => Some(&f.bg),
-            Self::None
-            | Self::Static(_)
-            | Self::StaticBorder(_)
-            | Self::StaticEffects(_)
-            | Self::StaticFilters(_)
-            | Self::StaticTransforms(_)
-            | Self::StaticMotion(_)
-            | Self::StaticInteractivity(_)
-            | Self::Owned(_)
-            | Self::OwnedBorder(_)
-            | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_)
-            | Self::OwnedInteractivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8591,21 +9139,7 @@ impl ColdStorage {
             Self::OwnedBorder(bo) => Some(bo),
             Self::StaticFull(f) => Some(&f.border),
             Self::OwnedFull(f) => Some(&f.border),
-            Self::None
-            | Self::Static(_)
-            | Self::StaticBg(_)
-            | Self::StaticEffects(_)
-            | Self::StaticFilters(_)
-            | Self::StaticTransforms(_)
-            | Self::StaticMotion(_)
-            | Self::StaticInteractivity(_)
-            | Self::Owned(_)
-            | Self::OwnedBg(_)
-            | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_)
-            | Self::OwnedInteractivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8616,21 +9150,7 @@ impl ColdStorage {
             Self::OwnedEffects(e) => Some(e),
             Self::StaticFull(f) => Some(&f.effects),
             Self::OwnedFull(f) => Some(&f.effects),
-            Self::None
-            | Self::Static(_)
-            | Self::StaticBg(_)
-            | Self::StaticBorder(_)
-            | Self::StaticFilters(_)
-            | Self::StaticTransforms(_)
-            | Self::StaticMotion(_)
-            | Self::StaticInteractivity(_)
-            | Self::Owned(_)
-            | Self::OwnedBg(_)
-            | Self::OwnedBorder(_)
-            | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_)
-            | Self::OwnedInteractivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8641,21 +9161,7 @@ impl ColdStorage {
             Self::OwnedFilters(fi) => Some(fi),
             Self::StaticFull(f) => Some(&f.filters),
             Self::OwnedFull(f) => Some(&f.filters),
-            Self::None
-            | Self::Static(_)
-            | Self::StaticBg(_)
-            | Self::StaticBorder(_)
-            | Self::StaticEffects(_)
-            | Self::StaticTransforms(_)
-            | Self::StaticMotion(_)
-            | Self::StaticInteractivity(_)
-            | Self::Owned(_)
-            | Self::OwnedBg(_)
-            | Self::OwnedBorder(_)
-            | Self::OwnedEffects(_)
-            | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_)
-            | Self::OwnedInteractivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8666,21 +9172,7 @@ impl ColdStorage {
             Self::OwnedTransforms(tr) => Some(tr),
             Self::StaticFull(f) => Some(&f.transforms),
             Self::OwnedFull(f) => Some(&f.transforms),
-            Self::None
-            | Self::Static(_)
-            | Self::StaticBg(_)
-            | Self::StaticBorder(_)
-            | Self::StaticEffects(_)
-            | Self::StaticFilters(_)
-            | Self::StaticMotion(_)
-            | Self::StaticInteractivity(_)
-            | Self::Owned(_)
-            | Self::OwnedBg(_)
-            | Self::OwnedBorder(_)
-            | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_)
-            | Self::OwnedMotion(_)
-            | Self::OwnedInteractivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8691,21 +9183,7 @@ impl ColdStorage {
             Self::OwnedMotion(m) => Some(m),
             Self::StaticFull(f) => Some(&f.motion),
             Self::OwnedFull(f) => Some(&f.motion),
-            Self::None
-            | Self::Static(_)
-            | Self::StaticBg(_)
-            | Self::StaticBorder(_)
-            | Self::StaticEffects(_)
-            | Self::StaticFilters(_)
-            | Self::StaticTransforms(_)
-            | Self::StaticInteractivity(_)
-            | Self::Owned(_)
-            | Self::OwnedBg(_)
-            | Self::OwnedBorder(_)
-            | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_)
-            | Self::OwnedInteractivity(_) => None,
+            _ => None,
         }
     }
 
@@ -8716,27 +9194,14 @@ impl ColdStorage {
             Self::OwnedInteractivity(ia) => Some(ia),
             Self::StaticFull(f) => Some(&f.interactivity),
             Self::OwnedFull(f) => Some(&f.interactivity),
-            Self::None
-            | Self::Static(_)
-            | Self::StaticBg(_)
-            | Self::StaticBorder(_)
-            | Self::StaticEffects(_)
-            | Self::StaticFilters(_)
-            | Self::StaticTransforms(_)
-            | Self::StaticMotion(_)
-            | Self::Owned(_)
-            | Self::OwnedBg(_)
-            | Self::OwnedBorder(_)
-            | Self::OwnedEffects(_)
-            | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_) => None,
+            _ => None,
         }
     }
 
     fn promote_to_full(&mut self) -> &mut ColdFull {
         let full = ColdFull {
             layout: self.as_ref().copied().unwrap_or(ColdLayout::EMPTY),
+            grid: self.grid_ref().copied().unwrap_or(ColdGrid::EMPTY),
             bg: self.bg_ref().copied().unwrap_or(ColdBackground::EMPTY),
             border: self.border_ref().copied().unwrap_or(ColdBorderOutline::EMPTY),
             effects: self.effects_ref().copied().unwrap_or(ColdEffects::EMPTY),
@@ -8773,6 +9238,30 @@ impl ColdStorage {
             Self::Owned(b) => b,
             Self::OwnedFull(f) => &mut f.layout,
             _ => &mut self.promote_to_full().layout,
+        }
+    }
+
+    #[inline]
+    pub fn make_mut_grid(&mut self) -> &mut ColdGrid {
+        match self {
+            Self::None => {
+                *self = Self::OwnedGrid(Box::new(ColdGrid::EMPTY));
+                match self {
+                    Self::OwnedGrid(g) => g,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticGrid(s) => {
+                let copy = **s;
+                *self = Self::OwnedGrid(Box::new(copy));
+                match self {
+                    Self::OwnedGrid(g) => g,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedGrid(g) => g,
+            Self::OwnedFull(f) => &mut f.grid,
+            _ => &mut self.promote_to_full().grid,
         }
     }
 
@@ -8949,6 +9438,8 @@ impl PartialEq for ColdStorage {
     fn eq(&self, other: &Self) -> bool {
         let la = self.as_ref().unwrap_or(&ColdLayout::EMPTY);
         let lb = other.as_ref().unwrap_or(&ColdLayout::EMPTY);
+        let ga = self.grid_ref().unwrap_or(&ColdGrid::EMPTY);
+        let gb = other.grid_ref().unwrap_or(&ColdGrid::EMPTY);
         let ba = self.bg_ref().unwrap_or(&ColdBackground::EMPTY);
         let bb = other.bg_ref().unwrap_or(&ColdBackground::EMPTY);
         let boa = self.border_ref().unwrap_or(&ColdBorderOutline::EMPTY);
@@ -8964,6 +9455,7 @@ impl PartialEq for ColdStorage {
         let iaa = self.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY);
         let iab = other.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY);
         la == lb
+            && ga == gb
             && ba == bb
             && boa == bob
             && ea == eb
@@ -8974,7 +9466,7 @@ impl PartialEq for ColdStorage {
     }
 }
 
-/// Conditional variant bitmask (`sm:`, `md:`, `lg:`, `xl:`, `dark:`, `hover:`, `active:`, `focus:`, `disabled:`, and combinations).
+/// Conditional variant bitmask (`sm:`, `md:`, `lg:`, `xl:`, `2xl:`, `dark:`, `hover:`, `active:`, `focus:`, `focus-visible:`, `disabled:`, important precedence, and combinations).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(transparent)]
 pub struct VariantKey(pub u16);
@@ -8990,10 +9482,15 @@ impl VariantKey {
     pub const ACTIVE: Self = Self(1 << 6);
     pub const FOCUS: Self = Self(1 << 7);
     pub const DISABLED: Self = Self(1 << 8);
+    pub const XXL: Self = Self(1 << 9);
+    pub const FOCUS_VISIBLE: Self = Self(1 << 10);
+    pub const IMPORTANT: Self = Self(1 << 11);
 
-    pub const BREAKPOINT_MASK: u16 = Self::SM.0 | Self::MD.0 | Self::LG.0 | Self::XL.0;
-    pub const STATE_MASK: u16 = Self::HOVER.0 | Self::ACTIVE.0 | Self::FOCUS.0 | Self::DISABLED.0;
-    pub const CONTEXT_MASK: u16 = Self::BREAKPOINT_MASK | Self::DARK.0;
+    pub const BREAKPOINT_MASK: u16 =
+        Self::SM.0 | Self::MD.0 | Self::LG.0 | Self::XL.0 | Self::XXL.0;
+    pub const STATE_MASK: u16 =
+        Self::HOVER.0 | Self::ACTIVE.0 | Self::FOCUS.0 | Self::FOCUS_VISIBLE.0 | Self::DISABLED.0;
+    pub const CONTEXT_MASK: u16 = Self::BREAKPOINT_MASK | Self::DARK.0 | Self::IMPORTANT.0;
 
     #[inline]
     pub const fn union(self, other: Self) -> Self {
@@ -9026,15 +9523,30 @@ impl VariantKey {
     }
 
     #[inline]
+    pub const fn has_important(self) -> bool {
+        (self.0 & Self::IMPORTANT.0) != 0
+    }
+
+    #[inline]
     pub const fn state_bits(self) -> Self {
         Self(self.0 & Self::STATE_MASK)
     }
 
-    /// Cascade precedence rank for responsive+dark replay (`base < sm < md < lg < xl`, then `dark` combos).
+    #[inline]
+    pub const fn matches_states(self, active_states: Self) -> bool {
+        let req = self.0 & Self::STATE_MASK;
+        req == 0 || (active_states.0 & req) == req
+    }
+
+    /// Cascade precedence rank for responsive+dark+important replay
+    /// (`base < sm < md < lg < xl < 2xl`, then `dark` combos, then `!important` layer `12..=23`).
     #[inline]
     pub const fn cascade_rank(self) -> u8 {
-        let dark_rank = if self.has_dark() { 5 } else { 0 };
-        let bp_rank = if self.contains(Self::XL) {
+        let imp_rank = if self.has_important() { 12 } else { 0 };
+        let dark_rank = if self.has_dark() { 6 } else { 0 };
+        let bp_rank = if self.contains(Self::XXL) {
+            5
+        } else if self.contains(Self::XL) {
             4
         } else if self.contains(Self::LG) {
             3
@@ -9045,7 +9557,7 @@ impl VariantKey {
         } else {
             0
         };
-        dark_rank + bp_rank
+        imp_rank + dark_rank + bp_rank
     }
 
     #[inline]
@@ -9060,6 +9572,9 @@ impl VariantKey {
             return false;
         }
         if self.contains(Self::XL) && viewport_width < Breakpoint::XL_PX {
+            return false;
+        }
+        if self.contains(Self::XXL) && viewport_width < Breakpoint::XXL_PX {
             return false;
         }
         true
@@ -9191,11 +9706,14 @@ pub enum StyleOp {
     BgConic(f32),
     BgInterp(GradientInterp),
     BgFromColor(IssColor),
+    BgFromColorKeyword(BgColorKeyword),
     BgFromPos(f32),
     BgViaColor(IssColor),
+    BgViaColorKeyword(BgColorKeyword),
     BgViaPos(f32),
     BgViaNone,
     BgToColor(IssColor),
+    BgToColorKeyword(BgColorKeyword),
     BgToPos(f32),
     BgImageStrReset,
     BgImageStrChunk { len: u8, bytes: [u8; 10] },
@@ -9205,6 +9723,7 @@ pub enum StyleOp {
     BorderWidth { mask: u8, px: f32 },
     BorderColor(IssColor),
     BorderSideColor { mask: u8, color: IssColor },
+    BorderSideColorKeyword { mask: u8, kw: BorderColorKeyword },
     BorderColorKeyword(BorderColorKeyword),
     BorderStyle(BorderStyle),
     BorderRadius { mask: u8, px: f32 },
@@ -9490,7 +10009,7 @@ impl VariantStorage {
     }
 }
 
-/// Interactive state overrides extracted from `hover:*`, `active:*`, `focus:*`, `disabled:*` entries.
+/// Interactive state overrides extracted from `hover:*`, `active:*`, `focus:*`, `focus-visible:*`, `disabled:*` entries.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct StateStyle {
     pub bg: Option<IssColor>,
@@ -9500,6 +10019,10 @@ pub struct StateStyle {
     pub border_radius: Option<[f32; 4]>,
     pub ring_width: Option<f32>,
     pub ring_color: Option<IssColor>,
+    pub outline_width: Option<f32>,
+    pub outline_color: Option<OutlineColor>,
+    pub outline_style: Option<OutlineStyle>,
+    pub outline_offset: Option<f32>,
     pub shadow: Option<ShadowPreset>,
     pub opacity: Option<f32>,
     pub cursor: Option<Cursor>,
@@ -9516,6 +10039,10 @@ impl StateStyle {
         border_radius: None,
         ring_width: None,
         ring_color: None,
+        outline_width: None,
+        outline_color: None,
+        outline_style: None,
+        outline_offset: None,
         shadow: None,
         opacity: None,
         cursor: None,
@@ -9531,6 +10058,10 @@ impl StateStyle {
             && self.border_radius.is_none()
             && self.ring_width.is_none()
             && self.ring_color.is_none()
+            && self.outline_width.is_none()
+            && self.outline_color.is_none()
+            && self.outline_style.is_none()
+            && self.outline_offset.is_none()
             && self.shadow.is_none()
             && self.opacity.is_none()
             && self.cursor.is_none()
@@ -9547,6 +10078,10 @@ impl StateStyle {
             border_radius: overlay.border_radius.or(self.border_radius),
             ring_width: overlay.ring_width.or(self.ring_width),
             ring_color: overlay.ring_color.or(self.ring_color),
+            outline_width: overlay.outline_width.or(self.outline_width),
+            outline_color: overlay.outline_color.or(self.outline_color),
+            outline_style: overlay.outline_style.or(self.outline_style),
+            outline_offset: overlay.outline_offset.or(self.outline_offset),
             shadow: overlay.shadow.or(self.shadow),
             opacity: overlay.opacity.or(self.opacity),
             cursor: overlay.cursor.or(self.cursor),
@@ -9572,6 +10107,10 @@ impl StateStyle {
             }
             StyleOp::RingWidth(w) => self.ring_width = Some(w),
             StyleOp::RingColor(c) => self.ring_color = Some(c),
+            StyleOp::OutlineWidth(w) => self.outline_width = Some(w),
+            StyleOp::OutlineColor(c) => self.outline_color = Some(c),
+            StyleOp::OutlineStyle(s) => self.outline_style = Some(s),
+            StyleOp::OutlineOffset(o) => self.outline_offset = Some(o),
             StyleOp::Shadow(sh) => self.shadow = Some(sh),
             StyleOp::Opacity(op) => self.opacity = Some(op),
             StyleOp::Cursor(c) => self.cursor = Some(c),
@@ -9623,6 +10162,11 @@ impl TwStyle {
     #[inline]
     pub const fn cold(self) -> Option<&'static ColdLayout> {
         self.0.cold.layout()
+    }
+
+    #[inline]
+    pub const fn cold_grid(self) -> Option<&'static ColdGrid> {
+        self.0.cold.grid()
     }
 
     #[inline]
@@ -9693,6 +10237,7 @@ impl TwStyle {
             cold: match self.0.cold {
                 StaticCold::None => ColdStorage::None,
                 StaticCold::Layout(c) => ColdStorage::Static(c),
+                StaticCold::Grid(g) => ColdStorage::StaticGrid(g),
                 StaticCold::Bg(b) => ColdStorage::StaticBg(b),
                 StaticCold::Border(bo) => ColdStorage::StaticBorder(bo),
                 StaticCold::Effects(e) => ColdStorage::StaticEffects(e),
@@ -9721,7 +10266,18 @@ impl TwStyle {
         StyleRef::Static(self.0).resolve(viewport_width, is_dark)
     }
 
-    /// Resolves responsive breakpoints only (`base -> sm -> md -> lg -> xl`).
+    /// Resolves responsive breakpoints, `dark:` mode, and active interactive states (`hover`, `focus`, `focus-visible`, `active`, `disabled`).
+    #[inline]
+    pub fn resolve_with_states(
+        self,
+        viewport_width: f32,
+        is_dark: bool,
+        active_states: VariantKey,
+    ) -> StyleRef<'static> {
+        StyleRef::Static(self.0).resolve_with_states(viewport_width, is_dark, active_states)
+    }
+
+    /// Resolves responsive breakpoints only (`base -> sm -> md -> lg -> xl -> 2xl`).
     #[inline]
     pub fn resolve_for_width(self, viewport_width: f32) -> StyleRef<'static> {
         StyleRef::Static(self.0).resolve_for_width(viewport_width)
@@ -9877,6 +10433,8 @@ impl PartialEq for TwStyle {
         self.0.hot == other.0.hot
             && self.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
                 == other.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
+            && self.0.cold.grid().unwrap_or(&ColdGrid::EMPTY)
+                == other.0.cold.grid().unwrap_or(&ColdGrid::EMPTY)
             && self.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
                 == other.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
             && self.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
@@ -9904,6 +10462,8 @@ impl PartialEq<IssStyle> for TwStyle {
         self.0.hot == other.hot
             && self.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
                 == other.cold.as_ref().unwrap_or(&ColdLayout::EMPTY)
+            && self.0.cold.grid().unwrap_or(&ColdGrid::EMPTY)
+                == other.cold.grid_ref().unwrap_or(&ColdGrid::EMPTY)
             && self.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
                 == other.cold.bg_ref().unwrap_or(&ColdBackground::EMPTY)
             && self.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
@@ -9936,6 +10496,8 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
     fn eq(&self, other: &IssStyle) -> bool {
         self.hot() == &other.hot
             && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.cold.as_ref().unwrap_or(&ColdLayout::EMPTY)
+            && self.cold_grid().unwrap_or(&ColdGrid::EMPTY)
+                == other.cold.grid_ref().unwrap_or(&ColdGrid::EMPTY)
             && self.cold_bg().unwrap_or(&ColdBackground::EMPTY)
                 == other.cold.bg_ref().unwrap_or(&ColdBackground::EMPTY)
             && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
@@ -9963,6 +10525,8 @@ impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
         self.hot() == &other.0.hot
             && self.cold().unwrap_or(&ColdLayout::EMPTY)
                 == other.0.cold.layout().unwrap_or(&ColdLayout::EMPTY)
+            && self.cold_grid().unwrap_or(&ColdGrid::EMPTY)
+                == other.0.cold.grid().unwrap_or(&ColdGrid::EMPTY)
             && self.cold_bg().unwrap_or(&ColdBackground::EMPTY)
                 == other.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
             && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
@@ -9989,6 +10553,8 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
     fn eq(&self, other: &StyleRef<'b>) -> bool {
         self.hot() == other.hot()
             && self.cold().unwrap_or(&ColdLayout::EMPTY) == other.cold().unwrap_or(&ColdLayout::EMPTY)
+            && self.cold_grid().unwrap_or(&ColdGrid::EMPTY)
+                == other.cold_grid().unwrap_or(&ColdGrid::EMPTY)
             && self.cold_bg().unwrap_or(&ColdBackground::EMPTY)
                 == other.cold_bg().unwrap_or(&ColdBackground::EMPTY)
             && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
@@ -10011,13 +10577,21 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
     }
 }
 
-fn has_context_variants(variants: &[VariantEntry], check_bp: bool, check_dark: bool) -> bool {
+fn has_context_variants(
+    variants: &[VariantEntry],
+    check_bp: bool,
+    check_dark: bool,
+    check_states: bool,
+) -> bool {
     let mut mask: u16 = 0;
     if check_bp {
         mask |= VariantKey::BREAKPOINT_MASK;
     }
     if check_dark {
         mask |= VariantKey::DARK.0;
+    }
+    if check_states {
+        mask |= VariantKey::STATE_MASK;
     }
     for e in variants {
         if (e.key.0 & mask) != 0 {
@@ -10027,80 +10601,89 @@ fn has_context_variants(variants: &[VariantEntry], check_bp: bool, check_dark: b
     false
 }
 
-#[allow(clippy::too_many_arguments)]
-fn resolve_into_owned(
-    hot: &HotStyle,
-    cold: Option<&ColdLayout>,
-    cold_bg: Option<&ColdBackground>,
-    cold_border: Option<&ColdBorderOutline>,
-    cold_effects: Option<&ColdEffects>,
-    cold_filters: Option<&ColdFilters>,
-    cold_transforms: Option<&ColdTransforms>,
-    cold_motion: Option<&ColdMotionSvg>,
-    cold_interactivity: Option<&ColdInteractivity>,
-    typo: Option<&ColdTypography>,
-    text_strings: Option<&ColdTextStrings>,
+fn resolve_into_owned_storage(
+    hot: HotStyle,
+    cold: ColdStorage,
+    typo: ColdTypoStorage,
     variants: &[VariantEntry],
     viewport_width: Option<f32>,
     is_dark: Option<bool>,
+    active_states: Option<VariantKey>,
 ) -> IssStyle {
-    let typo_storage = match (typo, text_strings) {
-        (Some(t), Some(s)) => ColdTypoStorage::OwnedWithStrings(Box::new(ColdTypoWithStrings {
-            typo: *t,
-            strings: s.clone(),
-        })),
-        (None, Some(s)) => ColdTypoStorage::OwnedWithStrings(Box::new(ColdTypoWithStrings {
-            typo: ColdTypography::EMPTY,
-            strings: s.clone(),
-        })),
-        (Some(t), None) => ColdTypoStorage::Owned(Box::new(*t)),
-        (None, None) => ColdTypoStorage::None,
-    };
-    let cold_storage = match (
-        cold,
-        cold_bg,
-        cold_border,
-        cold_effects,
-        cold_filters,
-        cold_transforms,
-        cold_motion,
-        cold_interactivity,
-    ) {
-        (None, None, None, None, None, None, None, None) => ColdStorage::None,
-        (Some(l), None, None, None, None, None, None, None) => ColdStorage::Owned(Box::new(*l)),
-        (None, Some(b), None, None, None, None, None, None) => ColdStorage::OwnedBg(Box::new(*b)),
-        (None, None, Some(bo), None, None, None, None, None) => ColdStorage::OwnedBorder(Box::new(*bo)),
-        (None, None, None, Some(e), None, None, None, None) => ColdStorage::OwnedEffects(Box::new(*e)),
-        (None, None, None, None, Some(fi), None, None, None) => ColdStorage::OwnedFilters(Box::new(*fi)),
-        (None, None, None, None, None, Some(tr), None, None) => ColdStorage::OwnedTransforms(Box::new(*tr)),
-        (None, None, None, None, None, None, Some(m), None) => ColdStorage::OwnedMotion(Box::new(*m)),
-        (None, None, None, None, None, None, None, Some(ia)) => ColdStorage::OwnedInteractivity(Box::new(*ia)),
-        (l, b, bo, e, fi, tr, m, ia) => ColdStorage::OwnedFull(Box::new(ColdFull {
-            layout: l.copied().unwrap_or(ColdLayout::EMPTY),
-            bg: b.copied().unwrap_or(ColdBackground::EMPTY),
-            border: bo.copied().unwrap_or(ColdBorderOutline::EMPTY),
-            effects: e.copied().unwrap_or(ColdEffects::EMPTY),
-            filters: fi.copied().unwrap_or(ColdFilters::EMPTY),
-            transforms: tr.copied().unwrap_or(ColdTransforms::EMPTY),
-            motion: m.copied().unwrap_or(ColdMotionSvg::EMPTY),
-            interactivity: ia.copied().unwrap_or(ColdInteractivity::EMPTY),
-        })),
-    };
     let mut out = IssStyle {
-        hot: *hot,
-        cold: cold_storage,
-        typo: typo_storage,
+        hot,
+        cold,
+        typo,
         variants: VariantStorage::None,
     };
 
-    // Replay matching non-state conditional entries in canonical Tailwind cascade order
-    // (sm -> md -> lg -> xl -> dark -> sm+dark -> md+dark -> lg+dark -> xl+dark).
-    for rank in 1u8..=9u8 {
+    let mut rank_mask: u64 = 0;
+    let mut has_remaining = false;
+    let mut any_state_entries = false;
+    let resolve_states = active_states.is_some();
+    let states = active_states.unwrap_or(VariantKey::BASE);
+
+    for entry in variants {
+        let entry_has_states = entry.key.has_states();
+        if entry_has_states {
+            any_state_entries = true;
+        }
+        let bp_ok = match viewport_width {
+            Some(w) => entry.key.matches_width(w),
+            None => !entry.key.has_breakpoints(),
+        };
+        let dark_ok = match is_dark {
+            Some(dark) => !entry.key.has_dark() || dark,
+            None => !entry.key.has_dark(),
+        };
+        let state_ok = if resolve_states {
+            entry.key.matches_states(states)
+        } else {
+            !entry_has_states
+        };
+        if bp_ok && dark_ok && state_ok {
+            let ctx = entry.key.cascade_rank();
+            // Ranks 0..=47:
+            //   0..=11: non-important non-state (base..2xl, then dark+base..2xl)
+            //  12..=23: non-important interactive state
+            //  24..=35: !important non-state
+            //  36..=47: !important interactive state
+            let rank = if entry.key.has_important() {
+                let base = ctx - 12;
+                if entry_has_states { 36 + base } else { 24 + base }
+            } else if entry_has_states {
+                12 + ctx
+            } else {
+                ctx
+            };
+            rank_mask |= 1u64 << rank;
+        }
+        if entry_has_states || viewport_width.is_none() || is_dark.is_none() {
+            has_remaining = true;
+        }
+    }
+
+    // Replay ONLY active ranks in canonical Tailwind cascade order, calling `apply_op_raw`
+    // so `recompute_features()` runs ONCE at the end instead of per-op.
+    let mut pending = rank_mask;
+    while pending != 0 {
+        let rank = pending.trailing_zeros() as u8;
+        pending &= pending - 1;
         for entry in variants {
-            if entry.key.has_states() {
+            let entry_has_states = entry.key.has_states();
+            if !resolve_states && entry_has_states {
                 continue;
             }
-            if entry.key.cascade_rank() != rank {
+            let ctx = entry.key.cascade_rank();
+            let entry_rank = if entry.key.has_important() {
+                let base = ctx - 12;
+                if entry_has_states { 36 + base } else { 24 + base }
+            } else if entry_has_states {
+                12 + ctx
+            } else {
+                ctx
+            };
+            if entry_rank != rank {
                 continue;
             }
             let bp_ok = match viewport_width {
@@ -10111,32 +10694,49 @@ fn resolve_into_owned(
                 Some(dark) => !entry.key.has_dark() || dark,
                 None => !entry.key.has_dark(),
             };
-            if bp_ok && dark_ok {
-                out.apply_op(entry.op);
+            let state_ok = if resolve_states {
+                entry.key.matches_states(states)
+            } else {
+                !entry_has_states
+            };
+            if bp_ok && dark_ok && state_ok {
+                out.apply_op_raw(entry.op);
             }
         }
     }
 
     // Preserve remaining unresolved variants (interactive states and unresolved context layers).
-    for entry in variants {
-        let mut remaining_key = entry.key;
-        if let Some(w) = viewport_width {
-            if !entry.key.matches_width(w) {
-                continue;
+    if has_remaining {
+        for entry in variants {
+            let mut remaining_key = entry.key;
+            if let Some(w) = viewport_width {
+                if !entry.key.matches_width(w) {
+                    continue;
+                }
+                remaining_key = VariantKey(remaining_key.0 & !VariantKey::BREAKPOINT_MASK);
             }
-            remaining_key = VariantKey(remaining_key.0 & !VariantKey::BREAKPOINT_MASK);
-        }
-        if let Some(dark) = is_dark {
-            if entry.key.has_dark() && !dark {
-                continue;
+            if let Some(dark) = is_dark {
+                if entry.key.has_dark() && !dark {
+                    continue;
+                }
+                remaining_key = remaining_key.without(VariantKey::DARK);
             }
-            remaining_key = remaining_key.without(VariantKey::DARK);
-        }
-        if remaining_key != VariantKey::BASE {
-            out.variants.push(VariantEntry {
-                key: remaining_key,
-                op: entry.op,
-            });
+            if resolve_states {
+                if !entry.key.matches_states(states) {
+                    continue;
+                }
+                remaining_key = VariantKey(remaining_key.0 & !VariantKey::STATE_MASK);
+            }
+            // Strip standalone IMPORTANT once no unresolved state/context layers remain.
+            if remaining_key == VariantKey::IMPORTANT && (resolve_states || !any_state_entries) {
+                remaining_key = VariantKey::BASE;
+            }
+            if remaining_key != VariantKey::BASE {
+                out.variants.push(VariantEntry {
+                    key: remaining_key,
+                    op: entry.op,
+                });
+            }
         }
     }
 
@@ -10160,6 +10760,15 @@ impl<'a> StyleRef<'a> {
             Self::Static(c) => c.cold.layout(),
             Self::Borrowed(s) => s.cold.as_ref(),
             Self::Owned(s) => s.cold.as_ref(),
+        }
+    }
+
+    #[inline]
+    pub fn cold_grid(&self) -> Option<&ColdGrid> {
+        match self {
+            Self::Static(c) => c.cold.grid(),
+            Self::Borrowed(s) => s.cold.grid_ref(),
+            Self::Owned(s) => s.cold.grid_ref(),
         }
     }
 
@@ -10271,79 +10880,86 @@ impl<'a> StyleRef<'a> {
         }
     }
 
+    fn resolve_internal(
+        self,
+        viewport_width: Option<f32>,
+        is_dark: Option<bool>,
+        active_states: Option<VariantKey>,
+    ) -> StyleRef<'a> {
+        let variants = self.variants();
+        if variants.is_empty()
+            || !has_context_variants(
+                variants,
+                viewport_width.is_some(),
+                is_dark.is_some(),
+                active_states.is_some(),
+            )
+        {
+            return self;
+        }
+        let owned = match self {
+            Self::Static(c) => {
+                let s = TwStyle(c).to_style();
+                resolve_into_owned_storage(
+                    s.hot,
+                    s.cold,
+                    s.typo,
+                    c.variants,
+                    viewport_width,
+                    is_dark,
+                    active_states,
+                )
+            }
+            Self::Borrowed(s) => resolve_into_owned_storage(
+                s.hot,
+                s.cold.clone(),
+                s.typo.clone(),
+                s.variants.as_slice(),
+                viewport_width,
+                is_dark,
+                active_states,
+            ),
+            Self::Owned(s) => resolve_into_owned_storage(
+                s.hot,
+                s.cold,
+                s.typo,
+                s.variants.as_slice(),
+                viewport_width,
+                is_dark,
+                active_states,
+            ),
+        };
+        StyleRef::Owned(owned)
+    }
+
     /// Zero-copy fast path: returns `self` unchanged in **0 ns** when no responsive/dark variants exist.
     #[inline]
     pub fn resolve(self, viewport_width: f32, is_dark: bool) -> StyleRef<'a> {
-        let variants = self.variants();
-        if variants.is_empty() || !has_context_variants(variants, true, true) {
-            return self;
-        }
-        StyleRef::Owned(resolve_into_owned(
-            self.hot(),
-            self.cold(),
-            self.cold_bg(),
-            self.cold_border(),
-            self.cold_effects(),
-            self.cold_filters(),
-            self.cold_transforms(),
-            self.cold_motion(),
-            self.cold_interactivity(),
-            self.typo(),
-            self.text_strings(),
-            variants,
-            Some(viewport_width),
-            Some(is_dark),
-        ))
+        self.resolve_internal(Some(viewport_width), Some(is_dark), None)
     }
 
-    /// Resolves responsive breakpoints (`sm:`..`xl:`) in **0 ns** when no breakpoint variants exist.
+    /// Resolves responsive breakpoints, `dark:` mode, and active interactive states
+    /// (`hover`, `focus`, `focus-visible`, `active`, `disabled`) across all 15 Tailwind sections.
+    #[inline]
+    pub fn resolve_with_states(
+        self,
+        viewport_width: f32,
+        is_dark: bool,
+        active_states: VariantKey,
+    ) -> StyleRef<'a> {
+        self.resolve_internal(Some(viewport_width), Some(is_dark), Some(active_states))
+    }
+
+    /// Resolves responsive breakpoints (`sm:`..`2xl:`) in **0 ns** when no breakpoint variants exist.
     #[inline]
     pub fn resolve_for_width(self, viewport_width: f32) -> StyleRef<'a> {
-        let variants = self.variants();
-        if variants.is_empty() || !has_context_variants(variants, true, false) {
-            return self;
-        }
-        StyleRef::Owned(resolve_into_owned(
-            self.hot(),
-            self.cold(),
-            self.cold_bg(),
-            self.cold_border(),
-            self.cold_effects(),
-            self.cold_filters(),
-            self.cold_transforms(),
-            self.cold_motion(),
-            self.cold_interactivity(),
-            self.typo(),
-            self.text_strings(),
-            variants,
-            Some(viewport_width),
-            None,
-        ))
+        self.resolve_internal(Some(viewport_width), None, None)
     }
 
     /// Resolves `dark:` overrides in **0 ns** when no dark variants exist.
     #[inline]
     pub fn resolve_dark(self, is_dark: bool) -> StyleRef<'a> {
-        let variants = self.variants();
-        if variants.is_empty() || !has_context_variants(variants, false, true) {
-            return self;
-        }
-        StyleRef::Owned(resolve_into_owned(
-            self.hot(),
-            self.cold(),
-            self.cold_bg(),
-            self.cold_border(),
-            self.cold_effects(),
-            self.cold_filters(),
-            self.cold_transforms(),
-            self.cold_motion(),
-            self.cold_interactivity(),
-            self.typo(),
-            self.text_strings(),
-            variants,
-            None,
-            Some(is_dark),
-        ))
+        self.resolve_internal(None, Some(is_dark), None)
     }
 
     #[inline]
@@ -10385,9 +11001,9 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn space_y(&self) -> Option<f32> { self.cold().and_then(|c| c.space_y.get()) }
     #[inline]
-    pub fn space_x_reverse(&self) -> bool { self.cold().is_some_and(|c| c.space_x_reverse) }
+    pub fn space_x_reverse(&self) -> bool { self.cold().is_some_and(ColdLayout::space_x_reverse) }
     #[inline]
-    pub fn space_y_reverse(&self) -> bool { self.cold().is_some_and(|c| c.space_y_reverse) }
+    pub fn space_y_reverse(&self) -> bool { self.cold().is_some_and(ColdLayout::space_y_reverse) }
     #[inline]
     pub fn gap_x(&self) -> Option<f32> { self.hot().gap[0].get() }
     #[inline]
@@ -10439,29 +11055,29 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn columns(&self) -> Option<Columns> { self.cold().and_then(|c| c.columns) }
     #[inline]
-    pub fn break_before(&self) -> Option<BreakEdge> { self.cold().and_then(|c| c.break_before) }
+    pub fn break_before(&self) -> Option<BreakEdge> { self.cold().and_then(ColdLayout::break_before) }
     #[inline]
-    pub fn break_after(&self) -> Option<BreakEdge> { self.cold().and_then(|c| c.break_after) }
+    pub fn break_after(&self) -> Option<BreakEdge> { self.cold().and_then(ColdLayout::break_after) }
     #[inline]
-    pub fn break_inside(&self) -> Option<BreakInside> { self.cold().and_then(|c| c.break_inside) }
+    pub fn break_inside(&self) -> Option<BreakInside> { self.cold().and_then(ColdLayout::break_inside) }
     #[inline]
-    pub fn box_decoration_break(&self) -> Option<BoxDecorationBreak> { self.cold().and_then(|c| c.box_decoration_break) }
+    pub fn box_decoration_break(&self) -> Option<BoxDecorationBreak> { self.cold().and_then(ColdLayout::box_decoration_break) }
     #[inline]
-    pub fn box_sizing(&self) -> Option<BoxSizing> { self.cold().and_then(|c| c.box_sizing) }
+    pub fn box_sizing(&self) -> Option<BoxSizing> { self.cold().and_then(ColdLayout::box_sizing) }
     #[inline]
     pub fn display(&self) -> Option<Display> { self.hot().flags.display() }
     #[inline]
-    pub fn visibility(&self) -> Option<Visibility> { self.cold().and_then(|c| c.visibility) }
+    pub fn visibility(&self) -> Option<Visibility> { self.cold().and_then(ColdLayout::visibility) }
     #[inline]
-    pub fn float(&self) -> Option<Float> { self.cold().and_then(|c| c.float) }
+    pub fn float(&self) -> Option<Float> { self.cold().and_then(ColdLayout::float) }
     #[inline]
-    pub fn clear(&self) -> Option<Clear> { self.cold().and_then(|c| c.clear) }
+    pub fn clear(&self) -> Option<Clear> { self.cold().and_then(ColdLayout::clear) }
     #[inline]
-    pub fn isolation(&self) -> Option<Isolation> { self.cold().and_then(|c| c.isolation) }
+    pub fn isolation(&self) -> Option<Isolation> { self.cold().and_then(ColdLayout::isolation) }
     #[inline]
-    pub fn object_fit(&self) -> Option<ObjectFit> { self.cold().and_then(|c| c.object_fit) }
+    pub fn object_fit(&self) -> Option<ObjectFit> { self.cold().and_then(ColdLayout::object_fit) }
     #[inline]
-    pub fn object_position(&self) -> Option<ObjectPosition> { self.cold().and_then(|c| c.object_position) }
+    pub fn object_position(&self) -> Option<ObjectPosition> { self.cold().and_then(ColdLayout::object_position) }
     #[inline]
     pub fn display_flex(&self) -> bool { self.hot().flags.display_flex() }
     #[inline]
@@ -10475,27 +11091,27 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn flex_shrink(&self) -> Option<f32> { self.cold().and_then(|c| c.flex_shrink.get()) }
     #[inline]
-    pub fn order(&self) -> Option<i32> { self.cold().and_then(|c| c.order) }
+    pub fn order(&self) -> Option<i32> { self.cold().and_then(ColdLayout::order) }
     #[inline]
     pub fn display_grid(&self) -> bool { self.hot().flags.display_grid() }
     #[inline]
-    pub fn grid_template_columns(&self) -> Option<GridTemplate> { self.cold().and_then(|c| c.grid_template_columns) }
+    pub fn grid_template_columns(&self) -> Option<GridTemplate> { self.cold_grid().and_then(|g| g.grid_template_columns) }
     #[inline]
-    pub fn grid_template_rows(&self) -> Option<GridTemplate> { self.cold().and_then(|c| c.grid_template_rows) }
+    pub fn grid_template_rows(&self) -> Option<GridTemplate> { self.cold_grid().and_then(|g| g.grid_template_rows) }
     #[inline]
-    pub fn grid_col_start(&self) -> Option<GridLine> { self.cold().and_then(|c| c.grid_col_start) }
+    pub fn grid_col_start(&self) -> Option<GridLine> { self.cold_grid().and_then(|g| g.grid_col_start) }
     #[inline]
-    pub fn grid_col_end(&self) -> Option<GridLine> { self.cold().and_then(|c| c.grid_col_end) }
+    pub fn grid_col_end(&self) -> Option<GridLine> { self.cold_grid().and_then(|g| g.grid_col_end) }
     #[inline]
-    pub fn grid_row_start(&self) -> Option<GridLine> { self.cold().and_then(|c| c.grid_row_start) }
+    pub fn grid_row_start(&self) -> Option<GridLine> { self.cold_grid().and_then(|g| g.grid_row_start) }
     #[inline]
-    pub fn grid_row_end(&self) -> Option<GridLine> { self.cold().and_then(|c| c.grid_row_end) }
+    pub fn grid_row_end(&self) -> Option<GridLine> { self.cold_grid().and_then(|g| g.grid_row_end) }
     #[inline]
-    pub fn grid_auto_flow(&self) -> Option<GridAutoFlow> { self.cold().and_then(|c| c.grid_auto_flow) }
+    pub fn grid_auto_flow(&self) -> Option<GridAutoFlow> { self.cold_grid().and_then(|g| g.grid_auto_flow) }
     #[inline]
-    pub fn grid_auto_columns(&self) -> Option<GridTrack> { self.cold().and_then(|c| c.grid_auto_columns) }
+    pub fn grid_auto_columns(&self) -> Option<GridTrack> { self.cold_grid().and_then(ColdGrid::grid_auto_columns) }
     #[inline]
-    pub fn grid_auto_rows(&self) -> Option<GridTrack> { self.cold().and_then(|c| c.grid_auto_rows) }
+    pub fn grid_auto_rows(&self) -> Option<GridTrack> { self.cold_grid().and_then(ColdGrid::grid_auto_rows) }
     #[inline]
     pub fn justify_content(&self) -> Option<JustifyContent> { self.hot().flags.justify_content() }
     #[inline]
@@ -10513,9 +11129,9 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn overflow_y(&self) -> Option<Overflow> { self.hot().flags.overflow_y() }
     #[inline]
-    pub fn overscroll_x(&self) -> Option<OverscrollBehavior> { self.cold().and_then(|c| c.overscroll_x) }
+    pub fn overscroll_x(&self) -> Option<OverscrollBehavior> { self.cold().and_then(ColdLayout::overscroll_x) }
     #[inline]
-    pub fn overscroll_y(&self) -> Option<OverscrollBehavior> { self.cold().and_then(|c| c.overscroll_y) }
+    pub fn overscroll_y(&self) -> Option<OverscrollBehavior> { self.cold().and_then(ColdLayout::overscroll_y) }
     #[inline]
     pub fn position(&self) -> Option<Position> { self.hot().flags.position() }
     #[inline]
@@ -10567,7 +11183,11 @@ impl<'a> StyleRef<'a> {
     pub fn border_color(&self) -> Option<IssColor> { self.hot().border_color_opt() }
     #[inline]
     pub fn border_side_colors(&self) -> [Option<IssColor>; 4] {
-        self.cold_border().map_or([None; 4], |b| b.side_colors)
+        self.cold_border().map_or([None; 4], ColdBorderOutline::side_colors)
+    }
+    #[inline]
+    pub fn border_side_color_keywords(&self) -> [Option<BorderColorKeyword>; 4] {
+        self.cold_border().map_or([None; 4], ColdBorderOutline::side_color_keywords)
     }
     #[inline]
     pub fn border_color_keyword(&self) -> Option<BorderColorKeyword> {
@@ -10582,13 +11202,13 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn ring_width(&self) -> Option<f32> { self.cold().and_then(|c| c.ring_width.get()) }
     #[inline]
-    pub fn ring_color(&self) -> Option<IssColor> { self.cold().and_then(|c| c.ring_color) }
+    pub fn ring_color(&self) -> Option<IssColor> { self.cold().and_then(ColdLayout::ring_color) }
     #[inline]
     pub fn divide_x(&self) -> Option<f32> { self.cold().and_then(|c| c.divide_x.get()) }
     #[inline]
     pub fn divide_y(&self) -> Option<f32> { self.cold().and_then(|c| c.divide_y.get()) }
     #[inline]
-    pub fn divide_color(&self) -> Option<IssColor> { self.cold().and_then(|c| c.divide_color) }
+    pub fn divide_color(&self) -> Option<IssColor> { self.cold().and_then(ColdLayout::divide_color) }
     #[inline]
     pub fn divide_color_keyword(&self) -> Option<BorderColorKeyword> {
         self.cold_border().and_then(|b| b.divide_color_keyword)
@@ -10850,12 +11470,24 @@ impl<'a> StyleRef<'a> {
         self.features().contains(FeatureFlags::HAS_FLEX_GRID_META)
     }
 
-    /// Extracts an interactive [`StateStyle`] matching `key` (e.g. `VariantKey::HOVER`).
+    /// Extracts an interactive [`StateStyle`] matching `key` (e.g. `VariantKey::HOVER`),
+    /// respecting `!important` precedence (`!important` entries replay after normal entries).
     pub fn state_style(&self, key: VariantKey) -> StateStyle {
         let mut st = StateStyle::EMPTY;
+        let mut has_imp = false;
         for entry in self.variants() {
             if entry.key == key {
                 st.apply_op(entry.op);
+            } else if entry.key == key.union(VariantKey::IMPORTANT) {
+                has_imp = true;
+            }
+        }
+        if has_imp {
+            let imp_key = key.union(VariantKey::IMPORTANT);
+            for entry in self.variants() {
+                if entry.key == imp_key {
+                    st.apply_op(entry.op);
+                }
             }
         }
         st
@@ -10867,6 +11499,8 @@ impl<'a> StyleRef<'a> {
     pub fn active_state(&self) -> StateStyle { self.state_style(VariantKey::ACTIVE) }
     #[inline]
     pub fn focus_state(&self) -> StateStyle { self.state_style(VariantKey::FOCUS) }
+    #[inline]
+    pub fn focus_visible_state(&self) -> StateStyle { self.state_style(VariantKey::FOCUS_VISIBLE) }
     #[inline]
     pub fn disabled_state(&self) -> StateStyle { self.state_style(VariantKey::DISABLED) }
 
@@ -11155,6 +11789,7 @@ impl IssStyle {
         self.hot.features = compute_features_all(
             &self.hot,
             self.cold.as_ref(),
+            self.cold.grid_ref(),
             self.cold.bg_ref(),
             self.cold.border_ref(),
             self.cold.effects_ref(),
@@ -11166,8 +11801,17 @@ impl IssStyle {
         );
     }
 
-    /// Applies one single-schema [`StyleOp`] onto this style's base hot/cold storage.
+    /// Applies one single-schema [`StyleOp`] onto this style's base hot/cold storage
+    /// and updates `hot.features`.
+    #[inline]
     pub fn apply_op(&mut self, op: StyleOp) {
+        self.apply_op_raw(op);
+        self.recompute_features();
+    }
+
+    /// Applies one single-schema [`StyleOp`] without recomputing `hot.features` (batch callers
+    /// must invoke [`Self::recompute_features`] once after all ops are applied).
+    pub(crate) fn apply_op_raw(&mut self, op: StyleOp) {
         match op {
             StyleOp::Pad { mask, px } => {
                 let v = OptF32::some(px);
@@ -11201,8 +11845,8 @@ impl IssStyle {
             }
             StyleOp::SpaceX(px) => self.cold.make_mut().space_x = OptF32::some(px),
             StyleOp::SpaceY(px) => self.cold.make_mut().space_y = OptF32::some(px),
-            StyleOp::SpaceXReverse => self.cold.make_mut().space_x_reverse = true,
-            StyleOp::SpaceYReverse => self.cold.make_mut().space_y_reverse = true,
+            StyleOp::SpaceXReverse => self.cold.make_mut().set_space_x_reverse(true),
+            StyleOp::SpaceYReverse => self.cold.make_mut().set_space_y_reverse(true),
             StyleOp::Gap { mask, px } => {
                 let v = OptF32::some(px);
                 if (mask & 1) != 0 { self.hot.gap[0] = v; }
@@ -11224,23 +11868,23 @@ impl IssStyle {
             StyleOp::AspectRatio(ar) => self.cold.make_mut().aspect_ratio = Some(ar),
 
             StyleOp::Columns(c) => self.cold.make_mut().columns = Some(c),
-            StyleOp::BreakBefore(b) => self.cold.make_mut().break_before = Some(b),
-            StyleOp::BreakAfter(b) => self.cold.make_mut().break_after = Some(b),
-            StyleOp::BreakInside(b) => self.cold.make_mut().break_inside = Some(b),
-            StyleOp::BoxDecorationBreak(b) => self.cold.make_mut().box_decoration_break = Some(b),
+            StyleOp::BreakBefore(b) => self.cold.make_mut().set_break_before(Some(b)),
+            StyleOp::BreakAfter(b) => self.cold.make_mut().set_break_after(Some(b)),
+            StyleOp::BreakInside(b) => self.cold.make_mut().set_break_inside(Some(b)),
+            StyleOp::BoxDecorationBreak(b) => self.cold.make_mut().set_box_decoration_break(Some(b)),
 
-            StyleOp::BoxSizing(b) => self.cold.make_mut().box_sizing = Some(b),
+            StyleOp::BoxSizing(b) => self.cold.make_mut().set_box_sizing(Some(b)),
             StyleOp::Display(d) => {
                 self.hot.flags.set_display(Some(d));
                 self.hot.flags.set_display_flex(matches!(d, Display::Flex | Display::InlineFlex));
                 self.hot.flags.set_display_grid(matches!(d, Display::Grid | Display::InlineGrid));
             }
-            StyleOp::Visibility(v) => self.cold.make_mut().visibility = Some(v),
-            StyleOp::Float(f) => self.cold.make_mut().float = Some(f),
-            StyleOp::Clear(c) => self.cold.make_mut().clear = Some(c),
-            StyleOp::Isolation(i) => self.cold.make_mut().isolation = Some(i),
-            StyleOp::ObjectFit(f) => self.cold.make_mut().object_fit = Some(f),
-            StyleOp::ObjectPosition(p) => self.cold.make_mut().object_position = Some(p),
+            StyleOp::Visibility(v) => self.cold.make_mut().set_visibility(Some(v)),
+            StyleOp::Float(f) => self.cold.make_mut().set_float(Some(f)),
+            StyleOp::Clear(c) => self.cold.make_mut().set_clear(Some(c)),
+            StyleOp::Isolation(i) => self.cold.make_mut().set_isolation(Some(i)),
+            StyleOp::ObjectFit(f) => self.cold.make_mut().set_object_fit(Some(f)),
+            StyleOp::ObjectPosition(p) => self.cold.make_mut().set_object_position(Some(p)),
 
             StyleOp::FlexDirection(dir) => {
                 self.hot.flags.set_display_flex(true);
@@ -11253,23 +11897,23 @@ impl IssStyle {
             StyleOp::FlexBasis(b) => self.cold.make_mut().flex_basis = Some(b),
             StyleOp::FlexGrow(g) => self.cold.make_mut().flex_grow = OptF32::some(g),
             StyleOp::FlexShrink(s) => self.cold.make_mut().flex_shrink = OptF32::some(s),
-            StyleOp::Order(o) => self.cold.make_mut().order = Some(o),
+            StyleOp::Order(o) => self.cold.make_mut().set_order(Some(o)),
 
             StyleOp::GridColsNone => {
                 self.hot.flags.set_display_grid(true);
-                self.cold.make_mut().grid_template_columns = Some(GridTemplate::None);
+                self.cold.make_mut_grid().grid_template_columns = Some(GridTemplate::None);
             }
             StyleOp::GridColsSubgrid => {
                 self.hot.flags.set_display_grid(true);
-                self.cold.make_mut().grid_template_columns = Some(GridTemplate::Subgrid);
+                self.cold.make_mut_grid().grid_template_columns = Some(GridTemplate::Subgrid);
             }
             StyleOp::GridColsRepeat(n) => {
                 self.hot.flags.set_display_grid(true);
-                self.cold.make_mut().grid_template_columns = Some(GridTemplate::RepeatEqual(n));
+                self.cold.make_mut_grid().grid_template_columns = Some(GridTemplate::RepeatEqual(n));
             }
             StyleOp::GridColsResetTracks => {
                 self.hot.flags.set_display_grid(true);
-                self.cold.make_mut().grid_template_columns = Some(GridTemplate::Tracks {
+                self.cold.make_mut_grid().grid_template_columns = Some(GridTemplate::Tracks {
                     tracks: [CompactGridTrack::AUTO; MAX_GRID_TRACKS],
                     len: 0,
                 });
@@ -11278,7 +11922,7 @@ impl IssStyle {
                 self.hot.flags.set_display_grid(true);
                 let slot = self
                     .cold
-                    .make_mut()
+                    .make_mut_grid()
                     .grid_template_columns
                     .get_or_insert(GridTemplate::Tracks {
                         tracks: [CompactGridTrack::AUTO; MAX_GRID_TRACKS],
@@ -11288,19 +11932,19 @@ impl IssStyle {
             }
             StyleOp::GridRowsNone => {
                 self.hot.flags.set_display_grid(true);
-                self.cold.make_mut().grid_template_rows = Some(GridTemplate::None);
+                self.cold.make_mut_grid().grid_template_rows = Some(GridTemplate::None);
             }
             StyleOp::GridRowsSubgrid => {
                 self.hot.flags.set_display_grid(true);
-                self.cold.make_mut().grid_template_rows = Some(GridTemplate::Subgrid);
+                self.cold.make_mut_grid().grid_template_rows = Some(GridTemplate::Subgrid);
             }
             StyleOp::GridRowsRepeat(n) => {
                 self.hot.flags.set_display_grid(true);
-                self.cold.make_mut().grid_template_rows = Some(GridTemplate::RepeatEqual(n));
+                self.cold.make_mut_grid().grid_template_rows = Some(GridTemplate::RepeatEqual(n));
             }
             StyleOp::GridRowsResetTracks => {
                 self.hot.flags.set_display_grid(true);
-                self.cold.make_mut().grid_template_rows = Some(GridTemplate::Tracks {
+                self.cold.make_mut_grid().grid_template_rows = Some(GridTemplate::Tracks {
                     tracks: [CompactGridTrack::AUTO; MAX_GRID_TRACKS],
                     len: 0,
                 });
@@ -11309,7 +11953,7 @@ impl IssStyle {
                 self.hot.flags.set_display_grid(true);
                 let slot = self
                     .cold
-                    .make_mut()
+                    .make_mut_grid()
                     .grid_template_rows
                     .get_or_insert(GridTemplate::Tracks {
                         tracks: [CompactGridTrack::AUTO; MAX_GRID_TRACKS],
@@ -11317,13 +11961,13 @@ impl IssStyle {
                     });
                 slot.push_track(tr);
             }
-            StyleOp::GridColStart(l) => self.cold.make_mut().grid_col_start = Some(l),
-            StyleOp::GridColEnd(l) => self.cold.make_mut().grid_col_end = Some(l),
-            StyleOp::GridRowStart(l) => self.cold.make_mut().grid_row_start = Some(l),
-            StyleOp::GridRowEnd(l) => self.cold.make_mut().grid_row_end = Some(l),
-            StyleOp::GridAutoFlow(f) => self.cold.make_mut().grid_auto_flow = Some(f),
-            StyleOp::GridAutoColumns(tr) => self.cold.make_mut().grid_auto_columns = Some(tr.to_track()),
-            StyleOp::GridAutoRows(tr) => self.cold.make_mut().grid_auto_rows = Some(tr.to_track()),
+            StyleOp::GridColStart(l) => self.cold.make_mut_grid().grid_col_start = Some(l),
+            StyleOp::GridColEnd(l) => self.cold.make_mut_grid().grid_col_end = Some(l),
+            StyleOp::GridRowStart(l) => self.cold.make_mut_grid().grid_row_start = Some(l),
+            StyleOp::GridRowEnd(l) => self.cold.make_mut_grid().grid_row_end = Some(l),
+            StyleOp::GridAutoFlow(f) => self.cold.make_mut_grid().grid_auto_flow = Some(f),
+            StyleOp::GridAutoColumns(tr) => self.cold.make_mut_grid().set_grid_auto_columns(Some(tr)),
+            StyleOp::GridAutoRows(tr) => self.cold.make_mut_grid().set_grid_auto_rows(Some(tr)),
 
             StyleOp::JustifyContent(j) => self.hot.flags.set_justify_content(Some(j)),
             StyleOp::JustifyItems(ji) => self.hot.flags.set_justify_items(Some(ji)),
@@ -11334,8 +11978,8 @@ impl IssStyle {
 
             StyleOp::OverflowX(o) => self.hot.flags.set_overflow_x(Some(o)),
             StyleOp::OverflowY(o) => self.hot.flags.set_overflow_y(Some(o)),
-            StyleOp::OverscrollX(o) => self.cold.make_mut().overscroll_x = Some(o),
-            StyleOp::OverscrollY(o) => self.cold.make_mut().overscroll_y = Some(o),
+            StyleOp::OverscrollX(o) => self.cold.make_mut().set_overscroll_x(Some(o)),
+            StyleOp::OverscrollY(o) => self.cold.make_mut().set_overscroll_y(Some(o)),
 
             StyleOp::Position(p) => self.hot.flags.set_position(Some(p)),
             StyleOp::PosTop(o) => self.cold.make_mut().pos_top = Some(o),
@@ -11462,11 +12106,14 @@ impl IssStyle {
             }
             StyleOp::BgInterp(interp) => self.cold.make_mut_bg().interp = Some(interp),
             StyleOp::BgFromColor(c) => self.cold.make_mut_bg().set_from_color(Some(c)),
+            StyleOp::BgFromColorKeyword(kw) => self.cold.make_mut_bg().set_from_color_keyword(Some(kw)),
             StyleOp::BgFromPos(p) => self.cold.make_mut_bg().from_pos = OptF32::some(p),
             StyleOp::BgViaColor(c) => self.cold.make_mut_bg().set_via_color(Some(c)),
+            StyleOp::BgViaColorKeyword(kw) => self.cold.make_mut_bg().set_via_color_keyword(Some(kw)),
             StyleOp::BgViaPos(p) => self.cold.make_mut_bg().via_pos = OptF32::some(p),
             StyleOp::BgViaNone => self.cold.make_mut_bg().clear_via(),
             StyleOp::BgToColor(c) => self.cold.make_mut_bg().set_to_color(Some(c)),
+            StyleOp::BgToColorKeyword(kw) => self.cold.make_mut_bg().set_to_color_keyword(Some(kw)),
             StyleOp::BgToPos(p) => self.cold.make_mut_bg().to_pos = OptF32::some(p),
             StyleOp::BgImageStrReset => {
                 let b = self.cold.make_mut_bg();
@@ -11497,7 +12144,7 @@ impl IssStyle {
                 self.hot.flags.set_has_border_color(true);
                 if self.cold.border_ref().is_some_and(|b| b.has_per_side_colors() || b.border_color_keyword.is_some()) {
                     let b = self.cold.make_mut_border();
-                    b.side_colors = [None; 4];
+                    b.clear_side_colors();
                     b.border_color_keyword = None;
                 }
             }
@@ -11507,22 +12154,29 @@ impl IssStyle {
                     self.hot.flags.set_has_border_color(true);
                     if self.cold.border_ref().is_some_and(|b| b.has_per_side_colors() || b.border_color_keyword.is_some()) {
                         let b = self.cold.make_mut_border();
-                        b.side_colors = [None; 4];
+                        b.clear_side_colors();
                         b.border_color_keyword = None;
                     }
                 } else {
+                    self.cold.make_mut_border().set_side_color(mask, color);
+                }
+            }
+            StyleOp::BorderSideColorKeyword { mask, kw } => {
+                if mask == 0b1111 {
+                    self.hot.flags.set_has_border_color(false);
+                    self.hot.border_color = IssColor::TRANSPARENT;
                     let b = self.cold.make_mut_border();
-                    if (mask & 1) != 0 { b.side_colors[0] = Some(color); }
-                    if (mask & 2) != 0 { b.side_colors[1] = Some(color); }
-                    if (mask & 4) != 0 { b.side_colors[2] = Some(color); }
-                    if (mask & 8) != 0 { b.side_colors[3] = Some(color); }
+                    b.clear_side_colors();
+                    b.border_color_keyword = Some(kw);
+                } else {
+                    self.cold.make_mut_border().set_side_color_keyword(mask, kw);
                 }
             }
             StyleOp::BorderColorKeyword(kw) => {
                 self.hot.flags.set_has_border_color(false);
                 self.hot.border_color = IssColor::TRANSPARENT;
                 let b = self.cold.make_mut_border();
-                b.side_colors = [None; 4];
+                b.clear_side_colors();
                 b.border_color_keyword = Some(kw);
             }
             StyleOp::BorderStyle(bs) => self.cold.make_mut_border().border_style = Some(bs),
@@ -11537,18 +12191,18 @@ impl IssStyle {
                 if (mask & 8) != 0 { self.hot.border_radius[3] = v; }
             }
             StyleOp::RingWidth(w) => self.cold.make_mut().ring_width = OptF32::some(w),
-            StyleOp::RingColor(c) => self.cold.make_mut().ring_color = Some(c),
+            StyleOp::RingColor(c) => self.cold.make_mut().set_ring_color(Some(c)),
             StyleOp::DivideX(w) => self.cold.make_mut().divide_x = OptF32::some(w),
             StyleOp::DivideY(w) => self.cold.make_mut().divide_y = OptF32::some(w),
             StyleOp::DivideColor(c) => {
-                self.cold.make_mut().divide_color = Some(c);
+                self.cold.make_mut().set_divide_color(Some(c));
                 if self.cold.border_ref().is_some_and(|b| b.divide_color_keyword.is_some()) {
                     self.cold.make_mut_border().divide_color_keyword = None;
                 }
             }
             StyleOp::DivideColorKeyword(kw) => {
-                if self.cold.as_ref().is_some_and(|c| c.divide_color.is_some()) {
-                    self.cold.make_mut().divide_color = None;
+                if self.cold.as_ref().is_some_and(|c| c.divide_color().is_some()) {
+                    self.cold.make_mut().set_divide_color(None);
                 }
                 self.cold.make_mut_border().divide_color_keyword = Some(kw);
             }
@@ -11792,8 +12446,8 @@ impl IssStyle {
             }
             StyleOp::RingInset => self.cold.make_mut_effects().set_ring_inset(true),
             StyleOp::RingColorKeyword(kw) => {
-                if self.cold.as_ref().is_some_and(|c| c.ring_color.is_some()) {
-                    self.cold.make_mut().ring_color = None;
+                if self.cold.as_ref().is_some_and(|c| c.ring_color().is_some()) {
+                    self.cold.make_mut().set_ring_color(None);
                 }
                 self.cold.make_mut_effects().set_ring_color_keyword(Some(kw));
             }
@@ -12342,7 +12996,6 @@ impl IssStyle {
                 }
             }
         }
-        self.recompute_features();
     }
 
     /// Overlays another style (`TwStyle`, `&IssStyle`, `IssStyle`, or `StyleRef`) on top of `self`.
@@ -12389,7 +13042,7 @@ impl IssStyle {
             self.hot.flags.set_has_border_color(true);
             if self.cold.border_ref().is_some_and(|b| b.has_per_side_colors() || b.border_color_keyword.is_some()) {
                 let bo = self.cold.make_mut_border();
-                bo.side_colors = [None; 4];
+                bo.clear_side_colors();
                 bo.border_color_keyword = None;
             }
         }
@@ -12405,13 +13058,13 @@ impl IssStyle {
             self.hot.flags.set_paired_line_height_idx(oh.flags.paired_line_height_idx());
         }
         if let Some(lh) = oh.line_height_opt() {
-            self.apply_op(StyleOp::LineHeight(lh));
+            self.apply_op_raw(StyleOp::LineHeight(lh));
         }
         if oh.opacity.is_some() { self.hot.opacity = oh.opacity; }
 
-        if let Some(v) = oh.flags.display() { self.apply_op(StyleOp::Display(v)); }
-        if let Some(v) = oh.flags.flex_direction() { self.apply_op(StyleOp::FlexDirection(v)); }
-        if let Some(v) = oh.flags.flex_wrap() { self.apply_op(StyleOp::FlexWrap(v)); }
+        if let Some(v) = oh.flags.display() { self.apply_op_raw(StyleOp::Display(v)); }
+        if let Some(v) = oh.flags.flex_direction() { self.apply_op_raw(StyleOp::FlexDirection(v)); }
+        if let Some(v) = oh.flags.flex_wrap() { self.apply_op_raw(StyleOp::FlexWrap(v)); }
         if let Some(v) = oh.flags.align_items() { self.hot.flags.set_align_items(Some(v)); }
         if let Some(v) = oh.flags.align_self() { self.hot.flags.set_align_self(Some(v)); }
         if let Some(v) = oh.flags.align_content() { self.hot.flags.set_align_content(Some(v)); }
@@ -12425,7 +13078,7 @@ impl IssStyle {
             self.hot.flags.set_font_family(Some(v));
             self.clear_text_str_slot(TextStrSlot::FontFamilyCustom);
         }
-        if let Some(v) = other.font_weight() { self.apply_op(StyleOp::FontWeight(v)); }
+        if let Some(v) = other.font_weight() { self.apply_op_raw(StyleOp::FontWeight(v)); }
         if let Some(v) = oh.flags.font_style() { self.hot.flags.set_font_style(Some(v)); }
         if let Some(v) = oh.flags.text_align() { self.hot.flags.set_text_align(Some(v)); }
         if let Some(v) = oh.flags.shadow() { self.hot.flags.set_shadow(Some(v)); }
@@ -12440,59 +13093,71 @@ impl IssStyle {
         if oh.flags.display_grid() { self.hot.flags.set_display_grid(true); }
 
         if let Some(oc) = other.cold() {
-            let c = self.cold.make_mut();
-            if oc.min_width.is_some() { c.min_width = oc.min_width; }
-            if oc.max_width.is_some() { c.max_width = oc.max_width; }
-            if oc.min_height.is_some() { c.min_height = oc.min_height; }
-            if oc.max_height.is_some() { c.max_height = oc.max_height; }
-            if oc.inline_size.is_some() { c.inline_size = oc.inline_size; }
-            if oc.min_inline_size.is_some() { c.min_inline_size = oc.min_inline_size; }
-            if oc.max_inline_size.is_some() { c.max_inline_size = oc.max_inline_size; }
-            if oc.block_size.is_some() { c.block_size = oc.block_size; }
-            if oc.min_block_size.is_some() { c.min_block_size = oc.min_block_size; }
-            if oc.max_block_size.is_some() { c.max_block_size = oc.max_block_size; }
-            if oc.space_x.is_some() { c.space_x = oc.space_x; }
-            if oc.space_y.is_some() { c.space_y = oc.space_y; }
-            if oc.space_x_reverse { c.space_x_reverse = true; }
-            if oc.space_y_reverse { c.space_y_reverse = true; }
-            if oc.aspect_ratio.is_some() { c.aspect_ratio = oc.aspect_ratio; }
-            if oc.columns.is_some() { c.columns = oc.columns; }
-            if oc.break_before.is_some() { c.break_before = oc.break_before; }
-            if oc.break_after.is_some() { c.break_after = oc.break_after; }
-            if oc.break_inside.is_some() { c.break_inside = oc.break_inside; }
-            if oc.box_decoration_break.is_some() { c.box_decoration_break = oc.box_decoration_break; }
-            if oc.box_sizing.is_some() { c.box_sizing = oc.box_sizing; }
-            if oc.visibility.is_some() { c.visibility = oc.visibility; }
-            if oc.isolation.is_some() { c.isolation = oc.isolation; }
-            if oc.overscroll_x.is_some() { c.overscroll_x = oc.overscroll_x; }
-            if oc.overscroll_y.is_some() { c.overscroll_y = oc.overscroll_y; }
-            if oc.float.is_some() { c.float = oc.float; }
-            if oc.clear.is_some() { c.clear = oc.clear; }
-            if oc.object_fit.is_some() { c.object_fit = oc.object_fit; }
-            if oc.object_position.is_some() { c.object_position = oc.object_position; }
-            if oc.flex_basis.is_some() { c.flex_basis = oc.flex_basis; }
-            if oc.flex_grow.is_some() { c.flex_grow = oc.flex_grow; }
-            if oc.flex_shrink.is_some() { c.flex_shrink = oc.flex_shrink; }
-            if oc.order.is_some() { c.order = oc.order; }
-            if oc.grid_template_columns.is_some() { c.grid_template_columns = oc.grid_template_columns; }
-            if oc.grid_template_rows.is_some() { c.grid_template_rows = oc.grid_template_rows; }
-            if oc.grid_col_start.is_some() { c.grid_col_start = oc.grid_col_start; }
-            if oc.grid_col_end.is_some() { c.grid_col_end = oc.grid_col_end; }
-            if oc.grid_row_start.is_some() { c.grid_row_start = oc.grid_row_start; }
-            if oc.grid_row_end.is_some() { c.grid_row_end = oc.grid_row_end; }
-            if oc.grid_auto_flow.is_some() { c.grid_auto_flow = oc.grid_auto_flow; }
-            if oc.grid_auto_columns.is_some() { c.grid_auto_columns = oc.grid_auto_columns; }
-            if oc.grid_auto_rows.is_some() { c.grid_auto_rows = oc.grid_auto_rows; }
-            if oc.pos_top.is_some() { c.pos_top = oc.pos_top; }
-            if oc.pos_right.is_some() { c.pos_right = oc.pos_right; }
-            if oc.pos_bottom.is_some() { c.pos_bottom = oc.pos_bottom; }
-            if oc.pos_left.is_some() { c.pos_left = oc.pos_left; }
-            if oc.z_index.is_some() { c.z_index = oc.z_index; }
-            if oc.ring_width.is_some() { c.ring_width = oc.ring_width; }
-            if oc.ring_color.is_some() { c.ring_color = oc.ring_color; }
-            if oc.divide_x.is_some() { c.divide_x = oc.divide_x; }
-            if oc.divide_y.is_some() { c.divide_y = oc.divide_y; }
-            if oc.divide_color.is_some() { c.divide_color = oc.divide_color; }
+            if !oc.is_empty() {
+                let c = self.cold.make_mut();
+                if oc.min_width.is_some() { c.min_width = oc.min_width; }
+                if oc.max_width.is_some() { c.max_width = oc.max_width; }
+                if oc.min_height.is_some() { c.min_height = oc.min_height; }
+                if oc.max_height.is_some() { c.max_height = oc.max_height; }
+                if oc.inline_size.is_some() { c.inline_size = oc.inline_size; }
+                if oc.min_inline_size.is_some() { c.min_inline_size = oc.min_inline_size; }
+                if oc.max_inline_size.is_some() { c.max_inline_size = oc.max_inline_size; }
+                if oc.block_size.is_some() { c.block_size = oc.block_size; }
+                if oc.min_block_size.is_some() { c.min_block_size = oc.min_block_size; }
+                if oc.max_block_size.is_some() { c.max_block_size = oc.max_block_size; }
+                if oc.space_x.is_some() { c.space_x = oc.space_x; }
+                if oc.space_y.is_some() { c.space_y = oc.space_y; }
+                if oc.space_x_reverse() { c.set_space_x_reverse(true); }
+                if oc.space_y_reverse() { c.set_space_y_reverse(true); }
+                if oc.aspect_ratio.is_some() { c.aspect_ratio = oc.aspect_ratio; }
+                if oc.columns.is_some() { c.columns = oc.columns; }
+                if let Some(v) = oc.break_before() { c.set_break_before(Some(v)); }
+                if let Some(v) = oc.break_after() { c.set_break_after(Some(v)); }
+                if let Some(v) = oc.break_inside() { c.set_break_inside(Some(v)); }
+                if let Some(v) = oc.box_decoration_break() { c.set_box_decoration_break(Some(v)); }
+                if let Some(v) = oc.box_sizing() { c.set_box_sizing(Some(v)); }
+                if let Some(v) = oc.visibility() { c.set_visibility(Some(v)); }
+                if let Some(v) = oc.isolation() { c.set_isolation(Some(v)); }
+                if let Some(v) = oc.overscroll_x() { c.set_overscroll_x(Some(v)); }
+                if let Some(v) = oc.overscroll_y() { c.set_overscroll_y(Some(v)); }
+                if let Some(v) = oc.float() { c.set_float(Some(v)); }
+                if let Some(v) = oc.clear() { c.set_clear(Some(v)); }
+                if let Some(v) = oc.object_fit() { c.set_object_fit(Some(v)); }
+                if let Some(v) = oc.object_position() { c.set_object_position(Some(v)); }
+                if oc.flex_basis.is_some() { c.flex_basis = oc.flex_basis; }
+                if oc.flex_grow.is_some() { c.flex_grow = oc.flex_grow; }
+                if oc.flex_shrink.is_some() { c.flex_shrink = oc.flex_shrink; }
+                if let Some(v) = oc.order() { c.set_order(Some(v)); }
+                if oc.pos_top.is_some() { c.pos_top = oc.pos_top; }
+                if oc.pos_right.is_some() { c.pos_right = oc.pos_right; }
+                if oc.pos_bottom.is_some() { c.pos_bottom = oc.pos_bottom; }
+                if oc.pos_left.is_some() { c.pos_left = oc.pos_left; }
+                if oc.z_index.is_some() { c.z_index = oc.z_index; }
+                if oc.ring_width.is_some() { c.ring_width = oc.ring_width; }
+                if let Some(v) = oc.ring_color() { c.set_ring_color(Some(v)); }
+                if oc.divide_x.is_some() { c.divide_x = oc.divide_x; }
+                if oc.divide_y.is_some() { c.divide_y = oc.divide_y; }
+                if let Some(v) = oc.divide_color() { c.set_divide_color(Some(v)); }
+            }
+        }
+
+        if let Some(og) = other.cold_grid() {
+            if !og.is_empty() {
+                let g = self.cold.make_mut_grid();
+                if og.grid_template_columns.is_some() { g.grid_template_columns = og.grid_template_columns; }
+                if og.grid_template_rows.is_some() { g.grid_template_rows = og.grid_template_rows; }
+                if og.grid_col_start.is_some() { g.grid_col_start = og.grid_col_start; }
+                if og.grid_col_end.is_some() { g.grid_col_end = og.grid_col_end; }
+                if og.grid_row_start.is_some() { g.grid_row_start = og.grid_row_start; }
+                if og.grid_row_end.is_some() { g.grid_row_end = og.grid_row_end; }
+                if og.grid_auto_flow.is_some() { g.grid_auto_flow = og.grid_auto_flow; }
+                if (og.flags & ColdGrid::HAS_AUTO_COLS) != 0 {
+                    g.set_grid_auto_columns(Some(og.grid_auto_columns_raw));
+                }
+                if (og.flags & ColdGrid::HAS_AUTO_ROWS) != 0 {
+                    g.set_grid_auto_rows(Some(og.grid_auto_rows_raw));
+                }
+            }
         }
 
         if let Some(ob) = other.cold_bg() {
@@ -12528,14 +13193,18 @@ impl IssStyle {
                 }
                 if ob.interp.is_some() { b.interp = ob.interp; }
                 if let Some(fc) = ob.from_color() { b.set_from_color(Some(fc)); }
+                else if let Some(kw) = ob.from_color_keyword() { b.set_from_color_keyword(Some(kw)); }
                 if ob.from_pos.is_some() { b.from_pos = ob.from_pos; }
                 if ob.via_cleared() {
                     b.clear_via();
                 } else if let Some(vc) = ob.via_color() {
                     b.set_via_color(Some(vc));
+                } else if let Some(kw) = ob.via_color_keyword() {
+                    b.set_via_color_keyword(Some(kw));
                 }
                 if ob.via_pos.is_some() { b.via_pos = ob.via_pos; }
                 if let Some(tc) = ob.to_color() { b.set_to_color(Some(tc)); }
+                else if let Some(kw) = ob.to_color_keyword() { b.set_to_color_keyword(Some(kw)); }
                 if ob.to_pos.is_some() { b.to_pos = ob.to_pos; }
             }
         }
@@ -12544,7 +13213,11 @@ impl IssStyle {
             if !obo.is_empty() {
                 let bo = self.cold.make_mut_border();
                 for i in 0..4 {
-                    if obo.side_colors[i].is_some() { bo.side_colors[i] = obo.side_colors[i]; }
+                    if let Some(sc) = obo.side_color(i) {
+                        bo.set_side_color(1u8 << i, sc);
+                    } else if let Some(kw) = obo.side_color_keyword(i) {
+                        bo.set_side_color_keyword(1u8 << i, kw);
+                    }
                 }
                 if obo.border_color_keyword.is_some() {
                     bo.border_color_keyword = obo.border_color_keyword;
@@ -13019,72 +13692,73 @@ impl IssStyle {
         self.mix(other)
     }
 
-    /// Resolves responsive breakpoints (`base -> sm -> md -> lg -> xl`).
+    /// Resolves responsive breakpoints (`base -> sm -> md -> lg -> xl -> 2xl`).
     pub fn resolve_for_width(&self, viewport_width: f32) -> ResolvedStyle {
-        if !has_context_variants(self.variants.as_slice(), true, false) {
+        if !has_context_variants(self.variants.as_slice(), true, false, false) {
             return self.clone();
         }
-        resolve_into_owned(
-            &self.hot,
-            self.cold.as_ref(),
-            self.cold.bg_ref(),
-            self.cold.border_ref(),
-            self.cold.effects_ref(),
-            self.cold.filters_ref(),
-            self.cold.transforms_ref(),
-            self.cold.motion_ref(),
-            self.cold.interactivity_ref(),
-            self.typo.as_ref(),
-            self.typo.strings_ref(),
+        resolve_into_owned_storage(
+            self.hot,
+            self.cold.clone(),
+            self.typo.clone(),
             self.variants.as_slice(),
             Some(viewport_width),
+            None,
             None,
         )
     }
 
     /// Resolves `dark:` overrides according to `is_dark`.
     pub fn resolve_dark(&self, is_dark: bool) -> ResolvedStyle {
-        if !has_context_variants(self.variants.as_slice(), false, true) {
+        if !has_context_variants(self.variants.as_slice(), false, true, false) {
             return self.clone();
         }
-        resolve_into_owned(
-            &self.hot,
-            self.cold.as_ref(),
-            self.cold.bg_ref(),
-            self.cold.border_ref(),
-            self.cold.effects_ref(),
-            self.cold.filters_ref(),
-            self.cold.transforms_ref(),
-            self.cold.motion_ref(),
-            self.cold.interactivity_ref(),
-            self.typo.as_ref(),
-            self.typo.strings_ref(),
+        resolve_into_owned_storage(
+            self.hot,
+            self.cold.clone(),
+            self.typo.clone(),
             self.variants.as_slice(),
             None,
             Some(is_dark),
+            None,
         )
     }
 
     /// Resolves both responsive breakpoints and `dark:` overrides in one pass.
     pub fn resolve(&self, viewport_width: f32, is_dark: bool) -> ResolvedStyle {
-        if !has_context_variants(self.variants.as_slice(), true, true) {
+        if !has_context_variants(self.variants.as_slice(), true, true, false) {
             return self.clone();
         }
-        resolve_into_owned(
-            &self.hot,
-            self.cold.as_ref(),
-            self.cold.bg_ref(),
-            self.cold.border_ref(),
-            self.cold.effects_ref(),
-            self.cold.filters_ref(),
-            self.cold.transforms_ref(),
-            self.cold.motion_ref(),
-            self.cold.interactivity_ref(),
-            self.typo.as_ref(),
-            self.typo.strings_ref(),
+        resolve_into_owned_storage(
+            self.hot,
+            self.cold.clone(),
+            self.typo.clone(),
             self.variants.as_slice(),
             Some(viewport_width),
             Some(is_dark),
+            None,
+        )
+    }
+
+    /// Resolves responsive breakpoints, `dark:` mode, and active interactive states
+    /// (`hover`, `focus`, `focus-visible`, `active`, `disabled`) across all 15 Tailwind sections.
+    pub fn resolve_with_states(
+        &self,
+        viewport_width: f32,
+        is_dark: bool,
+        active_states: VariantKey,
+    ) -> ResolvedStyle {
+        if !has_context_variants(self.variants.as_slice(), true, true, true) {
+            return self.clone();
+        }
+        resolve_into_owned_storage(
+            self.hot,
+            self.cold.clone(),
+            self.typo.clone(),
+            self.variants.as_slice(),
+            Some(viewport_width),
+            Some(is_dark),
+            Some(active_states),
         )
     }
 
@@ -13219,6 +13893,7 @@ impl IssStyle {
     #[inline] pub fn hover_state(&self) -> StateStyle { self.as_style_ref().hover_state() }
     #[inline] pub fn active_state(&self) -> StateStyle { self.as_style_ref().active_state() }
     #[inline] pub fn focus_state(&self) -> StateStyle { self.as_style_ref().focus_state() }
+    #[inline] pub fn focus_visible_state(&self) -> StateStyle { self.as_style_ref().focus_visible_state() }
     #[inline] pub fn disabled_state(&self) -> StateStyle { self.as_style_ref().disabled_state() }
     #[inline] pub fn resolved_bg(&self, state: Option<&StateStyle>) -> Option<IssColor> { self.as_style_ref().resolved_bg(state) }
     #[inline] pub fn resolved_text_color(&self, state: Option<&StateStyle>) -> Option<IssColor> { self.as_style_ref().resolved_text_color(state) }
@@ -13295,6 +13970,8 @@ const _: () = assert!(core::mem::size_of::<Option<IssLength>>() == 8);
 const _: () = assert!(core::mem::size_of::<StyleOp>() <= 16);
 const _: () = assert!(core::mem::size_of::<HotStyle>() <= 128);
 const _: () = assert!(core::mem::size_of::<ColdStorage>() == 16);
+const _: () = assert!(core::mem::size_of::<ColdLayout>() <= 256);
+const _: () = assert!(core::mem::size_of::<ColdGrid>() <= 208);
 const _: () = assert!(core::mem::size_of::<ColdBackground>() <= 72);
 const _: () = assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);

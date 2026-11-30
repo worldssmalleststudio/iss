@@ -21,7 +21,7 @@ use iced::{
 use iss_core::{
     BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects, ColdFilters,
     ColdTransforms, Cursor, Float, IssLength, IssOffset, MixBlendMode, OutlineStyle,
-    OverscrollBehavior, PointerEvents, ShadowPreset, Visibility,
+    OverscrollBehavior, PointerEvents, ShadowPreset, StateStyle, Visibility,
 };
 
 use crate::decorators::{
@@ -139,10 +139,11 @@ pub(crate) struct IssBoxConfig {
     pub(crate) pos_bottom: Option<IssOffset>,
     pub(crate) pos_left: Option<IssOffset>,
 
-    // Section 13: Interactivity (#165 cursor, #167 pointer-events)
+    // Section 13: Interactivity (#165 cursor, #167 pointer-events) & hover overlay
     pub(crate) cursor: Option<Cursor>,
     pub(crate) cursor_custom: Option<String>,
     pub(crate) hover_cursor: Option<Cursor>,
+    pub(crate) hover_state: Option<Box<StateStyle>>,
     pub(crate) pointer_events: Option<PointerEvents>,
 
     // Unified child metadata for parent containers
@@ -1277,7 +1278,19 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     ) where
         Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
     {
-        let resolved_text_color = self.cfg.text_color.unwrap_or(style.text_color);
+        let hovered_state = self
+            .cfg
+            .hover_state
+            .as_deref()
+            .filter(|_| cursor.is_over(bounds));
+        let fallback_opacity = hovered_state
+            .and_then(|hs| hs.opacity)
+            .map_or(fallback_opacity, |op| op.clamp(0.0, 1.0));
+        let resolved_text_color = hovered_state
+            .and_then(|hs| hs.text_color)
+            .map(crate::to_iced_color)
+            .or(self.cfg.text_color)
+            .unwrap_or(style.text_color);
         let child_style = renderer::Style {
             text_color: scale_color_alpha(resolved_text_color, fallback_opacity),
         };
@@ -1355,14 +1368,18 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             }
         };
         let has_shadow = quad_shadow.color.a > 0.0;
-        let bg_color = self
-            .cfg
-            .background
+        let bg_color = hovered_state
+            .and_then(|hs| hs.bg)
+            .map(crate::to_iced_color)
+            .or(self.cfg.background)
             .map(|c| scale_color_alpha(c, fallback_opacity));
-        let border_colors = self
-            .cfg
-            .border_colors
-            .map(|c| scale_color_alpha(c, fallback_opacity));
+        let border_colors = match hovered_state.and_then(|hs| hs.border_color) {
+            Some(hc) => [scale_color_alpha(crate::to_iced_color(hc), fallback_opacity); 4],
+            None => self
+                .cfg
+                .border_colors
+                .map(|c| scale_color_alpha(c, fallback_opacity)),
+        };
         let bg_blend = self
             .cfg
             .cold_effects
@@ -1510,14 +1527,23 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     );
                 }
                 draw_inset_effects(renderer);
+                let skip_layer_for_backdrop =
+                    crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree);
                 #[cfg(feature = "tiny-skia")]
-                if has_custom_bg
-                    && crate::effects::has_active_backdrop()
-                    && subtree_needs_backdrop(child_tree)
-                {
+                if has_custom_bg && skip_layer_for_backdrop {
                     crate::effects::flush_active_backdrop(renderer);
                 }
-                draw_content(renderer, viewport);
+                // `iced_tiny_skia` paints all quads in a layer before images. Because custom
+                // backgrounds (gradients/images) and inset shadows/rings emit raster images,
+                // children must render in a new layer so child quads (backgrounds, outlines,
+                // text underlines) paint above the parent's background/inset-shadow image.
+                if (has_custom_bg || has_inset_ring_or_shadow) && !skip_layer_for_backdrop {
+                    renderer.with_layer(*viewport, |renderer| {
+                        draw_content(renderer, viewport);
+                    });
+                } else {
+                    draw_content(renderer, viewport);
+                }
                 crate::borders::draw_borders(
                     renderer,
                     bounds,
@@ -1594,6 +1620,10 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         });
                     }
                 }
+            } else if (has_custom_bg || has_inset_ring_or_shadow) && !skip_layer_for_backdrop {
+                renderer.with_layer(*viewport, |renderer| {
+                    draw_content(renderer, viewport);
+                });
             } else {
                 draw_content(renderer, viewport);
             }

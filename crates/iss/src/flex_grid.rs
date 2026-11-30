@@ -1865,6 +1865,9 @@ where
                     &probe_limits,
                 );
                 let w = node.size().width;
+                if !w.is_finite() {
+                    continue;
+                }
                 if cell.cspan == 1 {
                     col_intrinsics[cell.col] = col_intrinsics[cell.col].max(w);
                 } else {
@@ -1935,6 +1938,9 @@ where
                 &probe_limits,
             );
             let h = node.size().height;
+            if !h.is_finite() {
+                continue;
+            }
             if cell.rspan == 1 {
                 row_intrinsics[cell.row] = row_intrinsics[cell.row].max(h);
             } else {
