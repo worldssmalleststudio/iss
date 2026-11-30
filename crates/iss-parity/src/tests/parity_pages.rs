@@ -359,3 +359,18 @@ use super::{assert_fixture_parity, optional_out_dir};
     fn parity_page_56_native_tw_ergonomics() {
         assert_fixture_parity(page_56_native_tw_ergonomics());
     }
+
+    #[test]
+    fn parity_page_57_pseudo_elements() {
+        assert_fixture_parity(page_57_pseudo_elements());
+    }
+
+    #[test]
+    fn parity_page_58_aria_data_form_states() {
+        assert_fixture_parity(page_58_aria_data_form_states());
+    }
+
+    #[test]
+    fn parity_page_59_rtl_ltr_media_prefs() {
+        assert_fixture_parity(page_59_rtl_ltr_media_prefs());
+    }

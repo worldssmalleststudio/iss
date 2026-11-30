@@ -49,7 +49,7 @@ where
     Renderer: iced::advanced::text::Renderer<Font = Font> + 'static,
 {
     let style = classes.into_iss();
-    IssText::from_style_with_state(content, &style, state.flags())
+    IssText::from_style_with_state(content, &style, state)
 }
 
 /// Differential-testing helper forcing the `ExtendedText` path even for plain styles.
@@ -106,8 +106,8 @@ where
             })
             .collect()
     };
-    let list_type = style.list_style_type().unwrap_or(ListStyleType::Disc);
-    let custom_marker = style.list_style_type_custom().unwrap_or("").to_owned();
+    let mut list_type = style.list_style_type().unwrap_or(ListStyleType::Disc);
+    let mut custom_marker = style.list_style_type_custom().unwrap_or("").to_owned();
     let position = style
         .list_style_position()
         .unwrap_or(ListStylePosition::Outside);
@@ -118,7 +118,29 @@ where
         Some(LineHeight::Relative(r)) => (font_size * r).round(),
         None => (font_size * 1.4).round(),
     };
-    let marker_color = style.resolved_text_color(None).map(to_iced_color);
+    let mut marker_color = style.resolved_text_color(None).map(to_iced_color);
+    let mut marker_font = font;
+    let mut marker_font_size = font_size;
+    if style.has_pseudo_element(PseudoElement::Marker) {
+        if let Some(ms) = style.resolve_pseudo_style(PseudoElement::Marker, &SelectorEvalContext::new()) {
+            let msr = ms.as_style_ref();
+            if let Some(mc) = msr.resolved_text_color(None) {
+                marker_color = Some(to_iced_color(mc));
+            }
+            if let Some(mf) = resolve_iced_font(&msr) {
+                marker_font = mf;
+            }
+            if let Some(msz) = msr.font_size() {
+                marker_font_size = msz;
+            }
+            if msr.content_value() == Some(ContentValue::Text) {
+                if let Some(cs) = msr.content_str() {
+                    list_type = ListStyleType::Custom;
+                    custom_marker = cs.to_owned();
+                }
+            }
+        }
+    }
     let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
     let (box_w, box_h, _) = resolve_box_lengths(&style);
     let inner_w = if !matches!(box_w, Length::Shrink) {
@@ -136,8 +158,8 @@ where
         list_type,
         custom_marker,
         position,
-        font,
-        font_size,
+        marker_font,
+        marker_font_size,
         line_height,
         marker_color,
         gap_y,
@@ -201,6 +223,8 @@ pub(crate) struct InteractiveSnapshot {
     shadow: Option<ShadowPreset>,
     opacity: Option<f32>,
     caret_selection: Color,
+    placeholder_color: Option<IssColor>,
+    selection_bg: Option<IssColor>,
     is_appearance_none: bool,
     hover: StateStyle,
     active: StateStyle,
@@ -230,6 +254,27 @@ impl InteractiveSnapshot {
                 StateStyle::EMPTY,
             )
         };
+        let placeholder_color = if style.has_pseudo_element(PseudoElement::Placeholder) {
+            style
+                .resolve_pseudo_style(PseudoElement::Placeholder, &SelectorEvalContext::new())
+                .and_then(|ps| {
+                    let sr = ps.as_style_ref();
+                    let col = sr.resolved_text_color(None)?;
+                    Some(match sr.opacity() {
+                        Some(op) => col.with_opacity(op),
+                        None => col,
+                    })
+                })
+        } else {
+            None
+        };
+        let selection_bg = if style.has_pseudo_element(PseudoElement::Selection) {
+            style
+                .resolve_pseudo_style(PseudoElement::Selection, &SelectorEvalContext::new())
+                .and_then(|ss| ss.as_style_ref().resolved_bg(None))
+        } else {
+            None
+        };
         Self {
             bg: style.bg(),
             text_color: style.text_color(),
@@ -240,6 +285,8 @@ impl InteractiveSnapshot {
             shadow: style.shadow(),
             opacity: style.opacity(),
             caret_selection: crate::interactivity::resolve_caret_selection_tint(style),
+            placeholder_color,
+            selection_bg,
             is_appearance_none: style.appearance() == Some(Appearance::None),
             hover,
             active,
@@ -371,9 +418,18 @@ impl InteractiveSnapshot {
                 c
             });
 
-        let placeholder = Color {
-            a: value.a * 0.5,
-            ..value
+        let placeholder = match self.placeholder_color {
+            Some(c) => {
+                let mut col = to_iced_color(c);
+                if let Some(op) = opacity {
+                    col.a *= op.clamp(0.0, 1.0);
+                }
+                col
+            }
+            None => Color {
+                a: value.a * 0.5,
+                ..value
+            },
         };
 
         let mut bw = state_opt.and_then(|s| s.border_width).unwrap_or(self.base_bw);
@@ -403,13 +459,16 @@ impl InteractiveSnapshot {
             .or(self.border_radius)
             .unwrap_or([0.0; 4]);
 
-        let selection = match state_opt.and_then(|s| s.caret_color) {
-            Some(CaretColor::Color(c)) => {
-                let mut col = to_iced_color(c);
-                col.a = (col.a * 0.35).clamp(0.15, 0.65);
-                col
-            }
-            _ => self.caret_selection,
+        let selection = match self.selection_bg {
+            Some(c) => to_iced_color(c),
+            None => match state_opt.and_then(|s| s.caret_color) {
+                Some(CaretColor::Color(c)) => {
+                    let mut col = to_iced_color(c);
+                    col.a = (col.a * 0.35).clamp(0.15, 0.65);
+                    col
+                }
+                _ => self.caret_selection,
+            },
         };
         if self.is_appearance_none && bw == 0.0 {
             border_color = Color::TRANSPARENT;
@@ -512,7 +571,19 @@ where
     if let Some(lh) = style.resolved_line_height() {
         input = input.line_height(to_iced_line_height(lh));
     }
-    if let Some(font) = resolve_iced_font(&style) {
+    if value.is_empty() && style.has_pseudo_element(PseudoElement::Placeholder) {
+        if let Some(ps) =
+            style.resolve_pseudo_style(PseudoElement::Placeholder, &SelectorEvalContext::new())
+        {
+            if let Some(pfont) = resolve_iced_font(&ps.as_style_ref()) {
+                input = input.font(pfont);
+            } else if let Some(font) = resolve_iced_font(&style) {
+                input = input.font(font);
+            }
+        } else if let Some(font) = resolve_iced_font(&style) {
+            input = input.font(font);
+        }
+    } else if let Some(font) = resolve_iced_font(&style) {
         input = input.font(font);
     }
     if let Some(align) = style.text_align() {

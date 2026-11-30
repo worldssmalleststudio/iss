@@ -761,7 +761,7 @@ fn emit_variants(entries: &[VariantEntry]) -> String {
     format!("&[{}]", items.join(","))
 }
 
-fn emit_inline_str24(s: InlineStr<24>) -> String {
+fn emit_inline_str_n<const N: usize>(s: InlineStr<N>) -> String {
     if s.is_empty() {
         String::from("_i::InlineStr::EMPTY")
     } else {
@@ -769,12 +769,12 @@ fn emit_inline_str24(s: InlineStr<24>) -> String {
     }
 }
 
+fn emit_inline_str24(s: InlineStr<24>) -> String {
+    emit_inline_str_n(s)
+}
+
 fn emit_inline_str16(s: InlineStr<16>) -> String {
-    if s.is_empty() {
-        String::from("_i::InlineStr::EMPTY")
-    } else {
-        format!("_i::InlineStr::from_str({:?})", s.as_str())
-    }
+    emit_inline_str_n(s)
 }
 
 fn emit_an_plus_b(ab: AnPlusB) -> String {
@@ -845,6 +845,17 @@ fn emit_selector_atom(atom: SelectorAtom) -> String {
         SelectorAtom::HasArbitrary(raw) => format!("_i::SelectorAtom::HasArbitrary({})", emit_inline_str24(raw)),
         SelectorAtom::InState(st) => format!("_i::SelectorAtom::InState(_i::SimpleState::{st:?})"),
         SelectorAtom::InArbitrary(raw) => format!("_i::SelectorAtom::InArbitrary({})", emit_inline_str24(raw)),
+        SelectorAtom::Pseudo(p) => format!("_i::SelectorAtom::Pseudo(_i::PseudoElement::{p:?})"),
+        SelectorAtom::Attr { kind, target, expr } => format!(
+            "_i::SelectorAtom::Attr{{kind:_i::AttrKind::{kind:?},target:_i::AttrTarget::{target:?},expr:{}}}",
+            emit_inline_str_n(expr)
+        ),
+        SelectorAtom::NamedAttr { kind, target, expr, name } => format!(
+            "_i::SelectorAtom::NamedAttr{{kind:_i::AttrKind::{kind:?},target:_i::AttrTarget::{target:?},expr:{},name:{}}}",
+            emit_inline_str_n(expr),
+            emit_inline_str_n(name)
+        ),
+        SelectorAtom::Media(m) => format!("_i::SelectorAtom::Media(_i::MediaPref::{m:?})"),
     }
 }
 

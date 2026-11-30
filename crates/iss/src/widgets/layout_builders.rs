@@ -32,7 +32,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     if !style.has_direct_child_entries() {
         return children
@@ -66,7 +68,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     row_tw_impl_state(children, style, force_iss_box, IssNodeState::NONE)
 }
@@ -82,7 +86,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
@@ -210,7 +216,8 @@ where
         align_items,
         inner_width,
         inner_height,
-    );
+    )
+    .with_rtl_flipped(style.rtl_flipped());
     wrap_in_styled_container_with_state(
         flex.into(),
         style,
@@ -233,7 +240,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     row_tw_impl_state(children, &classes.into_iss(), false, IssNodeState::NONE)
 }
@@ -249,7 +258,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     row_tw_impl_state(children, &classes.into_iss(), false, state)
 }
@@ -264,7 +275,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     col_tw_impl_state(children, style, force_iss_box, IssNodeState::NONE)
 }
@@ -280,7 +293,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
@@ -412,7 +427,8 @@ where
         align_items,
         inner_width,
         inner_height,
-    );
+    )
+    .with_rtl_flipped(style.rtl_flipped());
     wrap_in_styled_container_with_state(
         flex.into(),
         style,
@@ -435,7 +451,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     col_tw_impl_state(children, &classes.into_iss(), false, IssNodeState::NONE)
 }
@@ -451,7 +469,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     col_tw_impl_state(children, &classes.into_iss(), false, state)
 }
@@ -466,7 +486,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     flex_tw_state(children, classes, IssNodeState::NONE)
 }
@@ -482,7 +504,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     match style.flex_direction() {
@@ -504,7 +528,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {
@@ -542,7 +568,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {
@@ -572,7 +600,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {
@@ -613,7 +643,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     grid_tw_state(children, classes, IssNodeState::NONE)
 }
@@ -629,7 +661,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {
@@ -701,7 +735,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {

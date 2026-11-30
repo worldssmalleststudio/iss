@@ -53,6 +53,12 @@ pub(crate) trait StyleSink {
     }
 
     #[inline]
+    fn set_pad_logical(&mut self, start: Option<f32>, end: Option<f32>) {
+        if let Some(v) = start { self.push_op(StyleOp::PadLogical { mask: 0b01, px: v }); }
+        if let Some(v) = end { self.push_op(StyleOp::PadLogical { mask: 0b10, px: v }); }
+    }
+
+    #[inline]
     fn set_margin(
         &mut self,
         t: Option<f32>,
@@ -88,6 +94,13 @@ pub(crate) trait StyleSink {
 
     #[inline] fn set_margin_x_auto(&mut self) { self.push_op(StyleOp::MarginXAuto); }
     #[inline] fn set_margin_auto(&mut self, mask: u8) { self.push_op(StyleOp::MarginAuto(mask)); }
+    #[inline] fn set_margin_auto_logical(&mut self, mask: u8) { self.push_op(StyleOp::MarginAutoLogical(mask)); }
+    #[inline]
+    fn set_margin_logical(&mut self, start: Option<f32>, end: Option<f32>, clear_x_auto: bool) {
+        let clr = if clear_x_auto { 0b10000 } else { 0 };
+        if let Some(v) = start { self.push_op(StyleOp::MarginLogical { mask: 0b00001 | clr, px: v }); }
+        if let Some(v) = end { self.push_op(StyleOp::MarginLogical { mask: 0b00010 | clr, px: v }); }
+    }
     #[inline] fn set_space_x(&mut self, px: f32) { self.push_op(StyleOp::SpaceX(px)); }
     #[inline] fn set_space_y(&mut self, px: f32) { self.push_op(StyleOp::SpaceY(px)); }
     #[inline] fn set_space_x_reverse(&mut self) { self.push_op(StyleOp::SpaceXReverse); }
@@ -211,6 +224,8 @@ pub(crate) trait StyleSink {
         if let Some(v) = b { self.push_op(StyleOp::PosBottom(v)); }
         if let Some(v) = l { self.push_op(StyleOp::PosLeft(v)); }
     }
+    #[inline] fn set_inset_inline_start(&mut self, v: IssOffset) { self.push_op(StyleOp::InsetInlineStart(v)); }
+    #[inline] fn set_inset_inline_end(&mut self, v: IssOffset) { self.push_op(StyleOp::InsetInlineEnd(v)); }
     #[inline] fn set_z_index(&mut self, z: ZIndex) { self.push_op(StyleOp::ZIndex(z)); }
     #[inline] fn set_bg(&mut self, c: IssColor) { self.push_op(StyleOp::Bg(c)); }
     #[inline] fn set_bg_color_keyword(&mut self, kw: BgColorKeyword) { self.push_op(StyleOp::BgColorKeyword(kw)); }
@@ -276,12 +291,22 @@ pub(crate) trait StyleSink {
         if let Some(v) = b { self.push_op(StyleOp::BorderWidth { mask: 0b0100, px: v }); }
         if let Some(v) = l { self.push_op(StyleOp::BorderWidth { mask: 0b1000, px: v }); }
     }
+    #[inline]
+    fn set_border_width_logical(&mut self, mask: u8, px: f32) {
+        self.push_op(StyleOp::BorderWidthLogical { mask, px });
+    }
     #[inline] fn set_border_color(&mut self, c: IssColor) { self.push_op(StyleOp::BorderColor(c)); }
     #[inline] fn set_border_side_color(&mut self, mask: u8, color: IssColor) {
         self.push_op(StyleOp::BorderSideColor { mask, color });
     }
+    #[inline] fn set_border_side_color_logical(&mut self, mask: u8, color: IssColor) {
+        self.push_op(StyleOp::BorderSideColorLogical { mask, color });
+    }
     #[inline] fn set_border_side_color_keyword(&mut self, mask: u8, kw: BorderColorKeyword) {
         self.push_op(StyleOp::BorderSideColorKeyword { mask, kw });
+    }
+    #[inline] fn set_border_side_color_keyword_logical(&mut self, mask: u8, kw: BorderColorKeyword) {
+        self.push_op(StyleOp::BorderSideColorKeywordLogical { mask, kw });
     }
     #[inline] fn set_border_color_keyword(&mut self, kw: BorderColorKeyword) {
         self.push_op(StyleOp::BorderColorKeyword(kw));
@@ -314,6 +339,36 @@ pub(crate) trait StyleSink {
         for (i, &opt) in corners.iter().enumerate() {
             if let Some(px) = opt {
                 self.push_op(StyleOp::BorderRadius { mask: 1u8 << i, px });
+            }
+        }
+    }
+    #[inline]
+    fn set_border_radius_logical_corners(&mut self, corners: [Option<f32>; 4]) {
+        let mut mask = 0u8;
+        let mut first_val: Option<f32> = None;
+        let mut same = true;
+        for (i, &opt) in corners.iter().enumerate() {
+            if let Some(v) = opt {
+                mask |= 1u8 << i;
+                match first_val {
+                    None => first_val = Some(v),
+                    Some(fv) if (fv - v).abs() > 1e-5 => same = false,
+                    _ => {}
+                }
+            }
+        }
+        if mask == 0 {
+            return;
+        }
+        if same {
+            if let Some(px) = first_val {
+                self.push_op(StyleOp::BorderRadiusLogical { mask, px });
+                return;
+            }
+        }
+        for (i, &opt) in corners.iter().enumerate() {
+            if let Some(px) = opt {
+                self.push_op(StyleOp::BorderRadiusLogical { mask: 1u8 << i, px });
             }
         }
     }

@@ -33,7 +33,7 @@
 | `page_22_object_fit_position` | Page 22: Object Fit & Object Position (`object-contain/cover/fill/none/scale-down`, `object-top-left/center/bottom-right`) | `480x320` | **99.54%** | 98.40% | 0.114 | >= 98.5% | PASS |
 | `page_23_overflow_position_z` | Page 23: Overflow, Fractional Position & Negative Z (`overflow-visible/clip/x-hidden`, `top-1/2 left-1/2`, `-z-10`) | `480x320` | **98.68%** | 96.90% | 0.326 | >= 98.5% | PASS |
 | `page_24_flex_wrap_order_basis` | Page 24: Flex Wrap, Reverse Axes, Basis & Order (`flex-wrap/wrap-reverse`, `flex-row/col-reverse`, `basis-*`, `order-*`) | `480x320` | **98.62%** | 97.33% | 0.287 | >= 98.5% | PASS |
-| `page_25_flex_grow_shrink_align` | Page 25: Flex Grow, Shrink & Alignment (`flex-auto/initial/none`, `grow-*`, `shrink-*`, `justify-around/evenly`, `content-*`, `self-*`) | `480x320` | **98.55%** | 97.55% | 0.355 | >= 98.5% | PASS |
+| `page_25_flex_grow_shrink_align` | Page 25: Flex Grow, Shrink & Alignment (`flex-auto/initial/none`, `grow-*`, `shrink-*`, `justify-around/evenly`, `content-*`, `self-*`) | `480x320` | **98.57%** | 97.56% | 0.349 | >= 98.5% | PASS |
 | `page_26_grid_spans_rows_flow` | Page 26: 2D Grid Spans, Rows & Dense Flow (`grid-cols-4 grid-rows-3`, `col-span-*`, `col-start/end`, `row-span-2`, `grid-flow-dense`, `auto-rows-[48px]`) | `480x320` | **99.48%** | 98.92% | 0.107 | >= 98.5% | PASS |
 | `page_27_place_alignment` | Page 27: 2D Alignment & Place Shorthands (`justify-items-*`, `justify-self-*`, `place-content-*`, `place-items-*`, `place-self-*`) | `480x320` | **98.91%** | 98.26% | 0.228 | >= 98.5% | PASS |
 | `page_28_sizing_spacing_logical` | Page 28: Logical Sizing, Container Stops, Logical Spacing & Negative Margins | `480x320` | **98.62%** | 96.88% | 0.292 | >= 98.5% | PASS |
@@ -65,8 +65,11 @@
 | `page_54_structural_nth_child_star` | Page 54: Structural Pseudo-Classes, `nth-*`, `not-*`, Direct-Child `*:*` & Descendant `**:*` | `480x320` | **98.81%** | 96.68% | 0.248 | >= 98.5% | PASS |
 | `page_55_group_peer_relational` | Page 55: `group` / Named `group/<name>`, `peer` / Named `peer/<name>`, `has-*` & `in-*` | `480x320` | **98.84%** | 97.22% | 0.208 | >= 98.5% | PASS |
 | `page_56_native_tw_ergonomics` | Page 56: Native Iced `.tw(...)` Ergonomics (`button`, `text`, `container`, `checkbox`, `text_input`) | `480x320` | **98.77%** | 96.29% | 0.277 | >= 98.5% | PASS |
+| `page_57_pseudo_elements` | Page 57: Pseudo-Elements (`before:`, `after:`, `placeholder:`, `marker:`, `selection:`, `first-line:`, `first-letter:`) | `480x320` | **98.52%** | 96.28% | 0.414 | >= 98.5% | PASS |
+| `page_58_aria_data_form_states` | Page 58: ARIA, Data Attributes, Group/Peer Combinators & Form States | `480x320` | **98.65%** | 96.91% | 0.234 | >= 98.5% | PASS |
+| `page_59_rtl_ltr_media_prefs` | Page 59: RTL/LTR Directionality, Logical Flipping & Media Preferences | `480x320` | **98.59%** | 97.04% | 0.306 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `98.93%` (tolerance match) / `91.60%` (exact 0-diff match) / `0.349` RGB MAE across all 57 fixture runs (Pages 1-56).
+**Overall Mean Parity:** `98.91%` (tolerance match) / `91.85%` (exact 0-diff match) / `0.347` RGB MAE across all 60 fixture runs (Pages 1-59).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -299,8 +302,11 @@
 
 - [x] All 15 sections combined (`page_53_kitchen_sink_stress`) - **98.76%** (DONE)
 
-## Tailwind CSS v4 Core Concepts & Native `.tw(...)` Ergonomics (Milestone 17)
+## Tailwind CSS v4 Core Concepts & Native `.tw(...)` Ergonomics (Milestones 17-18)
 
 - [x] Structural pseudo-classes (`first`, `last`, `only`, `odd`, `even`, `*-of-type`, `nth-*`, `nth-last-*`, `empty`), `not-*`, direct-child `*:*`, and all-descendant `**:*` (`page_54_structural_nth_child_star`) - **98.81%** (DONE)
 - [x] `group` / named `group/<name>` isolation, `peer` / named `peer/<name>` sibling propagation, `has-*`, and `in-*` (`page_55_group_peer_relational`) - **98.84%** (DONE)
 - [x] First-class native Iced `.tw(...)` widget ergonomics on `button`, `text`, `text_input`, `checkbox`, `container`, `scrollable`, `svg`, and `Element` (`page_56_native_tw_ergonomics`) - **98.77%** (DONE)
+- [x] Real rendered pseudo-elements: `before:`, `after:` (in-flow prefixes/badges + absolute overlays), `placeholder:`, `marker:`, `selection:`, `first-line:`, `first-letter:` (including `float-left` drop-caps), plus `file:` and `backdrop:` (`page_57_pseudo_elements`) - **98.52%** (DONE)
+- [x] Complete form states (`focus-within`, `checked`, `indeterminate`, `default`, `required`, `valid`, `invalid`, `in-range`, `out-of-range`, `placeholder-shown`, `autofill`, `read-only`, `open`, `inert`, `visited`, `target`, `enabled`), built-in + arbitrary `aria-*` / `aria-[...]:*`, `data-[...]:*`, and `group`/`peer`/`in`/`has`/`not` ARIA/data combinators (`page_58_aria_data_form_states`) - **98.65%** (DONE)
+- [x] `rtl:`/`ltr:` directionality with real W3C logical flipping (`ps`/`pe`, `ms`/`me`, `start`/`end`, `text-start`/`text-end`, `rounded-s`/`e`/`ss`/`se`/`es`/`ee`, `border-s`/`e`, `flex-row`, `float-start`/`end`, `clear-start`/`end`) plus media preferences (`motion-safe`/`reduce`, `contrast-more`/`less`, `forced-colors`, `portrait`/`landscape`, `print`, `noscript`, `starting`) (`page_59_rtl_ltr_media_prefs`) - **98.59%** (DONE)

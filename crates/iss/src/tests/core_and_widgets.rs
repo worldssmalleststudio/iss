@@ -514,6 +514,45 @@ use crate::*;
             }
         }
 
+        impl iced::advanced::text::Renderer for MockWgpuLikeRenderer {
+            type Font = iced::font::Font;
+            type Paragraph = ();
+            type Editor = ();
+            const ICON_FONT: iced::font::Font = iced::font::Font::DEFAULT;
+            const CHECKMARK_ICON: char = '\u{2713}';
+            const ARROW_DOWN_ICON: char = '\u{25BE}';
+            fn default_font(&self) -> iced::font::Font {
+                iced::font::Font::DEFAULT
+            }
+            fn default_size(&self) -> iced::Pixels {
+                iced::Pixels(16.0)
+            }
+            fn fill_paragraph(
+                &mut self,
+                _text: &Self::Paragraph,
+                _position: Point,
+                _color: Color,
+                _clip_bounds: Rectangle,
+            ) {
+            }
+            fn fill_editor(
+                &mut self,
+                _editor: &Self::Editor,
+                _position: Point,
+                _color: Color,
+                _clip_bounds: Rectangle,
+            ) {
+            }
+            fn fill_text(
+                &mut self,
+                _text: iced::advanced::Text<String, iced::font::Font>,
+                _position: Point,
+                _color: Color,
+                _clip_bounds: Rectangle,
+            ) {
+            }
+        }
+
         let draw_box = |tw_style: TwStyle| -> (usize, usize) {
             let elem: Element<'_, (), iced::Theme, MockWgpuLikeRenderer> =
                 box_tw(Space::new(40, 24), tw_style);

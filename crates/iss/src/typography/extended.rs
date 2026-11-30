@@ -7,7 +7,7 @@ use iced::advanced::text::{self as adv_text, Paragraph};
 use iced::alignment;
 use iced::font::Font;
 use iced::widget::text;
-use iced::{Color, Length, Pixels, Size};
+use iced::{Color, Length, Pixels, Rectangle, Size};
 
 use iss_core::{
     ColdBackground, ColdEffects, DecorationColor, Hyphens, LetterSpacing, LineHeight,
@@ -15,9 +15,10 @@ use iss_core::{
     TextOverflow, TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
 };
 
+use crate::pseudo::{FirstPseudoConfig, InlinePseudoRun};
 use crate::to_iced_color;
 use super::decorations::draw_styled_line;
-use super::resolve_horizontal_align;
+use super::{apply_text_transform, resolve_horizontal_align_dir};
 
 #[derive(Debug, Clone)]
 pub(super) struct ExtendedConfig<'a> {
@@ -52,11 +53,29 @@ pub(super) struct ExtendedConfig<'a> {
     pub(super) text_shadow_effects: Option<Box<ColdEffects>>,
     pub(super) has_text_shadow_prop: bool,
     pub(super) opacity: f32,
+    pub(super) first_pseudo: Option<Box<FirstPseudoConfig>>,
+    pub(super) before_run: Option<Box<InlinePseudoRun>>,
+    pub(super) after_run: Option<Box<InlinePseudoRun>>,
 }
+
+pub(super) type SpanBgBox = (Color, [f32; 4], [f32; 4], f32, f32);
 
 pub(super) struct PlacedSpan<P: Paragraph> {
     pub(super) x_offset: f32,
+    pub(super) y_offset: f32,
     pub(super) para: P,
+    pub(super) color_override: Option<Color>,
+    pub(super) bg_box: Option<SpanBgBox>,
+}
+
+pub(super) struct PlacedDropCap<P: Paragraph> {
+    pub(super) para: P,
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) box_rect: Rectangle,
+    pub(super) color: Option<Color>,
+    pub(super) bg: Option<Color>,
+    pub(super) radius: [f32; 4],
 }
 
 pub(super) struct MeasuredLine<P: Paragraph> {
@@ -67,6 +86,7 @@ pub(super) struct MeasuredLine<P: Paragraph> {
 
 pub(super) struct ExtendedState<P: Paragraph> {
     pub(super) native_para: Option<P>,
+    pub(super) drop_cap: Option<PlacedDropCap<P>>,
     pub(super) lines: Vec<MeasuredLine<P>>,
     pub(super) total_size: Size,
     pub(super) line_h_px: f32,
@@ -76,12 +96,14 @@ pub(super) struct ExtendedState<P: Paragraph> {
     pub(super) cached_max_w: f32,
     pub(super) cached_inside_indent: f32,
     pub(super) cached_content_hash: u64,
+    pub(super) cached_rtl: bool,
 }
 
 impl<P: Paragraph> Default for ExtendedState<P> {
     fn default() -> Self {
         Self {
             native_para: None,
+            drop_cap: None,
             lines: Vec::new(),
             total_size: Size::ZERO,
             line_h_px: 20.8,
@@ -91,6 +113,7 @@ impl<P: Paragraph> Default for ExtendedState<P> {
             cached_max_w: -1.0,
             cached_inside_indent: -1.0,
             cached_content_hash: 0,
+            cached_rtl: false,
         }
     }
 }
@@ -503,7 +526,10 @@ fn push_tracked_spans<P: Paragraph<Font = Font>>(
         };
         out.push(PlacedSpan {
             x_offset: *cx,
+            y_offset: 0.0,
             para: char_para,
+            color_override: None,
+            bg_box: None,
         });
         *cx += adv;
         if idx + 1 < total_chars {
@@ -552,7 +578,10 @@ fn build_line_spans<P: Paragraph<Font = Font>>(
             for (ww, wp) in shaped {
                 spans.push(PlacedSpan {
                     x_offset: cx,
+                    y_offset: 0.0,
                     para: wp,
+                    color_override: None,
+                    bg_box: None,
                 });
                 cx += ww + gap;
             }
@@ -565,7 +594,10 @@ fn build_line_spans<P: Paragraph<Font = Font>>(
         let (_, p) = measure_str_plain::<P>(line_text, font, font_sz, iced_lh);
         return vec![PlacedSpan {
             x_offset: 0.0,
+            y_offset: 0.0,
             para: p,
+            color_override: None,
+            bg_box: None,
         }];
     }
 
@@ -582,7 +614,10 @@ fn build_line_spans<P: Paragraph<Font = Font>>(
                 let (rw, rp) = measure_str_plain::<P>(run, font, font_sz, iced_lh);
                 spans.push(PlacedSpan {
                     x_offset: *cx,
+                    y_offset: 0.0,
                     para: rp,
+                    color_override: None,
+                    bg_box: None,
                 });
                 *cx += rw;
             } else {
@@ -601,7 +636,10 @@ fn build_line_spans<P: Paragraph<Font = Font>>(
                 let dx = ((max_digit_w - dw) * 0.5).max(0.0);
                 spans.push(PlacedSpan {
                     x_offset: cx + dx,
+                    y_offset: 0.0,
                     para: dp,
+                    color_override: None,
+                    bg_box: None,
                 });
                 cx += max_digit_w;
                 if idx + 1 < chars.len() {
@@ -643,6 +681,9 @@ where
             && matches!(self.cfg.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
             && !self.cfg.clip_overflow
             && self.cfg.bg_clip_gradient.is_none()
+            && self.cfg.first_pseudo.is_none()
+            && self.cfg.before_run.is_none()
+            && self.cfg.after_run.is_none()
             && (!self.cfg.has_text_shadow_prop
                 || self.cfg.font_size.is_some_and(|s| s >= 15.5))
     }
@@ -654,6 +695,7 @@ where
         limits: &layout::Limits,
         inside_indent: f32,
     ) -> layout::Node {
+        let rtl = crate::selector_ctx::is_current_direction_rtl();
         if self.can_use_native_paragraph(inside_indent) {
             let eff_w = self.cfg.fast_width;
             let eff_h = self.cfg.height;
@@ -664,7 +706,7 @@ where
                 (Some(lh), _) => crate::to_iced_line_height(lh),
                 (None, _) => adv_text::LineHeight::default(),
             };
-            let h_align = resolve_horizontal_align(Some(self.cfg.text_align));
+            let h_align = resolve_horizontal_align_dir(Some(self.cfg.text_align), rtl);
             let resolved_size = self.cfg.font_size.map(Pixels).unwrap_or_else(|| renderer.default_size());
             let resolved_font = self.cfg.font.unwrap_or_else(|| renderer.default_font());
 
@@ -683,8 +725,10 @@ where
                 });
                 let min_b = para.min_bounds();
                 state.native_para = Some(para);
+                state.drop_cap = None;
                 state.lines.clear();
                 state.total_size = min_b;
+                state.cached_rtl = rtl;
                 min_b
             });
         }
@@ -697,10 +741,12 @@ where
         if (state.cached_max_w - max_w).abs() < 0.05
             && (state.cached_inside_indent - inside_indent).abs() < 0.05
             && state.cached_content_hash == content_hash
+            && state.cached_rtl == rtl
         {
             let resolved = limits.resolve(self.cfg.width, self.cfg.height, state.total_size);
             return layout::Node::new(resolved);
         }
+        state.drop_cap = None;
 
         let font_sz = self
             .cfg
@@ -738,26 +784,261 @@ where
             WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
         );
 
+        // Extract optional `::first-letter` drop-cap or inline enlarged first character.
+        let fl_cfg = self.cfg.first_pseudo.as_deref();
+        let first_line_style = fl_cfg.and_then(|c| c.first_line.as_ref());
+        let first_letter_style = fl_cfg.and_then(|c| c.first_letter.as_ref());
+
+        let mut drop_cap_indent = 0.0_f32;
+        let mut drop_cap_lines = 0usize;
+        let mut drop_cap_min_h = 0.0_f32;
+        let mut inline_first_letter: Option<(PlacedSpan<Renderer::Paragraph>, f32)> = None;
+        let mut body_content: &str = &self.cfg.content;
+
+        if let Some(flet) = first_letter_style {
+            let mut chars = body_content.chars();
+            if let Some(first_ch) = chars.next() {
+                body_content = chars.as_str();
+                let raw_ch = first_ch.to_string();
+                let xform = flet
+                    .text_transform
+                    .or_else(|| first_line_style.and_then(|fl| fl.text_transform));
+                let cap_str = apply_text_transform(&raw_ch, xform);
+                let cap_font = flet.font.unwrap_or(resolved_font);
+                let cap_sz = flet.font_size.unwrap_or(font_sz);
+                let cap_lh_px = match flet.line_height {
+                    Some(LineHeight::Absolute(px)) => px,
+                    Some(LineHeight::Relative(r)) => (cap_sz * r).round(),
+                    None => (cap_sz * 1.0).round(),
+                };
+                let cap_lh = adv_text::LineHeight::Absolute(Pixels(cap_lh_px));
+                let (cap_w, cap_para) =
+                    measure_str_plain::<Renderer::Paragraph>(&cap_str, cap_font, cap_sz, cap_lh);
+                let cap_color = flet
+                    .color
+                    .or_else(|| first_line_style.and_then(|fl| fl.color));
+                if flet.float_left {
+                    let cap_box_w = cap_w + flet.pad[3] + flet.pad[1];
+                    let cap_box_h = cap_lh_px + flet.pad[0] + flet.pad[2];
+                    drop_cap_indent = flet.margin[3] + cap_box_w + flet.margin[1];
+                    let total_cap_h = flet.margin[0] + cap_box_h + flet.margin[2];
+                    drop_cap_lines = (total_cap_h / line_h_px).ceil().max(1.0) as usize;
+                    drop_cap_min_h = total_cap_h;
+                    state.drop_cap = Some(PlacedDropCap {
+                        para: cap_para,
+                        x: flet.margin[3] + flet.pad[3],
+                        y: flet.margin[0] + flet.pad[0],
+                        box_rect: Rectangle {
+                            x: flet.margin[3],
+                            y: flet.margin[0],
+                            width: cap_box_w,
+                            height: cap_box_h,
+                        },
+                        color: cap_color,
+                        bg: flet.bg,
+                        radius: flet.radius,
+                    });
+                } else {
+                    let cap_adv = flet.margin[3] + cap_w + flet.margin[1];
+                    let y_off = ((line_h_px - cap_lh_px) * 0.5).min(0.0);
+                    inline_first_letter = Some((
+                        PlacedSpan {
+                            x_offset: flet.margin[3],
+                            y_offset: y_off,
+                            para: cap_para,
+                            color_override: cap_color,
+                            bg_box: flet.bg.map(|bg| {
+                                (
+                                    bg,
+                                    flet.pad,
+                                    flet.radius,
+                                    cap_w + flet.pad[3] + flet.pad[1],
+                                    cap_lh_px + flet.pad[0] + flet.pad[2],
+                                )
+                            }),
+                        },
+                        cap_adv,
+                    ));
+                }
+            }
+        }
+
+        // Pre-measure optional inline `::before` and `::after` text runs.
+        let before_span_info = self.cfg.before_run.as_deref().map(|run| {
+            let rf = run.font.unwrap_or(resolved_font);
+            let rsz = run.font_size.unwrap_or(font_sz);
+            let rlh = adv_text::LineHeight::Absolute(Pixels((rsz * 1.25).round()));
+            let (rw, rpara) = measure_str_plain::<Renderer::Paragraph>(&run.text, rf, rsz, rlh);
+            let box_w = rw + run.pad[3] + run.pad[1];
+            let box_h = (rsz * 1.25).round() + run.pad[0] + run.pad[2];
+            let total_adv = run.margin[3] + box_w + run.margin[1];
+            let y_off = ((line_h_px - box_h) * 0.5).round();
+            (
+                PlacedSpan {
+                    x_offset: run.margin[3] + run.pad[3],
+                    y_offset: y_off + run.pad[0],
+                    para: rpara,
+                    color_override: run.color,
+                    bg_box: run.bg.map(|bg| (bg, run.pad, run.radius, box_w, box_h)),
+                },
+                total_adv,
+            )
+        });
+        let after_span_info = self.cfg.after_run.as_deref().map(|run| {
+            let rf = run.font.unwrap_or(resolved_font);
+            let rsz = run.font_size.unwrap_or(font_sz);
+            let rlh = adv_text::LineHeight::Absolute(Pixels((rsz * 1.25).round()));
+            let (rw, rpara) = measure_str_plain::<Renderer::Paragraph>(&run.text, rf, rsz, rlh);
+            let box_w = rw + run.pad[3] + run.pad[1];
+            let box_h = (rsz * 1.25).round() + run.pad[0] + run.pad[2];
+            let total_adv = run.margin[3] + box_w + run.margin[1];
+            let y_off = ((line_h_px - box_h) * 0.5).round();
+            (run.margin[3], run.pad, run.radius, run.bg, run.color, box_w, box_h, y_off, rpara, total_adv)
+        });
+
+        let extra_line0_indent = inline_first_letter.as_ref().map_or(0.0, |(_, a)| *a)
+            + before_span_info.as_ref().map_or(0.0, |(_, a)| *a);
+
         let mut raw_lines: Vec<(String, f32, f32, bool)> = Vec::new();
-        let paragraphs: Vec<&str> = self.cfg.content.split('\n').collect();
+        let paragraphs: Vec<&str> = body_content.split('\n').collect();
         for (p_idx, para_str) in paragraphs.iter().enumerate() {
-            let p_indent = if p_idx == 0 { first_indent } else { 0.0 };
-            let mut wrapped = wrap_paragraph::<Renderer::Paragraph>(
-                para_str,
-                max_w,
-                p_indent,
-                allow_wrap,
-                break_all,
-                break_word,
-                hyphens_manual,
-                preserve_spaces,
-                resolved_font,
-                font_sz,
-                iced_lh,
-                tracking_px,
-                self.cfg.tabular_nums,
-                max_digit_w,
-            );
+            let p_indent = if p_idx == 0 {
+                first_indent + extra_line0_indent
+            } else {
+                0.0
+            };
+            let eff_max_w = if p_idx == 0 && drop_cap_lines > 0 && max_w.is_finite() {
+                (max_w - drop_cap_indent).max(1.0)
+            } else {
+                max_w
+            };
+            let mut wrapped = if p_idx == 0
+                && allow_wrap
+                && max_w.is_finite()
+                && first_line_style.is_some_and(|fl| {
+                    fl.text_transform.is_some()
+                        || fl.font.is_some()
+                        || fl.font_size.is_some()
+                        || fl.letter_spacing.is_some()
+                })
+            {
+                let fl = first_line_style.unwrap();
+                let fl_font = fl.font.unwrap_or(resolved_font);
+                let fl_sz = fl.font_size.unwrap_or(font_sz);
+                let fl_track = fl
+                    .letter_spacing
+                    .map_or(tracking_px, |ls| ls.resolve_px(fl_sz));
+                let transformed_para = apply_text_transform(para_str, fl.text_transform);
+                let fl_wrapped = wrap_paragraph::<Renderer::Paragraph>(
+                    &transformed_para,
+                    eff_max_w,
+                    p_indent,
+                    allow_wrap,
+                    break_all,
+                    break_word,
+                    hyphens_manual,
+                    preserve_spaces,
+                    fl_font,
+                    fl_sz,
+                    iced_lh,
+                    fl_track,
+                    self.cfg.tabular_nums,
+                    max_digit_w,
+                );
+                let first_line_words = fl_wrapped
+                    .first()
+                    .map_or(0, |(t, _, _)| t.split_whitespace().count());
+                if fl_wrapped.len() <= 1 || first_line_words == 0 {
+                    fl_wrapped
+                } else {
+                    // Split original `para_str` at `first_line_words` so lines 1.. stay untransformed!
+                    let orig_words: Vec<&str> = para_str.split_whitespace().collect();
+                    let split_at = first_line_words.min(orig_words.len());
+                    let line0_raw = orig_words[..split_at].join(" ");
+                    let rest_raw = orig_words[split_at..].join(" ");
+                    let line0_w = fl_wrapped[0].1;
+                    let line0_ind = fl_wrapped[0].2;
+                    let mut out = vec![(line0_raw, line0_w, line0_ind)];
+                    if !rest_raw.is_empty() {
+                        let rem_max_w = if drop_cap_lines > 1 && max_w.is_finite() {
+                            (max_w - drop_cap_indent).max(1.0)
+                        } else {
+                            max_w
+                        };
+                        let mut rest_lines = wrap_paragraph::<Renderer::Paragraph>(
+                            &rest_raw,
+                            rem_max_w,
+                            0.0,
+                            allow_wrap,
+                            break_all,
+                            break_word,
+                            hyphens_manual,
+                            preserve_spaces,
+                            resolved_font,
+                            font_sz,
+                            iced_lh,
+                            tracking_px,
+                            self.cfg.tabular_nums,
+                            max_digit_w,
+                        );
+                        out.append(&mut rest_lines);
+                    }
+                    out
+                }
+            } else {
+                wrap_paragraph::<Renderer::Paragraph>(
+                    para_str,
+                    eff_max_w,
+                    p_indent,
+                    allow_wrap,
+                    break_all,
+                    break_word,
+                    hyphens_manual,
+                    preserve_spaces,
+                    resolved_font,
+                    font_sz,
+                    iced_lh,
+                    tracking_px,
+                    self.cfg.tabular_nums,
+                    max_digit_w,
+                )
+            };
+            // If a floated drop-cap covers the first `drop_cap_lines` lines, re-wrap the remaining
+            // text at full `max_w` after line `drop_cap_lines` so text flows naturally underneath!
+            if p_idx == 0 && drop_cap_lines > 0 && wrapped.len() > drop_cap_lines && max_w.is_finite()
+            {
+                let mut prefix_lines: Vec<(String, f32, f32)> = wrapped
+                    .drain(..drop_cap_lines)
+                    .map(|(t, w, ind)| (t, w, ind + drop_cap_indent))
+                    .collect();
+                let remainder_text: String = wrapped
+                    .into_iter()
+                    .map(|(t, _, _)| t)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let mut rest_wrapped = wrap_paragraph::<Renderer::Paragraph>(
+                    &remainder_text,
+                    max_w,
+                    0.0,
+                    allow_wrap,
+                    break_all,
+                    break_word,
+                    hyphens_manual,
+                    preserve_spaces,
+                    resolved_font,
+                    font_sz,
+                    iced_lh,
+                    tracking_px,
+                    self.cfg.tabular_nums,
+                    max_digit_w,
+                );
+                prefix_lines.append(&mut rest_wrapped);
+                wrapped = prefix_lines;
+            } else if p_idx == 0 && drop_cap_lines > 0 {
+                for (_, _, ind) in &mut wrapped {
+                    *ind += drop_cap_indent;
+                }
+            }
             // `text-wrap: balance`: binary-search narrower width preserving line count (2..=6 lines).
             if matches!(self.cfg.text_wrap, Some(TextWrap::Balance))
                 && allow_wrap
@@ -870,8 +1151,13 @@ where
         for (_, w, ind, _) in &raw_lines {
             max_line_w = max_line_w.max((*w + *ind).max(0.0));
         }
+        if let Some((_, _, _, _, _, _, _, _, _, after_adv)) = &after_span_info {
+            if let Some((_, w, ind, _)) = raw_lines.last() {
+                max_line_w = max_line_w.max((*w + *ind + *after_adv).max(0.0));
+            }
+        }
 
-        let total_h = (raw_lines.len().max(1) as f32) * line_h_px;
+        let total_h = ((raw_lines.len().max(1) as f32) * line_h_px).max(drop_cap_min_h);
         let final_w = if max_w.is_finite() && (self.cfg.clip_overflow || self.cfg.truncate) {
             max_line_w.min(max_w)
         } else {
@@ -881,21 +1167,90 @@ where
 
         let mut measured: Vec<MeasuredLine<Renderer::Paragraph>> =
             Vec::with_capacity(raw_lines.len());
-        for (txt, w, ind, is_last) in raw_lines {
+        let mut inline_fl = inline_first_letter;
+        let mut before_sp = before_span_info;
+        let mut after_sp = after_span_info;
+        let total_lines = raw_lines.len();
+        for (line_idx, (txt, mut w, mut ind, is_last)) in raw_lines.into_iter().enumerate() {
+            let (line_txt, line_font, line_sz, line_track, line_color) =
+                if line_idx == 0 {
+                    if let Some(fl) = first_line_style {
+                        let ltxt = apply_text_transform(&txt, fl.text_transform);
+                        let lf = fl.font.unwrap_or(resolved_font);
+                        let lsz = fl.font_size.unwrap_or(font_sz);
+                        let ltrack = fl
+                            .letter_spacing
+                            .map_or(tracking_px, |ls| ls.resolve_px(lsz));
+                        w = measure_str_width::<Renderer::Paragraph>(
+                            &ltxt,
+                            lf,
+                            lsz,
+                            iced_lh,
+                            ltrack,
+                            self.cfg.tabular_nums,
+                            max_digit_w,
+                        );
+                        (ltxt, lf, lsz, ltrack, fl.color)
+                    } else {
+                        (txt, resolved_font, font_sz, tracking_px, None)
+                    }
+                } else {
+                    (txt, resolved_font, font_sz, tracking_px, None)
+                };
             let avail_w = (resolved.width - ind).max(0.0);
-            let spans = build_line_spans::<Renderer::Paragraph>(
-                &txt,
+            let mut spans = build_line_spans::<Renderer::Paragraph>(
+                &line_txt,
                 is_last,
                 avail_w,
                 self.cfg.text_align,
                 self.cfg.tabular_nums,
                 max_digit_w,
-                tracking_px,
+                line_track,
                 self.cfg.bg_clip_gradient.is_some(),
-                resolved_font,
-                font_sz,
+                line_font,
+                line_sz,
                 iced_lh,
             );
+            if let Some(col) = line_color {
+                for sp in &mut spans {
+                    sp.color_override = Some(col);
+                }
+            }
+            if line_idx == 0 {
+                let mut prefix_shift = 0.0_f32;
+                let mut prefix_spans: Vec<PlacedSpan<Renderer::Paragraph>> = Vec::new();
+                if let Some((mut bsp, badv)) = before_sp.take() {
+                    bsp.x_offset += prefix_shift;
+                    prefix_spans.push(bsp);
+                    prefix_shift += badv;
+                }
+                if let Some((mut fsp, fadv)) = inline_fl.take() {
+                    fsp.x_offset += prefix_shift;
+                    prefix_spans.push(fsp);
+                    prefix_shift += fadv;
+                }
+                if prefix_shift > 0.0 {
+                    ind = (ind - prefix_shift).max(0.0);
+                    for sp in &mut spans {
+                        sp.x_offset += prefix_shift;
+                    }
+                    prefix_spans.append(&mut spans);
+                    spans = prefix_spans;
+                    w += prefix_shift;
+                }
+            }
+            if line_idx + 1 == total_lines {
+                if let Some((ml, pad, rad, bg, col, bw, bh, y_off, rpara, aadv)) = after_sp.take() {
+                    spans.push(PlacedSpan {
+                        x_offset: w + ml + pad[3],
+                        y_offset: y_off + pad[0],
+                        para: rpara,
+                        color_override: col,
+                        bg_box: bg.map(|c| (c, pad, rad, bw, bh)),
+                    });
+                    w += aadv;
+                }
+            }
             measured.push(MeasuredLine {
                 width: w,
                 indent: ind,
@@ -912,6 +1267,7 @@ where
         state.cached_max_w = max_w;
         state.cached_inside_indent = inside_indent;
         state.cached_content_hash = content_hash;
+        state.cached_rtl = rtl;
         layout::Node::new(resolved)
     }
 

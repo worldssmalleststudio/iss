@@ -1,7 +1,11 @@
 //! CSS selector formatting for Tailwind CSS v4 extended selector variants (`group-*`, `peer-*`,
-//! structural `first`/`last`/`only`/`odd`/`even`/`nth-*`/`empty`, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`).
+//! structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`, pseudo-elements, form states,
+//! `aria-*`/`data-*`, `rtl`/`ltr`, and `@media`/`@starting-style` wrappers).
 
-use crate::style::{SelectorAtom, SelectorChain, SimpleState, VariantKey};
+use crate::style::{
+    AttrKind, AttrTarget, MediaPref, PseudoElement, SelectorAtom, SelectorChain, SimpleState,
+    VariantKey,
+};
 
 /// Escapes non-ident characters (such as `/`) for CSS class selectors (e.g. `.group\/card`).
 pub fn escape_css_class_ident(name: &str) -> String {
@@ -17,12 +21,74 @@ pub fn escape_css_class_ident(name: &str) -> String {
     out
 }
 
+/// Formats an ARIA or `data-*` attribute matcher (`[aria-expanded="true"]`, `[data-active]`, etc.).
+pub fn format_attr_selector_css(kind: AttrKind, expr: &str) -> String {
+    let pfx = kind.prefix();
+    if let Some((k, v)) = expr.split_once('=') {
+        let escaped = v.replace('"', "\\\"");
+        format!(r#"[{pfx}{k}="{escaped}"]"#)
+    } else {
+        format!("[{pfx}{expr}]")
+    }
+}
+
+fn push_attr_atom(
+    kind: AttrKind,
+    target: AttrTarget,
+    expr: &str,
+    name: &str,
+    ancestor_prefixes: &mut Vec<String>,
+    target_suffixes: &mut Vec<String>,
+) {
+    let attr = format_attr_selector_css(kind, expr);
+    match target {
+        AttrTarget::SelfNode => target_suffixes.push(attr),
+        AttrTarget::NotSelf => target_suffixes.push(format!(":not({attr})")),
+        AttrTarget::HasDescendant => target_suffixes.push(format!(":has({attr})")),
+        AttrTarget::NotHasDescendant => target_suffixes.push(format!(":not(:has({attr}))")),
+        AttrTarget::InAncestor => ancestor_prefixes.push(format!(":where({attr}) ")),
+        AttrTarget::Group => {
+            let g = if name.is_empty() {
+                String::from(".group")
+            } else {
+                format!(".group\\/{}", escape_css_class_ident(name))
+            };
+            ancestor_prefixes.push(format!("{g}{attr} "));
+        }
+        AttrTarget::NotGroup => {
+            let g = if name.is_empty() {
+                String::from(".group")
+            } else {
+                format!(".group\\/{}", escape_css_class_ident(name))
+            };
+            target_suffixes.push(format!(":not(:where({g}){attr} *)"));
+        }
+        AttrTarget::Peer => {
+            let p = if name.is_empty() {
+                String::from(".peer")
+            } else {
+                format!(".peer\\/{}", escape_css_class_ident(name))
+            };
+            ancestor_prefixes.push(format!("{p}{attr} ~ "));
+        }
+        AttrTarget::NotPeer => {
+            let p = if name.is_empty() {
+                String::from(".peer")
+            } else {
+                format!(".peer\\/{}", escape_css_class_ident(name))
+            };
+            target_suffixes.push(format!(":not(:where({p}){attr} ~ *)"));
+        }
+    }
+}
+
 /// Emits a valid CSS selector for a `(VariantKey, SelectorChain)` applied to `scope_selector` (e.g. `.n5`).
 pub fn format_selector_css(scope_selector: &str, key: VariantKey, chain: &SelectorChain) -> String {
     let mut ancestor_prefixes: Vec<String> = Vec::new();
     let mut self_suffixes: Vec<String> = Vec::new();
     let mut child_combinator: Option<&'static str> = None;
     let mut child_suffixes: Vec<String> = Vec::new();
+    let mut pseudo: Option<PseudoElement> = None;
 
     if key.contains(VariantKey::HOVER) {
         self_suffixes.push(SimpleState::Hover.to_css_matcher());
@@ -187,31 +253,83 @@ pub fn format_selector_css(scope_selector: &str, key: VariantKey, chain: &Select
             SelectorAtom::InArbitrary(raw) => {
                 ancestor_prefixes.push(format!(":where({}) ", raw.as_str()));
             }
+            SelectorAtom::Pseudo(p) => {
+                pseudo = Some(p);
+            }
+            SelectorAtom::Attr { kind, target, expr } => {
+                push_attr_atom(
+                    kind,
+                    target,
+                    expr.as_str(),
+                    "",
+                    &mut ancestor_prefixes,
+                    target_suffixes,
+                );
+            }
+            SelectorAtom::NamedAttr {
+                kind,
+                target,
+                expr,
+                name,
+            } => {
+                push_attr_atom(
+                    kind,
+                    target,
+                    expr.as_str(),
+                    name.as_str(),
+                    &mut ancestor_prefixes,
+                    target_suffixes,
+                );
+            }
+            SelectorAtom::Media(MediaPref::Rtl) => {
+                target_suffixes.push(String::from(":dir(rtl)"));
+            }
+            SelectorAtom::Media(MediaPref::Ltr) => {
+                target_suffixes.push(String::from(":dir(ltr)"));
+            }
+            SelectorAtom::Media(_) => {
+                // Emitted as wrapping `@media (...)` / `@starting-style` block by `to_css_rules`.
+            }
         }
     }
 
-    let mut out = String::new();
+    let mut base = String::new();
     for p in &ancestor_prefixes {
-        out.push_str(p);
+        base.push_str(p);
     }
     if let Some(comb) = child_combinator {
-        // Use `:where(...)` around the parent combinator so child utilities beat parent `*:`/`**:`
-        // defaults in standard CSS cascade order matching Tailwind CSS v4.
-        out.push_str(":where(");
-        out.push_str(scope_selector);
+        base.push_str(":where(");
+        base.push_str(scope_selector);
         for s in &self_suffixes {
-            out.push_str(s);
+            base.push_str(s);
         }
-        out.push(')');
-        out.push_str(comb);
+        base.push(')');
+        base.push_str(comb);
         for cs in &child_suffixes {
-            out.push_str(cs);
+            base.push_str(cs);
         }
     } else {
-        out.push_str(scope_selector);
+        base.push_str(scope_selector);
         for s in &self_suffixes {
-            out.push_str(s);
+            base.push_str(s);
         }
     }
-    out
+
+    match pseudo {
+        Some(PseudoElement::Marker) => format!("{base}::marker, {base} *::marker"),
+        Some(PseudoElement::Selection) => format!("{base}::selection, {base} *::selection"),
+        Some(p) => format!("{base}{}", p.to_css_pseudo()),
+        None => base,
+    }
+}
+
+/// Collects any `@media` / `@starting-style` wrappers declared in `chain`.
+pub fn collect_media_at_rules(chain: &SelectorChain) -> Vec<&'static str> {
+    chain
+        .iter()
+        .filter_map(|a| match a {
+            SelectorAtom::Media(m) => m.to_at_rule(),
+            _ => None,
+        })
+        .collect()
 }

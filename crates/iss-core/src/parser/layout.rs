@@ -25,10 +25,14 @@ pub(super) fn try_apply_layout_grid_prefix<T: StyleSink>(
         return Ok(true);
     }
 
-    // Per-corner & uniform border radius: rounded, rounded-*, rounded-t/r/b/l/tl/tr/br/bl(-*)
+    // Per-corner & uniform border radius: rounded, rounded-*, rounded-t/r/b/l/tl/tr/br/bl/s/e/ss/se/ee/es(-*)
     if token == "rounded" || token.starts_with("rounded-") {
-        if let Some(corners) = super::visual::parse_rounded_token(token) {
-            style.set_border_radius_corners(corners);
+        if let Some((corners, is_logical)) = super::visual::parse_rounded_token_logical(token) {
+            if is_logical {
+                style.set_border_radius_logical_corners(corners);
+            } else {
+                style.set_border_radius_corners(corners);
+            }
             return Ok(true);
         }
         return Err(ParseError::unknown(raw_token));
@@ -161,12 +165,12 @@ pub(super) fn try_apply_spacing_sizing_offset_prefix<T: StyleSink>(
     }
     if let Some(rest) = pos_tok.strip_prefix("start-") {
         let v = parse_signed_offset(rest, neg_offset).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_pos(None, None, None, Some(v));
+        style.set_inset_inline_start(v);
         return Ok(true);
     }
     if let Some(rest) = pos_tok.strip_prefix("end-") {
         let v = parse_signed_offset(rest, neg_offset).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_pos(None, Some(v), None, None);
+        style.set_inset_inline_end(v);
         return Ok(true);
     }
     if let Some(rest) = pos_tok.strip_prefix("z-") {
@@ -363,12 +367,12 @@ pub(super) fn try_apply_spacing_sizing_offset_prefix<T: StyleSink>(
     }
     if let Some(rest) = token.strip_prefix("ps-") {
         let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_pad(None, None, None, Some(v));
+        style.set_pad_logical(Some(v), None);
         return Ok(true);
     }
     if let Some(rest) = token.strip_prefix("pe-") {
         let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_pad(None, Some(v), None, None);
+        style.set_pad_logical(None, Some(v));
         return Ok(true);
     }
 
@@ -419,13 +423,13 @@ pub(super) fn try_apply_spacing_sizing_offset_prefix<T: StyleSink>(
     if let Some(rest) = pos_tok.strip_prefix("ms-") {
         let v = parse_signed_spacing_value(rest, neg_offset)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_margin(None, None, None, Some(v), true);
+        style.set_margin_logical(Some(v), None, true);
         return Ok(true);
     }
     if let Some(rest) = pos_tok.strip_prefix("me-") {
         let v = parse_signed_spacing_value(rest, neg_offset)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_margin(None, Some(v), None, None, true);
+        style.set_margin_logical(None, Some(v), true);
         return Ok(true);
     }
 

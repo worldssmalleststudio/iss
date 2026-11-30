@@ -1002,6 +1002,14 @@ impl IssStyle {
         );
         if self.variants.has_extended_or_markers() {
             f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
+            if self
+                .variants
+                .extended_slice()
+                .iter()
+                .any(|e| e.chain.contains_pseudo())
+            {
+                f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
+            }
         }
         self.hot.features = f;
     }

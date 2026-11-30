@@ -975,9 +975,17 @@ impl FeatureFlags {
     /// Core Concepts extended selector markers (`group`, `group/<name>`, `peer`, `peer/<name>`)
     /// or extended selector variants (`group-*`, `peer-*`, structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`).
     pub const HAS_SELECTOR_STATE: Self = Self(1 << 24);
+    /// Style carries at least one pseudo-element rule (`before:`, `after:`, `placeholder:`, `marker:`,
+    /// `selection:`, `first-line:`, `first-letter:`, `file:`, `backdrop:`).
+    pub const HAS_PSEUDO_ELEMENT: Self = Self(1 << 25);
+    /// Style carries logical flow-relative spacing/border/radius/inset/alignment properties
+    /// (`ps-*`, `pe-*`, `ms-*`, `me-*`, `start-*`, `end-*`, `border-s/e-*`, `rounded-s/e-*`, `text-start/end`)
+    /// that flip automatically when `dir="rtl"` is active.
+    pub const HAS_LOGICAL_PROPS: Self = Self(1 << 26);
 
-    /// Container-affecting feature bits (simple boxes ignore typography/list flags on fast path).
-    pub const CONTAINER_MASK: u32 = !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0);
+    /// Container-affecting feature bits (simple boxes ignore typography/list/logical flags on LTR fast path).
+    pub const CONTAINER_MASK: u32 =
+        !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0 | Self::HAS_LOGICAL_PROPS.0);
 
     #[inline]
     pub const fn is_none(self) -> bool {

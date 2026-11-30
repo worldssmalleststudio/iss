@@ -1,6 +1,7 @@
 //! HTML document and inline CSS serialization for [`ParityNode`] reference Chromium rendering.
 
 use iss::{IssNodeState, NodeStateFlags, SvgFillRule, SvgLineCap, SvgLineJoin};
+use super::media_html::render_media_scoped_html;
 use super::node::{EXTRA_CSS_RULES, EXTRA_KEYFRAMES, NODE_CLASS_SEQ};
 use super::{test_pattern_data_url, ParityNode, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 
@@ -14,7 +15,7 @@ fn next_node_class() -> String {
 
 fn format_marker_and_state_classes(
     style: &iss_core::IssStyle,
-    state: IssNodeState,
+    state: &IssNodeState,
     base_cls: &str,
 ) -> String {
     let mut parts: Vec<String> = vec![base_cls.to_owned()];
@@ -38,24 +39,67 @@ fn format_marker_and_state_classes(
     if f.contains(NodeStateFlags::FOCUS_VISIBLE) { parts.push(String::from("iss-focus-visible")); }
     if f.contains(NodeStateFlags::ACTIVE) { parts.push(String::from("iss-active")); }
     if f.contains(NodeStateFlags::DISABLED) { parts.push(String::from("iss-disabled")); }
+    if f.contains(NodeStateFlags::ENABLED) { parts.push(String::from("iss-enabled")); }
     if f.contains(NodeStateFlags::CHECKED) { parts.push(String::from("iss-checked")); }
+    if f.contains(NodeStateFlags::INDETERMINATE) { parts.push(String::from("iss-indeterminate")); }
+    if f.contains(NodeStateFlags::DEFAULT) { parts.push(String::from("iss-default")); }
     if f.contains(NodeStateFlags::INVALID) { parts.push(String::from("iss-invalid")); }
     if f.contains(NodeStateFlags::VALID) { parts.push(String::from("iss-valid")); }
     if f.contains(NodeStateFlags::REQUIRED) { parts.push(String::from("iss-required")); }
+    if f.contains(NodeStateFlags::IN_RANGE) { parts.push(String::from("iss-in-range")); }
+    if f.contains(NodeStateFlags::OUT_OF_RANGE) { parts.push(String::from("iss-out-of-range")); }
     if f.contains(NodeStateFlags::PLACEHOLDER_SHOWN) { parts.push(String::from("iss-placeholder-shown")); }
+    if f.contains(NodeStateFlags::AUTOFILL) { parts.push(String::from("iss-autofill")); }
+    if f.contains(NodeStateFlags::READ_ONLY) { parts.push(String::from("iss-read-only")); }
     if f.contains(NodeStateFlags::OPEN) { parts.push(String::from("iss-open")); }
+    if f.contains(NodeStateFlags::INERT) { parts.push(String::from("iss-inert")); }
+    if f.contains(NodeStateFlags::VISITED) { parts.push(String::from("iss-visited")); }
+    if f.contains(NodeStateFlags::TARGET) { parts.push(String::from("iss-target")); }
     if f.contains(NodeStateFlags::DARK) { parts.push(String::from("iss-dark")); }
     parts.join(" ")
 }
 
+fn format_html_node_attrs(state: &IssNodeState) -> String {
+    let mut out = String::new();
+    let f = state.flags();
+    if f.contains(NodeStateFlags::OPEN) {
+        out.push_str(" open");
+    }
+    if f.contains(NodeStateFlags::INERT) {
+        out.push_str(" inert");
+    }
+    if f.contains(NodeStateFlags::RTL) {
+        out.push_str(r#" dir="rtl""#);
+    } else if f.contains(NodeStateFlags::LTR) {
+        out.push_str(r#" dir="ltr""#);
+    }
+    for attr in state.attrs() {
+        let prefix = match attr.kind {
+            iss::AttrKind::Aria => "aria-",
+            iss::AttrKind::Data => "data-",
+        };
+        if attr.has_value {
+            out.push_str(&format!(
+                r#" {prefix}{}="{}""#,
+                attr.key.as_str(),
+                attr.value.as_str()
+            ));
+        } else {
+            out.push_str(&format!(" {prefix}{}", attr.key.as_str()));
+        }
+    }
+    out
+}
+
 fn emit_element_attrs(
     style: &iss_core::IssStyle,
-    state: IssNodeState,
+    state: &IssNodeState,
     full_css: &str,
     stylesheet_mode: bool,
 ) -> String {
+    let extra_attrs = format_html_node_attrs(state);
     if !stylesheet_mode {
-        return format!(r#"style="{full_css}""#);
+        return format!(r#"style="{full_css}"{extra_attrs}"#);
     }
     let cls = next_node_class();
     let selector = format!(".{cls}");
@@ -66,20 +110,22 @@ fn emit_element_attrs(
         v.extend(rules);
     });
     let class_attr = format_marker_and_state_classes(style, state, &cls);
-    format!(r#"class="{class_attr}""#)
+    format!(r#"class="{class_attr}"{extra_attrs}"#)
 }
 
 fn tree_uses_stylesheet_selectors(node: &ParityNode) -> bool {
     let classes_have_sel = |cls: &str| {
-        iss_core::parse_classes(cls)
-            .ok()
-            .is_some_and(|s| s.has_selector_features())
+        iss_core::parse_classes(cls).ok().is_some_and(|s| {
+            s.has_selector_features()
+                || s.hot.features.contains(iss::FeatureFlags::HAS_PSEUDO_ELEMENT)
+        })
     };
     match node {
         ParityNode::StatefulBox { .. }
         | ParityNode::StatefulRow { .. }
         | ParityNode::StatefulCol { .. }
-        | ParityNode::StatefulGrid { .. } => true,
+        | ParityNode::StatefulGrid { .. }
+        | ParityNode::DirScope { .. } => true,
         ParityNode::Box { classes, child } => {
             classes_have_sel(classes)
                 || child.as_deref().is_some_and(tree_uses_stylesheet_selectors)
@@ -107,9 +153,9 @@ fn tree_uses_stylesheet_selectors(node: &ParityNode) -> bool {
         | ParityNode::NativeContainer { classes, child } => {
             classes_have_sel(classes) || tree_uses_stylesheet_selectors(child)
         }
-        ParityNode::ThemeScope { child, .. } | ParityNode::ViewportScope { child, .. } => {
-            tree_uses_stylesheet_selectors(child)
-        }
+        ParityNode::ThemeScope { child, .. }
+        | ParityNode::ViewportScope { child, .. }
+        | ParityNode::MediaScope { child, .. } => tree_uses_stylesheet_selectors(child),
         ParityNode::Table {
             classes,
             caption,
@@ -147,7 +193,7 @@ impl ParityNode {
         self.to_html_ctx(viewport_width, is_dark, false, false, ss)
     }
 
-    fn to_html_ctx(
+    pub(super) fn to_html_ctx(
         &self,
         viewport_width: f32,
         is_dark: bool,
@@ -162,9 +208,9 @@ impl ParityNode {
                 child,
                 ..
             } => {
-                let state = match self {
-                    Self::StatefulBox { state, .. } => *state,
-                    _ => IssNodeState::NONE,
+                let state: &IssNodeState = match self {
+                    Self::StatefulBox { state, .. } => state,
+                    _ => &IssNodeState::NONE,
                 };
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
@@ -243,9 +289,9 @@ impl ParityNode {
                 children,
                 ..
             } => {
-                let state = match self {
-                    Self::StatefulRow { state, .. } => *state,
-                    _ => IssNodeState::NONE,
+                let state: &IssNodeState = match self {
+                    Self::StatefulRow { state, .. } => state,
+                    _ => &IssNodeState::NONE,
                 };
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
@@ -291,9 +337,9 @@ impl ParityNode {
                 children,
                 ..
             } => {
-                let state = match self {
-                    Self::StatefulCol { state, .. } => *state,
-                    _ => IssNodeState::NONE,
+                let state: &IssNodeState = match self {
+                    Self::StatefulCol { state, .. } => state,
+                    _ => &IssNodeState::NONE,
                 };
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
@@ -365,7 +411,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
+                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
                 let stretch_cross = style.align_items() == Some(iss_core::AlignItems::Stretch);
                 let inner = render_children_with_dividers_ctx(
                     children,
@@ -385,9 +431,9 @@ impl ParityNode {
                 children,
                 ..
             } => {
-                let state = match self {
-                    Self::StatefulGrid { state, .. } => *state,
-                    _ => IssNodeState::NONE,
+                let state: &IssNodeState = match self {
+                    Self::StatefulGrid { state, .. } => state,
+                    _ => &IssNodeState::NONE,
                 };
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
@@ -552,7 +598,7 @@ impl ParityNode {
                     }
                     None => content,
                 };
-                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
+                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
                 format!("<span {attrs}>{text_body}</span>")
             }
             Self::Button { classes, child } | Self::NativeButton { classes, child } => {
@@ -569,7 +615,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
+                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
                 let inner = child.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode);
                 format!(r#"<button type="button" {attrs}>{inner}</button>"#)
             }
@@ -592,11 +638,12 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
+                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
                 let inner: String = children
                     .iter()
-                    .map(|c| c.to_html_with(viewport_width, is_dark))
+                    .map(|c| c.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode))
                     .collect();
-                format!(r#"<{tag} style="{css}">{inner}</{tag}>"#)
+                format!("<{tag} {attrs}>{inner}</{tag}>")
             }
             Self::ListItem { content, classes } => {
                 let style = iss_core::parse_classes(classes)
@@ -609,7 +656,8 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                format!(r#"<li style="{css}">{content}</li>"#)
+                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
+                format!("<li {attrs}>{content}</li>")
             }
             Self::ThemeScope { is_dark: d, child } => child.to_html_with(viewport_width, *d),
             Self::Table {
@@ -817,7 +865,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
+                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
                 let inner = child.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode);
                 format!("<div {attrs}>{inner}</div>")
             }
@@ -910,8 +958,42 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
+                let attrs = emit_element_attrs(&style, &IssNodeState::NONE, &css, stylesheet_mode);
                 format!(r#"<input type="text" placeholder="{placeholder}" value="{value}" {attrs} />"#)
+            }
+            Self::DirScope { dir, child } => {
+                let dir_str = if dir.is_rtl() { "rtl" } else { "ltr" };
+                let inner = child.to_html_ctx(
+                    viewport_width,
+                    is_dark,
+                    parent_stretch_x,
+                    parent_stretch_y,
+                    stylesheet_mode,
+                );
+                format!(
+                    r#"<div dir="{dir_str}" style="width: 100%; height: 100%; display: flex; flex-direction: column;">{inner}</div>"#
+                )
+            }
+            Self::MediaScope {
+                width,
+                height,
+                reduced_motion,
+                contrast,
+                forced_colors,
+                child,
+            } => {
+                let vp = iss::ViewportResolveCtx {
+                    width: *width,
+                    height: *height,
+                    is_dark,
+                    direction: iss::IssDirection::Ltr,
+                    reduced_motion: *reduced_motion,
+                    contrast: *contrast,
+                    forced_colors: *forced_colors,
+                    is_print: false,
+                    is_noscript: false,
+                };
+                render_media_scoped_html(child, &vp, parent_stretch_x, parent_stretch_y)
             }
         }
     }

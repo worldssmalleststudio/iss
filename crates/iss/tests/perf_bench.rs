@@ -530,6 +530,36 @@ fn benchmark_core_style_and_view_construction() {
         m17_sel_eval_us
     );
 
+    // Benchmark 21: 1,000x Milestone 18 pseudo-element / ARIA / data / RTL logical resolution
+    let m18_style = tw!(
+        "relative ps-6 pe-2 rounded-s-xl border-s-4 border-s-sky-500 bg-zinc-900 \
+         aria-expanded:bg-sky-700 data-[state=open]:border-emerald-400 rtl:bg-indigo-700 \
+         motion-reduce:animate-none contrast-more:border-2 \
+         before:content-[''] before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-sky-500"
+    )
+    .into_iss()
+    .into_owned();
+    let m18_ctx = SelectorEvalContext::new()
+        .with_aria("expanded", "true")
+        .with_data("state", "open")
+        .with_direction(iss::IssDirection::Rtl)
+        .with_reduced_motion(true)
+        .with_contrast(iss::IssContrast::More);
+    let t22 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..1000 {
+            let r = black_box(&m18_style).resolve_with_selector_ctx(black_box(&m18_ctx));
+            let b = black_box(&m18_style)
+                .resolve_pseudo_style(iss::PseudoElement::Before, black_box(&m18_ctx));
+            black_box((r, b));
+        }
+    }
+    let m18_eval_us = t22.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!(
+        "1000x M18 pseudo+aria+data+rtl resolve_with_selector_ctx() = {:.2} us",
+        m18_eval_us
+    );
+
     assert!(size_of::<ColdLayout>() <= 256);
     assert!(size_of::<ColdGrid>() <= 208);
     assert!(size_of::<ColdEffects>() <= 128);

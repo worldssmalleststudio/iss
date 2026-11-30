@@ -287,12 +287,23 @@ impl<'a> StyleRef<'a> {
         );
         let ext = self.extended_variants();
         if ext.is_empty() {
-            return base_resolved;
+            let mut out = base_resolved;
+            if ctx.direction.is_rtl() {
+                out.flip_logical_for_rtl();
+            }
+            return out;
         }
         let mut out = base_resolved;
+        // Preserve pseudo-element entries so downstream widgets (`IssBox`, `IssText`, `IssList`)
+        // can resolve `before:`, `after:`, `marker:`, `placeholder:`, `first-line:`, `first-letter:`.
+        for entry in ext {
+            if entry.chain.contains_pseudo() {
+                out.variants.push_extended(*entry);
+            }
+        }
         // Pass 1: non-important matching extended entries in source order.
         for entry in ext {
-            if entry.key.has_important() {
+            if entry.key.has_important() || entry.chain.contains_pseudo() {
                 continue;
             }
             if !entry.key.matches_states(states_key) {
@@ -314,7 +325,7 @@ impl<'a> StyleRef<'a> {
         }
         // Pass 2: `!important` matching extended entries.
         for entry in ext {
-            if !entry.key.has_important() {
+            if !entry.key.has_important() || entry.chain.contains_pseudo() {
                 continue;
             }
             if !entry.key.matches_states(states_key) {
@@ -333,6 +344,9 @@ impl<'a> StyleRef<'a> {
             if ctx.matches_chain(&entry.chain) {
                 out.apply_op_raw(entry.op);
             }
+        }
+        if ctx.direction.is_rtl() {
+            out.flip_logical_for_rtl();
         }
         out.recompute_features();
         out
@@ -572,6 +586,12 @@ impl IssStyle {
                 if oc.divide_x.is_some() { c.divide_x = oc.divide_x; }
                 if oc.divide_y.is_some() { c.divide_y = oc.divide_y; }
                 if let Some(v) = oc.divide_color() { c.set_divide_color(Some(v)); }
+                if oc.has_logical_bits() {
+                    c.set_logical_bits(oc.logical_bits());
+                }
+                if oc.rtl_flipped() {
+                    c.set_rtl_flipped(true);
+                }
             }
         }
 

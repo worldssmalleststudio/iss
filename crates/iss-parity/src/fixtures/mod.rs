@@ -1,9 +1,11 @@
-//! 1:1 HTML-vs-Iced parity fixture AST, test pattern helpers, and all 57 Tailwind CSS v4 page fixtures.
+//! 1:1 HTML-vs-Iced parity fixture AST, test pattern helpers, and all 60 Tailwind CSS v4 page fixtures.
 
 mod core_layout;
 mod core_states;
+mod core_states_p2;
 mod effects_filters;
 mod layout_flex_grid;
+mod media_html;
 mod node;
 mod node_html;
 mod tables_motion_interactivity;
@@ -11,6 +13,7 @@ mod typography_bg_border;
 
 pub use core_layout::*;
 pub use core_states::*;
+pub use core_states_p2::*;
 pub use effects_filters::*;
 pub use layout_flex_grid::*;
 pub use node::{
@@ -21,7 +24,7 @@ pub use node::{
 pub use tables_motion_interactivity::*;
 pub use typography_bg_border::*;
 
-/// Returns all 57 Tailwind CSS v4 Docs parity fixture runs (Pages 1-56, with Page 13 tested at both 360px and 720px).
+/// Returns all 60 Tailwind CSS v4 Docs parity fixture runs (Pages 1-59, with Page 13 tested at both 360px and 720px).
 pub fn all_fixtures() -> Vec<ParityFixture> {
     vec![
         page_01_spacing(),
@@ -81,5 +84,8 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_54_structural_nth_child_star(),
         page_55_group_peer_relational(),
         page_56_native_tw_ergonomics(),
+        page_57_pseudo_elements(),
+        page_58_aria_data_form_states(),
+        page_59_rtl_ltr_media_prefs(),
     ]
 }

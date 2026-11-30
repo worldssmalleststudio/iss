@@ -72,7 +72,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     /// Styles this widget directly using Tailwind CSS v4 utilities or a typed [`IssStyle`].
     fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer>;
@@ -89,8 +91,8 @@ where
 /// Returns `true` if a native control (`Button`, `TextInput`, `Checkbox`) needs an outer
 /// `IssBox`/`IssSelectorBox` wrapper beyond what the native widget's own style closure renders.
 #[inline]
-fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: IssNodeState) -> bool {
-    if !state.is_empty() || style.has_selector_features() {
+fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
+    if !state.is_empty() || style.has_selector_features() || style.has_before_or_after() {
         return true;
     }
     let f = style.features();
@@ -156,8 +158,8 @@ fn strip_control_surface_for_outer(style: &StyleRef<'_>) -> IssStyle {
 
 /// Returns `true` if `Text` styling also includes container/box properties requiring an outer box.
 #[inline]
-fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: IssNodeState) -> bool {
-    if !state.is_empty() || style.has_selector_features() {
+fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bool {
+    if !state.is_empty() || style.has_selector_features() || style.has_before_or_after() {
         return true;
     }
     style.has_padding()
@@ -203,27 +205,43 @@ where
     <Theme as button::Catalog>::Class<'a>: From<button::StyleFn<'a, Theme>>,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let (width, height, _) = resolve_box_lengths(style);
     let owned = style.clone().into_owned();
+    let closure_state = state.clone();
     let mut styled = btn
         .padding(effective_padding(style))
         .width(width)
         .height(height)
         .style(move |_theme: &Theme, status| {
-            let mut self_f = state.flags();
+            let mut self_f = closure_state.flags();
             match status {
-                button::Status::Hovered => self_f = self_f.union(NodeStateFlags::HOVER),
+                button::Status::Hovered => {
+                    self_f = self_f
+                        .union(NodeStateFlags::HOVER)
+                        .union(NodeStateFlags::ENABLED);
+                }
                 button::Status::Pressed => {
-                    self_f = self_f.union(NodeStateFlags::HOVER).union(NodeStateFlags::ACTIVE);
+                    self_f = self_f
+                        .union(NodeStateFlags::HOVER)
+                        .union(NodeStateFlags::ACTIVE)
+                        .union(NodeStateFlags::ENABLED);
                 }
                 button::Status::Disabled => self_f = self_f.union(NodeStateFlags::DISABLED),
-                button::Status::Active => {}
+                button::Status::Active => {
+                    if !self_f.contains(NodeStateFlags::DISABLED) {
+                        self_f = self_f.union(NodeStateFlags::ENABLED);
+                    }
+                }
             }
             let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
                 self_f,
+                closure_state.attrs(),
                 NodeStateFlags::NONE,
+                &[],
                 false,
             );
             let eff =
@@ -259,7 +277,9 @@ where
     <Theme as button::Catalog>::Class<'a>: From<button::StyleFn<'a, Theme>>,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
@@ -277,7 +297,7 @@ where
     if style.is_clipped() {
         styled = styled.clip(true);
     }
-    if control_needs_outer_wrapper(style, state) {
+    if control_needs_outer_wrapper(style, &state) {
         let outer = strip_control_surface_for_outer(style);
         wrap_in_styled_container_with_state(
             styled.into(),
@@ -302,7 +322,9 @@ where
     <Theme as button::Catalog>::Class<'a>: From<button::StyleFn<'a, Theme>>,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
@@ -366,7 +388,7 @@ where
         }
     }
     let align_x = style.text_align();
-    let needs_box = text_style_needs_box_wrapper(style, state);
+    let needs_box = text_style_needs_box_wrapper(style, &state);
     if !needs_box {
         let width = match style.effective_width() {
             Some(l) => length_for_native_text(l),
@@ -472,11 +494,47 @@ where
         }
     }
 
-    let snap = InteractiveSnapshot::from_style(style);
-    let mut styled = input
-        .width(width)
-        .padding(pad)
-        .style(move |_theme: &Theme, status| snap.input_style(status));
+    let mut styled = if style.has_selector_features() || !state.is_empty() {
+        let owned = style.clone().into_owned();
+        let closure_state = state.clone();
+        input.width(width).padding(pad).style(move |_theme: &Theme, status| {
+            let mut self_f = closure_state.flags();
+            match status {
+                text_input::Status::Hovered => {
+                    self_f = self_f
+                        .union(NodeStateFlags::HOVER)
+                        .union(NodeStateFlags::ENABLED);
+                }
+                text_input::Status::Focused => {
+                    self_f = self_f
+                        .union(NodeStateFlags::FOCUS)
+                        .union(NodeStateFlags::ENABLED);
+                }
+                text_input::Status::Disabled => self_f = self_f.union(NodeStateFlags::DISABLED),
+                text_input::Status::Active => {
+                    if !self_f.contains(NodeStateFlags::DISABLED) {
+                        self_f = self_f.union(NodeStateFlags::ENABLED);
+                    }
+                }
+            }
+            let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
+                self_f,
+                closure_state.attrs(),
+                NodeStateFlags::NONE,
+                &[],
+                false,
+            );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
+            InteractiveSnapshot::from_style(&eff.as_style_ref()).input_style(status)
+        })
+    } else {
+        let snap = InteractiveSnapshot::from_style(style);
+        input
+            .width(width)
+            .padding(pad)
+            .style(move |_theme: &Theme, status| snap.input_style(status))
+    };
 
     if let Some(sz) = style.font_size() {
         styled = styled.size(sz);
@@ -484,14 +542,28 @@ where
     if let Some(lh) = style.resolved_line_height() {
         styled = styled.line_height(to_iced_line_height(lh));
     }
-    if let Some(font) = resolve_iced_font(style) {
+    if state.flags().contains(NodeStateFlags::PLACEHOLDER_SHOWN)
+        && style.has_pseudo_element(PseudoElement::Placeholder)
+    {
+        if let Some(ps) =
+            style.resolve_pseudo_style(PseudoElement::Placeholder, &SelectorEvalContext::new())
+        {
+            if let Some(pfont) = resolve_iced_font(&ps.as_style_ref()) {
+                styled = styled.font(pfont);
+            } else if let Some(font) = resolve_iced_font(style) {
+                styled = styled.font(font);
+            }
+        } else if let Some(font) = resolve_iced_font(style) {
+            styled = styled.font(font);
+        }
+    } else if let Some(font) = resolve_iced_font(style) {
         styled = styled.font(font);
     }
     if let Some(align) = style.text_align() {
         styled = styled.align_x(resolve_horizontal_align(Some(align)));
     }
 
-    if control_needs_outer_wrapper(style, state) {
+    if control_needs_outer_wrapper(style, &state) {
         let outer = strip_control_surface_for_outer(style);
         wrap_in_styled_container_with_state(
             styled.into(),
@@ -595,44 +667,125 @@ where
         _ => 16.0,
     };
 
-    let mut styled = cb
-        .size(size)
-        .text_shaping(text::Shaping::Advanced)
-        .style(move |_theme: &Theme, status| {
-            let (checked, hovered, disabled) = match status {
-                checkbox::Status::Active { is_checked } => (is_checked, false, false),
-                checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
-                checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
-            };
-            let eff_accent = if hovered {
-                hover_accent.unwrap_or(accent)
-            } else {
-                accent
-            };
-            let bg = if checked {
+    let mut styled = if style.has_selector_features() || !state.is_empty() {
+        let owned = style.clone().into_owned();
+        let closure_state = state.clone();
+        cb.size(size)
+            .text_shaping(text::Shaping::Advanced)
+            .style(move |_theme: &Theme, status| {
+                let (checked, hovered, disabled) = match status {
+                    checkbox::Status::Active { is_checked } => (is_checked, false, false),
+                    checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
+                    checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
+                };
+                let mut self_f = closure_state.flags();
+                if checked {
+                    self_f = self_f.union(NodeStateFlags::CHECKED);
+                }
+                if hovered {
+                    self_f = self_f.union(NodeStateFlags::HOVER);
+                }
                 if disabled {
-                    Color {
-                        a: eff_accent.a * 0.5,
-                        ..eff_accent
+                    self_f = self_f.union(NodeStateFlags::DISABLED);
+                } else if !self_f.contains(NodeStateFlags::DISABLED) {
+                    self_f = self_f.union(NodeStateFlags::ENABLED);
+                }
+                let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
+                    self_f,
+                    closure_state.attrs(),
+                    NodeStateFlags::NONE,
+                    &[],
+                    false,
+                );
+                let eff = crate::selector_ctx::resolve_cascaded_style(
+                    &owned,
+                    &ctx,
+                    &desc_ops,
+                    &direct_ops,
+                );
+                let er = eff.as_style_ref();
+                let eff_accent = match er.accent_color() {
+                    Some(AccentColor::Color(c)) => to_iced_color(c),
+                    _ => {
+                        if hovered {
+                            hover_accent.unwrap_or(accent)
+                        } else {
+                            accent
+                        }
+                    }
+                };
+                let eff_bg = er.resolved_bg(None).map(to_iced_color);
+                let bg = if checked {
+                    let base = eff_bg.unwrap_or(eff_accent);
+                    if disabled {
+                        Color { a: base.a * 0.5, ..base }
+                    } else {
+                        base
                     }
                 } else {
-                    eff_accent
+                    eff_bg.unwrap_or(unchecked_bg)
+                };
+                let bcol = er
+                    .resolved_border_color(None)
+                    .map(to_iced_color)
+                    .unwrap_or_else(|| if checked { eff_accent } else { border_color });
+                let eff_bw = er.uniform_border_width().unwrap_or(bw);
+                let eff_rad = if er.has_border_radius() {
+                    corners_to_radius(er.resolved_border_radius())
+                } else {
+                    radius
+                };
+                let eff_tc = er.resolved_text_color(None).map(to_iced_color).or(text_color);
+                checkbox::Style {
+                    background: Background::Color(bg),
+                    icon_color: Color::WHITE,
+                    border: Border {
+                        radius: eff_rad,
+                        width: eff_bw,
+                        color: bcol,
+                    },
+                    text_color: eff_tc,
                 }
-            } else {
-                unchecked_bg
-            };
-            let bcol = if checked { eff_accent } else { border_color };
-            checkbox::Style {
-                background: Background::Color(bg),
-                icon_color: Color::WHITE,
-                border: Border {
-                    radius,
-                    width: bw,
-                    color: bcol,
-                },
-                text_color,
-            }
-        });
+            })
+    } else {
+        cb.size(size)
+            .text_shaping(text::Shaping::Advanced)
+            .style(move |_theme: &Theme, status| {
+                let (checked, hovered, disabled) = match status {
+                    checkbox::Status::Active { is_checked } => (is_checked, false, false),
+                    checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
+                    checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
+                };
+                let eff_accent = if hovered {
+                    hover_accent.unwrap_or(accent)
+                } else {
+                    accent
+                };
+                let bg = if checked {
+                    if disabled {
+                        Color {
+                            a: eff_accent.a * 0.5,
+                            ..eff_accent
+                        }
+                    } else {
+                        eff_accent
+                    }
+                } else {
+                    unchecked_bg
+                };
+                let bcol = if checked { eff_accent } else { border_color };
+                checkbox::Style {
+                    background: Background::Color(bg),
+                    icon_color: Color::WHITE,
+                    border: Border {
+                        radius,
+                        width: bw,
+                        color: bcol,
+                    },
+                    text_color,
+                }
+            })
+    };
 
     if let Some(sz) = style.font_size() {
         styled = styled.text_size(sz);
@@ -653,7 +806,7 @@ where
         styled = styled.spacing(gap);
     }
 
-    if control_needs_outer_wrapper(style, state) || style.has_padding() {
+    if control_needs_outer_wrapper(style, &state) || style.has_padding() {
         let mut outer = strip_control_surface_for_outer(style);
         if style.has_padding() {
             outer.hot.pad = style.hot().pad;
@@ -713,7 +866,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
@@ -827,7 +982,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
@@ -855,7 +1012,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
@@ -936,7 +1095,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
         let style = classes.into_iss();
@@ -961,6 +1122,7 @@ where
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::svg::Renderer
+        + iced::advanced::text::Renderer<Font = Font>
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
@@ -1004,7 +1166,7 @@ where
         if let Some(color) = tint {
             self = self.style(move |_theme: &Theme, _status| iced_svg::Style { color: Some(color) });
         }
-        if control_needs_outer_wrapper(&style, state)
+        if control_needs_outer_wrapper(&style, &state)
             || style.has_padding()
             || style.bg().is_some()
             || style.has_border()
@@ -1035,7 +1197,9 @@ macro_rules! impl_tw_ext_wrap {
                 Theme: container::Catalog + scrollable::Catalog + 'a,
                 <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
                 <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-                Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+                Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
             {
                 fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
                     box_tw(self, classes)

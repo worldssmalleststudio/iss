@@ -283,12 +283,12 @@ macro_rules! impl_visual_builders {
             #[inline] pub fn left(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::PosLeft(IssOffset::Px(u.to_px()))); self }
             #[inline] pub fn left_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::PosLeft(IssOffset::Px(px.to_px_raw()))); self }
             #[inline] pub fn left_frac(mut self, n: i16, d: u16) -> Self { self.push_op(StyleOp::PosLeft(IssOffset::Fraction(n, d))); self }
-            #[inline] pub fn start(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::PosLeft(IssOffset::Px(u.to_px()))); self }
-            #[inline] pub fn start_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::PosLeft(IssOffset::Px(px.to_px_raw()))); self }
-            #[inline] pub fn start_frac(mut self, n: i16, d: u16) -> Self { self.push_op(StyleOp::PosLeft(IssOffset::Fraction(n, d))); self }
-            #[inline] pub fn end(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::PosRight(IssOffset::Px(u.to_px()))); self }
-            #[inline] pub fn end_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::PosRight(IssOffset::Px(px.to_px_raw()))); self }
-            #[inline] pub fn end_frac(mut self, n: i16, d: u16) -> Self { self.push_op(StyleOp::PosRight(IssOffset::Fraction(n, d))); self }
+            #[inline] pub fn start(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::InsetInlineStart(IssOffset::Px(u.to_px()))); self }
+            #[inline] pub fn start_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::InsetInlineStart(IssOffset::Px(px.to_px_raw()))); self }
+            #[inline] pub fn start_frac(mut self, n: i16, d: u16) -> Self { self.push_op(StyleOp::InsetInlineStart(IssOffset::Fraction(n, d))); self }
+            #[inline] pub fn end(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::InsetInlineEnd(IssOffset::Px(u.to_px()))); self }
+            #[inline] pub fn end_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::InsetInlineEnd(IssOffset::Px(px.to_px_raw()))); self }
+            #[inline] pub fn end_frac(mut self, n: i16, d: u16) -> Self { self.push_op(StyleOp::InsetInlineEnd(IssOffset::Fraction(n, d))); self }
             #[inline] pub fn z(mut self, z: i16) -> Self { self.push_op(StyleOp::ZIndex(ZIndex::Value(z))); self }
 
             // Colors, Backgrounds, Gradients, Opacity, Borders, Radius, Ring, Divide, Outline, Typography

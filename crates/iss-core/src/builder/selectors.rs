@@ -1,8 +1,31 @@
 //! Typed Rust builder methods for `group`/`peer` markers and extended selector variants
 //! (`group-*`, `peer-*`, structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`).
 
-use crate::style::{AnPlusB, InlineStr, IssStyle, SelectorAtom, SelectorChain, SimpleState};
+use crate::style::{
+    AnPlusB, AttrKind, AttrTarget, InlineStr, IssStyle, MediaPref, PseudoElement, SelectorAtom,
+    SelectorChain, SimpleState,
+};
 use super::VariantBuilder;
+
+fn normalize_attr_expr<const N: usize>(raw: &str) -> InlineStr<N> {
+    let trimmed = raw.trim();
+    if let Some((k, v)) = trimmed.split_once('=') {
+        let k = k.trim();
+        let v = v.trim();
+        let unq = v
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| v.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+            .unwrap_or(v);
+        let mut s = String::with_capacity(k.len() + 1 + unq.len());
+        s.push_str(k);
+        s.push('=');
+        s.push_str(unq);
+        InlineStr::from_str(&s)
+    } else {
+        InlineStr::from_str(trimmed)
+    }
+}
 
 macro_rules! impl_selector_variant_methods {
     ($target:ident) => {
@@ -185,6 +208,117 @@ macro_rules! impl_selector_variant_methods {
             #[inline] pub fn in_arbitrary(self, raw: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::InArbitrary(InlineStr::from_str(raw)), f)
             }
+
+            // --- Pseudo-elements (W3C CSS Pseudo-Elements Level 4 / Tailwind CSS v4) ---
+            #[inline] pub fn pseudo(self, p: PseudoElement, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Pseudo(p), f)
+            }
+            #[inline] pub fn before(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.pseudo(PseudoElement::Before, f) }
+            #[inline] pub fn after(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.pseudo(PseudoElement::After, f) }
+            #[inline] pub fn placeholder(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.pseudo(PseudoElement::Placeholder, f) }
+            #[inline] pub fn marker(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.pseudo(PseudoElement::Marker, f) }
+            #[inline] pub fn selection(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.pseudo(PseudoElement::Selection, f) }
+            #[inline] pub fn first_line(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.pseudo(PseudoElement::FirstLine, f) }
+            #[inline] pub fn first_letter(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.pseudo(PseudoElement::FirstLetter, f) }
+            #[inline] pub fn file(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.pseudo(PseudoElement::File, f) }
+            #[inline] pub fn backdrop(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.pseudo(PseudoElement::Backdrop, f) }
+
+            // --- Standalone form & interactive states ---
+            #[inline] pub fn focus_within(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::FocusWithin, f) }
+            #[inline] pub fn checked(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Checked, f) }
+            #[inline] pub fn indeterminate(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Indeterminate, f) }
+            #[inline] pub fn default_state(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Default, f) }
+            #[inline] pub fn required(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Required, f) }
+            #[inline] pub fn valid(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Valid, f) }
+            #[inline] pub fn invalid(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Invalid, f) }
+            #[inline] pub fn in_range(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::InRange, f) }
+            #[inline] pub fn out_of_range(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::OutOfRange, f) }
+            #[inline] pub fn placeholder_shown(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::PlaceholderShown, f) }
+            #[inline] pub fn autofill(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Autofill, f) }
+            #[inline] pub fn read_only(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::ReadOnly, f) }
+            #[inline] pub fn open(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Open, f) }
+            #[inline] pub fn inert(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Inert, f) }
+            #[inline] pub fn visited(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Visited, f) }
+            #[inline] pub fn target(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Target, f) }
+            #[inline] pub fn enabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.self_state(SimpleState::Enabled, f) }
+
+            // --- ARIA variants (`aria-*`, `aria-[...]`, `group/peer/not/has-aria-*`) ---
+            #[inline] pub fn aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::SelfNode, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn aria_busy(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("busy=true", f) }
+            #[inline] pub fn aria_checked(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("checked=true", f) }
+            #[inline] pub fn aria_disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("disabled=true", f) }
+            #[inline] pub fn aria_expanded(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("expanded=true", f) }
+            #[inline] pub fn aria_hidden(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("hidden=true", f) }
+            #[inline] pub fn aria_pressed(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("pressed=true", f) }
+            #[inline] pub fn aria_readonly(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("readonly=true", f) }
+            #[inline] pub fn aria_required(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("required=true", f) }
+            #[inline] pub fn aria_selected(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("selected=true", f) }
+            #[inline] pub fn group_aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::Group, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn group_aria_named(self, expr: &str, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NamedAttr { kind: AttrKind::Aria, target: AttrTarget::Group, expr: normalize_attr_expr(expr), name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn peer_aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::Peer, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn peer_aria_named(self, expr: &str, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NamedAttr { kind: AttrKind::Aria, target: AttrTarget::Peer, expr: normalize_attr_expr(expr), name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn not_aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::NotSelf, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn has_aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::HasDescendant, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn in_aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::InAncestor, expr: normalize_attr_expr(expr) }, f)
+            }
+
+            // --- Data attribute variants (`data-[...]`, `group/peer/in/has/not-data-*`) ---
+            #[inline] pub fn data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::SelfNode, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn group_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::Group, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn group_data_named(self, expr: &str, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NamedAttr { kind: AttrKind::Data, target: AttrTarget::Group, expr: normalize_attr_expr(expr), name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn peer_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::Peer, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn peer_data_named(self, expr: &str, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NamedAttr { kind: AttrKind::Data, target: AttrTarget::Peer, expr: normalize_attr_expr(expr), name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn in_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::InAncestor, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn has_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::HasDescendant, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn not_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::NotSelf, expr: normalize_attr_expr(expr) }, f)
+            }
+
+            // --- Directionality & media preferences (`rtl`, `ltr`, `motion-*`, `contrast-*`, `forced-colors`, `portrait`, `landscape`, `print`, `noscript`, `starting`) ---
+            #[inline] pub fn media(self, m: MediaPref, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Media(m), f)
+            }
+            #[inline] pub fn rtl(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Rtl, f) }
+            #[inline] pub fn ltr(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Ltr, f) }
+            #[inline] pub fn motion_safe(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::MotionSafe, f) }
+            #[inline] pub fn motion_reduce(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::MotionReduce, f) }
+            #[inline] pub fn contrast_more(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::ContrastMore, f) }
+            #[inline] pub fn contrast_less(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::ContrastLess, f) }
+            #[inline] pub fn forced_colors(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::ForcedColors, f) }
+            #[inline] pub fn portrait(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Portrait, f) }
+            #[inline] pub fn landscape(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Landscape, f) }
+            #[inline] pub fn print_media(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Print, f) }
+            #[inline] pub fn noscript(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Noscript, f) }
+            #[inline] pub fn starting(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.media(MediaPref::Starting, f) }
         }
     };
 }

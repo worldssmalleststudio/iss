@@ -267,7 +267,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                             ),
                         ],
                         style().group().w_full().p(2).gap(2).items_center().justify_between().bg(palette::ZINC_950).border().border_color(palette::ZINC_800).rounded_lg(),
-                        hovered,
+                        hovered.clone(),
                     ),
                     row_tw(
                         vec![
@@ -304,7 +304,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                             ),
                         ],
                         style().group_named("card").w_full().p(2).gap(2).items_center().justify_between().bg(palette::ZINC_950).border().border_color(palette::ZINC_800).group_hover_named("outer", |s| s.border_color(palette::AMBER_400)).rounded_lg(),
-                        hovered,
+                        hovered.clone(),
                     ),
                 ],
                 q_card().group_named("outer"),
@@ -315,7 +315,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                     text_tw("Peer", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
                     row_tw(
                         vec![
-                            box_tw_state(Space::new(0, 0), style().peer().w(4).h(4).rounded_sm().bg(palette::EMERALD_500), checked.empty()),
+                            box_tw_state(Space::new(0, 0), style().peer().w(4).h(4).rounded_sm().bg(palette::EMERALD_500), checked.clone().empty()),
                             box_tw(text_tw("Checked", style().text_xs().font_semibold().text_color(palette::WHITE)), style().flex_1().px(2).py(1).rounded_md().bg(palette::ZINC_800).peer_checked(|s| s.bg(palette::EMERALD_700))),
                         ],
                         style().w_full().gap(2).items_center(),
@@ -329,7 +329,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                     ),
                     row_tw(
                         vec![
-                            box_tw_state(Space::new(0, 0), style().peer_named("toggle").w(4).h(4).rounded_full().bg(palette::SKY_500), checked.empty()),
+                            box_tw_state(Space::new(0, 0), style().peer_named("toggle").w(4).h(4).rounded_full().bg(palette::SKY_500), checked.clone().empty()),
                             box_tw(text_tw("Toggle", style().text_xs().font_semibold().text_color(palette::WHITE)), style().flex_1().px(2).py(1).rounded_md().bg(palette::ZINC_800).peer_checked_named("toggle", |s| s.bg(palette::SKY_700))),
                         ],
                         style().w_full().gap(2).items_center(),

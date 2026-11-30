@@ -307,8 +307,8 @@ macro_rules! impl_typography_motion_builders {
             impl_border_side_group!(border_l, border_l_0, border_l_2, border_l_4, border_l_8, border_l_w, 0b1000);
             impl_border_side_group!(border_x, border_x_0, border_x_2, border_x_4, border_x_8, border_x_w, 0b1010);
             impl_border_side_group!(border_y, border_y_0, border_y_2, border_y_4, border_y_8, border_y_w, 0b0101);
-            impl_border_side_group!(border_s, border_s_0, border_s_2, border_s_4, border_s_8, border_s_w, 0b1000);
-            impl_border_side_group!(border_e, border_e_0, border_e_2, border_e_4, border_e_8, border_e_w, 0b0010);
+            impl_border_logical_group!(border_s, border_s_0, border_s_2, border_s_4, border_s_8, border_s_w, 0b0001);
+            impl_border_logical_group!(border_e, border_e_0, border_e_2, border_e_4, border_e_8, border_e_w, 0b0010);
 
             #[inline] pub fn border_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderColor(c)); self }
             #[inline] pub fn border_t_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b0001, color: c }); self }
@@ -317,8 +317,8 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn border_l_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b1000, color: c }); self }
             #[inline] pub fn border_x_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b1010, color: c }); self }
             #[inline] pub fn border_y_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b0101, color: c }); self }
-            #[inline] pub fn border_s_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b1000, color: c }); self }
-            #[inline] pub fn border_e_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColor { mask: 0b0010, color: c }); self }
+            #[inline] pub fn border_s_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColorLogical { mask: 0b0001, color: c }); self }
+            #[inline] pub fn border_e_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::BorderSideColorLogical { mask: 0b0010, color: c }); self }
 
             impl_corner_radius_group!(rounded, rounded_none, rounded_xs, rounded_sm, rounded_md, rounded_lg, rounded_xl, rounded_2xl, rounded_3xl, rounded_4xl, rounded_full, rounded_px, 0b1111);
             impl_corner_radius_group!(rounded_t, rounded_t_none, rounded_t_xs, rounded_t_sm, rounded_t_md, rounded_t_lg, rounded_t_xl, rounded_t_2xl, rounded_t_3xl, rounded_t_4xl, rounded_t_full, rounded_t_px, 0b0011);
@@ -329,12 +329,12 @@ macro_rules! impl_typography_motion_builders {
             impl_corner_radius_group!(rounded_tr, rounded_tr_none, rounded_tr_xs, rounded_tr_sm, rounded_tr_md, rounded_tr_lg, rounded_tr_xl, rounded_tr_2xl, rounded_tr_3xl, rounded_tr_4xl, rounded_tr_full, rounded_tr_px, 0b0010);
             impl_corner_radius_group!(rounded_br, rounded_br_none, rounded_br_xs, rounded_br_sm, rounded_br_md, rounded_br_lg, rounded_br_xl, rounded_br_2xl, rounded_br_3xl, rounded_br_4xl, rounded_br_full, rounded_br_px, 0b0100);
             impl_corner_radius_group!(rounded_bl, rounded_bl_none, rounded_bl_xs, rounded_bl_sm, rounded_bl_md, rounded_bl_lg, rounded_bl_xl, rounded_bl_2xl, rounded_bl_3xl, rounded_bl_4xl, rounded_bl_full, rounded_bl_px, 0b1000);
-            impl_corner_radius_group!(rounded_s, rounded_s_none, rounded_s_xs, rounded_s_sm, rounded_s_md, rounded_s_lg, rounded_s_xl, rounded_s_2xl, rounded_s_3xl, rounded_s_4xl, rounded_s_full, rounded_s_px, 0b1001);
-            impl_corner_radius_group!(rounded_e, rounded_e_none, rounded_e_xs, rounded_e_sm, rounded_e_md, rounded_e_lg, rounded_e_xl, rounded_e_2xl, rounded_e_3xl, rounded_e_4xl, rounded_e_full, rounded_e_px, 0b0110);
-            impl_corner_radius_group!(rounded_ss, rounded_ss_none, rounded_ss_xs, rounded_ss_sm, rounded_ss_md, rounded_ss_lg, rounded_ss_xl, rounded_ss_2xl, rounded_ss_3xl, rounded_ss_4xl, rounded_ss_full, rounded_ss_px, 0b0001);
-            impl_corner_radius_group!(rounded_se, rounded_se_none, rounded_se_xs, rounded_se_sm, rounded_se_md, rounded_se_lg, rounded_se_xl, rounded_se_2xl, rounded_se_3xl, rounded_se_4xl, rounded_se_full, rounded_se_px, 0b0010);
-            impl_corner_radius_group!(rounded_ee, rounded_ee_none, rounded_ee_xs, rounded_ee_sm, rounded_ee_md, rounded_ee_lg, rounded_ee_xl, rounded_ee_2xl, rounded_ee_3xl, rounded_ee_4xl, rounded_ee_full, rounded_ee_px, 0b0100);
-            impl_corner_radius_group!(rounded_es, rounded_es_none, rounded_es_xs, rounded_es_sm, rounded_es_md, rounded_es_lg, rounded_es_xl, rounded_es_2xl, rounded_es_3xl, rounded_es_4xl, rounded_es_full, rounded_es_px, 0b1000);
+            impl_corner_radius_logical_group!(rounded_s, rounded_s_none, rounded_s_xs, rounded_s_sm, rounded_s_md, rounded_s_lg, rounded_s_xl, rounded_s_2xl, rounded_s_3xl, rounded_s_4xl, rounded_s_full, rounded_s_px, 0b1001);
+            impl_corner_radius_logical_group!(rounded_e, rounded_e_none, rounded_e_xs, rounded_e_sm, rounded_e_md, rounded_e_lg, rounded_e_xl, rounded_e_2xl, rounded_e_3xl, rounded_e_4xl, rounded_e_full, rounded_e_px, 0b0110);
+            impl_corner_radius_logical_group!(rounded_ss, rounded_ss_none, rounded_ss_xs, rounded_ss_sm, rounded_ss_md, rounded_ss_lg, rounded_ss_xl, rounded_ss_2xl, rounded_ss_3xl, rounded_ss_4xl, rounded_ss_full, rounded_ss_px, 0b0001);
+            impl_corner_radius_logical_group!(rounded_se, rounded_se_none, rounded_se_xs, rounded_se_sm, rounded_se_md, rounded_se_lg, rounded_se_xl, rounded_se_2xl, rounded_se_3xl, rounded_se_4xl, rounded_se_full, rounded_se_px, 0b0010);
+            impl_corner_radius_logical_group!(rounded_ee, rounded_ee_none, rounded_ee_xs, rounded_ee_sm, rounded_ee_md, rounded_ee_lg, rounded_ee_xl, rounded_ee_2xl, rounded_ee_3xl, rounded_ee_4xl, rounded_ee_full, rounded_ee_px, 0b0100);
+            impl_corner_radius_logical_group!(rounded_es, rounded_es_none, rounded_es_xs, rounded_es_sm, rounded_es_md, rounded_es_lg, rounded_es_xl, rounded_es_2xl, rounded_es_3xl, rounded_es_4xl, rounded_es_full, rounded_es_px, 0b1000);
 
             #[inline] pub fn ring_w(mut self, px: impl Px) -> Self { self.push_op(StyleOp::RingWidth(px.to_px_raw())); self }
             #[inline] pub fn ring_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::RingColor(c)); self }
@@ -456,6 +456,7 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn tab(mut self, n: u8) -> Self { self.push_op(StyleOp::TabSize(n)); self }
             #[inline] pub fn align_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::VerticalAlign(VerticalAlign::Px(px.to_px_raw()))); self }
             #[inline] pub fn content_str(mut self, s: &str) -> Self { self.set_text_str(TextStrSlot::Content, s); self }
+            #[inline] pub fn content(self, s: &str) -> Self { self.content_str(s) }
 
             // Section 10: Tables parameterized builders
             #[inline] pub fn border_spacing(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::BorderSpacing(u.to_px())); self }

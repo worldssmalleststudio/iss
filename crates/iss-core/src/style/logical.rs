@@ -1,0 +1,496 @@
+//! Directionality (`rtl`/`ltr`), media preference contexts, logical property bit flags on
+//! [`ColdLayout`], real RTL logical flipping, and pseudo-element extraction helpers.
+
+use crate::color::IssColor;
+use super::*;
+
+/// Writing direction for `rtl:*`/`ltr:*` variants and W3C CSS Logical Properties flipping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum IssDirection {
+    #[default]
+    Ltr = 0,
+    Rtl = 1,
+}
+
+impl IssDirection {
+    #[inline]
+    pub const fn is_rtl(self) -> bool {
+        matches!(self, Self::Rtl)
+    }
+
+    #[inline]
+    pub const fn is_ltr(self) -> bool {
+        matches!(self, Self::Ltr)
+    }
+}
+
+/// User contrast media preference (`prefers-contrast: no-preference | more | less`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum IssContrast {
+    #[default]
+    NoPreference = 0,
+    More = 1,
+    Less = 2,
+}
+
+/// Complete viewport + media preference evaluation context used by `IssViewport::resolve`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewportResolveCtx {
+    pub width: f32,
+    pub height: f32,
+    pub is_dark: bool,
+    pub direction: IssDirection,
+    pub reduced_motion: bool,
+    pub contrast: IssContrast,
+    pub forced_colors: bool,
+    pub is_print: bool,
+    pub is_noscript: bool,
+}
+
+impl ViewportResolveCtx {
+    #[inline]
+    pub const fn new(width: f32) -> Self {
+        Self {
+            width,
+            height: 0.0,
+            is_dark: false,
+            direction: IssDirection::Ltr,
+            reduced_motion: false,
+            contrast: IssContrast::NoPreference,
+            forced_colors: false,
+            is_print: false,
+            is_noscript: false,
+        }
+    }
+}
+
+impl Default for ViewportResolveCtx {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            width: 0.0,
+            height: 0.0,
+            is_dark: false,
+            direction: IssDirection::Ltr,
+            reduced_motion: false,
+            contrast: IssContrast::NoPreference,
+            forced_colors: false,
+            is_print: false,
+            is_noscript: false,
+        }
+    }
+}
+
+impl ColdLayout {
+    // Packed into spare bits 41..=55 of `ColdLayout::flags: u64` (zero extra bytes!).
+    pub const LOGICAL_PAD_START_BIT: u64 = 1u64 << 41;
+    pub const LOGICAL_PAD_END_BIT: u64 = 1u64 << 42;
+    pub const LOGICAL_MARGIN_START_BIT: u64 = 1u64 << 43;
+    pub const LOGICAL_MARGIN_END_BIT: u64 = 1u64 << 44;
+    pub const LOGICAL_INSET_START_BIT: u64 = 1u64 << 45;
+    pub const LOGICAL_INSET_END_BIT: u64 = 1u64 << 46;
+    pub const LOGICAL_BORDER_START_BIT: u64 = 1u64 << 47;
+    pub const LOGICAL_BORDER_END_BIT: u64 = 1u64 << 48;
+    pub const LOGICAL_BORDER_COLOR_START_BIT: u64 = 1u64 << 49;
+    pub const LOGICAL_BORDER_COLOR_END_BIT: u64 = 1u64 << 50;
+    pub const LOGICAL_RADIUS_SS_BIT: u64 = 1u64 << 51;
+    pub const LOGICAL_RADIUS_SE_BIT: u64 = 1u64 << 52;
+    pub const LOGICAL_RADIUS_EE_BIT: u64 = 1u64 << 53;
+    pub const LOGICAL_RADIUS_ES_BIT: u64 = 1u64 << 54;
+    pub const RTL_FLIPPED_BIT: u64 = 1u64 << 55;
+
+    pub const LOGICAL_ANY_MASK: u64 = Self::LOGICAL_PAD_START_BIT
+        | Self::LOGICAL_PAD_END_BIT
+        | Self::LOGICAL_MARGIN_START_BIT
+        | Self::LOGICAL_MARGIN_END_BIT
+        | Self::LOGICAL_INSET_START_BIT
+        | Self::LOGICAL_INSET_END_BIT
+        | Self::LOGICAL_BORDER_START_BIT
+        | Self::LOGICAL_BORDER_END_BIT
+        | Self::LOGICAL_BORDER_COLOR_START_BIT
+        | Self::LOGICAL_BORDER_COLOR_END_BIT
+        | Self::LOGICAL_RADIUS_SS_BIT
+        | Self::LOGICAL_RADIUS_SE_BIT
+        | Self::LOGICAL_RADIUS_EE_BIT
+        | Self::LOGICAL_RADIUS_ES_BIT;
+
+    #[inline]
+    pub const fn has_logical_bits(&self) -> bool {
+        (self.flags & Self::LOGICAL_ANY_MASK) != 0
+    }
+
+    #[inline]
+    pub const fn logical_bits(&self) -> u64 {
+        self.flags & Self::LOGICAL_ANY_MASK
+    }
+
+    #[inline]
+    pub const fn rtl_flipped(&self) -> bool {
+        (self.flags & Self::RTL_FLIPPED_BIT) != 0
+    }
+
+    #[inline]
+    pub const fn set_logical_bits(&mut self, bits: u64) {
+        self.flags |= bits & Self::LOGICAL_ANY_MASK;
+    }
+
+    #[inline]
+    pub const fn clear_logical_bits(&mut self, bits: u64) {
+        self.flags &= !(bits & Self::LOGICAL_ANY_MASK);
+    }
+
+    #[inline]
+    pub const fn set_rtl_flipped(&mut self, flipped: bool) {
+        if flipped {
+            self.flags |= Self::RTL_FLIPPED_BIT;
+        } else {
+            self.flags &= !Self::RTL_FLIPPED_BIT;
+        }
+    }
+}
+
+impl IssStyle {
+    /// Flips all W3C CSS Logical Properties (`ps-*`/`pe-*`, `ms-*`/`me-*`, `start-*`/`end-*`,
+    /// `border-s/e-*`, `rounded-s/e/ss/se/es/ee-*`, `text-start`/`text-end`, `float-start`/`end`,
+    /// `clear-start`/`end`, `flex-row`/`flex-row-reverse`) for right-to-left (`dir="rtl"`) layout.
+    ///
+    /// Idempotent: calling twice on an already-flipped style is a no-op.
+    pub fn flip_logical_for_rtl(&mut self) {
+        let already_flipped = self.cold.as_ref().is_some_and(ColdLayout::rtl_flipped);
+        if already_flipped {
+            return;
+        }
+
+        let mut flipped_any = false;
+
+        // Logical text-align: `start` -> `right`, `end` -> `left` in RTL.
+        match self.hot.flags.text_align() {
+            Some(TextAlign::Start) => {
+                self.hot.flags.set_text_align(Some(TextAlign::Right));
+                flipped_any = true;
+            }
+            Some(TextAlign::End) => {
+                self.hot.flags.set_text_align(Some(TextAlign::Left));
+                flipped_any = true;
+            }
+            _ => {}
+        }
+
+        // Logical flex-row horizontal flow in RTL.
+        match self.hot.flags.flex_direction() {
+            Some(FlexDirection::Row) => {
+                self.hot.flags.set_flex_direction(Some(FlexDirection::RowReverse));
+                flipped_any = true;
+            }
+            Some(FlexDirection::RowReverse) => {
+                self.hot.flags.set_flex_direction(Some(FlexDirection::Row));
+                flipped_any = true;
+            }
+            _ => {}
+        }
+
+        let lbits = self.cold.as_ref().map_or(0, ColdLayout::logical_bits);
+
+        if (lbits & (ColdLayout::LOGICAL_PAD_START_BIT | ColdLayout::LOGICAL_PAD_END_BIT)) != 0 {
+            self.hot.pad.swap(3, 1);
+            flipped_any = true;
+        }
+
+        if (lbits & (ColdLayout::LOGICAL_MARGIN_START_BIT | ColdLayout::LOGICAL_MARGIN_END_BIT))
+            != 0
+        {
+            self.hot.margin.swap(3, 1);
+            let am = self.hot.flags.margin_auto_mask();
+            let b_right = (am >> 1) & 1;
+            let b_left = (am >> 3) & 1;
+            let next_am = (am & !0b1010) | (b_left << 1) | (b_right << 3);
+            self.hot.flags.set_margin_auto_mask(next_am);
+            flipped_any = true;
+        }
+
+        if (lbits & (ColdLayout::LOGICAL_INSET_START_BIT | ColdLayout::LOGICAL_INSET_END_BIT)) != 0
+        {
+            let c = self.cold.make_mut();
+            core::mem::swap(&mut c.pos_left, &mut c.pos_right);
+            flipped_any = true;
+        }
+
+        if (lbits & (ColdLayout::LOGICAL_BORDER_START_BIT | ColdLayout::LOGICAL_BORDER_END_BIT))
+            != 0
+        {
+            self.hot.border_width.swap(3, 1);
+            flipped_any = true;
+        }
+
+        if (lbits
+            & (ColdLayout::LOGICAL_BORDER_COLOR_START_BIT
+                | ColdLayout::LOGICAL_BORDER_COLOR_END_BIT))
+            != 0
+        {
+            if let Some(bo) = self.cold.border_ref().copied() {
+                let mut next = bo;
+                let left_c = bo.side_color(3);
+                let right_c = bo.side_color(1);
+                let left_kw = bo.side_color_keyword(3);
+                let right_kw = bo.side_color_keyword(1);
+                // Clear bits 1 & 3 (right & left) and rewrite swapped.
+                next.side_color_meta &= !((0b11u8 << 2) | (0b11u8 << 6));
+                next.side_colors_raw[1] = IssColor::TRANSPARENT;
+                next.side_colors_raw[3] = IssColor::TRANSPARENT;
+                if let Some(c) = left_c {
+                    next.set_side_color(0b0010, c);
+                } else if let Some(kw) = left_kw {
+                    next.set_side_color_keyword(0b0010, kw);
+                }
+                if let Some(c) = right_c {
+                    next.set_side_color(0b1000, c);
+                } else if let Some(kw) = right_kw {
+                    next.set_side_color_keyword(0b1000, kw);
+                }
+                *self.cold.make_mut_border() = next;
+                flipped_any = true;
+            }
+        }
+
+        if (lbits & (ColdLayout::LOGICAL_RADIUS_SS_BIT | ColdLayout::LOGICAL_RADIUS_SE_BIT)) != 0 {
+            self.hot.border_radius.swap(0, 1);
+            flipped_any = true;
+        }
+        if (lbits & (ColdLayout::LOGICAL_RADIUS_ES_BIT | ColdLayout::LOGICAL_RADIUS_EE_BIT)) != 0 {
+            self.hot.border_radius.swap(3, 2);
+            flipped_any = true;
+        }
+
+        if let Some(c) = self.cold.as_ref() {
+            let fl = c.float();
+            let cl = c.clear();
+            if matches!(fl, Some(Float::Start | Float::End)) {
+                self.cold.make_mut().set_float(match fl {
+                    Some(Float::Start) => Some(Float::Right),
+                    Some(Float::End) => Some(Float::Left),
+                    other => other,
+                });
+                flipped_any = true;
+            }
+            if matches!(cl, Some(Clear::Start | Clear::End)) {
+                self.cold.make_mut().set_clear(match cl {
+                    Some(Clear::Start) => Some(Clear::Right),
+                    Some(Clear::End) => Some(Clear::Left),
+                    other => other,
+                });
+                flipped_any = true;
+            }
+        }
+
+        if flipped_any {
+            self.cold.make_mut().set_rtl_flipped(true);
+            self.recompute_features();
+        }
+    }
+}
+
+impl<'a> StyleRef<'a> {
+    /// Returns `true` if logical flow-relative properties were already flipped for RTL.
+    #[inline]
+    pub fn rtl_flipped(&self) -> bool {
+        self.cold().is_some_and(ColdLayout::rtl_flipped)
+    }
+
+    /// Returns `true` if this style contains any extended entries targeting `pseudo`.
+    #[inline]
+    pub fn has_pseudo_element(&self, pseudo: PseudoElement) -> bool {
+        if !self.features().contains(FeatureFlags::HAS_PSEUDO_ELEMENT) {
+            return false;
+        }
+        self.extended_variants()
+            .iter()
+            .any(|e| e.chain.pseudo_element() == Some(pseudo))
+    }
+
+    /// Returns `true` if this style carries any `before:` or `after:` pseudo-element rules.
+    #[inline]
+    pub fn has_before_or_after(&self) -> bool {
+        if !self.features().contains(FeatureFlags::HAS_PSEUDO_ELEMENT) {
+            return false;
+        }
+        self.extended_variants().iter().any(|e| {
+            matches!(
+                e.chain.pseudo_element(),
+                Some(PseudoElement::Before | PseudoElement::After)
+            )
+        })
+    }
+
+    /// Resolves all matching style operations targeting `pseudo` against `ctx`.
+    ///
+    /// Returns `None` if no entries target `pseudo` or none match `ctx`.
+    pub fn resolve_pseudo_style(
+        &self,
+        pseudo: PseudoElement,
+        ctx: &SelectorEvalContext,
+    ) -> Option<IssStyle> {
+        if !self.features().contains(FeatureFlags::HAS_PSEUDO_ELEMENT) {
+            return None;
+        }
+        let ext = self.extended_variants();
+        let states_key = ctx.self_states.to_variant_key();
+        let mut out = IssStyle::EMPTY;
+        let mut matched_any = false;
+
+        // Pass 1: non-important matching entries in source order.
+        for entry in ext {
+            if entry.key.has_important() {
+                continue;
+            }
+            if entry.chain.pseudo_element() != Some(pseudo) {
+                continue;
+            }
+            if !entry.key.matches_states(states_key) {
+                continue;
+            }
+            if let Some(w) = ctx.viewport_width {
+                if !entry.key.matches_width(w) {
+                    continue;
+                }
+            }
+            if let Some(d) = ctx.is_dark {
+                if entry.key.has_dark() && !d {
+                    continue;
+                }
+            }
+            if ctx.matches_chain_ignoring_pseudo(&entry.chain) {
+                out.apply_op_raw(entry.op);
+                matched_any = true;
+            }
+        }
+
+        // Pass 2: `!important` matching entries.
+        for entry in ext {
+            if !entry.key.has_important() {
+                continue;
+            }
+            if entry.chain.pseudo_element() != Some(pseudo) {
+                continue;
+            }
+            if !entry.key.matches_states(states_key) {
+                continue;
+            }
+            if let Some(w) = ctx.viewport_width {
+                if !entry.key.matches_width(w) {
+                    continue;
+                }
+            }
+            if let Some(d) = ctx.is_dark {
+                if entry.key.has_dark() && !d {
+                    continue;
+                }
+            }
+            if ctx.matches_chain_ignoring_pseudo(&entry.chain) {
+                out.apply_op_raw(entry.op);
+                matched_any = true;
+            }
+        }
+
+        if !matched_any {
+            return None;
+        }
+        if ctx.direction.is_rtl() {
+            out.flip_logical_for_rtl();
+        }
+        out.recompute_features();
+        Some(out)
+    }
+
+    /// Resolves responsive breakpoints, `dark:` mode, media preferences (`motion-safe`/`reduce`,
+    /// `contrast-more`/`less`, `forced-colors`, `portrait`/`landscape`, `print`, `noscript`),
+    /// `rtl:`/`ltr:` variants, AND real RTL logical property flipping in one zero-copy-fast-path call.
+    pub fn resolve_viewport(self, vp: &ViewportResolveCtx) -> StyleRef<'a> {
+        let has_media_ext = self
+            .extended_variants()
+            .iter()
+            .any(|e| e.chain.contains_media_pref() && !e.chain.contains_pseudo());
+        let needs_rtl_flip = vp.direction.is_rtl()
+            && (self.features().contains(FeatureFlags::HAS_LOGICAL_PROPS)
+                || matches!(
+                    self.flex_direction(),
+                    Some(FlexDirection::Row | FlexDirection::RowReverse)
+                )
+                || matches!(self.text_align(), Some(TextAlign::Start | TextAlign::End)));
+
+        // 0 ns zero-copy fast path when LTR + no media variants + no responsive/dark variants.
+        if !has_media_ext && !needs_rtl_flip {
+            return self.resolve(vp.width, vp.is_dark);
+        }
+
+        let base_ref = self.resolve(vp.width, vp.is_dark);
+        let mut owned = base_ref.into_owned();
+        let ext = owned.variants.extended_slice().to_vec();
+
+        if has_media_ext {
+            let mut ctx = SelectorEvalContext::new();
+            ctx.viewport_width = Some(vp.width);
+            ctx.viewport_height = (vp.height > 0.0).then_some(vp.height);
+            ctx.is_dark = Some(vp.is_dark);
+            ctx.direction = vp.direction;
+            ctx.reduced_motion = vp.reduced_motion;
+            ctx.contrast = vp.contrast;
+            ctx.forced_colors = vp.forced_colors;
+            ctx.is_print = vp.is_print;
+            ctx.is_noscript = vp.is_noscript;
+
+            let mut remaining: Vec<ExtendedVariantEntry> = Vec::new();
+            // Pass 1: apply non-important pure-media entries.
+            for entry in &ext {
+                if !entry.chain.is_pure_media_chain() || entry.key.has_states() {
+                    remaining.push(*entry);
+                    continue;
+                }
+                if entry.key.has_important() {
+                    continue;
+                }
+                if ctx.matches_chain(&entry.chain) {
+                    owned.apply_op_raw(entry.op);
+                }
+            }
+            // Pass 2: apply `!important` pure-media entries.
+            for entry in &ext {
+                if !entry.chain.is_pure_media_chain()
+                    || entry.key.has_states()
+                    || !entry.key.has_important()
+                {
+                    continue;
+                }
+                if ctx.matches_chain(&entry.chain) {
+                    owned.apply_op_raw(entry.op);
+                }
+            }
+            owned.variants.replace_extended(remaining);
+        }
+
+        if vp.direction.is_rtl() {
+            owned.flip_logical_for_rtl();
+        }
+        owned.recompute_features();
+        StyleRef::Owned(owned)
+    }
+}
+
+impl IssStyle {
+    /// Resolves all matching style operations targeting `pseudo` against `ctx`.
+    #[inline]
+    pub fn resolve_pseudo_style(
+        &self,
+        pseudo: PseudoElement,
+        ctx: &SelectorEvalContext,
+    ) -> Option<IssStyle> {
+        self.as_style_ref().resolve_pseudo_style(pseudo, ctx)
+    }
+
+    /// Resolves breakpoints, `dark:`, media preferences, `rtl:`/`ltr:`, and logical RTL flipping.
+    #[inline]
+    pub fn resolve_viewport(&self, vp: &ViewportResolveCtx) -> IssStyle {
+        self.as_style_ref().resolve_viewport(vp).into_owned()
+    }
+}

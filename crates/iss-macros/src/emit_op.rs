@@ -6,8 +6,11 @@ use super::emit::*;
 pub(super) fn emit_op(op: StyleOp) -> String {
     match op {
         StyleOp::Pad { mask, px } => format!("_i::StyleOp::Pad{{mask:{mask},px:{px:?}}}"),
+        StyleOp::PadLogical { mask, px } => format!("_i::StyleOp::PadLogical{{mask:{mask},px:{px:?}}}"),
         StyleOp::Margin { mask, px } => format!("_i::StyleOp::Margin{{mask:{mask},px:{px:?}}}"),
+        StyleOp::MarginLogical { mask, px } => format!("_i::StyleOp::MarginLogical{{mask:{mask},px:{px:?}}}"),
         StyleOp::MarginAuto(m) => format!("_i::StyleOp::MarginAuto({m})"),
+        StyleOp::MarginAutoLogical(m) => format!("_i::StyleOp::MarginAutoLogical({m})"),
         StyleOp::MarginXAuto => String::from("_i::StyleOp::MarginXAuto"),
         StyleOp::SpaceX(px) => format!("_i::StyleOp::SpaceX({px:?})"),
         StyleOp::SpaceY(px) => format!("_i::StyleOp::SpaceY({px:?})"),
@@ -78,6 +81,8 @@ pub(super) fn emit_op(op: StyleOp) -> String {
         StyleOp::PosRight(o) => format!("_i::StyleOp::PosRight({})", emit_offset(o)),
         StyleOp::PosBottom(o) => format!("_i::StyleOp::PosBottom({})", emit_offset(o)),
         StyleOp::PosLeft(o) => format!("_i::StyleOp::PosLeft({})", emit_offset(o)),
+        StyleOp::InsetInlineStart(o) => format!("_i::StyleOp::InsetInlineStart({})", emit_offset(o)),
+        StyleOp::InsetInlineEnd(o) => format!("_i::StyleOp::InsetInlineEnd({})", emit_offset(o)),
         StyleOp::ZIndex(z) => format!("_i::StyleOp::ZIndex({})", emit_z_index(z)),
         StyleOp::Bg(c) => format!("_i::StyleOp::Bg({})", emit_color(c)),
         StyleOp::BgColorKeyword(v) => format!("_i::StyleOp::BgColorKeyword(_i::BgColorKeyword::{v:?})"),
@@ -117,16 +122,24 @@ pub(super) fn emit_op(op: StyleOp) -> String {
         }
         StyleOp::Opacity(op) => format!("_i::StyleOp::Opacity({op:?})"),
         StyleOp::BorderWidth { mask, px } => format!("_i::StyleOp::BorderWidth{{mask:{mask},px:{px:?}}}"),
+        StyleOp::BorderWidthLogical { mask, px } => format!("_i::StyleOp::BorderWidthLogical{{mask:{mask},px:{px:?}}}"),
         StyleOp::BorderColor(c) => format!("_i::StyleOp::BorderColor({})", emit_color(c)),
         StyleOp::BorderSideColor { mask, color } => {
             format!("_i::StyleOp::BorderSideColor{{mask:{mask},color:{}}}", emit_color(color))
         }
+        StyleOp::BorderSideColorLogical { mask, color } => {
+            format!("_i::StyleOp::BorderSideColorLogical{{mask:{mask},color:{}}}", emit_color(color))
+        }
         StyleOp::BorderSideColorKeyword { mask, kw } => {
             format!("_i::StyleOp::BorderSideColorKeyword{{mask:{mask},kw:_i::BorderColorKeyword::{kw:?}}}")
+        }
+        StyleOp::BorderSideColorKeywordLogical { mask, kw } => {
+            format!("_i::StyleOp::BorderSideColorKeywordLogical{{mask:{mask},kw:_i::BorderColorKeyword::{kw:?}}}")
         }
         StyleOp::BorderColorKeyword(v) => format!("_i::StyleOp::BorderColorKeyword(_i::BorderColorKeyword::{v:?})"),
         StyleOp::BorderStyle(v) => format!("_i::StyleOp::BorderStyle(_i::BorderStyle::{v:?})"),
         StyleOp::BorderRadius { mask, px } => format!("_i::StyleOp::BorderRadius{{mask:{mask},px:{px:?}}}"),
+        StyleOp::BorderRadiusLogical { mask, px } => format!("_i::StyleOp::BorderRadiusLogical{{mask:{mask},px:{px:?}}}"),
         StyleOp::RingWidth(w) => format!("_i::StyleOp::RingWidth({w:?})"),
         StyleOp::RingColor(c) => format!("_i::StyleOp::RingColor({})", emit_color(c)),
         StyleOp::DivideX(w) => format!("_i::StyleOp::DivideX({w:?})"),

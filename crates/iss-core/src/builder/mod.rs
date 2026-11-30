@@ -203,6 +203,51 @@ macro_rules! impl_border_side_group {
     };
 }
 
+macro_rules! impl_corner_radius_logical_group {
+    (
+        $prefix:ident,
+        $none:ident, $xs:ident, $sm:ident, $md:ident, $lg:ident,
+        $xl:ident, $r2xl:ident, $r3xl:ident, $r4xl:ident, $full:ident, $px:ident,
+        $mask:expr
+    ) => {
+        op_fns! {
+            $prefix => StyleOp::BorderRadiusLogical { mask: $mask, px: 6.0 };
+            $none   => StyleOp::BorderRadiusLogical { mask: $mask, px: 0.0 };
+            $xs     => StyleOp::BorderRadiusLogical { mask: $mask, px: 2.0 };
+            $sm     => StyleOp::BorderRadiusLogical { mask: $mask, px: 4.0 };
+            $md     => StyleOp::BorderRadiusLogical { mask: $mask, px: 6.0 };
+            $lg     => StyleOp::BorderRadiusLogical { mask: $mask, px: 8.0 };
+            $xl     => StyleOp::BorderRadiusLogical { mask: $mask, px: 12.0 };
+            $r2xl   => StyleOp::BorderRadiusLogical { mask: $mask, px: 16.0 };
+            $r3xl   => StyleOp::BorderRadiusLogical { mask: $mask, px: 24.0 };
+            $r4xl   => StyleOp::BorderRadiusLogical { mask: $mask, px: 32.0 };
+            $full   => StyleOp::BorderRadiusLogical { mask: $mask, px: 9999.0 };
+        }
+        #[inline]
+        pub fn $px(mut self, px: impl Px) -> Self {
+            self.push_op(StyleOp::BorderRadiusLogical { mask: $mask, px: px.to_px_raw() });
+            self
+        }
+    };
+}
+
+macro_rules! impl_border_logical_group {
+    ($base:ident, $b0:ident, $b2:ident, $b4:ident, $b8:ident, $bw:ident, $mask:expr) => {
+        op_fns! {
+            $base => StyleOp::BorderWidthLogical { mask: $mask, px: 1.0 };
+            $b0   => StyleOp::BorderWidthLogical { mask: $mask, px: 0.0 };
+            $b2   => StyleOp::BorderWidthLogical { mask: $mask, px: 2.0 };
+            $b4   => StyleOp::BorderWidthLogical { mask: $mask, px: 4.0 };
+            $b8   => StyleOp::BorderWidthLogical { mask: $mask, px: 8.0 };
+        }
+        #[inline]
+        pub fn $bw(mut self, px: impl Px) -> Self {
+            self.push_op(StyleOp::BorderWidthLogical { mask: $mask, px: px.to_px_raw() });
+            self
+        }
+    };
+}
+
 #[macro_use]
 mod layout;
 #[macro_use]

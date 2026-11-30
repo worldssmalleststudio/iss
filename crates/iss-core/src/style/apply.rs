@@ -21,6 +21,29 @@ impl IssStyle {
                 if (mask & 2) != 0 { self.hot.pad[1] = v; }
                 if (mask & 4) != 0 { self.hot.pad[2] = v; }
                 if (mask & 8) != 0 { self.hot.pad[3] = v; }
+                if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
+                    let mut clr = 0u64;
+                    if (mask & 8) != 0 { clr |= ColdLayout::LOGICAL_PAD_START_BIT; }
+                    if (mask & 2) != 0 { clr |= ColdLayout::LOGICAL_PAD_END_BIT; }
+                    if clr != 0 {
+                        self.cold.make_mut().clear_logical_bits(clr);
+                    }
+                }
+            }
+            StyleOp::PadLogical { mask, px } => {
+                let v = OptF32::some(px);
+                let mut bits = 0u64;
+                if (mask & 1) != 0 {
+                    self.hot.pad[3] = v;
+                    bits |= ColdLayout::LOGICAL_PAD_START_BIT;
+                }
+                if (mask & 2) != 0 {
+                    self.hot.pad[1] = v;
+                    bits |= ColdLayout::LOGICAL_PAD_END_BIT;
+                }
+                if bits != 0 {
+                    self.cold.make_mut().set_logical_bits(bits);
+                }
             }
             StyleOp::Margin { mask, px } => {
                 let v = OptF32::some(px);
@@ -31,6 +54,34 @@ impl IssStyle {
                 if (mask & 8) != 0 { self.hot.margin[3] = v; auto_mask &= !8; }
                 if (mask & 16) != 0 { auto_mask &= !0b1010; }
                 self.hot.flags.set_margin_auto_mask(auto_mask);
+                if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
+                    let mut clr = 0u64;
+                    if (mask & 8) != 0 { clr |= ColdLayout::LOGICAL_MARGIN_START_BIT; }
+                    if (mask & 2) != 0 { clr |= ColdLayout::LOGICAL_MARGIN_END_BIT; }
+                    if clr != 0 {
+                        self.cold.make_mut().clear_logical_bits(clr);
+                    }
+                }
+            }
+            StyleOp::MarginLogical { mask, px } => {
+                let v = OptF32::some(px);
+                let mut auto_mask = self.hot.flags.margin_auto_mask();
+                let mut bits = 0u64;
+                if (mask & 1) != 0 {
+                    self.hot.margin[3] = v;
+                    auto_mask &= !8;
+                    bits |= ColdLayout::LOGICAL_MARGIN_START_BIT;
+                }
+                if (mask & 2) != 0 {
+                    self.hot.margin[1] = v;
+                    auto_mask &= !2;
+                    bits |= ColdLayout::LOGICAL_MARGIN_END_BIT;
+                }
+                if (mask & 16) != 0 { auto_mask &= !0b1010; }
+                self.hot.flags.set_margin_auto_mask(auto_mask);
+                if bits != 0 {
+                    self.cold.make_mut().set_logical_bits(bits);
+                }
             }
             StyleOp::MarginAuto(mask) => {
                 let next = self.hot.flags.margin_auto_mask() | (mask & 0xF);
@@ -39,6 +90,33 @@ impl IssStyle {
                 if (mask & 2) != 0 { self.hot.margin[1] = OptF32::NONE; }
                 if (mask & 4) != 0 { self.hot.margin[2] = OptF32::NONE; }
                 if (mask & 8) != 0 { self.hot.margin[3] = OptF32::NONE; }
+                if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
+                    let mut clr = 0u64;
+                    if (mask & 8) != 0 { clr |= ColdLayout::LOGICAL_MARGIN_START_BIT; }
+                    if (mask & 2) != 0 { clr |= ColdLayout::LOGICAL_MARGIN_END_BIT; }
+                    if clr != 0 {
+                        self.cold.make_mut().clear_logical_bits(clr);
+                    }
+                }
+            }
+            StyleOp::MarginAutoLogical(mask) => {
+                let mut phys = 0u8;
+                let mut bits = 0u64;
+                if (mask & 1) != 0 {
+                    phys |= 0b1000;
+                    self.hot.margin[3] = OptF32::NONE;
+                    bits |= ColdLayout::LOGICAL_MARGIN_START_BIT;
+                }
+                if (mask & 2) != 0 {
+                    phys |= 0b0010;
+                    self.hot.margin[1] = OptF32::NONE;
+                    bits |= ColdLayout::LOGICAL_MARGIN_END_BIT;
+                }
+                let next = self.hot.flags.margin_auto_mask() | phys;
+                self.hot.flags.set_margin_auto_mask(next);
+                if bits != 0 {
+                    self.cold.make_mut().set_logical_bits(bits);
+                }
             }
             StyleOp::MarginXAuto => {
                 self.hot.flags.set_margin_x_auto(true);
@@ -185,9 +263,27 @@ impl IssStyle {
 
             StyleOp::Position(p) => self.hot.flags.set_position(Some(p)),
             StyleOp::PosTop(o) => self.cold.make_mut().pos_top = Some(o),
-            StyleOp::PosRight(o) => self.cold.make_mut().pos_right = Some(o),
+            StyleOp::PosRight(o) => {
+                let c = self.cold.make_mut();
+                c.pos_right = Some(o);
+                c.clear_logical_bits(ColdLayout::LOGICAL_INSET_END_BIT);
+            }
             StyleOp::PosBottom(o) => self.cold.make_mut().pos_bottom = Some(o),
-            StyleOp::PosLeft(o) => self.cold.make_mut().pos_left = Some(o),
+            StyleOp::PosLeft(o) => {
+                let c = self.cold.make_mut();
+                c.pos_left = Some(o);
+                c.clear_logical_bits(ColdLayout::LOGICAL_INSET_START_BIT);
+            }
+            StyleOp::InsetInlineStart(o) => {
+                let c = self.cold.make_mut();
+                c.pos_left = Some(o);
+                c.set_logical_bits(ColdLayout::LOGICAL_INSET_START_BIT);
+            }
+            StyleOp::InsetInlineEnd(o) => {
+                let c = self.cold.make_mut();
+                c.pos_right = Some(o);
+                c.set_logical_bits(ColdLayout::LOGICAL_INSET_END_BIT);
+            }
             StyleOp::ZIndex(z) => self.cold.make_mut().z_index = Some(z),
 
             StyleOp::Bg(c) => {
@@ -340,6 +436,29 @@ impl IssStyle {
                 if (mask & 2) != 0 { self.hot.border_width[1] = v; }
                 if (mask & 4) != 0 { self.hot.border_width[2] = v; }
                 if (mask & 8) != 0 { self.hot.border_width[3] = v; }
+                if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
+                    let mut clr = 0u64;
+                    if (mask & 8) != 0 { clr |= ColdLayout::LOGICAL_BORDER_START_BIT; }
+                    if (mask & 2) != 0 { clr |= ColdLayout::LOGICAL_BORDER_END_BIT; }
+                    if clr != 0 {
+                        self.cold.make_mut().clear_logical_bits(clr);
+                    }
+                }
+            }
+            StyleOp::BorderWidthLogical { mask, px } => {
+                let v = OptF32::some(px);
+                let mut bits = 0u64;
+                if (mask & 1) != 0 {
+                    self.hot.border_width[3] = v;
+                    bits |= ColdLayout::LOGICAL_BORDER_START_BIT;
+                }
+                if (mask & 2) != 0 {
+                    self.hot.border_width[1] = v;
+                    bits |= ColdLayout::LOGICAL_BORDER_END_BIT;
+                }
+                if bits != 0 {
+                    self.cold.make_mut().set_logical_bits(bits);
+                }
             }
             StyleOp::BorderColor(c) => {
                 self.hot.border_color = c;
@@ -348,6 +467,12 @@ impl IssStyle {
                     let b = self.cold.make_mut_border();
                     b.clear_side_colors();
                     b.border_color_keyword = None;
+                }
+                if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
+                    self.cold.make_mut().clear_logical_bits(
+                        ColdLayout::LOGICAL_BORDER_COLOR_START_BIT
+                            | ColdLayout::LOGICAL_BORDER_COLOR_END_BIT,
+                    );
                 }
             }
             StyleOp::BorderSideColor { mask, color } => {
@@ -362,6 +487,30 @@ impl IssStyle {
                 } else {
                     self.cold.make_mut_border().set_side_color(mask, color);
                 }
+                if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
+                    let mut clr = 0u64;
+                    if (mask & 8) != 0 { clr |= ColdLayout::LOGICAL_BORDER_COLOR_START_BIT; }
+                    if (mask & 2) != 0 { clr |= ColdLayout::LOGICAL_BORDER_COLOR_END_BIT; }
+                    if clr != 0 {
+                        self.cold.make_mut().clear_logical_bits(clr);
+                    }
+                }
+            }
+            StyleOp::BorderSideColorLogical { mask, color } => {
+                let mut phys = 0u8;
+                let mut bits = 0u64;
+                if (mask & 1) != 0 {
+                    phys |= 0b1000;
+                    bits |= ColdLayout::LOGICAL_BORDER_COLOR_START_BIT;
+                }
+                if (mask & 2) != 0 {
+                    phys |= 0b0010;
+                    bits |= ColdLayout::LOGICAL_BORDER_COLOR_END_BIT;
+                }
+                if phys != 0 {
+                    self.cold.make_mut_border().set_side_color(phys, color);
+                    self.cold.make_mut().set_logical_bits(bits);
+                }
             }
             StyleOp::BorderSideColorKeyword { mask, kw } => {
                 if mask == 0b1111 {
@@ -372,6 +521,30 @@ impl IssStyle {
                     b.border_color_keyword = Some(kw);
                 } else {
                     self.cold.make_mut_border().set_side_color_keyword(mask, kw);
+                }
+                if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
+                    let mut clr = 0u64;
+                    if (mask & 8) != 0 { clr |= ColdLayout::LOGICAL_BORDER_COLOR_START_BIT; }
+                    if (mask & 2) != 0 { clr |= ColdLayout::LOGICAL_BORDER_COLOR_END_BIT; }
+                    if clr != 0 {
+                        self.cold.make_mut().clear_logical_bits(clr);
+                    }
+                }
+            }
+            StyleOp::BorderSideColorKeywordLogical { mask, kw } => {
+                let mut phys = 0u8;
+                let mut bits = 0u64;
+                if (mask & 1) != 0 {
+                    phys |= 0b1000;
+                    bits |= ColdLayout::LOGICAL_BORDER_COLOR_START_BIT;
+                }
+                if (mask & 2) != 0 {
+                    phys |= 0b0010;
+                    bits |= ColdLayout::LOGICAL_BORDER_COLOR_END_BIT;
+                }
+                if phys != 0 {
+                    self.cold.make_mut_border().set_side_color_keyword(phys, kw);
+                    self.cold.make_mut().set_logical_bits(bits);
                 }
             }
             StyleOp::BorderColorKeyword(kw) => {
@@ -391,6 +564,42 @@ impl IssStyle {
                 if (mask & 2) != 0 { self.hot.border_radius[1] = v; }
                 if (mask & 4) != 0 { self.hot.border_radius[2] = v; }
                 if (mask & 8) != 0 { self.hot.border_radius[3] = v; }
+                if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
+                    let mut clr = 0u64;
+                    if (mask & 1) != 0 { clr |= ColdLayout::LOGICAL_RADIUS_SS_BIT; }
+                    if (mask & 2) != 0 { clr |= ColdLayout::LOGICAL_RADIUS_SE_BIT; }
+                    if (mask & 4) != 0 { clr |= ColdLayout::LOGICAL_RADIUS_EE_BIT; }
+                    if (mask & 8) != 0 { clr |= ColdLayout::LOGICAL_RADIUS_ES_BIT; }
+                    if clr != 0 {
+                        self.cold.make_mut().clear_logical_bits(clr);
+                    }
+                }
+            }
+            StyleOp::BorderRadiusLogical { mask, px } => {
+                if !self.hot.has_any_border_radius_set() {
+                    self.hot.border_radius = [OptF32::some(0.0); 4];
+                }
+                let v = OptF32::some(px);
+                let mut bits = 0u64;
+                if (mask & 1) != 0 {
+                    self.hot.border_radius[0] = v;
+                    bits |= ColdLayout::LOGICAL_RADIUS_SS_BIT;
+                }
+                if (mask & 2) != 0 {
+                    self.hot.border_radius[1] = v;
+                    bits |= ColdLayout::LOGICAL_RADIUS_SE_BIT;
+                }
+                if (mask & 4) != 0 {
+                    self.hot.border_radius[2] = v;
+                    bits |= ColdLayout::LOGICAL_RADIUS_EE_BIT;
+                }
+                if (mask & 8) != 0 {
+                    self.hot.border_radius[3] = v;
+                    bits |= ColdLayout::LOGICAL_RADIUS_ES_BIT;
+                }
+                if bits != 0 {
+                    self.cold.make_mut().set_logical_bits(bits);
+                }
             }
             StyleOp::RingWidth(w) => self.cold.make_mut().ring_width = OptF32::some(w),
             StyleOp::RingColor(c) => self.cold.make_mut().set_ring_color(Some(c)),

@@ -9,10 +9,16 @@ use super::*;
 pub enum StyleOp {
     /// Padding sides (`mask`: bit0=top, bit1=right, bit2=bottom, bit3=left).
     Pad { mask: u8, px: f32 },
+    /// Logical inline padding (`mask`: bit0=inline-start, bit1=inline-end).
+    PadLogical { mask: u8, px: f32 },
     /// Margin sides (`mask`: bit0=top, bit1=right, bit2=bottom, bit3=left, bit4=clear_auto).
     Margin { mask: u8, px: f32 },
+    /// Logical inline margin (`mask`: bit0=inline-start, bit1=inline-end, bit4=clear_auto).
+    MarginLogical { mask: u8, px: f32 },
     /// Auto margin sides (`mask`: bit0=top, bit1=right, bit2=bottom, bit3=left).
     MarginAuto(u8),
+    /// Logical inline auto margin (`mask`: bit0=inline-start, bit1=inline-end).
+    MarginAutoLogical(u8),
     MarginXAuto,
     /// Space-between utilities (`space-x-*`, `space-y-*`, `space-x-reverse`, `space-y-reverse`).
     SpaceX(f32),
@@ -101,6 +107,8 @@ pub enum StyleOp {
     PosRight(IssOffset),
     PosBottom(IssOffset),
     PosLeft(IssOffset),
+    InsetInlineStart(IssOffset),
+    InsetInlineEnd(IssOffset),
     ZIndex(ZIndex),
 
     // Backgrounds & Opacity
@@ -142,12 +150,20 @@ pub enum StyleOp {
 
     // Borders, Radius, Ring, Divide, Outline
     BorderWidth { mask: u8, px: f32 },
+    /// Logical inline border widths (`mask`: bit0=inline-start, bit1=inline-end).
+    BorderWidthLogical { mask: u8, px: f32 },
     BorderColor(IssColor),
     BorderSideColor { mask: u8, color: IssColor },
+    /// Logical inline border side colors (`mask`: bit0=inline-start, bit1=inline-end).
+    BorderSideColorLogical { mask: u8, color: IssColor },
     BorderSideColorKeyword { mask: u8, kw: BorderColorKeyword },
+    /// Logical inline border side color keywords (`mask`: bit0=inline-start, bit1=inline-end).
+    BorderSideColorKeywordLogical { mask: u8, kw: BorderColorKeyword },
     BorderColorKeyword(BorderColorKeyword),
     BorderStyle(BorderStyle),
     BorderRadius { mask: u8, px: f32 },
+    /// Logical corner radii (`mask`: bit0=start-start, bit1=start-end, bit2=end-end, bit3=end-start).
+    BorderRadiusLogical { mask: u8, px: f32 },
     RingWidth(f32),
     RingColor(IssColor),
     DivideX(f32),
@@ -461,6 +477,20 @@ impl VariantStorage {
         match self {
             Self::OwnedExt(e) => e,
             _ => unreachable!(),
+        }
+    }
+
+    #[inline]
+    pub fn replace_extended(&mut self, next: Vec<ExtendedVariantEntry>) {
+        if next.is_empty() && self.markers().is_empty() {
+            let vars = self.as_slice().to_vec();
+            *self = if vars.is_empty() {
+                Self::None
+            } else {
+                Self::Owned(vars)
+            };
+        } else {
+            self.ensure_owned_ext().extended = next;
         }
     }
 

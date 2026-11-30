@@ -1,6 +1,7 @@
-//! Tailwind CSS v4 extended selector IR: `group`/`peer` (unnamed & named), structural pseudo-classes
-//! (`first`, `last`, `only`, `odd`, `even`, `*-of-type`, `nth-*`, `nth-last-*`, `empty`),
-//! direct-child (`*:*`), all-descendant (`**:*`), and relational (`has-*`, `not-*`, `in-*`) variants.
+//! Tailwind CSS v4 extended selector IR: `group`/`peer` (unnamed & named), structural pseudo-classes,
+//! direct-child (`*:*`), all-descendant (`**:*`), relational (`has-*`, `not-*`, `in-*`),
+//! pseudo-elements (`before`, `after`, `placeholder`, `marker`, `selection`, `first-line`,
+//! `first-letter`, `file`, `backdrop`), ARIA/data attribute variants, and direction/media queries.
 //!
 //! Stored strictly out-of-line behind [`super::VariantStorage`] (`StaticExt` / `OwnedExt`) so
 //! `HotStyle` (`<= 128 B`), `IssStyle` (`<= 192 B`), `StyleFlags` (`12 B`), and `TwStyle` (`8 B`)
@@ -145,6 +146,19 @@ impl NodeStateFlags {
     pub const ODD: Self = Self(1 << 16);
     pub const EVEN: Self = Self(1 << 17);
     pub const DARK: Self = Self(1 << 18);
+    pub const INDETERMINATE: Self = Self(1 << 19);
+    pub const DEFAULT: Self = Self(1 << 20);
+    pub const IN_RANGE: Self = Self(1 << 21);
+    pub const OUT_OF_RANGE: Self = Self(1 << 22);
+    pub const AUTOFILL: Self = Self(1 << 23);
+    pub const READ_ONLY: Self = Self(1 << 24);
+    pub const INERT: Self = Self(1 << 25);
+    pub const VISITED: Self = Self(1 << 26);
+    pub const TARGET: Self = Self(1 << 27);
+    pub const RTL: Self = Self(1 << 28);
+    pub const LTR: Self = Self(1 << 29);
+    pub const STARTING: Self = Self(1 << 30);
+    pub const ENABLED: Self = Self(1 << 31);
 
     #[inline]
     pub const fn is_empty(self) -> bool {
@@ -189,7 +203,8 @@ impl NodeStateFlags {
     }
 }
 
-/// Named pseudo-class state used by `group-*`, `peer-*`, structural, `has-*`, `not-*`, and `in-*`.
+/// Named pseudo-class state used by standalone form states, `group-*`, `peer-*`, structural,
+/// `has-*`, `not-*`, and `in-*`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum SimpleState {
@@ -215,6 +230,16 @@ pub enum SimpleState {
     LastOfType = 20,
     OnlyOfType = 21,
     Dark = 22,
+    Indeterminate = 23,
+    Default = 24,
+    InRange = 25,
+    OutOfRange = 26,
+    Autofill = 27,
+    ReadOnly = 28,
+    Inert = 29,
+    Visited = 30,
+    Target = 31,
+    Enabled = 32,
 }
 
 impl SimpleState {
@@ -242,6 +267,16 @@ impl SimpleState {
             "last-of-type" => Some(Self::LastOfType),
             "only-of-type" => Some(Self::OnlyOfType),
             "dark" => Some(Self::Dark),
+            "indeterminate" => Some(Self::Indeterminate),
+            "default" => Some(Self::Default),
+            "in-range" => Some(Self::InRange),
+            "out-of-range" => Some(Self::OutOfRange),
+            "autofill" => Some(Self::Autofill),
+            "read-only" => Some(Self::ReadOnly),
+            "inert" => Some(Self::Inert),
+            "visited" => Some(Self::Visited),
+            "target" => Some(Self::Target),
+            "enabled" => Some(Self::Enabled),
             _ => None,
         }
     }
@@ -268,10 +303,20 @@ impl SimpleState {
             Self::Odd => NodeStateFlags::ODD,
             Self::Even => NodeStateFlags::EVEN,
             Self::Dark => NodeStateFlags::DARK,
+            Self::Indeterminate => NodeStateFlags::INDETERMINATE,
+            Self::Default => NodeStateFlags::DEFAULT,
+            Self::InRange => NodeStateFlags::IN_RANGE,
+            Self::OutOfRange => NodeStateFlags::OUT_OF_RANGE,
+            Self::Autofill => NodeStateFlags::AUTOFILL,
+            Self::ReadOnly => NodeStateFlags::READ_ONLY,
+            Self::Inert => NodeStateFlags::INERT,
+            Self::Visited => NodeStateFlags::VISITED,
+            Self::Target => NodeStateFlags::TARGET,
+            Self::Enabled => NodeStateFlags::ENABLED,
         }
     }
 
-    /// Standard CSS pseudo-class spelling.
+    /// Standard Tailwind CSS v4 pseudo-class selector spelling.
     pub const fn to_css_pseudo(self) -> &'static str {
         match self {
             Self::Hover => ":hover",
@@ -296,6 +341,16 @@ impl SimpleState {
             Self::LastOfType => ":last-of-type",
             Self::OnlyOfType => ":only-of-type",
             Self::Dark => ".dark",
+            Self::Indeterminate => ":indeterminate",
+            Self::Default => ":default",
+            Self::InRange => ":in-range",
+            Self::OutOfRange => ":out-of-range",
+            Self::Autofill => ":autofill",
+            Self::ReadOnly => ":read-only",
+            Self::Inert => ":is([inert], [inert] *)",
+            Self::Visited => ":visited",
+            Self::Target => ":target",
+            Self::Enabled => ":enabled",
         }
     }
 
@@ -315,6 +370,16 @@ impl SimpleState {
             Self::PlaceholderShown => Some(".iss-placeholder-shown"),
             Self::Open => Some(".iss-open"),
             Self::Dark => Some(".iss-dark"),
+            Self::Indeterminate => Some(".iss-indeterminate"),
+            Self::Default => Some(".iss-default"),
+            Self::InRange => Some(".iss-in-range"),
+            Self::OutOfRange => Some(".iss-out-of-range"),
+            Self::Autofill => Some(".iss-autofill"),
+            Self::ReadOnly => Some(".iss-read-only"),
+            Self::Inert => Some(".iss-inert"),
+            Self::Visited => Some(".iss-visited"),
+            Self::Target => Some(".iss-target"),
+            Self::Enabled => Some(".iss-enabled"),
             Self::Empty
             | Self::First
             | Self::Last
@@ -336,7 +401,210 @@ impl SimpleState {
     }
 }
 
-/// One atomic extended selector predicate (`Copy`, `const`-constructible for `.rodata`).
+/// W3C CSS Pseudo-Elements Level 4 targets supported by Tailwind CSS v4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum PseudoElement {
+    Before = 1,
+    After = 2,
+    Placeholder = 3,
+    Marker = 4,
+    Selection = 5,
+    FirstLine = 6,
+    FirstLetter = 7,
+    File = 8,
+    Backdrop = 9,
+}
+
+impl PseudoElement {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "before" => Some(Self::Before),
+            "after" => Some(Self::After),
+            "placeholder" => Some(Self::Placeholder),
+            "marker" => Some(Self::Marker),
+            "selection" => Some(Self::Selection),
+            "first-line" => Some(Self::FirstLine),
+            "first-letter" => Some(Self::FirstLetter),
+            "file" => Some(Self::File),
+            "backdrop" => Some(Self::Backdrop),
+            _ => None,
+        }
+    }
+
+    pub const fn to_css_pseudo(self) -> &'static str {
+        match self {
+            Self::Before => "::before",
+            Self::After => "::after",
+            Self::Placeholder => "::placeholder",
+            Self::Marker => "::marker",
+            Self::Selection => "::selection",
+            Self::FirstLine => "::first-line",
+            Self::FirstLetter => "::first-letter",
+            Self::File => "::file-selector-button",
+            Self::Backdrop => "::backdrop",
+        }
+    }
+}
+
+/// Tailwind CSS v4 directionality and media/feature query variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum MediaPref {
+    Rtl = 1,
+    Ltr = 2,
+    MotionSafe = 3,
+    MotionReduce = 4,
+    ContrastMore = 5,
+    ContrastLess = 6,
+    ForcedColors = 7,
+    Portrait = 8,
+    Landscape = 9,
+    Print = 10,
+    Noscript = 11,
+    Starting = 12,
+}
+
+impl MediaPref {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "rtl" => Some(Self::Rtl),
+            "ltr" => Some(Self::Ltr),
+            "motion-safe" => Some(Self::MotionSafe),
+            "motion-reduce" => Some(Self::MotionReduce),
+            "contrast-more" => Some(Self::ContrastMore),
+            "contrast-less" => Some(Self::ContrastLess),
+            "forced-colors" => Some(Self::ForcedColors),
+            "portrait" => Some(Self::Portrait),
+            "landscape" => Some(Self::Landscape),
+            "print" => Some(Self::Print),
+            "noscript" => Some(Self::Noscript),
+            "starting" => Some(Self::Starting),
+            _ => None,
+        }
+    }
+
+    /// Returns the CSS `@media` / `@starting-style` at-rule header for media/feature variants,
+    /// or `None` for selector-level directionality (`rtl`/`ltr`).
+    pub const fn to_at_rule(self) -> Option<&'static str> {
+        match self {
+            Self::MotionSafe => Some("@media (prefers-reduced-motion: no-preference)"),
+            Self::MotionReduce => Some("@media (prefers-reduced-motion: reduce)"),
+            Self::ContrastMore => Some("@media (prefers-contrast: more)"),
+            Self::ContrastLess => Some("@media (prefers-contrast: less)"),
+            Self::ForcedColors => Some("@media (forced-colors: active)"),
+            Self::Portrait => Some("@media (orientation: portrait)"),
+            Self::Landscape => Some("@media (orientation: landscape)"),
+            Self::Print => Some("@media print"),
+            Self::Noscript => Some("@media (scripting: none)"),
+            Self::Starting => Some("@starting-style"),
+            Self::Rtl | Self::Ltr => None,
+        }
+    }
+}
+
+/// Attribute namespace for `aria-*` and `data-*` selector predicates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AttrKind {
+    Aria = 1,
+    Data = 2,
+}
+
+impl AttrKind {
+    #[inline]
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Aria => "aria-",
+            Self::Data => "data-",
+        }
+    }
+}
+
+/// Relational scope of an `aria-*` / `data-*` attribute predicate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AttrTarget {
+    SelfNode = 1,
+    NotSelf = 2,
+    HasDescendant = 3,
+    InAncestor = 4,
+    Group = 5,
+    Peer = 6,
+    NotHasDescendant = 7,
+    NotGroup = 8,
+    NotPeer = 9,
+}
+
+/// Runtime ARIA or `data-*` attribute attached to a widget node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NodeAttr {
+    pub kind: AttrKind,
+    pub key: InlineStr<24>,
+    pub value: InlineStr<24>,
+    pub has_value: bool,
+}
+
+impl NodeAttr {
+    /// Creates an `aria-<key>="<value>"` attribute (strips any leading `aria-` prefix).
+    pub fn aria(key: &str, value: &str) -> Self {
+        let k = key.strip_prefix("aria-").unwrap_or(key);
+        Self {
+            kind: AttrKind::Aria,
+            key: InlineStr::from_str(k),
+            value: InlineStr::from_str(value),
+            has_value: true,
+        }
+    }
+
+    /// Creates a `data-<key>="<value>"` attribute (strips any leading `data-` prefix).
+    pub fn data(key: &str, value: &str) -> Self {
+        let k = key.strip_prefix("data-").unwrap_or(key);
+        Self {
+            kind: AttrKind::Data,
+            key: InlineStr::from_str(k),
+            value: InlineStr::from_str(value),
+            has_value: true,
+        }
+    }
+
+    /// Creates a boolean presence `data-<key>` attribute.
+    pub fn data_flag(key: &str) -> Self {
+        let k = key.strip_prefix("data-").unwrap_or(key);
+        Self {
+            kind: AttrKind::Data,
+            key: InlineStr::from_str(k),
+            value: InlineStr::EMPTY,
+            has_value: false,
+        }
+    }
+
+    /// Evaluates whether this attribute satisfies canonical predicate `expr` (e.g. `"expanded=true"`,
+    /// `"sort=ascending"`, `"state=open"`, or boolean presence `"active"`).
+    pub fn matches(&self, kind: AttrKind, expr: &str) -> bool {
+        if self.kind != kind {
+            return false;
+        }
+        if let Some((k, v)) = expr.split_once('=') {
+            self.has_value && self.key.as_str() == k && self.value.as_str() == v
+        } else {
+            self.key.as_str() == expr
+        }
+    }
+
+    /// Formats HTML attribute text (e.g. `aria-expanded="true"`, `data-state="open"`, `data-active`).
+    pub fn to_html_attr(&self) -> String {
+        let pfx = self.kind.prefix();
+        if self.has_value {
+            let escaped = self.value.as_str().replace('"', "&quot;");
+            format!(r#"{pfx}{}="{escaped}""#, self.key.as_str())
+        } else {
+            format!("{pfx}{}", self.key.as_str())
+        }
+    }
+}
+
+/// One atomic extended selector predicate (`Copy`, `const`-constructible for `.rodata`, `<= 36 B`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SelectorAtom {
     /// `first`, `last`, `only`, `odd`, `even`, `first-of-type`, `last-of-type`, `only-of-type`, `empty`.
@@ -393,21 +661,22 @@ pub enum SelectorAtom {
     DirectChild,
     /// Tailwind v4 all-descendant variant (`**:*`).
     AllDescendants,
-    /// Post-combinator self-state predicate (e.g. `*:hover:*`, `**:focus:*`).
+    /// Standalone form/interactive state (`checked:`, `focus-within:`, `invalid:`, `read-only:`, etc.)
+    /// or post-combinator self-state predicate (`*:hover:*`, `**:focus:*`).
     SelfState(SimpleState),
     /// `not-<state>` (`not-hover`, `not-first`, `not-last`, `not-checked`, etc.).
     NotState(SimpleState),
-    /// `not-group-<state>` / `not-group-<state>/<name>` (`:not(:where(.group):hover *)`).
+    /// `not-group-<state>` / `not-group-<state>/<name>`.
     NotGroup {
         state: SimpleState,
         name: InlineStr<24>,
     },
-    /// `not-peer-<state>` / `not-peer-<state>/<name>` (`:not(:where(.peer):checked ~ *)`).
+    /// `not-peer-<state>` / `not-peer-<state>/<name>`.
     NotPeer {
         state: SimpleState,
         name: InlineStr<24>,
     },
-    /// `not-in-<state>` (`:not(:where(:focus) *)`).
+    /// `not-in-<state>`.
     NotIn(SimpleState),
     /// `not-nth-<n>` / `not-nth-[An+B]`.
     NotNthChild(AnPlusB),
@@ -429,9 +698,31 @@ pub enum SelectorAtom {
     InState(SimpleState),
     /// `in-[...]`.
     InArbitrary(InlineStr<24>),
+    /// Pseudo-element (`before:`, `after:`, `placeholder:`, `marker:`, `selection:`,
+    /// `first-line:`, `first-letter:`, `file:`, `backdrop:`).
+    Pseudo(PseudoElement),
+    /// Unnamed ARIA/data predicate (`aria-*`, `aria-[...]`, `data-[...]`, `group-aria-*`,
+    /// `peer-aria-*`, `not-aria-*`, `has-aria-*`, `group-data-*`, `peer-data-*`, `in-data-*`,
+    /// `has-data-*`, `not-data-*`).
+    Attr {
+        kind: AttrKind,
+        target: AttrTarget,
+        expr: InlineStr<28>,
+    },
+    /// Named group/peer ARIA/data predicate (`group-data-[state=open]/card`, `peer-aria-expanded/nav`).
+    NamedAttr {
+        kind: AttrKind,
+        target: AttrTarget,
+        expr: InlineStr<18>,
+        name: InlineStr<12>,
+    },
+    /// Directionality (`rtl:`, `ltr:`) or media/feature preference (`motion-safe:`, `motion-reduce:`,
+    /// `contrast-more:`, `contrast-less:`, `forced-colors:`, `portrait:`, `landscape:`, `print:`,
+    /// `noscript:`, `starting:`).
+    Media(MediaPref),
 }
 
-/// Up to 4 stacked extended selector atoms on a single utility token (e.g. `group-hover/card:*:not-last:bg-sky-500`).
+/// Up to 4 stacked extended selector atoms on a single utility token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SelectorChain {
     pub atoms: [Option<SelectorAtom>; 4],
@@ -504,6 +795,34 @@ impl SelectorChain {
     pub fn contains_all_descendants(&self) -> bool {
         self.iter()
             .any(|a| matches!(a, SelectorAtom::AllDescendants))
+    }
+
+    #[inline]
+    pub fn contains_pseudo(&self) -> bool {
+        self.iter().any(|a| matches!(a, SelectorAtom::Pseudo(_)))
+    }
+
+    #[inline]
+    pub fn pseudo_element(&self) -> Option<PseudoElement> {
+        self.iter().find_map(|a| match a {
+            SelectorAtom::Pseudo(p) => Some(p),
+            _ => None,
+        })
+    }
+
+    #[inline]
+    pub fn contains_media_pref(&self) -> bool {
+        self.iter().any(|a| matches!(a, SelectorAtom::Media(_)))
+    }
+
+    /// Returns `true` when every atom in this chain is a viewport/direction media preference
+    /// (excluding `starting:`, which is a node lifecycle state).
+    #[inline]
+    pub fn is_pure_media_chain(&self) -> bool {
+        !self.is_empty()
+            && self
+                .iter()
+                .all(|a| matches!(a, SelectorAtom::Media(p) if p != MediaPref::Starting))
     }
 
     /// Removes the first occurrence of `DirectChild` or `AllDescendants`, returning the remaining chain
@@ -657,441 +976,3 @@ pub struct OwnedExtendedVariants {
     pub extended: Vec<ExtendedVariantEntry>,
     pub markers: SelectorMarkers,
 }
-
-/// Structural child index metadata pushed automatically by multi-child containers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ChildPosition {
-    /// 0-based index among all visible siblings in the parent container.
-    pub index: usize,
-    /// Total count of visible siblings in the parent container.
-    pub count: usize,
-    /// 0-based index among same-type siblings (defaults to `index`).
-    pub type_index: usize,
-    /// Total count of same-type siblings (defaults to `count`).
-    pub type_count: usize,
-    /// `true` when the element itself has 0 children or empty text content.
-    pub is_empty: bool,
-}
-
-impl ChildPosition {
-    #[inline]
-    pub const fn new(index: usize, count: usize) -> Self {
-        Self {
-            index,
-            count,
-            type_index: index,
-            type_count: count,
-            is_empty: false,
-        }
-    }
-
-    #[inline]
-    pub const fn with_empty(mut self, is_empty: bool) -> Self {
-        self.is_empty = is_empty;
-        self
-    }
-
-    #[inline]
-    pub const fn with_type_pos(mut self, type_index: usize, type_count: usize) -> Self {
-        self.type_index = type_index;
-        self.type_count = type_count;
-        self
-    }
-
-    #[inline]
-    pub const fn is_first(self) -> bool {
-        self.count > 0 && self.index == 0
-    }
-
-    #[inline]
-    pub const fn is_last(self) -> bool {
-        self.count > 0 && self.index + 1 == self.count
-    }
-
-    #[inline]
-    pub const fn is_only(self) -> bool {
-        self.count == 1 && self.index == 0
-    }
-
-    /// 1-based odd (`index == 0, 2, 4, ...`, matching CSS `:nth-child(odd)`).
-    #[inline]
-    pub const fn is_odd(self) -> bool {
-        self.count > 0 && self.index.is_multiple_of(2)
-    }
-
-    /// 1-based even (`index == 1, 3, 5, ...`, matching CSS `:nth-child(even)`).
-    #[inline]
-    pub const fn is_even(self) -> bool {
-        self.count > 0 && (self.index % 2) == 1
-    }
-
-    #[inline]
-    pub const fn is_first_of_type(self) -> bool {
-        self.type_count > 0 && self.type_index == 0
-    }
-
-    #[inline]
-    pub const fn is_last_of_type(self) -> bool {
-        self.type_count > 0 && self.type_index + 1 == self.type_count
-    }
-
-    #[inline]
-    pub const fn is_only_of_type(self) -> bool {
-        self.type_count == 1 && self.type_index == 0
-    }
-
-    #[inline]
-    pub const fn pos_1based(self) -> usize {
-        if self.count == 0 {
-            0
-        } else {
-            self.index + 1
-        }
-    }
-
-    #[inline]
-    pub const fn last_pos_1based(self) -> usize {
-        if self.count == 0 || self.index >= self.count {
-            0
-        } else {
-            self.count - self.index
-        }
-    }
-
-    #[inline]
-    pub const fn type_pos_1based(self) -> usize {
-        if self.type_count == 0 {
-            0
-        } else {
-            self.type_index + 1
-        }
-    }
-
-    #[inline]
-    pub const fn type_last_pos_1based(self) -> usize {
-        if self.type_count == 0 || self.type_index >= self.type_count {
-            0
-        } else {
-            self.type_count - self.type_index
-        }
-    }
-
-    /// Computes structural state flags (`FIRST`, `LAST`, `ONLY`, `ODD`, `EVEN`, `EMPTY`).
-    #[inline]
-    pub const fn to_state_flags(self) -> NodeStateFlags {
-        let mut f = NodeStateFlags::NONE;
-        if self.is_first() {
-            f = f.union(NodeStateFlags::FIRST);
-        }
-        if self.is_last() {
-            f = f.union(NodeStateFlags::LAST);
-        }
-        if self.is_only() {
-            f = f.union(NodeStateFlags::ONLY);
-        }
-        if self.is_odd() {
-            f = f.union(NodeStateFlags::ODD);
-        }
-        if self.is_even() {
-            f = f.union(NodeStateFlags::EVEN);
-        }
-        if self.is_empty {
-            f = f.union(NodeStateFlags::EMPTY);
-        }
-        f
-    }
-}
-
-/// Complete deterministic evaluation context for extended selector predicates.
-#[derive(Debug, Clone, Default)]
-pub struct SelectorEvalContext {
-    pub viewport_width: Option<f32>,
-    pub is_dark: Option<bool>,
-    pub self_states: NodeStateFlags,
-    pub child_pos: Option<ChildPosition>,
-    /// Union of live/simulated states across all descendants (for `has-*`).
-    pub descendant_states: NodeStateFlags,
-    /// Arbitrary tags/selectors present in descendants (for `has-[...]`).
-    pub descendant_tokens: Vec<InlineStr<24>>,
-    /// Union of live/simulated states across ALL ancestors without requiring `group` (for `in-*`).
-    pub ancestor_states: NodeStateFlags,
-    /// Arbitrary tags/classes present on ancestors (for `in-[...]`).
-    pub ancestor_tokens: Vec<InlineStr<24>>,
-    /// Union of states across ancestor `.group` elements.
-    pub group_states: NodeStateFlags,
-    /// Union of descendant states across ancestor `.group` elements (for `group-has-*`).
-    pub group_descendant_states: NodeStateFlags,
-    /// Active named ancestor groups `(name, group_self_states, group_descendant_states)`.
-    pub named_groups: Vec<(InlineStr<24>, NodeStateFlags, NodeStateFlags)>,
-    /// Union of states across preceding `.peer` siblings.
-    pub peer_states: NodeStateFlags,
-    /// Union of descendant states across preceding `.peer` siblings (for `peer-has-*`).
-    pub peer_descendant_states: NodeStateFlags,
-    /// Active named preceding peers `(name, peer_self_states, peer_descendant_states)`.
-    pub named_peers: Vec<(InlineStr<24>, NodeStateFlags, NodeStateFlags)>,
-}
-
-impl SelectorEvalContext {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn with_child_pos(mut self, pos: ChildPosition) -> Self {
-        self.child_pos = Some(pos);
-        self
-    }
-
-    pub fn with_self_states(mut self, states: NodeStateFlags) -> Self {
-        self.self_states = self.self_states.union(states);
-        self
-    }
-
-    pub fn with_group_states(mut self, states: NodeStateFlags) -> Self {
-        self.group_states = self.group_states.union(states);
-        self
-    }
-
-    pub fn with_named_group(mut self, name: &str, states: NodeStateFlags) -> Self {
-        self.push_named_group(name, states, NodeStateFlags::NONE);
-        self
-    }
-
-    pub fn push_named_group(
-        &mut self,
-        name: &str,
-        states: NodeStateFlags,
-        desc_states: NodeStateFlags,
-    ) {
-        let key = InlineStr::<24>::from_str(name);
-        if let Some(entry) = self.named_groups.iter_mut().find(|(n, _, _)| *n == key) {
-            entry.1 = entry.1.union(states);
-            entry.2 = entry.2.union(desc_states);
-        } else {
-            self.named_groups.push((key, states, desc_states));
-        }
-    }
-
-    pub fn with_peer_states(mut self, states: NodeStateFlags) -> Self {
-        self.peer_states = self.peer_states.union(states);
-        self
-    }
-
-    pub fn with_named_peer(mut self, name: &str, states: NodeStateFlags) -> Self {
-        self.push_named_peer(name, states, NodeStateFlags::NONE);
-        self
-    }
-
-    pub fn push_named_peer(
-        &mut self,
-        name: &str,
-        states: NodeStateFlags,
-        desc_states: NodeStateFlags,
-    ) {
-        let key = InlineStr::<24>::from_str(name);
-        if let Some(entry) = self.named_peers.iter_mut().find(|(n, _, _)| *n == key) {
-            entry.1 = entry.1.union(states);
-            entry.2 = entry.2.union(desc_states);
-        } else {
-            self.named_peers.push((key, states, desc_states));
-        }
-    }
-
-    pub fn with_descendant_states(mut self, states: NodeStateFlags) -> Self {
-        self.descendant_states = self.descendant_states.union(states);
-        self
-    }
-
-    pub fn with_ancestor_states(mut self, states: NodeStateFlags) -> Self {
-        self.ancestor_states = self.ancestor_states.union(states);
-        self
-    }
-
-    fn matches_self_simple_state(&self, st: SimpleState) -> bool {
-        match st {
-            SimpleState::First => self.child_pos.is_some_and(ChildPosition::is_first),
-            SimpleState::Last => self.child_pos.is_some_and(ChildPosition::is_last),
-            SimpleState::Only => self.child_pos.is_some_and(ChildPosition::is_only),
-            SimpleState::Odd => self.child_pos.is_some_and(ChildPosition::is_odd),
-            SimpleState::Even => self.child_pos.is_some_and(ChildPosition::is_even),
-            SimpleState::FirstOfType => self.child_pos.is_some_and(ChildPosition::is_first_of_type),
-            SimpleState::LastOfType => self.child_pos.is_some_and(ChildPosition::is_last_of_type),
-            SimpleState::OnlyOfType => self.child_pos.is_some_and(ChildPosition::is_only_of_type),
-            SimpleState::Empty => {
-                self.self_states.contains(NodeStateFlags::EMPTY)
-                    || self.child_pos.is_some_and(|p| p.is_empty)
-            }
-            SimpleState::Dark => {
-                self.is_dark.unwrap_or(false) || self.self_states.contains(NodeStateFlags::DARK)
-            }
-            SimpleState::FocusWithin => {
-                self.self_states.contains(NodeStateFlags::FOCUS_WITHIN)
-                    || self.self_states.contains(NodeStateFlags::FOCUS)
-                    || self.descendant_states.contains(NodeStateFlags::FOCUS)
-            }
-            other => self.self_states.contains(other.to_flag()),
-        }
-    }
-
-    fn group_states_for_str(&self, name: &str) -> (NodeStateFlags, NodeStateFlags) {
-        if name.is_empty() {
-            (self.group_states, self.group_descendant_states)
-        } else {
-            self.named_groups
-                .iter()
-                .find(|(n, _, _)| n.as_str() == name)
-                .map_or((NodeStateFlags::NONE, NodeStateFlags::NONE), |(_, s, d)| {
-                    (*s, *d)
-                })
-        }
-    }
-
-    fn peer_states_for_str(&self, name: &str) -> (NodeStateFlags, NodeStateFlags) {
-        if name.is_empty() {
-            (self.peer_states, self.peer_descendant_states)
-        } else {
-            self.named_peers
-                .iter()
-                .find(|(n, _, _)| n.as_str() == name)
-                .map_or((NodeStateFlags::NONE, NodeStateFlags::NONE), |(_, s, d)| {
-                    (*s, *d)
-                })
-        }
-    }
-
-    fn matches_in_state(&self, st: SimpleState) -> bool {
-        match st {
-            SimpleState::Dark => {
-                self.is_dark.unwrap_or(false)
-                    || self.ancestor_states.contains(NodeStateFlags::DARK)
-            }
-            SimpleState::FocusWithin => {
-                self.ancestor_states.contains(NodeStateFlags::FOCUS_WITHIN)
-                    || self.ancestor_states.contains(NodeStateFlags::FOCUS)
-            }
-            other => self.ancestor_states.contains(other.to_flag()),
-        }
-    }
-
-    fn state_matches_flags(st: SimpleState, self_f: NodeStateFlags, desc_f: NodeStateFlags) -> bool {
-        match st {
-            SimpleState::FocusWithin => {
-                self_f.contains(NodeStateFlags::FOCUS_WITHIN)
-                    || self_f.contains(NodeStateFlags::FOCUS)
-                    || desc_f.contains(NodeStateFlags::FOCUS)
-            }
-            other => self_f.contains(other.to_flag()),
-        }
-    }
-
-    fn arbitrary_matches_states(raw: &str, states: NodeStateFlags, tokens: &[InlineStr<24>]) -> bool {
-        let cleaned = raw.trim().trim_start_matches(':');
-        if let Some(st) = SimpleState::from_name(cleaned) {
-            if states.contains(st.to_flag()) {
-                return true;
-            }
-        }
-        tokens.iter().any(|t| t.as_str() == raw || t.as_str() == cleaned)
-    }
-
-    /// Evaluates one [`SelectorAtom`] against this context.
-    pub fn matches_atom(&self, atom: SelectorAtom) -> bool {
-        match atom {
-            SelectorAtom::Structural(st) => self.matches_self_simple_state(st),
-            SelectorAtom::NthChild(ab) => self
-                .child_pos
-                .is_some_and(|p| ab.matches_1based(p.pos_1based())),
-            SelectorAtom::NthLastChild(ab) => self
-                .child_pos
-                .is_some_and(|p| ab.matches_1based(p.last_pos_1based())),
-            SelectorAtom::NthOfType(ab) => self
-                .child_pos
-                .is_some_and(|p| ab.matches_1based(p.type_pos_1based())),
-            SelectorAtom::NthLastOfType(ab) => self
-                .child_pos
-                .is_some_and(|p| ab.matches_1based(p.type_last_pos_1based())),
-            SelectorAtom::Group { state, name } => {
-                let (gs, gd) = self.group_states_for_str(name.as_str());
-                Self::state_matches_flags(state, gs, gd)
-            }
-            SelectorAtom::GroupHas { state, name } => {
-                let (_, gd) = self.group_states_for_str(name.as_str());
-                gd.contains(state.to_flag())
-            }
-            SelectorAtom::GroupHasArbitrary { raw, name } => {
-                let (_, gd) = self.group_states_for_str(name.as_str());
-                Self::arbitrary_matches_states(raw.as_str(), gd, &self.descendant_tokens)
-            }
-            SelectorAtom::GroupNot { state, name } => {
-                let (gs, gd) = self.group_states_for_str(name.as_str());
-                !Self::state_matches_flags(state, gs, gd)
-            }
-            SelectorAtom::Peer { state, name } => {
-                let (ps, pd) = self.peer_states_for_str(name.as_str());
-                Self::state_matches_flags(state, ps, pd)
-            }
-            SelectorAtom::PeerHas { state, name } => {
-                let (_, pd) = self.peer_states_for_str(name.as_str());
-                pd.contains(state.to_flag())
-            }
-            SelectorAtom::PeerHasArbitrary { raw, name } => {
-                let (_, pd) = self.peer_states_for_str(name.as_str());
-                Self::arbitrary_matches_states(raw.as_str(), pd, &self.descendant_tokens)
-            }
-            SelectorAtom::PeerNot { state, name } => {
-                let (ps, pd) = self.peer_states_for_str(name.as_str());
-                !Self::state_matches_flags(state, ps, pd)
-            }
-            // Combinators apply on children/descendants, never directly on the declaring container.
-            SelectorAtom::DirectChild | SelectorAtom::AllDescendants => false,
-            SelectorAtom::SelfState(st) => self.matches_self_simple_state(st),
-            SelectorAtom::NotState(st) => !self.matches_self_simple_state(st),
-            SelectorAtom::NotGroup { state, name } => {
-                let (gs, gd) = self.group_states_for_str(name.as_str());
-                !Self::state_matches_flags(state, gs, gd)
-            }
-            SelectorAtom::NotPeer { state, name } => {
-                let (ps, pd) = self.peer_states_for_str(name.as_str());
-                !Self::state_matches_flags(state, ps, pd)
-            }
-            SelectorAtom::NotIn(st) => !self.matches_in_state(st),
-            SelectorAtom::NotNthChild(ab) => self
-                .child_pos
-                .is_none_or(|p| !ab.matches_1based(p.pos_1based())),
-            SelectorAtom::NotNthLastChild(ab) => self
-                .child_pos
-                .is_none_or(|p| !ab.matches_1based(p.last_pos_1based())),
-            SelectorAtom::NotNthOfType(ab) => self
-                .child_pos
-                .is_none_or(|p| !ab.matches_1based(p.type_pos_1based())),
-            SelectorAtom::NotNthLastOfType(ab) => self
-                .child_pos
-                .is_none_or(|p| !ab.matches_1based(p.type_last_pos_1based())),
-            SelectorAtom::NotHas(st) => !self.descendant_states.contains(st.to_flag()),
-            SelectorAtom::NotArbitrary(raw) => {
-                !Self::arbitrary_matches_states(raw.as_str(), self.self_states, &self.ancestor_tokens)
-            }
-            SelectorAtom::HasState(st) => self.descendant_states.contains(st.to_flag()),
-            SelectorAtom::HasArbitrary(raw) => Self::arbitrary_matches_states(
-                raw.as_str(),
-                self.descendant_states,
-                &self.descendant_tokens,
-            ),
-            SelectorAtom::InState(st) => self.matches_in_state(st),
-            SelectorAtom::InArbitrary(raw) => Self::arbitrary_matches_states(
-                raw.as_str(),
-                self.ancestor_states,
-                &self.ancestor_tokens,
-            ),
-        }
-    }
-
-    /// Evaluates every atom in a [`SelectorChain`] (logical AND across stacked variants).
-    pub fn matches_chain(&self, chain: &SelectorChain) -> bool {
-        if chain.is_empty() {
-            return true;
-        }
-        chain.iter().all(|a| self.matches_atom(a))
-    }
-}
-
-// CSS selector formatting lives in `crate::css::selectors` (re-exported via `crate::style`).

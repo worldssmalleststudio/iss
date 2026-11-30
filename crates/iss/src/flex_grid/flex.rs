@@ -34,6 +34,7 @@ pub struct IssFlex<'a, Message, Theme, Renderer> {
     align_items: AlignItems,
     width: Length,
     height: Length,
+    already_rtl_flipped: bool,
 }
 
 impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
@@ -61,7 +62,15 @@ impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
             align_items,
             width,
             height,
+            already_rtl_flipped: false,
         }
+    }
+
+    /// Marks whether `direction` was already flipped for RTL by `StyleRef::resolve_viewport`.
+    #[inline]
+    pub fn with_rtl_flipped(mut self, flipped: bool) -> Self {
+        self.already_rtl_flipped = flipped;
+        self
     }
 
     #[inline]
@@ -115,7 +124,10 @@ where
         limits: &layout::Limits,
     ) -> layout::Node {
         let is_row = self.is_row();
-        let main_reverse = self.is_main_reverse();
+        let tls_rtl = crate::selector_ctx::is_current_direction_rtl();
+        let row_rtl_flip = is_row && tls_rtl && !self.already_rtl_flipped;
+        let col_rtl_cross = !is_row && (tls_rtl || self.already_rtl_flipped);
+        let main_reverse = self.is_main_reverse() ^ row_rtl_flip;
         let n = self.children.len();
         let direct_ops = take_pending_direct_ops();
         let peer_snaps = collect_preceding_peers(&tree.children);
@@ -741,16 +753,17 @@ where
                         VerticalAlign::Px(px) => (base_y - item_baseline[i] - px).round(),
                     }
                 } else {
+                    let cross_rev = (self.wrap == FlexWrap::WrapReverse) ^ col_rtl_cross;
                     match eff_align {
                         AlignItems::Start | AlignItems::Stretch => {
-                            if self.wrap == FlexWrap::WrapReverse {
+                            if cross_rev {
                                 (lc - actual_cross).max(0.0)
                             } else {
                                 0.0
                             }
                         }
                         AlignItems::End => {
-                            if self.wrap == FlexWrap::WrapReverse {
+                            if cross_rev {
                                 0.0
                             } else {
                                 (lc - actual_cross).max(0.0)

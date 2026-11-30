@@ -19,12 +19,13 @@ use iced::alignment;
 use iced::widget::{container, image as widget_image, scrollable};
 use iced::{event, mouse, Event, Length, Rectangle, Size, Vector};
 
-use iss_core::{IssStyle, NodeStateFlags, StyleOp, Visibility};
+use iss_core::{IssStyle, NodeAttr, NodeStateFlags, StyleOp, Visibility};
 
 use crate::iss_box::{IssBox, IssBoxConfig, IssItemMeta};
 use crate::selector_ctx::{
-    resolve_cascaded_style, snapshot_current_selector_env, subtree_node_states,
-    AncestorScopeGuard, IssNativeStyleHint, IssSelectorTreeState, SuppressNativeChildSurfaceGuard,
+    resolve_cascaded_style, snapshot_current_selector_env, subtree_node_attrs, subtree_node_states,
+    AncestorScopeGuard, IssNativeStyleHint, IssNodeState, IssSelectorTreeState,
+    SuppressNativeChildSurfaceGuard,
 };
 use crate::widgets::build_iss_box_config_and_inner;
 
@@ -253,7 +254,7 @@ pub struct IssSelectorBox<'a, Message, Theme, Renderer> {
     align_x_override: Option<alignment::Horizontal>,
     align_y_override: Option<alignment::Vertical>,
     skip_user_padding: bool,
-    forced_states: NodeStateFlags,
+    forced_state: IssNodeState,
     content_is_layout_delegate: bool,
     is_empty: bool,
     is_direct_child_host: bool,
@@ -267,7 +268,7 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
         align_x_override: Option<alignment::Horizontal>,
         align_y_override: Option<alignment::Vertical>,
         skip_user_padding: bool,
-        forced_states: NodeStateFlags,
+        forced_state: IssNodeState,
         content_is_layout_delegate: bool,
         is_empty: bool,
     ) -> Self {
@@ -277,7 +278,7 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
             align_x_override,
             align_y_override,
             skip_user_padding,
-            forced_states,
+            forced_state,
             content_is_layout_delegate,
             is_empty,
             is_direct_child_host: false,
@@ -292,7 +293,7 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
             None,
             None,
             false,
-            NodeStateFlags::NONE,
+            IssNodeState::NONE,
             false,
             false,
         );
@@ -304,10 +305,16 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
         &self,
         self_states: NodeStateFlags,
         desc_states: NodeStateFlags,
+        desc_attrs: &[NodeAttr],
         child_hint: Option<IssNativeStyleHint>,
-    ) -> IssStyle {
-        let (ctx, desc_ops, direct_ops) =
-            snapshot_current_selector_env(self_states, desc_states, self.is_empty);
+    ) -> (IssStyle, bool) {
+        let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env(
+            self_states,
+            self.forced_state.attrs(),
+            desc_states,
+            desc_attrs,
+            self.is_empty,
+        );
         let mut resolved = resolve_cascaded_style(&self.base_style, &ctx, &desc_ops, &direct_ops);
         if let Some(hint) = child_hint {
             hint.apply_onto(&mut resolved);
@@ -322,7 +329,7 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
                 }
             }
         }
-        resolved
+        (resolved, ctx.direction.is_rtl())
     }
 
     #[inline]
@@ -334,7 +341,7 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
         }
     }
 
-    fn build_cfg(&self, effective: &IssStyle) -> IssBoxConfig
+    fn build_cfg(&self, effective: &IssStyle, rtl: bool) -> IssBoxConfig
     where
         Message: 'a,
         Theme: container::Catalog + scrollable::Catalog + 'a,
@@ -354,9 +361,14 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
         } else {
             None
         };
+        let eff_align_x = self.align_x_override.or(if rtl && !self.content_is_layout_delegate {
+            Some(alignment::Horizontal::Right)
+        } else {
+            None
+        });
         build_iss_box_config_and_inner(
             &sref,
-            self.align_x_override,
+            eff_align_x,
             self.align_y_override,
             self.skip_user_padding,
             hover_state,
@@ -398,9 +410,15 @@ where
     }
 
     fn state(&self) -> tree::State {
+        let attrs = if self.forced_state.attrs().is_empty() {
+            None
+        } else {
+            Some(Box::new(self.forced_state.attrs().to_vec()))
+        };
         tree::State::new(IssSelectorTreeState::new(
             *self.base_style.selector_markers(),
-            self.forced_states,
+            self.forced_state.flags(),
+            attrs,
             self.is_empty,
         ))
     }
@@ -408,9 +426,10 @@ where
     fn children(&self) -> Vec<Tree> {
         let borrow = self.content.borrow();
         let inner = borrow.as_ref().expect("IssSelectorBox content present");
+        let init_meta = self.build_cfg(&self.base_style, false).meta;
         let box_tree = Tree {
             tag: tree::Tag::of::<IssItemMeta>(),
-            state: tree::State::new(IssItemMeta::default()),
+            state: tree::State::new(init_meta),
             children: vec![Tree::new(inner)],
         };
         vec![box_tree]
@@ -419,37 +438,88 @@ where
     fn diff(&self, tree: &mut Tree) {
         let st = tree.state.downcast_mut::<IssSelectorTreeState>();
         st.markers = *self.base_style.selector_markers();
-        st.forced_states = self.forced_states;
+        st.forced_states = self.forced_state.flags();
+        st.forced_attrs = if self.forced_state.attrs().is_empty() {
+            None
+        } else {
+            Some(Box::new(self.forced_state.attrs().to_vec()))
+        };
         st.is_empty = self.is_empty;
+        let init_meta = self.build_cfg(&self.base_style, false).meta;
         let borrow = self.content.borrow();
         let inner = borrow.as_ref().expect("IssSelectorBox content present");
         if tree.children.len() == 1 && tree.children[0].tag == tree::Tag::of::<IssItemMeta>() {
+            *tree.children[0].state.downcast_mut::<IssItemMeta>() = init_meta;
             tree.children[0].diff_children(std::slice::from_ref(inner));
         } else {
             tree.children = vec![Tree {
                 tag: tree::Tag::of::<IssItemMeta>(),
-                state: tree::State::new(IssItemMeta::default()),
+                state: tree::State::new(init_meta),
                 children: vec![Tree::new(inner)],
             }];
         }
     }
 
     fn size(&self) -> Size<Length> {
-        if self.base_style.as_style_ref().visibility() == Some(Visibility::Collapse) {
+        let sref = self.base_style.as_style_ref();
+        if sref.visibility() == Some(Visibility::Collapse) {
             return Size::new(Length::Fixed(0.0), Length::Fixed(0.0));
         }
-        let sref = self.base_style.as_style_ref();
-        if sref.effective_width().is_none()
+        if matches!(
+            sref.position(),
+            Some(iss_core::Position::Absolute | iss_core::Position::Fixed)
+        ) {
+            return Size::new(Length::Fill, Length::Fill);
+        }
+        let inner = if sref.effective_width().is_none()
             && sref.effective_height().is_none()
             && !sref.is_flex_grow()
             && sref.display() != Some(iss_core::Display::Block)
         {
-            if let Some(inner) = self.content.borrow().as_ref() {
-                return inner.as_widget().size_hint();
+            if let Some(child) = self.content.borrow().as_ref() {
+                child.as_widget().size_hint()
+            } else {
+                let (w, h, _) = crate::widgets::resolve_box_lengths_pub(&sref);
+                Size::new(w, h)
             }
+        } else {
+            let (w, h, _) = crate::widgets::resolve_box_lengths_pub(&sref);
+            Size::new(w, h)
+        };
+        let auto_mask = sref.margin_auto_mask();
+        let auto_h = (auto_mask & 0b1010) != 0;
+        let auto_v = (auto_mask & 0b0101) != 0;
+        if auto_h || auto_v {
+            Size::new(
+                if auto_h || inner.width.is_fill() {
+                    Length::Fill
+                } else {
+                    Length::Shrink
+                },
+                if auto_v || inner.height.is_fill() {
+                    Length::Fill
+                } else {
+                    Length::Shrink
+                },
+            )
+        } else if sref.has_margin() {
+            let is_flex_1 = sref.is_flex_grow()
+                && sref.flex_basis() == Some(iss_core::IssLength::Percent(0.0));
+            Size::new(
+                if inner.width.is_fill() || is_flex_1 {
+                    Length::Fill
+                } else {
+                    Length::Shrink
+                },
+                if inner.height.is_fill() {
+                    Length::Fill
+                } else {
+                    Length::Shrink
+                },
+            )
+        } else {
+            inner
         }
-        let (w, h, _) = crate::widgets::resolve_box_lengths_pub(&sref);
-        Size::new(w, h)
     }
 
     fn layout(
@@ -460,16 +530,18 @@ where
     ) -> layout::Node {
         let child_tree = &tree.children[0].children[0];
         let desc_states = subtree_node_states(child_tree);
+        let desc_attrs = subtree_node_attrs(child_tree);
         let child_hint = self.direct_child_hint(child_tree);
         let self_states = tree
             .state
             .downcast_ref::<IssSelectorTreeState>()
             .effective_self_states();
-        let effective = self.resolve_effective_style(self_states, desc_states, child_hint);
+        let (effective, rtl) =
+            self.resolve_effective_style(self_states, desc_states, &desc_attrs, child_hint);
         if effective.is_hidden() || effective.is_sr_only() {
             return layout::Node::new(Size::ZERO);
         }
-        let cfg = self.build_cfg(&effective);
+        let cfg = self.build_cfg(&effective, rtl);
         *tree.children[0].state.downcast_mut::<IssItemMeta>() = cfg.meta;
 
         let sref = self.base_style.as_style_ref();
@@ -479,6 +551,8 @@ where
             *sref.selector_markers(),
             self_states,
             desc_states,
+            self.forced_state.attrs().to_vec(),
+            desc_attrs,
             desc_ops,
             direct_ops,
             self.content_is_layout_delegate,
@@ -503,18 +577,22 @@ where
     ) {
         let child_tree = &tree.children[0].children[0];
         let desc_states = subtree_node_states(child_tree);
+        let desc_attrs = subtree_node_attrs(child_tree);
         let child_hint = self.direct_child_hint(child_tree);
         let self_states = tree
             .state
             .downcast_ref::<IssSelectorTreeState>()
             .effective_self_states();
-        let effective = self.resolve_effective_style(self_states, desc_states, child_hint);
-        let cfg = self.build_cfg(&effective);
+        let (effective, rtl) =
+            self.resolve_effective_style(self_states, desc_states, &desc_attrs, child_hint);
+        let cfg = self.build_cfg(&effective, rtl);
         let sref = self.base_style.as_style_ref();
         let _guard = AncestorScopeGuard::enter(
             *sref.selector_markers(),
             self_states,
             desc_states,
+            self.forced_state.attrs().to_vec(),
+            desc_attrs,
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
@@ -561,21 +639,25 @@ where
         }
         let child_tree = &tree.children[0].children[0];
         let desc_states = subtree_node_states(child_tree);
+        let desc_attrs = subtree_node_attrs(child_tree);
         let child_hint = self.direct_child_hint(child_tree);
         let self_states = tree
             .state
             .downcast_ref::<IssSelectorTreeState>()
             .effective_self_states();
-        let effective = self.resolve_effective_style(self_states, desc_states, child_hint);
+        let (effective, rtl) =
+            self.resolve_effective_style(self_states, desc_states, &desc_attrs, child_hint);
         if effective.is_hidden() || effective.is_sr_only() {
             return event::Status::Ignored;
         }
-        let cfg = self.build_cfg(&effective);
+        let cfg = self.build_cfg(&effective, rtl);
         let sref = self.base_style.as_style_ref();
         let _guard = AncestorScopeGuard::enter(
             *sref.selector_markers(),
             self_states,
             desc_states,
+            self.forced_state.attrs().to_vec(),
+            desc_attrs,
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
@@ -611,6 +693,7 @@ where
             .map_or_else(|| layout.bounds(), |l| l.bounds());
         let child_tree = &tree.children[0].children[0];
         let desc_states = subtree_node_states(child_tree);
+        let desc_attrs = subtree_node_attrs(child_tree);
         let child_hint = self.direct_child_hint(child_tree);
         let mut self_states = tree
             .state
@@ -619,16 +702,19 @@ where
         if cursor.is_over(surface_bounds) {
             self_states = self_states.union(NodeStateFlags::HOVER);
         }
-        let effective = self.resolve_effective_style(self_states, desc_states, child_hint);
+        let (effective, rtl) =
+            self.resolve_effective_style(self_states, desc_states, &desc_attrs, child_hint);
         if effective.is_hidden() || effective.is_sr_only() {
             return;
         }
-        let cfg = self.build_cfg(&effective);
+        let cfg = self.build_cfg(&effective, rtl);
         let sref = self.base_style.as_style_ref();
         let _guard = AncestorScopeGuard::enter(
             *sref.selector_markers(),
             self_states,
             desc_states,
+            self.forced_state.attrs().to_vec(),
+            desc_attrs,
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,
@@ -662,6 +748,7 @@ where
             .map_or_else(|| layout.bounds(), |l| l.bounds());
         let child_tree = &tree.children[0].children[0];
         let desc_states = subtree_node_states(child_tree);
+        let desc_attrs = subtree_node_attrs(child_tree);
         let child_hint = self.direct_child_hint(child_tree);
         let mut self_states = tree
             .state
@@ -670,13 +757,16 @@ where
         if cursor.is_over(surface_bounds) {
             self_states = self_states.union(NodeStateFlags::HOVER);
         }
-        let effective = self.resolve_effective_style(self_states, desc_states, child_hint);
-        let cfg = self.build_cfg(&effective);
+        let (effective, rtl) =
+            self.resolve_effective_style(self_states, desc_states, &desc_attrs, child_hint);
+        let cfg = self.build_cfg(&effective, rtl);
         let sref = self.base_style.as_style_ref();
         let _guard = AncestorScopeGuard::enter(
             *sref.selector_markers(),
             self_states,
             desc_states,
+            self.forced_state.attrs().to_vec(),
+            desc_attrs,
             sref.descendant_entries(),
             sref.direct_child_entries(),
             self.content_is_layout_delegate,

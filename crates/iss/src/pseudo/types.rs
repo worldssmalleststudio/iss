@@ -1,0 +1,340 @@
+//! Extracted pseudo-element metadata and lightweight leaf widgets for [`super::IssPseudoBox`]
+//! and [`crate::IssText`].
+
+use iced::advanced::image as adv_image;
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::text::{self as adv_text, Paragraph};
+use iced::advanced::widget::tree::{self, Tree};
+use iced::advanced::Widget;
+use iced::alignment;
+use iced::font::Font;
+use iced::widget::{container, image as widget_image, scrollable, Space};
+use iced::{mouse, Color, Element, Length, Pixels, Point, Rectangle, Size};
+
+use iss_core::{
+    AlignItems, ContentValue, Display, Float, IssOffset, IssStyle, LetterSpacing, LineHeight,
+    Position, PseudoElement, SelectorEvalContext, StyleRef, TextTransform, ZIndex,
+};
+
+use crate::iss_box::IssBox;
+use crate::to_iced_color;
+use crate::typography::{apply_text_transform, resolve_horizontal_align_dir, resolve_iced_font};
+use crate::widgets::build_iss_box_config_and_inner;
+
+/// Extracted `::first-line` style overrides for [`crate::IssText`].
+#[derive(Debug, Clone)]
+pub(crate) struct FirstLineStyle {
+    pub(crate) color: Option<Color>,
+    pub(crate) font: Option<Font>,
+    pub(crate) font_size: Option<f32>,
+    pub(crate) text_transform: Option<TextTransform>,
+    pub(crate) letter_spacing: Option<LetterSpacing>,
+}
+
+/// Extracted `::first-letter` style overrides (including `float-left` drop-caps) for [`crate::IssText`].
+#[derive(Debug, Clone)]
+pub(crate) struct FirstLetterStyle {
+    pub(crate) color: Option<Color>,
+    pub(crate) font: Option<Font>,
+    pub(crate) font_size: Option<f32>,
+    pub(crate) line_height: Option<LineHeight>,
+    pub(crate) text_transform: Option<TextTransform>,
+    pub(crate) float_left: bool,
+    pub(crate) margin: [f32; 4],
+    pub(crate) pad: [f32; 4],
+    pub(crate) bg: Option<Color>,
+    pub(crate) radius: [f32; 4],
+}
+
+/// Combined `::first-line` / `::first-letter` configuration boxed onto `ExtendedConfig`.
+#[derive(Debug, Clone)]
+pub(crate) struct FirstPseudoConfig {
+    pub(crate) first_line: Option<FirstLineStyle>,
+    pub(crate) first_letter: Option<FirstLetterStyle>,
+}
+
+/// Extracted inline `::before` or `::after` run rendered inside [`crate::IssText`].
+#[derive(Debug, Clone)]
+pub(crate) struct InlinePseudoRun {
+    pub(crate) text: String,
+    pub(crate) color: Option<Color>,
+    pub(crate) font: Option<Font>,
+    pub(crate) font_size: Option<f32>,
+    pub(crate) bg: Option<Color>,
+    pub(crate) pad: [f32; 4],
+    pub(crate) margin: [f32; 4],
+    pub(crate) radius: [f32; 4],
+}
+
+/// Extracts `::first-line` and `::first-letter` overrides from `style` if present.
+pub(crate) fn extract_first_pseudo_config(
+    style: &StyleRef<'_>,
+    ctx: &SelectorEvalContext,
+) -> Option<Box<FirstPseudoConfig>> {
+    let fl = style
+        .resolve_pseudo_style(PseudoElement::FirstLine, ctx)
+        .map(|s| {
+            let sr = s.as_style_ref();
+            FirstLineStyle {
+                color: sr.resolved_text_color(None).map(to_iced_color),
+                font: resolve_iced_font(&sr),
+                font_size: sr.font_size(),
+                text_transform: sr.text_transform(),
+                letter_spacing: sr.letter_spacing(),
+            }
+        });
+    let flet = style
+        .resolve_pseudo_style(PseudoElement::FirstLetter, ctx)
+        .map(|s| {
+            let sr = s.as_style_ref();
+            FirstLetterStyle {
+                color: sr.resolved_text_color(None).map(to_iced_color),
+                font: resolve_iced_font(&sr),
+                font_size: sr.font_size(),
+                line_height: sr.resolved_line_height(),
+                text_transform: sr.text_transform(),
+                float_left: matches!(sr.float(), Some(Float::Left | Float::Start)),
+                margin: sr.resolved_margin(),
+                pad: sr.resolved_padding(),
+                bg: sr.resolved_bg(None).map(to_iced_color),
+                radius: sr.resolved_border_radius(),
+            }
+        });
+    if fl.is_none() && flet.is_none() {
+        None
+    } else {
+        Some(Box::new(FirstPseudoConfig {
+            first_line: fl,
+            first_letter: flet,
+        }))
+    }
+}
+
+/// Extracts an inline `::before` or `::after` text run from `style` (only when `content-['...']` is set).
+pub(crate) fn extract_inline_pseudo_run(
+    style: &StyleRef<'_>,
+    pseudo: PseudoElement,
+    ctx: &SelectorEvalContext,
+) -> Option<InlinePseudoRun> {
+    let ps = style.resolve_pseudo_style(pseudo, ctx)?;
+    let sr = ps.as_style_ref();
+    if sr.content_value() != Some(ContentValue::Text) {
+        return None;
+    }
+    let raw = sr.content_str().unwrap_or("");
+    let text = apply_text_transform(raw, sr.text_transform());
+    Some(InlinePseudoRun {
+        text,
+        color: sr.resolved_text_color(None).map(to_iced_color),
+        font: resolve_iced_font(&sr),
+        font_size: sr.font_size(),
+        bg: sr.resolved_bg(None).map(to_iced_color),
+        pad: sr.resolved_padding(),
+        margin: sr.resolved_margin(),
+        radius: sr.resolved_border_radius(),
+    })
+}
+
+/// Resolves a `before:` or `after:` pseudo-element style against `ctx`, returning `Some` only when
+/// `content-['...']` (`ContentValue::Text`) is set (per W3C CSS Pseudo-Elements Level 4).
+pub(crate) fn resolve_generated_pseudo_style(
+    base: &StyleRef<'_>,
+    host_effective: &IssStyle,
+    pseudo: PseudoElement,
+    ctx: &SelectorEvalContext,
+) -> Option<IssStyle> {
+    let mut ps = base.resolve_pseudo_style(pseudo, ctx)?;
+    if ps.as_style_ref().content_value() != Some(ContentValue::Text) {
+        return None;
+    }
+    let host_ref = host_effective.as_style_ref();
+    if ps.hot.font_size.is_none() {
+        ps.hot.font_size = host_effective.hot.font_size;
+    }
+    if !ps.hot.flags.has_text_color() && host_effective.hot.flags.has_text_color() {
+        ps.hot.text_color = host_effective.hot.text_color;
+        ps.hot.flags.set_has_text_color(true);
+    }
+    if ps.hot.flags.font_weight().is_none() {
+        ps.hot.flags.set_font_weight(host_ref.font_weight());
+    }
+    if ps.hot.flags.font_family().is_none() {
+        ps.hot.flags.set_font_family(host_ref.font_family());
+    }
+    if ps.hot.line_height.is_none() && ps.hot.flags.paired_line_height_idx() == 0 {
+        ps.hot.line_height = host_effective.hot.line_height;
+        ps.hot
+            .flags
+            .set_line_height_is_relative(host_effective.hot.flags.line_height_is_relative());
+        ps.hot
+            .flags
+            .set_paired_line_height_idx(host_effective.hot.flags.paired_line_height_idx());
+    }
+    ps.recompute_features();
+    Some(ps)
+}
+
+#[inline]
+pub(super) fn resolve_offset_px(off: Option<IssOffset>, container_px: f32) -> Option<f32> {
+    off?.resolve(container_px)
+}
+
+#[inline]
+pub(super) fn is_pseudo_absolute(style: &IssStyle) -> bool {
+    matches!(
+        style.as_style_ref().position(),
+        Some(Position::Absolute | Position::Fixed)
+    )
+}
+
+#[inline]
+pub(super) fn is_pseudo_block(style: &IssStyle) -> bool {
+    style.as_style_ref().display() == Some(Display::Block)
+}
+
+#[inline]
+pub(super) fn pseudo_z_index(style: &IssStyle) -> i16 {
+    match style.as_style_ref().z_index() {
+        Some(ZIndex::Value(v)) => v,
+        _ => 0,
+    }
+}
+
+/// Lightweight text leaf for generated `::before`/`::after` strings requiring NO `Theme: text::Catalog`.
+struct PseudoTextLeaf {
+    content: String,
+    font: Option<Font>,
+    font_size: Option<f32>,
+    line_height: Option<LineHeight>,
+    color: Option<Color>,
+    align: alignment::Horizontal,
+}
+
+struct PseudoTextState<P: Paragraph> {
+    para: Option<P>,
+}
+
+impl<P: Paragraph> Default for PseudoTextState<P> {
+    fn default() -> Self {
+        Self { para: None }
+    }
+}
+
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for PseudoTextLeaf
+where
+    Renderer: adv_text::Renderer<Font = Font> + 'static,
+{
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<PseudoTextState<Renderer::Paragraph>>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(PseudoTextState::<Renderer::Paragraph>::default())
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Shrink, Length::Shrink)
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let font = self.font.unwrap_or_else(|| renderer.default_font());
+        let size = self.font_size.unwrap_or_else(|| renderer.default_size().0);
+        let lh = match self.line_height {
+            Some(LineHeight::Absolute(px)) => adv_text::LineHeight::Absolute(Pixels(px)),
+            Some(LineHeight::Relative(r)) => {
+                adv_text::LineHeight::Absolute(Pixels((size * r).round()))
+            }
+            None => adv_text::LineHeight::Absolute(Pixels((size * 1.3).round())),
+        };
+        let bounds = limits.max();
+        let para = Renderer::Paragraph::with_text(adv_text::Text {
+            content: &self.content,
+            bounds,
+            size: Pixels(size),
+            line_height: lh,
+            font,
+            horizontal_alignment: self.align,
+            vertical_alignment: alignment::Vertical::Top,
+            shaping: adv_text::Shaping::Advanced,
+            wrapping: adv_text::Wrapping::None,
+        });
+        let min_b = para.min_bounds();
+        tree.state
+            .downcast_mut::<PseudoTextState<Renderer::Paragraph>>()
+            .para = Some(para);
+        layout::Node::new(limits.resolve(Length::Shrink, Length::Shrink, min_b))
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        defaults: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let st = tree
+            .state
+            .downcast_ref::<PseudoTextState<Renderer::Paragraph>>();
+        let Some(ref para) = st.para else { return };
+        let bounds = layout.bounds();
+        let x = match para.horizontal_alignment() {
+            alignment::Horizontal::Left => bounds.x,
+            alignment::Horizontal::Center => bounds.center_x(),
+            alignment::Horizontal::Right => bounds.x + bounds.width,
+        };
+        let col = self.color.unwrap_or(defaults.text_color);
+        renderer.fill_paragraph(para, Point::new(x, bounds.y), col, *viewport);
+    }
+}
+
+pub(super) fn build_pseudo_box<'a, Message, Theme, Renderer>(
+    ps: &IssStyle,
+    rtl: bool,
+) -> IssBox<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: adv_text::Renderer<Font = Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
+{
+    let sref = ps.as_style_ref();
+    let raw_txt = sref.content_str().unwrap_or("");
+    let inner: Element<'a, Message, Theme, Renderer> = if raw_txt.is_empty() {
+        Space::new(0, 0).into()
+    } else {
+        let txt = apply_text_transform(raw_txt, sref.text_transform());
+        Element::new(PseudoTextLeaf {
+            content: txt,
+            font: resolve_iced_font(&sref),
+            font_size: sref.font_size(),
+            line_height: sref.resolved_line_height(),
+            color: sref.resolved_text_color(None).map(to_iced_color),
+            align: resolve_horizontal_align_dir(sref.text_align(), rtl),
+        })
+    };
+    let align_x = match sref.justify_content() {
+        Some(iss_core::JustifyContent::Center) => Some(alignment::Horizontal::Center),
+        Some(iss_core::JustifyContent::End) => Some(alignment::Horizontal::Right),
+        _ => None,
+    };
+    let align_y = match sref.align_items() {
+        Some(AlignItems::Center) => Some(alignment::Vertical::Center),
+        Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
+        _ => None,
+    };
+    let cfg = build_iss_box_config_and_inner(&sref, align_x, align_y, false, None);
+    IssBox::new(inner, cfg)
+}
+

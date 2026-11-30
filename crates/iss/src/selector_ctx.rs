@@ -1,74 +1,173 @@
 //! Zero-`unsafe` scoped runtime propagation for Tailwind CSS v4 Core Concepts states:
-//! - `group` / `group/<name>` ancestor state propagation (`group-hover:*`, `group-hover/<name>:*`, etc.)
-//! - `peer` / `peer/<name>` preceding sibling state propagation (`peer-checked:*`, `peer-invalid:*`, etc.)
+//! - `group` / `group/<name>` ancestor state & ARIA/data attribute propagation
+//! - `peer` / `peer/<name>` preceding sibling state & ARIA/data attribute propagation
 //! - Structural child positions (`first`, `last`, `only`, `odd`, `even`, `nth-*`, `nth-last-*`, `empty`)
 //! - Direct-child (`*:*`) and all-descendant (`**:*`) cascade inheritance
 //! - Relational `has-*`, negation `not-*`, and implicit ancestor `in-*` evaluation
+//! - Scoped directionality (`dir_rtl`, `dir_ltr`, `with_direction`) and media preferences (`with_media_prefs`)
 //! - Deterministic [`IssNodeState`] & [`IssGroupState`] hooks for both live interactive apps and static renders.
 
 use std::cell::{Cell, RefCell};
 
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::overlay;
+use iced::advanced::renderer;
 use iced::advanced::widget::tree::{self, Tree};
+use iced::advanced::widget::Operation;
+use iced::advanced::{Clipboard, Shell, Widget};
+use iced::{event, mouse, Element, Event, Length, Rectangle, Size, Vector};
+
 use iss_core::{
-    ChildPosition, ExtendedVariantEntry, InlineStr, NodeStateFlags, SelectorEvalContext,
-    SelectorMarkers,
+    ChildPosition, ExtendedVariantEntry, InlineStr, IssDirection, NodeAttr, NodeStateFlags,
+    SelectorEvalContext, SelectorMarkers, ViewportResolveCtx,
 };
 
-/// Live or deterministic state flags attached to a widget node (e.g. `hovered`, `focused`, `checked`, `invalid`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[repr(transparent)]
-pub struct IssNodeState(pub NodeStateFlags);
+/// Live or deterministic state flags plus optional ARIA/data attributes attached to a widget node
+/// (e.g. `hovered`, `focused`, `checked`, `invalid`, `aria-expanded`, `data-state=open`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IssNodeState {
+    flags: NodeStateFlags,
+    /// Boxed to keep `IssNodeState` compact (16 B) on the hot path when no ARIA/data attrs are set.
+    #[allow(clippy::box_collection)]
+    attrs: Option<Box<Vec<NodeAttr>>>,
+}
 
 impl IssNodeState {
-    pub const NONE: Self = Self(NodeStateFlags::NONE);
+    pub const NONE: Self = Self {
+        flags: NodeStateFlags::NONE,
+        attrs: None,
+    };
 
     #[inline]
     pub const fn new() -> Self {
-        Self(NodeStateFlags::NONE)
+        Self::NONE
     }
 
     #[inline]
     pub const fn from_flags(flags: NodeStateFlags) -> Self {
-        Self(flags)
+        Self { flags, attrs: None }
     }
 
     #[inline]
-    pub const fn flags(self) -> NodeStateFlags {
-        self.0
+    pub const fn flags(&self) -> NodeStateFlags {
+        self.flags
     }
 
     #[inline]
-    pub const fn is_empty(self) -> bool {
-        self.0.is_empty()
+    pub fn attrs(&self) -> &[NodeAttr] {
+        match &self.attrs {
+            Some(v) => v.as_slice(),
+            None => &[],
+        }
     }
 
     #[inline]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0.union(other.0))
+    pub fn is_empty(&self) -> bool {
+        self.flags.is_empty() && self.attrs.as_deref().is_none_or(Vec::is_empty)
     }
 
-    #[inline] pub const fn hovered(self) -> Self { Self(self.0.union(NodeStateFlags::HOVER)) }
-    #[inline] pub const fn focused(self) -> Self { Self(self.0.union(NodeStateFlags::FOCUS)) }
-    #[inline] pub const fn focus_within(self) -> Self { Self(self.0.union(NodeStateFlags::FOCUS_WITHIN)) }
-    #[inline] pub const fn focus_visible(self) -> Self { Self(self.0.union(NodeStateFlags::FOCUS_VISIBLE)) }
-    #[inline] pub const fn active(self) -> Self { Self(self.0.union(NodeStateFlags::ACTIVE)) }
-    #[inline] pub const fn disabled(self) -> Self { Self(self.0.union(NodeStateFlags::DISABLED)) }
-    #[inline] pub const fn checked(self) -> Self { Self(self.0.union(NodeStateFlags::CHECKED)) }
-    #[inline] pub const fn invalid(self) -> Self { Self(self.0.union(NodeStateFlags::INVALID)) }
-    #[inline] pub const fn valid(self) -> Self { Self(self.0.union(NodeStateFlags::VALID)) }
-    #[inline] pub const fn required(self) -> Self { Self(self.0.union(NodeStateFlags::REQUIRED)) }
-    #[inline] pub const fn placeholder_shown(self) -> Self { Self(self.0.union(NodeStateFlags::PLACEHOLDER_SHOWN)) }
-    #[inline] pub const fn open(self) -> Self { Self(self.0.union(NodeStateFlags::OPEN)) }
-    #[inline] pub const fn empty(self) -> Self { Self(self.0.union(NodeStateFlags::EMPTY)) }
-    #[inline] pub const fn dark(self) -> Self { Self(self.0.union(NodeStateFlags::DARK)) }
+    #[inline]
+    pub fn union(mut self, other: Self) -> Self {
+        self.flags = self.flags.union(other.flags);
+        if let Some(other_attrs) = other.attrs {
+            if !other_attrs.is_empty() {
+                let dst = self.attrs.get_or_insert_with(|| Box::new(Vec::new()));
+                dst.extend(*other_attrs);
+            }
+        }
+        self
+    }
+
+    fn push_attr(&mut self, attr: NodeAttr) {
+        let dst = self.attrs.get_or_insert_with(|| Box::new(Vec::new()));
+        if let Some(existing) = dst
+            .iter_mut()
+            .find(|a| a.kind == attr.kind && a.key == attr.key)
+        {
+            *existing = attr;
+        } else {
+            dst.push(attr);
+        }
+    }
+
+    // Core interactive & form states
+    #[inline] pub fn hovered(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::HOVER); self }
+    #[inline] pub fn focused(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::FOCUS); self }
+    #[inline] pub fn focus_within(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::FOCUS_WITHIN); self }
+    #[inline] pub fn focus_visible(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::FOCUS_VISIBLE); self }
+    #[inline] pub fn active(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::ACTIVE); self }
+    #[inline] pub fn disabled(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::DISABLED); self }
+    #[inline] pub fn enabled(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::ENABLED); self }
+    #[inline] pub fn checked(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::CHECKED); self }
+    #[inline] pub fn indeterminate(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::INDETERMINATE); self }
+    #[inline] pub fn default_state(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::DEFAULT); self }
+    #[inline] pub fn invalid(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::INVALID); self }
+    #[inline] pub fn valid(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::VALID); self }
+    #[inline] pub fn required(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::REQUIRED); self }
+    #[inline] pub fn in_range(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::IN_RANGE); self }
+    #[inline] pub fn out_of_range(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::OUT_OF_RANGE); self }
+    #[inline] pub fn placeholder_shown(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::PLACEHOLDER_SHOWN); self }
+    #[inline] pub fn autofill(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::AUTOFILL); self }
+    #[inline] pub fn read_only(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::READ_ONLY); self }
+    #[inline] pub fn open(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::OPEN); self }
+    #[inline] pub fn inert(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::INERT); self }
+    #[inline] pub fn visited(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::VISITED); self }
+    #[inline] pub fn target(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::TARGET); self }
+    #[inline] pub fn empty(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::EMPTY); self }
+    #[inline] pub fn dark(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::DARK); self }
+    #[inline] pub fn starting(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::STARTING); self }
+    #[inline] pub fn rtl(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::RTL); self }
+    #[inline] pub fn ltr(mut self) -> Self { self.flags = self.flags.union(NodeStateFlags::LTR); self }
+
+    // ARIA attributes
+    #[inline]
+    pub fn with_aria(mut self, key: &str, value: &str) -> Self {
+        let name = key.strip_prefix("aria-").unwrap_or(key);
+        self.push_attr(NodeAttr::aria(name, value));
+        self
+    }
+
+    #[inline]
+    pub fn with_aria_flag(self, key: &str) -> Self {
+        self.with_aria(key, "true")
+    }
+
+    #[inline] pub fn aria_busy(self) -> Self { self.with_aria("busy", "true") }
+    #[inline] pub fn aria_checked(self) -> Self { self.with_aria("checked", "true") }
+    #[inline] pub fn aria_disabled(self) -> Self { self.with_aria("disabled", "true") }
+    #[inline] pub fn aria_expanded(self) -> Self { self.with_aria("expanded", "true") }
+    #[inline] pub fn aria_hidden(self) -> Self { self.with_aria("hidden", "true") }
+    #[inline] pub fn aria_pressed(self) -> Self { self.with_aria("pressed", "true") }
+    #[inline] pub fn aria_readonly(self) -> Self { self.with_aria("readonly", "true") }
+    #[inline] pub fn aria_required(self) -> Self { self.with_aria("required", "true") }
+    #[inline] pub fn aria_selected(self) -> Self { self.with_aria("selected", "true") }
+
+    // Data attributes
+    #[inline]
+    pub fn with_data(mut self, key: &str, value: &str) -> Self {
+        let name = key.strip_prefix("data-").unwrap_or(key);
+        self.push_attr(NodeAttr::data(name, value));
+        self
+    }
+
+    #[inline]
+    pub fn with_data_flag(mut self, key: &str) -> Self {
+        let name = key.strip_prefix("data-").unwrap_or(key);
+        self.push_attr(NodeAttr::data_flag(name));
+        self
+    }
 }
 
 /// Deterministic group/ancestor state snapshot usable with [`crate::IssContext`] or scoped tests.
 #[derive(Debug, Clone, Default)]
 pub struct IssGroupState {
     pub unnamed_group: NodeStateFlags,
+    pub unnamed_group_attrs: Vec<NodeAttr>,
     pub named_groups: Vec<(InlineStr<24>, NodeStateFlags)>,
+    pub named_group_attrs: Vec<(InlineStr<24>, Vec<NodeAttr>)>,
     pub ancestor_states: NodeStateFlags,
+    pub ancestor_attrs: Vec<NodeAttr>,
+    pub direction: Option<IssDirection>,
 }
 
 impl IssGroupState {
@@ -77,47 +176,72 @@ impl IssGroupState {
     }
 
     pub fn with_group(mut self, state: IssNodeState) -> Self {
-        self.unnamed_group = self.unnamed_group.union(state.0);
-        self.ancestor_states = self.ancestor_states.union(state.0);
+        self.unnamed_group = self.unnamed_group.union(state.flags());
+        self.ancestor_states = self.ancestor_states.union(state.flags());
+        if !state.attrs().is_empty() {
+            self.unnamed_group_attrs.extend_from_slice(state.attrs());
+            self.ancestor_attrs.extend_from_slice(state.attrs());
+        }
         self
     }
 
     pub fn with_named_group(mut self, name: &str, state: IssNodeState) -> Self {
         let key = InlineStr::<24>::from_str(name);
         if let Some(entry) = self.named_groups.iter_mut().find(|(n, _)| *n == key) {
-            entry.1 = entry.1.union(state.0);
+            entry.1 = entry.1.union(state.flags());
         } else {
-            self.named_groups.push((key, state.0));
+            self.named_groups.push((key, state.flags()));
         }
-        self.ancestor_states = self.ancestor_states.union(state.0);
+        if !state.attrs().is_empty() {
+            if let Some(entry) = self.named_group_attrs.iter_mut().find(|(n, _)| *n == key) {
+                entry.1.extend_from_slice(state.attrs());
+            } else {
+                self.named_group_attrs.push((key, state.attrs().to_vec()));
+            }
+            self.ancestor_attrs.extend_from_slice(state.attrs());
+        }
+        self.ancestor_states = self.ancestor_states.union(state.flags());
         self
     }
 
     pub fn with_ancestor(mut self, state: IssNodeState) -> Self {
-        self.ancestor_states = self.ancestor_states.union(state.0);
+        self.ancestor_states = self.ancestor_states.union(state.flags());
+        if !state.attrs().is_empty() {
+            self.ancestor_attrs.extend_from_slice(state.attrs());
+        }
+        self
+    }
+
+    pub fn with_direction(mut self, direction: IssDirection) -> Self {
+        self.direction = Some(direction);
         self
     }
 }
 
 /// Tree-stored live selector metadata on [`crate::selector_box::IssSelectorBox`] and state-tagged nodes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct IssSelectorTreeState {
     pub(crate) markers: SelectorMarkers,
     pub(crate) forced_states: NodeStateFlags,
+    #[allow(clippy::box_collection)]
+    pub(crate) forced_attrs: Option<Box<Vec<NodeAttr>>>,
     pub(crate) live_hover: bool,
     pub(crate) live_pressed: bool,
     pub(crate) is_empty: bool,
 }
 
 impl IssSelectorTreeState {
+    #[allow(clippy::box_collection)]
     pub(crate) fn new(
         markers: SelectorMarkers,
         forced_states: NodeStateFlags,
+        forced_attrs: Option<Box<Vec<NodeAttr>>>,
         is_empty: bool,
     ) -> Self {
         Self {
             markers,
             forced_states,
+            forced_attrs,
             live_hover: false,
             live_pressed: false,
             is_empty,
@@ -138,6 +262,14 @@ impl IssSelectorTreeState {
         }
         s
     }
+
+    #[inline]
+    pub(crate) fn attrs_slice(&self) -> &[NodeAttr] {
+        match &self.forced_attrs {
+            Some(v) => v.as_slice(),
+            None => &[],
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +277,7 @@ pub(crate) struct AncestorFrame {
     pub(crate) markers: SelectorMarkers,
     pub(crate) self_states: NodeStateFlags,
     pub(crate) desc_states: NodeStateFlags,
+    pub(crate) self_attrs: Vec<NodeAttr>,
 }
 
 #[derive(Debug, Clone)]
@@ -152,6 +285,7 @@ pub(crate) struct PeerSnapshot {
     pub(crate) markers: SelectorMarkers,
     pub(crate) self_states: NodeStateFlags,
     pub(crate) desc_states: NodeStateFlags,
+    pub(crate) self_attrs: Vec<NodeAttr>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -167,10 +301,13 @@ struct SelectorTls {
     descendant_ops_stack: Vec<Vec<ExtendedVariantEntry>>,
     pending_direct_ops: Vec<ExtendedVariantEntry>,
     current_direct: Option<DirectChildFrame>,
+    media_override: Option<ViewportResolveCtx>,
 }
 
 thread_local! {
     static SELECTOR_ACTIVE_DEPTH: Cell<u32> = const { Cell::new(0) };
+    static CURRENT_DIR_RTL: Cell<bool> = const { Cell::new(false) };
+    static HAS_MEDIA_OVERRIDE: Cell<bool> = const { Cell::new(false) };
     static SELECTOR_TLS: RefCell<SelectorTls> = RefCell::new(SelectorTls::default());
     static SUPPRESS_NATIVE_CHILD_SURFACE: Cell<bool> = const { Cell::new(false) };
 }
@@ -313,6 +450,36 @@ pub(crate) fn has_active_selector_context() -> bool {
     SELECTOR_ACTIVE_DEPTH.with(Cell::get) > 0
 }
 
+/// Fast O(1) check returning `true` when an enclosing `dir_rtl` / `with_direction(Rtl)` scope is active.
+#[inline]
+pub(crate) fn is_current_direction_rtl() -> bool {
+    CURRENT_DIR_RTL.with(Cell::get)
+}
+
+/// RAII guard setting the active writing direction (`LTR` / `RTL`) on the current thread.
+pub(crate) struct DirectionGuard(bool);
+
+impl DirectionGuard {
+    #[inline]
+    pub(crate) fn enter(dir: IssDirection) -> Self {
+        let prev = CURRENT_DIR_RTL.with(|c| {
+            let p = c.get();
+            c.set(dir.is_rtl());
+            p
+        });
+        SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get() + 1));
+        Self(prev)
+    }
+}
+
+impl Drop for DirectionGuard {
+    #[inline]
+    fn drop(&mut self) {
+        CURRENT_DIR_RTL.with(|c| c.set(self.0));
+        SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
 /// Walks a child widget [`Tree`] to collect the union of descendant [`NodeStateFlags`] (for `has-*` / `group-has-*`).
 pub(crate) fn subtree_node_states(tree: &Tree) -> NodeStateFlags {
     let mut flags = NodeStateFlags::NONE;
@@ -324,6 +491,25 @@ pub(crate) fn subtree_node_states(tree: &Tree) -> NodeStateFlags {
         flags = flags.union(subtree_node_states(child));
     }
     flags
+}
+
+/// Walks a child widget [`Tree`] to collect descendant ARIA/data attributes (for `has-aria-*` / `has-data-*`).
+pub(crate) fn subtree_node_attrs(tree: &Tree) -> Vec<NodeAttr> {
+    fn collect(tree: &Tree, out: &mut Vec<NodeAttr>) {
+        if tree.tag == tree::Tag::of::<IssSelectorTreeState>() {
+            let st = tree.state.downcast_ref::<IssSelectorTreeState>();
+            let attrs = st.attrs_slice();
+            if !attrs.is_empty() {
+                out.extend_from_slice(attrs);
+            }
+        }
+        for child in &tree.children {
+            collect(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    collect(tree, &mut out);
+    out
 }
 
 /// Extracts peer metadata from a direct sibling's [`Tree`] if it carries `peer` or `peer/<name>`.
@@ -339,6 +525,7 @@ pub(crate) fn sibling_peer_snapshot(tree: &Tree) -> Option<PeerSnapshot> {
                 markers: st.markers,
                 self_states: st.effective_self_states(),
                 desc_states,
+                self_attrs: st.attrs_slice().to_vec(),
             });
         }
     }
@@ -389,32 +576,56 @@ pub(crate) fn take_pending_direct_ops() -> Vec<ExtendedVariantEntry> {
     SELECTOR_TLS.with(|tls| core::mem::take(&mut tls.borrow_mut().pending_direct_ops))
 }
 
-/// RAII guard pushing ancestor group/state info and optional `**:*` / pending `*:*` ops.
+/// RAII guard pushing ancestor group/state/attr info and optional `**:*` / pending `*:*` ops.
 pub(crate) struct AncestorScopeGuard {
     pushed_ancestor: bool,
     pushed_desc_ops: bool,
+    prev_dir_rtl: Option<bool>,
     prev_pending_direct: Vec<ExtendedVariantEntry>,
     prev_current_direct: Option<DirectChildFrame>,
 }
 
 impl AncestorScopeGuard {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn enter(
         markers: SelectorMarkers,
         self_states: NodeStateFlags,
         desc_states: NodeStateFlags,
+        self_attrs: Vec<NodeAttr>,
+        desc_attrs: Vec<NodeAttr>,
         descendant_ops: Vec<ExtendedVariantEntry>,
         direct_ops: Vec<ExtendedVariantEntry>,
         content_is_layout_delegate: bool,
     ) -> Self {
         SELECTOR_ACTIVE_DEPTH.with(|d| d.set(d.get() + 1));
+        let prev_dir_rtl = if self_states.contains(NodeStateFlags::RTL) {
+            Some(CURRENT_DIR_RTL.with(|c| {
+                let p = c.get();
+                c.set(true);
+                p
+            }))
+        } else if self_states.contains(NodeStateFlags::LTR) {
+            Some(CURRENT_DIR_RTL.with(|c| {
+                let p = c.get();
+                c.set(false);
+                p
+            }))
+        } else {
+            None
+        };
         SELECTOR_TLS.with(|tls| {
             let mut st = tls.borrow_mut();
-            let pushed_ancestor = !markers.is_empty() || !self_states.is_empty() || !desc_states.is_empty();
+            let pushed_ancestor = !markers.is_empty()
+                || !self_states.is_empty()
+                || !desc_states.is_empty()
+                || !self_attrs.is_empty()
+                || !desc_attrs.is_empty();
             if pushed_ancestor {
                 st.ancestors.push(AncestorFrame {
                     markers,
                     self_states,
                     desc_states,
+                    self_attrs,
                 });
             }
             let pushed_desc_ops = !descendant_ops.is_empty();
@@ -435,6 +646,7 @@ impl AncestorScopeGuard {
             Self {
                 pushed_ancestor,
                 pushed_desc_ops,
+                prev_dir_rtl,
                 prev_pending_direct,
                 prev_current_direct,
             }
@@ -444,6 +656,9 @@ impl AncestorScopeGuard {
 
 impl Drop for AncestorScopeGuard {
     fn drop(&mut self) {
+        if let Some(prev) = self.prev_dir_rtl {
+            CURRENT_DIR_RTL.with(|c| c.set(prev));
+        }
         SELECTOR_TLS.with(|tls| {
             let mut st = tls.borrow_mut();
             if self.pushed_ancestor {
@@ -504,35 +719,72 @@ impl Drop for ChildSelectorGuard {
 /// `(descendant_ops, direct_child_ops)` for the current widget node.
 pub(crate) fn snapshot_current_selector_env(
     self_states: NodeStateFlags,
+    self_attrs: &[NodeAttr],
     descendant_states: NodeStateFlags,
+    descendant_attrs: &[NodeAttr],
     is_empty: bool,
 ) -> (
     SelectorEvalContext,
     Vec<ExtendedVariantEntry>,
     Vec<ExtendedVariantEntry>,
 ) {
+    let dir = if self_states.contains(NodeStateFlags::RTL) {
+        IssDirection::Rtl
+    } else if self_states.contains(NodeStateFlags::LTR) {
+        IssDirection::Ltr
+    } else if is_current_direction_rtl() {
+        IssDirection::Rtl
+    } else {
+        IssDirection::Ltr
+    };
+
     let mut ctx = SelectorEvalContext::new()
         .with_self_states(if is_empty {
             self_states.union(NodeStateFlags::EMPTY)
         } else {
             self_states
         })
-        .with_descendant_states(descendant_states);
+        .with_descendant_states(descendant_states)
+        .with_direction(dir);
 
-    if !has_active_selector_context() {
+    if !self_attrs.is_empty() {
+        ctx.self_attrs.extend_from_slice(self_attrs);
+    }
+    if !descendant_attrs.is_empty() {
+        ctx.descendant_attrs.extend_from_slice(descendant_attrs);
+    }
+
+    if !has_active_selector_context() && !HAS_MEDIA_OVERRIDE.with(Cell::get) {
         return (ctx, Vec::new(), Vec::new());
     }
 
     SELECTOR_TLS.with(|tls| {
         let st = tls.borrow();
+        if let Some(vp) = st.media_override {
+            ctx.viewport_width = Some(vp.width);
+            ctx.viewport_height = (vp.height > 0.0).then_some(vp.height);
+            ctx.is_dark = Some(vp.is_dark);
+            ctx.reduced_motion = vp.reduced_motion;
+            ctx.contrast = vp.contrast;
+            ctx.forced_colors = vp.forced_colors;
+            ctx.is_print = vp.is_print;
+            ctx.is_noscript = vp.is_noscript;
+        }
         for anc in &st.ancestors {
             ctx.ancestor_states = ctx.ancestor_states.union(anc.self_states);
+            if !anc.self_attrs.is_empty() {
+                ctx.ancestor_attrs.extend_from_slice(&anc.self_attrs);
+            }
             if anc.markers.is_group {
                 ctx.group_states = ctx.group_states.union(anc.self_states);
                 ctx.group_descendant_states = ctx.group_descendant_states.union(anc.desc_states);
+                if !anc.self_attrs.is_empty() {
+                    ctx.group_attrs.extend_from_slice(&anc.self_attrs);
+                }
             }
             for name in anc.markers.group_names_slice() {
                 ctx.push_named_group(name.as_str(), anc.self_states, anc.desc_states);
+                ctx.push_named_group_attrs(name.as_str(), &anc.self_attrs);
             }
         }
         let mut desc_ops = Vec::new();
@@ -550,9 +802,13 @@ pub(crate) fn snapshot_current_selector_env(
                 if peer.markers.is_peer {
                     ctx.peer_states = ctx.peer_states.union(peer.self_states);
                     ctx.peer_descendant_states = ctx.peer_descendant_states.union(peer.desc_states);
+                    if !peer.self_attrs.is_empty() {
+                        ctx.peer_attrs.extend_from_slice(&peer.self_attrs);
+                    }
                 }
                 for name in peer.markers.peer_names_slice() {
                     ctx.push_named_peer(name.as_str(), peer.self_states, peer.desc_states);
+                    ctx.push_named_peer_attrs(name.as_str(), &peer.self_attrs);
                 }
             }
         }
@@ -561,7 +817,7 @@ pub(crate) fn snapshot_current_selector_env(
 }
 
 /// Evaluates inherited `**:*` + `*:*` + node's own style against `ctx` in CSS cascade order
-/// (respecting `!important` precedence across inherited and local entries).
+/// (respecting `!important` precedence and RTL logical flipping).
 pub(crate) fn resolve_cascaded_style(
     base_style: &iss_core::IssStyle,
     ctx: &SelectorEvalContext,
@@ -574,6 +830,9 @@ pub(crate) fn resolve_cascaded_style(
 
     // 1. Non-important all-descendant `**:*` defaults (lowest cascade priority).
     for entry in desc_ops {
+        if entry.chain.contains_pseudo() {
+            continue;
+        }
         if entry.key.has_important() {
             has_important_inherited = true;
             continue;
@@ -584,6 +843,9 @@ pub(crate) fn resolve_cascaded_style(
     }
     // 2. Non-important direct-child `*:*` defaults.
     for entry in direct_ops {
+        if entry.chain.contains_pseudo() {
+            continue;
+        }
         if entry.key.has_important() {
             has_important_inherited = true;
             continue;
@@ -600,27 +862,34 @@ pub(crate) fn resolve_cascaded_style(
     {
         own
     } else {
+        if ctx.direction.is_rtl() {
+            acc.flip_logical_for_rtl();
+        }
         acc.recompute_features();
         acc.mix(own)
     };
     // 4. `!important` inherited `**:*` / `*:*` entries beat non-important child styles.
     if has_important_inherited {
         for entry in desc_ops.iter().chain(direct_ops.iter()) {
-            if entry.key.has_important()
+            if !entry.chain.contains_pseudo()
+                && entry.key.has_important()
                 && entry.key.matches_states(states_key)
                 && ctx.matches_chain(&entry.chain)
             {
                 merged.apply_op(entry.op);
             }
         }
-        // Re-apply child's own `!important` extended entries on top.
         for entry in base_style.as_style_ref().extended_variants() {
-            if entry.key.has_important()
+            if !entry.chain.contains_pseudo()
+                && entry.key.has_important()
                 && entry.key.matches_states(states_key)
                 && ctx.matches_chain(&entry.chain)
             {
                 merged.apply_op(entry.op);
             }
+        }
+        if ctx.direction.is_rtl() {
+            merged.flip_logical_for_rtl();
         }
         merged.recompute_features();
     }
@@ -629,14 +898,21 @@ pub(crate) fn resolve_cascaded_style(
 
 /// Runs a closure with a deterministic [`IssGroupState`] active on the current thread.
 pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
+    let _dir_g = state.direction.map(DirectionGuard::enter);
     let mut markers = SelectorMarkers::EMPTY;
-    if !state.unnamed_group.is_empty() {
+    if !state.unnamed_group.is_empty() || !state.unnamed_group_attrs.is_empty() {
         markers.add_group();
     }
     let _g = AncestorScopeGuard::enter(
         markers,
         state.ancestor_states.union(state.unnamed_group),
         NodeStateFlags::NONE,
+        if !state.unnamed_group_attrs.is_empty() {
+            state.unnamed_group_attrs.clone()
+        } else {
+            state.ancestor_attrs.clone()
+        },
+        Vec::new(),
         Vec::new(),
         Vec::new(),
         false,
@@ -645,14 +921,231 @@ pub fn with_group_state<R>(state: &IssGroupState, f: impl FnOnce() -> R) -> R {
     for (name, flags) in &state.named_groups {
         let mut nm = SelectorMarkers::EMPTY;
         nm.add_group_name(name.as_str());
+        let nattrs = state
+            .named_group_attrs
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or_else(Vec::new, |(_, a)| a.clone());
         named_guards.push(AncestorScopeGuard::enter(
             nm,
             *flags,
             NodeStateFlags::NONE,
+            nattrs,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             false,
         ));
     }
     f()
+}
+
+/// Runs a closure with the given writing direction (`IssDirection::Rtl` / `IssDirection::Ltr`)
+/// active on the current thread.
+pub fn with_direction<R>(dir: IssDirection, f: impl FnOnce() -> R) -> R {
+    let _g = DirectionGuard::enter(dir);
+    f()
+}
+
+/// Runs a closure with viewport media preferences (`motion-reduce`, `contrast-more`, `forced-colors`,
+/// `portrait`/`landscape`, `print`, `noscript`) active on the current thread.
+pub fn with_media_prefs<R>(vp: &crate::IssViewport, f: impl FnOnce() -> R) -> R {
+    let prev_flag = HAS_MEDIA_OVERRIDE.with(|c| {
+        let p = c.get();
+        c.set(true);
+        p
+    });
+    let prev_vp = SELECTOR_TLS.with(|tls| tls.borrow_mut().media_override.replace(vp.to_resolve_ctx()));
+    let _dir_g = DirectionGuard::enter(vp.direction);
+    struct Reset(bool, Option<ViewportResolveCtx>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            HAS_MEDIA_OVERRIDE.with(|c| c.set(self.0));
+            SELECTOR_TLS.with(|tls| tls.borrow_mut().media_override = self.1);
+        }
+    }
+    let _reset = Reset(prev_flag, prev_vp);
+    f()
+}
+
+/// Zero-visual scoped direction wrapper widget (`dir="rtl"` / `dir="ltr"`) that propagates
+/// [`IssDirection`] to all descendant widgets during layout, draw, and event dispatch.
+pub struct IssDirScope<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+    direction: IssDirection,
+}
+
+impl<'a, Message, Theme, Renderer> IssDirScope<'a, Message, Theme, Renderer> {
+    pub fn new(
+        content: impl Into<Element<'a, Message, Theme, Renderer>>,
+        direction: IssDirection,
+    ) -> Self {
+        Self {
+            content: content.into(),
+            direction,
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssDirScope<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let _g = DirectionGuard::enter(self.direction);
+        self.content
+            .as_widget()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let _g = DirectionGuard::enter(self.direction);
+        self.content
+            .as_widget()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        let _g = DirectionGuard::enter(self.direction);
+        self.content.as_widget_mut().on_event(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let _g = DirectionGuard::enter(self.direction);
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let _g = DirectionGuard::enter(self.direction);
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.content
+            .as_widget_mut()
+            .overlay(&mut tree.children[0], layout, renderer, translation)
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssDirScope<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(scope: IssDirScope<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(scope)
+    }
+}
+
+/// Wraps a subtree in a right-to-left (`dir="rtl"`) writing direction scope.
+///
+/// All descendant widgets automatically activate `rtl:*` variants and flip logical properties
+/// (`ps-*`, `pe-*`, `ms-*`, `me-*`, `start-*`, `end-*`, `border-s/e-*`, `rounded-s/e-*`,
+/// `text-start`/`text-end`, and `flex-row` horizontal flow).
+pub fn dir_rtl<'a, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    IssDirScope::new(content, IssDirection::Rtl).into()
+}
+
+/// Wraps a subtree in a left-to-right (`dir="ltr"`) writing direction scope.
+pub fn dir_ltr<'a, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    IssDirScope::new(content, IssDirection::Ltr).into()
 }

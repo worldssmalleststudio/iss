@@ -19,11 +19,11 @@ thread_local! {
 use iced::widget::{button, checkbox, container, image as iced_image, text, text_input, Space};
 use iced::{Element, Theme};
 use iss::{
-    box_tw, box_tw_state, button_tw, col_tw, col_tw_state, columns_tw, flex_tw, flow_tw, grid_tw,
-    grid_tw_state, image_tw, inline_box_tw, interpolate_styles, list_item_tw, list_tw, row_tw,
-    row_tw_state, stack_tw, svg_tw, table_caption_tw, table_cell_tw, table_header_cell_tw,
-    table_row_tw, table_tw, table_with_caption_tw, text_tw, IssColor, IssContext, IssNodeState,
-    SvgScene, TwExt,
+    box_tw, box_tw_state, button_tw, col_tw, col_tw_state, columns_tw, dir_ltr, dir_rtl, flex_tw,
+    flow_tw, grid_tw, grid_tw_state, image_tw, inline_box_tw, interpolate_styles, list_item_tw,
+    list_tw, row_tw, row_tw_state, stack_tw, svg_tw, table_caption_tw, table_cell_tw,
+    table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw, text_tw, IssColor,
+    IssContext, IssContrast, IssDirection, IssNodeState, IssViewport, SvgScene, TwExt,
 };
 
 pub type ParityElement = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
@@ -191,6 +191,20 @@ pub enum ParityNode {
         placeholder: &'static str,
         value: &'static str,
         classes: &'static str,
+    },
+    /// Scopes writing direction (`dir="rtl"` / `dir="ltr"`) for its subtree.
+    DirScope {
+        dir: IssDirection,
+        child: Box<ParityNode>,
+    },
+    /// Scopes viewport orientation & media preferences (`motion-reduce`, `contrast-more`, etc.).
+    MediaScope {
+        width: f32,
+        height: f32,
+        reduced_motion: bool,
+        contrast: IssContrast,
+        forced_colors: bool,
+        child: Box<ParityNode>,
     },
 }
 
@@ -439,21 +453,64 @@ impl ParityNode {
         }
     }
 
+    pub fn dir_scope(dir: IssDirection, child: ParityNode) -> Self {
+        Self::DirScope {
+            dir,
+            child: Box::new(child),
+        }
+    }
+
+    pub fn media_scope(
+        width: f32,
+        height: f32,
+        reduced_motion: bool,
+        contrast: IssContrast,
+        forced_colors: bool,
+        child: ParityNode,
+    ) -> Self {
+        Self::MediaScope {
+            width,
+            height,
+            reduced_motion,
+            contrast,
+            forced_colors,
+            child: Box::new(child),
+        }
+    }
+
     /// Converts this fixture node into an Iced widget tree at default `480px` light context.
     pub fn to_iced(&self) -> ParityElement {
-        self.to_iced_with(VIEWPORT_WIDTH as f32, false)
+        self.to_iced_vp(&IssViewport::new(VIEWPORT_WIDTH as f32))
     }
 
     /// Converts this fixture node into an Iced widget tree resolving breakpoints & `dark:`.
     pub fn to_iced_with(&self, viewport_width: f32, is_dark: bool) -> ParityElement {
+        self.to_iced_vp(&IssViewport::with_theme(viewport_width, is_dark))
+    }
+
+    /// Converts this fixture node into an Iced widget tree using a full [`IssViewport`].
+    pub fn to_iced_vp(&self, vp: &IssViewport) -> ParityElement {
+        let use_media_vp = vp.height > 0.0
+            || vp.direction.is_rtl()
+            || vp.reduced_motion
+            || vp.contrast != IssContrast::NoPreference
+            || vp.forced_colors
+            || vp.is_print
+            || vp.is_noscript;
+        let resolve = |classes: &str| {
+            let parsed = iss_core::parse_classes(classes).expect("valid fixture classes");
+            if use_media_vp {
+                parsed.resolve_viewport(&vp.to_resolve_ctx())
+            } else {
+                parsed.resolve(vp.width, vp.is_dark)
+            }
+        };
         match self {
             Self::Box { classes, child } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 let is_empty = child.is_none();
                 let inner: ParityElement = match child {
-                    Some(c) => c.to_iced_with(viewport_width, is_dark),
+                    Some(c) => c.to_iced_vp(vp),
                     None => Space::new(0, 0).into(),
                 };
                 if is_empty && style.has_selector_features() {
@@ -463,135 +520,81 @@ impl ParityNode {
                 }
             }
             Self::Row { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
                 row_tw(elems, style)
             }
             Self::Col { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
                 col_tw(elems, style)
             }
             Self::Flex { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
                 flex_tw(elems, style)
             }
             Self::Grid { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
                 grid_tw(elems, style)
             }
             Self::Columns { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
                 columns_tw(elems, style)
             }
             Self::InlineBox { content, classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 inline_box_tw(content, style)
             }
             Self::Stack { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
                 stack_tw(elems, style)
             }
             Self::Flow { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
                 flow_tw(elems, style)
             }
             Self::TestImage { classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 image_tw(test_pattern_handle(), style)
             }
             Self::Text { content, classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 text_tw(*content, style).into()
             }
             Self::Button { classes, child } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                button_tw(child.to_iced_with(viewport_width, is_dark), style)
-                    .on_press(())
-                    .into()
+                let style = resolve(classes);
+                button_tw(child.to_iced_vp(vp), style).on_press(()).into()
             }
             Self::List { classes, children } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
                 list_tw(elems, style)
             }
             Self::ListItem { content, classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 list_item_tw(*content, style)
             }
-            Self::ThemeScope { is_dark: d, child } => child.to_iced_with(viewport_width, *d),
+            Self::ThemeScope { is_dark: d, child } => {
+                let mut sub = *vp;
+                sub.is_dark = *d;
+                child.to_iced_vp(&sub)
+            }
             Self::Table {
                 classes,
                 caption,
                 rows,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 let iced_rows = rows.iter().map(|r| {
-                    let rstyle = iss_core::parse_classes(r.classes)
-                        .expect("valid fixture classes")
-                        .resolve(viewport_width, is_dark);
+                    let rstyle = resolve(r.classes);
                     let cells = r.cells.iter().map(|c| {
-                        let cstyle = iss_core::parse_classes(c.classes)
-                            .expect("valid fixture classes")
-                            .resolve(viewport_width, is_dark);
-                        let elem = c.child.to_iced_with(viewport_width, is_dark);
+                        let cstyle = resolve(c.classes);
+                        let elem = c.child.to_iced_vp(vp);
                         if c.is_header {
                             table_header_cell_tw(elem, cstyle)
                         } else {
@@ -601,10 +604,8 @@ impl ParityNode {
                     table_row_tw(cells, rstyle)
                 });
                 if let Some((cap_cls, cap_node)) = caption {
-                    let cap_style = iss_core::parse_classes(cap_cls)
-                        .expect("valid fixture classes")
-                        .resolve(viewport_width, is_dark);
-                    let cap = table_caption_tw(cap_node.to_iced_with(viewport_width, is_dark), cap_style);
+                    let cap_style = resolve(cap_cls);
+                    let cap = table_caption_tw(cap_node.to_iced_vp(vp), cap_style);
                     table_with_caption_tw(cap, iced_rows, style)
                 } else {
                     table_tw(iced_rows, style)
@@ -615,11 +616,10 @@ impl ParityNode {
                 time_secs,
                 child,
             } => {
-                let ctx = IssContext::with_theme(viewport_width, is_dark)
-                    .with_animation_time(*time_secs);
+                let ctx = IssContext::from_viewport(*vp).with_animation_time(*time_secs);
                 let style = ctx.resolve(*classes);
                 let inner: ParityElement = match child {
-                    Some(c) => c.to_iced_with(viewport_width, is_dark),
+                    Some(c) => c.to_iced_vp(vp),
                     None => Space::new(0, 0).into(),
                 };
                 box_tw(inner, style)
@@ -630,41 +630,37 @@ impl ParityNode {
                 elapsed_ms,
                 child,
             } => {
-                let from_s = iss_core::parse_classes(from_classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let to_s = iss_core::parse_classes(to_classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let from_s = resolve(from_classes);
+                let to_s = resolve(to_classes);
                 let style = interpolate_styles(from_s, to_s, *elapsed_ms);
                 let inner: ParityElement = match child {
-                    Some(c) => c.to_iced_with(viewport_width, is_dark),
+                    Some(c) => c.to_iced_vp(vp),
                     None => Space::new(0, 0).into(),
                 };
                 box_tw(inner, style)
             }
             Self::Svg { scene, classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 svg_tw(scene.clone(), style)
             }
-            Self::ViewportScope { width, child } => child.to_iced_with(*width, is_dark),
+            Self::ViewportScope { width, child } => {
+                let mut sub = *vp;
+                sub.width = *width;
+                child.to_iced_vp(&sub)
+            }
             Self::StatefulBox {
                 classes,
                 state,
                 child,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 let eff_state = if child.is_none() {
-                    state.empty()
+                    state.clone().empty()
                 } else {
-                    *state
+                    state.clone()
                 };
                 let inner: ParityElement = match child {
-                    Some(c) => c.to_iced_with(viewport_width, is_dark),
+                    Some(c) => c.to_iced_vp(vp),
                     None => Space::new(0, 0).into(),
                 };
                 box_tw_state(inner, style, eff_state)
@@ -674,71 +670,46 @@ impl ParityNode {
                 state,
                 children,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
-                row_tw_state(elems, style, *state)
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                row_tw_state(elems, style, state.clone())
             }
             Self::StatefulCol {
                 classes,
                 state,
                 children,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
-                col_tw_state(elems, style, *state)
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                col_tw_state(elems, style, state.clone())
             }
             Self::StatefulGrid {
                 classes,
                 state,
                 children,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                let elems: Vec<ParityElement> = children
-                    .iter()
-                    .map(|c| c.to_iced_with(viewport_width, is_dark))
-                    .collect();
-                grid_tw_state(elems, style, *state)
+                let style = resolve(classes);
+                let elems: Vec<ParityElement> = children.iter().map(|c| c.to_iced_vp(vp)).collect();
+                grid_tw_state(elems, style, state.clone())
             }
             Self::NativeButton { classes, child } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                button(child.to_iced_with(viewport_width, is_dark))
-                    .on_press(())
-                    .tw(style)
+                let style = resolve(classes);
+                button(child.to_iced_vp(vp)).on_press(()).tw(style)
             }
             Self::NativeText { content, classes } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 text(*content).tw(style)
             }
             Self::NativeContainer { classes, child } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                container(child.to_iced_with(viewport_width, is_dark)).tw(style)
+                let style = resolve(classes);
+                container(child.to_iced_vp(vp)).tw(style)
             }
             Self::NativeCheckbox {
                 label,
                 checked,
                 classes,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
+                let style = resolve(classes);
                 checkbox(*label, *checked).on_toggle(|_| ()).tw(style)
             }
             Self::NativeTextInput {
@@ -746,10 +717,37 @@ impl ParityNode {
                 value,
                 classes,
             } => {
-                let style = iss_core::parse_classes(classes)
-                    .expect("valid fixture classes")
-                    .resolve(viewport_width, is_dark);
-                text_input(placeholder, value).on_input(|_| ()).tw(style)
+                let style = resolve(classes);
+                if value.is_empty() && style.as_style_ref().has_pseudo_element(iss::PseudoElement::Placeholder) {
+                    text_input(placeholder, value)
+                        .on_input(|_| ())
+                        .tw_state(style, IssNodeState::new().placeholder_shown())
+                } else {
+                    text_input(placeholder, value).on_input(|_| ()).tw(style)
+                }
+            }
+            Self::DirScope { dir, child } => {
+                let inner = child.to_iced_vp(vp);
+                if dir.is_rtl() {
+                    dir_rtl(inner)
+                } else {
+                    dir_ltr(inner)
+                }
+            }
+            Self::MediaScope {
+                width,
+                height,
+                reduced_motion,
+                contrast,
+                forced_colors,
+                child,
+            } => {
+                let sub = IssViewport::with_size(*width, *height)
+                    .with_theme_flag(vp.is_dark)
+                    .with_reduced_motion(*reduced_motion)
+                    .with_contrast(*contrast)
+                    .with_forced_colors(*forced_colors);
+                child.to_iced_vp(&sub)
             }
         }
     }

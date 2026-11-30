@@ -13,6 +13,7 @@ use crate::decorators::{
 use crate::flex_grid::FlexGridItemMeta;
 use crate::iss_box::{IssBox, IssBoxConfig, IssBoxExtras, IssItemMeta, PosMode};
 use crate::layout_m5::IssHidden;
+use crate::pseudo::IssPseudoBox;
 use crate::selector_box::IssSelectorBox;
 use crate::selector_ctx::IssNodeState;
 use crate::{
@@ -227,7 +228,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     wrap_in_styled_container_with_state(
         content,
@@ -258,7 +261,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let is_empty = forced_state.flags().contains(NodeStateFlags::EMPTY);
     let inner = if !content_is_layout_delegate
@@ -276,9 +281,51 @@ where
         align_x_override,
         align_y_override,
         skip_user_padding,
-        forced_state.flags(),
+        forced_state,
         content_is_layout_delegate,
         is_empty,
+    )
+    .into()
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn wrap_in_pseudo_box<'a, Message, Theme, Renderer>(
+    content: Element<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    align_x_override: Option<alignment::Horizontal>,
+    align_y_override: Option<alignment::Vertical>,
+    skip_user_padding: bool,
+    forced_state: IssNodeState,
+    content_is_layout_delegate: bool,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    let inner = if !content_is_layout_delegate
+        && style.has_direct_child_entries()
+        && content.as_widget().tag()
+            != iced::advanced::widget::tree::Tag::of::<crate::selector_ctx::IssSelectorTreeState>()
+    {
+        IssSelectorBox::direct_child_host(content).into()
+    } else {
+        content
+    };
+    IssPseudoBox::new(
+        inner,
+        style.clone().into_owned(),
+        align_x_override,
+        align_y_override,
+        skip_user_padding,
+        forced_state,
+        content_is_layout_delegate,
     )
     .into()
 }
@@ -470,7 +517,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     // Ultra-fast single-check path for plain `FeatureFlags::NONE` static boxes:
     // skips selector checks, hidden/sr-only checks, cold layout lookups, and hover scans.
@@ -483,7 +532,22 @@ where
         return build_hot_native_container(content, style, content_is_layout_delegate);
     }
 
-    if style.has_selector_features() || !forced_state.is_empty() {
+    if style.has_before_or_after() {
+        return wrap_in_pseudo_box(
+            content,
+            style,
+            align_x_override,
+            align_y_override,
+            skip_user_padding,
+            forced_state,
+            content_is_layout_delegate,
+        );
+    }
+
+    if style.has_selector_features()
+        || !forced_state.is_empty()
+        || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
+    {
         return wrap_in_selector_box(
             content,
             style,
@@ -631,7 +695,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let cfg = build_iss_box_config_and_inner(
         style,
@@ -969,9 +1035,15 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
-    box_tw_state(content, classes, IssNodeState::NONE)
+    let style = classes.into_iss();
+    if style.features().is_none() && style.variants().is_empty() {
+        return build_hot_native_container(content.into(), &style, false);
+    }
+    box_tw_state(content, style, IssNodeState::NONE)
 }
 
 /// Like [`box_tw`], with an explicit deterministic [`IssNodeState`] (e.g. `hovered`, `checked`,
@@ -987,7 +1059,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.features().is_none() && style.variants().is_empty() && state.is_empty() {
@@ -1026,7 +1100,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     let align_x = match style.justify_content() {
@@ -1053,7 +1129,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     col_tw_impl(children, &classes.into_iss(), true)
 }
@@ -1069,7 +1147,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     row_tw_impl(children, &classes.into_iss(), true)
 }

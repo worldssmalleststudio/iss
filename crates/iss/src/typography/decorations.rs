@@ -15,15 +15,19 @@ use iced::{mouse, Background, Color, Element, Length, Pixels, Point, Rectangle, 
 
 use iss_core::{
     BgClip, ContentValue, FeatureFlags, FontVariantNumeric, IssLength, LineClamp, LineHeight,
-    StyleRef, TextAlign, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-    TextUnderlineOffset, WhiteSpace,
+    PseudoElement, SelectorEvalContext, StyleRef, TextAlign, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextUnderlineOffset, WhiteSpace,
 };
 
+use crate::decorators::corners_to_radius;
+use crate::pseudo::{extract_first_pseudo_config, extract_inline_pseudo_run};
+use crate::selector_ctx::IssNodeState;
 use crate::to_iced_color;
 use super::extended::{quick_hash, ExtendedConfig, ExtendedState, ExtendedText};
 use super::{
     apply_text_transform_cow, current_list_inside_indent, normalize_whitespace_cow,
-    resolve_fast_wrapping, resolve_horizontal_align, resolve_iced_font,
+    resolve_fast_wrapping, resolve_horizontal_align, resolve_horizontal_align_dir,
+    resolve_iced_font,
 };
 
 
@@ -208,19 +212,69 @@ where
         };
 
         let draw_lines = |renderer: &mut Renderer, clip: Rectangle| {
+            if let Some(ref dc) = state.drop_cap {
+                if let Some(bg) = dc.bg {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: Rectangle {
+                                x: bounds.x + dc.box_rect.x,
+                                y: bounds.y + dc.box_rect.y,
+                                width: dc.box_rect.width,
+                                height: dc.box_rect.height,
+                            },
+                            border: Border {
+                                color: Color::TRANSPARENT,
+                                width: 0.0,
+                                radius: corners_to_radius(dc.radius),
+                            },
+                            shadow: Shadow::default(),
+                        },
+                        Background::Color(bg),
+                    );
+                }
+                renderer.fill_paragraph(
+                    &dc.para,
+                    Point::new(bounds.x + dc.x, bounds.y + dc.y),
+                    dc.color.unwrap_or(color),
+                    clip,
+                );
+            }
             for (idx, line) in state.lines.iter().enumerate() {
                 let avail_w = (bounds.width - line.indent).max(0.0);
-                let align_x = match self.cfg.text_align {
-                    TextAlign::Center => ((avail_w - line.width) * 0.5).max(0.0),
-                    TextAlign::Right | TextAlign::End => (avail_w - line.width).max(0.0),
-                    _ => 0.0,
+                let align_x = match resolve_horizontal_align_dir(
+                    Some(self.cfg.text_align),
+                    state.cached_rtl,
+                ) {
+                    alignment::Horizontal::Center => ((avail_w - line.width) * 0.5).max(0.0),
+                    alignment::Horizontal::Right => (avail_w - line.width).max(0.0),
+                    alignment::Horizontal::Left => 0.0,
                 };
                 let lx = bounds.x + line.indent + align_x;
                 let ly = bounds.y + (idx as f32) * state.line_h_px;
                 let ty = ly + text_y_cal;
                 for (span_idx, span) in line.spans.iter().enumerate() {
+                    if let Some((bg, pad, rad, bw, bh)) = span.bg_box {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds: Rectangle {
+                                    x: lx + span.x_offset - pad[3],
+                                    y: ly + span.y_offset - pad[0],
+                                    width: bw,
+                                    height: bh,
+                                },
+                                border: Border {
+                                    color: Color::TRANSPARENT,
+                                    width: 0.0,
+                                    radius: corners_to_radius(rad),
+                                },
+                                shadow: Shadow::default(),
+                            },
+                            Background::Color(bg),
+                        );
+                    }
+                    let base_span_color = span.color_override.unwrap_or(color);
                     let span_color = if let Some(ref cb) = self.cfg.bg_clip_gradient {
-                        if color.a < 0.999 {
+                        if base_span_color.a < 0.999 {
                             let sx = lx + span.x_offset + span.para.min_width() * 0.5;
                             let sy = ly + state.line_h_px * 0.5;
                             let g = crate::backgrounds::sample_bg_gradient_color(
@@ -230,27 +284,27 @@ where
                                 sy,
                                 self.cfg.opacity,
                             );
-                            if color.a < 0.001 {
+                            if base_span_color.a < 0.001 {
                                 g
                             } else {
-                                let inv = 1.0 - color.a;
-                                let out_a = (color.a + g.a * inv).clamp(0.0, 1.0);
+                                let inv = 1.0 - base_span_color.a;
+                                let out_a = (base_span_color.a + g.a * inv).clamp(0.0, 1.0);
                                 if out_a <= 1e-6 {
                                     Color::TRANSPARENT
                                 } else {
                                     Color::from_rgba(
-                                        (color.r * color.a + g.r * g.a * inv) / out_a,
-                                        (color.g * color.a + g.g * g.a * inv) / out_a,
-                                        (color.b * color.a + g.b * g.a * inv) / out_a,
+                                        (base_span_color.r * base_span_color.a + g.r * g.a * inv) / out_a,
+                                        (base_span_color.g * base_span_color.a + g.g * g.a * inv) / out_a,
+                                        (base_span_color.b * base_span_color.a + g.b * g.a * inv) / out_a,
                                         out_a,
                                     )
                                 }
                             }
                         } else {
-                            color
+                            base_span_color
                         }
                     } else {
-                        color
+                        base_span_color
                     };
                     if !text_shadows.is_empty() {
                         let span_hash = base_text_hash
@@ -259,7 +313,7 @@ where
                         crate::effects::draw_paragraph_text_shadow(
                             renderer,
                             &span.para,
-                            Point::new(lx + span.x_offset, ty),
+                            Point::new(lx + span.x_offset, ty + span.y_offset),
                             clip,
                             span_hash,
                             &text_shadows,
@@ -267,7 +321,7 @@ where
                     }
                     renderer.fill_paragraph(
                         &span.para,
-                        Point::new(lx + span.x_offset, ty),
+                        Point::new(lx + span.x_offset, ty + span.y_offset),
                         span_color,
                         clip,
                     );
@@ -301,7 +355,7 @@ where
 {
     raw_content: String,
     base_style: Box<iss_core::IssStyle>,
-    forced_states: iss_core::NodeStateFlags,
+    forced_state: IssNodeState,
     class: Theme::Class<'a>,
     _marker: std::marker::PhantomData<Renderer>,
 }
@@ -315,8 +369,10 @@ where
     fn build_extended(&self) -> Option<ExtendedText<'a, Theme, Renderer>> {
         let is_empty = self.raw_content.is_empty();
         let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
-            self.forced_states,
+            self.forced_state.flags(),
+            self.forced_state.attrs(),
             iss_core::NodeStateFlags::NONE,
+            &[],
             is_empty,
         );
         let resolved = crate::selector_ctx::resolve_cascaded_style(
@@ -329,7 +385,13 @@ where
         if sref.is_hidden() || sref.is_sr_only() {
             return None;
         }
-        let ext = IssText::from_style_forced_extended(self.raw_content.clone(), &sref);
+        let ext = IssText::from_style_opts_with_ctx(
+            self.raw_content.clone(),
+            &sref,
+            &self.base_style.as_style_ref(),
+            Some(&ctx),
+            true,
+        );
         match ext.inner {
             IssTextInner::Extended(e) => Some(e),
             _ => None,
@@ -432,11 +494,63 @@ where
     Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
     Renderer: adv_text::Renderer<Font = Font>,
 {
+    #[inline]
     pub(crate) fn from_style(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
     ) -> Self {
-        Self::from_style_with_state(content, style, iss_core::NodeStateFlags::NONE)
+        if style.features().is_none()
+            && !style.is_hidden()
+            && !style.truncate()
+            && !matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
+        {
+            return Self::build_fast_text(content, style);
+        }
+        Self::from_style_with_state(content, style, IssNodeState::NONE)
+    }
+
+    #[inline]
+    fn build_fast_text(
+        content: impl text::IntoFragment<'a>,
+        style: &StyleRef<'_>,
+    ) -> Self {
+        let fast_wrapping = resolve_fast_wrapping(style);
+        let mut t = Text::new(content).shaping(text::Shaping::Advanced);
+        if let Some(sz) = style.font_size() {
+            t = t.size(sz);
+        }
+        if let Some(lh) = style.resolved_line_height() {
+            let iced_lh = match (lh, style.font_size()) {
+                (LineHeight::Relative(r), Some(sz)) => {
+                    text::LineHeight::Absolute(Pixels((sz * r).round()))
+                }
+                _ => crate::to_iced_line_height(lh),
+            };
+            t = t.line_height(iced_lh);
+        }
+        if let Some(font) = resolve_iced_font(style) {
+            t = t.font(font);
+        }
+        if let Some(color) = style.resolved_text_color(None) {
+            t = t.color(to_iced_color(color));
+        }
+        if let Some(align) = style.text_align() {
+            t = t.align_x(resolve_horizontal_align(Some(align)));
+        }
+        if fast_wrapping != text::Wrapping::Word {
+            t = t.wrapping(fast_wrapping);
+        }
+        if let Some(w) = style.effective_width() {
+            if fast_wrapping != text::Wrapping::None {
+                t = t.width(length_for_text(w));
+            }
+        }
+        if let Some(h) = style.effective_height() {
+            t = t.height(length_for_text(h));
+        }
+        Self {
+            inner: IssTextInner::Fast(t),
+        }
     }
 
     #[cold]
@@ -444,14 +558,14 @@ where
     fn from_style_dynamic(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
-        forced_states: iss_core::NodeStateFlags,
+        forced_state: IssNodeState,
     ) -> Self {
         let frag = content.into_fragment();
         Self {
             inner: IssTextInner::Dynamic(Box::new(DynamicText {
                 raw_content: frag.into_owned(),
                 base_style: Box::new(style.clone().into_owned()),
-                forced_states,
+                forced_state,
                 class: Theme::default(),
                 _marker: std::marker::PhantomData,
             })),
@@ -462,10 +576,14 @@ where
     pub(crate) fn from_style_with_state(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
-        forced_states: iss_core::NodeStateFlags,
+        forced_state: IssNodeState,
     ) -> Self {
-        if style.has_selector_features() || !forced_states.is_empty() {
-            return Self::from_style_dynamic(content, style, forced_states);
+        if style.has_selector_features()
+            || !forced_state.is_empty()
+            || (matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
+                && !style.rtl_flipped())
+        {
+            return Self::from_style_dynamic(content, style, forced_state);
         }
         Self::from_style_opts(content, style, false)
     }
@@ -484,9 +602,20 @@ where
         Self::from_style_opts(content, style, true)
     }
 
+    #[inline]
     fn from_style_opts(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
+        force_extended: bool,
+    ) -> Self {
+        Self::from_style_opts_with_ctx(content, style, style, None, force_extended)
+    }
+
+    fn from_style_opts_with_ctx(
+        content: impl text::IntoFragment<'a>,
+        style: &StyleRef<'_>,
+        pseudo_source: &StyleRef<'_>,
+        ctx: Option<&SelectorEvalContext>,
         force_extended: bool,
     ) -> Self {
         if style.is_hidden() || style.is_sr_only() {
@@ -495,50 +624,22 @@ where
             };
         }
 
+        let has_text_pseudos = pseudo_source
+            .features()
+            .contains(FeatureFlags::HAS_PSEUDO_ELEMENT)
+            && (pseudo_source.has_pseudo_element(PseudoElement::FirstLine)
+                || pseudo_source.has_pseudo_element(PseudoElement::FirstLetter)
+                || pseudo_source.has_before_or_after());
+
         let needs_extended = force_extended
             || style.features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY)
-            || style.truncate();
-
-        let fast_wrapping = resolve_fast_wrapping(style);
+            || style.truncate()
+            || has_text_pseudos;
 
         if !needs_extended {
-            let mut t = Text::new(content).shaping(text::Shaping::Advanced);
-            if let Some(sz) = style.font_size() {
-                t = t.size(sz);
-            }
-            if let Some(lh) = style.resolved_line_height() {
-                let iced_lh = match (lh, style.font_size()) {
-                    (LineHeight::Relative(r), Some(sz)) => {
-                        text::LineHeight::Absolute(Pixels((sz * r).round()))
-                    }
-                    _ => crate::to_iced_line_height(lh),
-                };
-                t = t.line_height(iced_lh);
-            }
-            if let Some(font) = resolve_iced_font(style) {
-                t = t.font(font);
-            }
-            if let Some(color) = style.resolved_text_color(None) {
-                t = t.color(to_iced_color(color));
-            }
-            if let Some(align) = style.text_align() {
-                t = t.align_x(resolve_horizontal_align(Some(align)));
-            }
-            if fast_wrapping != text::Wrapping::Word {
-                t = t.wrapping(fast_wrapping);
-            }
-            if let Some(w) = style.effective_width() {
-                if fast_wrapping != text::Wrapping::None {
-                    t = t.width(length_for_text(w));
-                }
-            }
-            if let Some(h) = style.effective_height() {
-                t = t.height(length_for_text(h));
-            }
-            return Self {
-                inner: IssTextInner::Fast(t),
-            };
+            return Self::build_fast_text(content, style);
         }
+        let fast_wrapping = resolve_fast_wrapping(style);
 
         let frag = content.into_fragment();
         let raw_content: Cow<'a, str> = match style.content_value() {
@@ -593,6 +694,26 @@ where
             resolved_text_col.map(to_iced_color)
         };
 
+        let (first_pseudo, before_run, after_run) = if has_text_pseudos {
+            let fallback_ctx;
+            let eval_ctx = match ctx {
+                Some(c) => c,
+                None => {
+                    fallback_ctx = SelectorEvalContext::new();
+                    &fallback_ctx
+                }
+            };
+            (
+                extract_first_pseudo_config(pseudo_source, eval_ctx),
+                extract_inline_pseudo_run(pseudo_source, PseudoElement::Before, eval_ctx)
+                    .map(Box::new),
+                extract_inline_pseudo_run(pseudo_source, PseudoElement::After, eval_ctx)
+                    .map(Box::new),
+            )
+        } else {
+            (None, None, None)
+        };
+
         let cfg = ExtendedConfig {
             content: transformed,
             width,
@@ -640,6 +761,9 @@ where
                 .map(Box::new),
             has_text_shadow_prop: style.text_shadow().is_some(),
             opacity: style.opacity().unwrap_or(1.0),
+            first_pseudo,
+            before_run,
+            after_run,
         };
 
         Self {

@@ -544,7 +544,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll))

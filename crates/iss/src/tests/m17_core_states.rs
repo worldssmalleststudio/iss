@@ -125,8 +125,13 @@ fn milestone17_with_group_state_and_table_row_structural_construction() {
         let s = tw!("bg-zinc-800 group-hover:bg-sky-500 group-hover/card:border-amber-400 in-focus:text-white")
             .into_iss()
             .into_owned();
-        let (ctx, desc, direct) =
-            crate::selector_ctx::snapshot_current_selector_env(NodeStateFlags::NONE, NodeStateFlags::NONE, false);
+        let (ctx, desc, direct) = crate::selector_ctx::snapshot_current_selector_env(
+            NodeStateFlags::NONE,
+            &[],
+            NodeStateFlags::NONE,
+            &[],
+            false,
+        );
         crate::selector_ctx::resolve_cascaded_style(&s, &ctx, &desc, &direct)
     });
     assert_eq!(resolved.as_style_ref().bg(), Some(palette::SKY_500));

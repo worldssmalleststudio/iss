@@ -22,10 +22,10 @@ macro_rules! impl_layout_builders {
             #[inline] pub fn pb_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Pad { mask: 0b0100, px: px.to_px_raw() }); self }
             #[inline] pub fn pl(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Pad { mask: 0b1000, px: u.to_px() }); self }
             #[inline] pub fn pl_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Pad { mask: 0b1000, px: px.to_px_raw() }); self }
-            #[inline] pub fn ps(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Pad { mask: 0b1000, px: u.to_px() }); self }
-            #[inline] pub fn ps_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Pad { mask: 0b1000, px: px.to_px_raw() }); self }
-            #[inline] pub fn pe(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Pad { mask: 0b0010, px: u.to_px() }); self }
-            #[inline] pub fn pe_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Pad { mask: 0b0010, px: px.to_px_raw() }); self }
+            #[inline] pub fn ps(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::PadLogical { mask: 0b01, px: u.to_px() }); self }
+            #[inline] pub fn ps_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::PadLogical { mask: 0b01, px: px.to_px_raw() }); self }
+            #[inline] pub fn pe(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::PadLogical { mask: 0b10, px: u.to_px() }); self }
+            #[inline] pub fn pe_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::PadLogical { mask: 0b10, px: px.to_px_raw() }); self }
 
             // --- Spacing: Margin (physical + logical, positive + negative, auto) ---
             #[inline] pub fn m(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b11111, px: u.to_px() }); self }
@@ -39,8 +39,8 @@ macro_rules! impl_layout_builders {
             #[inline] pub fn mr_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b0010)); self }
             #[inline] pub fn mb_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b0100)); self }
             #[inline] pub fn ml_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b1000)); self }
-            #[inline] pub fn ms_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b1000)); self }
-            #[inline] pub fn me_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b0010)); self }
+            #[inline] pub fn ms_auto(mut self) -> Self { self.push_op(StyleOp::MarginAutoLogical(0b01)); self }
+            #[inline] pub fn me_auto(mut self) -> Self { self.push_op(StyleOp::MarginAutoLogical(0b10)); self }
             #[inline] pub fn my(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b00101, px: u.to_px() }); self }
             #[inline] pub fn my_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b00101, px: px.to_px_raw() }); self }
             #[inline] pub fn mt(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b00001, px: u.to_px() }); self }
@@ -51,10 +51,10 @@ macro_rules! impl_layout_builders {
             #[inline] pub fn mb_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b00100, px: px.to_px_raw() }); self }
             #[inline] pub fn ml(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: u.to_px() }); self }
             #[inline] pub fn ml_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: px.to_px_raw() }); self }
-            #[inline] pub fn ms(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: u.to_px() }); self }
-            #[inline] pub fn ms_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: px.to_px_raw() }); self }
-            #[inline] pub fn me(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b10010, px: u.to_px() }); self }
-            #[inline] pub fn me_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b10010, px: px.to_px_raw() }); self }
+            #[inline] pub fn ms(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10001, px: u.to_px() }); self }
+            #[inline] pub fn ms_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10001, px: px.to_px_raw() }); self }
+            #[inline] pub fn me(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10010, px: u.to_px() }); self }
+            #[inline] pub fn me_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MarginLogical { mask: 0b10010, px: px.to_px_raw() }); self }
             #[inline] pub fn space_x(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::SpaceX(u.to_px())); self }
             #[inline] pub fn space_x_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::SpaceX(px.to_px_raw())); self }
             #[inline] pub fn space_y(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::SpaceY(u.to_px())); self }

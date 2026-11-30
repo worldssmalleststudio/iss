@@ -596,7 +596,9 @@ impl<'a, Message, Theme, Renderer> From<IssTable<'a, Message, Theme, Renderer>>
 where
     Message: 'a,
     Theme: 'a,
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
 {
     fn from(t: IssTable<'a, Message, Theme, Renderer>) -> Self {
         Element::new(t)
@@ -645,7 +647,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {
@@ -686,7 +690,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {

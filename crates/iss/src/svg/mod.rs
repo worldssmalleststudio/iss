@@ -420,7 +420,9 @@ pub(super) fn color_to_rgba8(c: Color) -> [u8; 4] {
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for IssSvg
 where
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
 {
     fn size(&self) -> Size<Length> {
         Size::new(self.width, self.height)
@@ -519,7 +521,9 @@ impl<'a, Message, Theme, Renderer> From<IssSvg> for Element<'a, Message, Theme, 
 where
     Message: 'a,
     Theme: 'a,
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
 {
     fn from(svg: IssSvg) -> Self {
         Element::new(svg)
@@ -537,7 +541,9 @@ where
     Theme: container::Catalog + scrollable::Catalog + 'a,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {
@@ -603,7 +609,10 @@ where
     <Theme as widget_svg::Catalog>::Class<'a>: From<widget_svg::StyleFn<'a, Theme>>,
     <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: adv_svg::Renderer + adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    Renderer: adv_svg::Renderer
+        + iced::advanced::text::Renderer<Font = iced::font::Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
 {
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {

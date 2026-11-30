@@ -425,6 +425,22 @@ pub const fn compute_features_all(
         }
     }
 
+    let has_logical_hot = matches!(
+        hot.flags.text_align(),
+        Some(TextAlign::Start | TextAlign::End)
+    );
+    let has_logical_cold = match cold {
+        Some(c) => {
+            c.has_logical_bits()
+                || matches!(c.float(), Some(super::Float::Start | super::Float::End))
+                || matches!(c.clear(), Some(super::Clear::Start | super::Clear::End))
+        }
+        None => false,
+    };
+    if has_logical_hot || has_logical_cold {
+        bits |= FeatureFlags::HAS_LOGICAL_PROPS.0;
+    }
+
     FeatureFlags(bits)
 }
 

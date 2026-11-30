@@ -402,36 +402,52 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
     }
 
     // Per-side, logical, and uniform border widths & colors: border-t/r/b/l/x/y/s/e-*, border-*
-    for (prefix, mask) in [
-        ("border-t-", 0b0001u8),
-        ("border-r-", 0b0010u8),
-        ("border-b-", 0b0100u8),
-        ("border-l-", 0b1000u8),
-        ("border-x-", 0b1010u8),
-        ("border-y-", 0b0101u8),
-        ("border-s-", 0b1000u8),
-        ("border-e-", 0b0010u8),
+    for (prefix, mask, is_logical) in [
+        ("border-t-", 0b0001u8, false),
+        ("border-r-", 0b0010u8, false),
+        ("border-b-", 0b0100u8, false),
+        ("border-l-", 0b1000u8, false),
+        ("border-x-", 0b1010u8, false),
+        ("border-y-", 0b0101u8, false),
+        ("border-s-", 0b0001u8, true),
+        ("border-e-", 0b0010u8, true),
     ] {
         if let Some(rest) = token.strip_prefix(prefix) {
             if rest == "inherit" {
-                style.set_border_side_color_keyword(mask, BorderColorKeyword::Inherit);
+                if is_logical {
+                    style.set_border_side_color_keyword_logical(mask, BorderColorKeyword::Inherit);
+                } else {
+                    style.set_border_side_color_keyword(mask, BorderColorKeyword::Inherit);
+                }
                 return Ok(true);
             }
             if rest == "current" {
-                style.set_border_side_color_keyword(mask, BorderColorKeyword::Current);
+                if is_logical {
+                    style.set_border_side_color_keyword_logical(mask, BorderColorKeyword::Current);
+                } else {
+                    style.set_border_side_color_keyword(mask, BorderColorKeyword::Current);
+                }
                 return Ok(true);
             }
             if let Some(w) = parse_border_width(rest) {
-                style.set_border_widths(
-                    ((mask & 1) != 0).then_some(w),
-                    ((mask & 2) != 0).then_some(w),
-                    ((mask & 4) != 0).then_some(w),
-                    ((mask & 8) != 0).then_some(w),
-                );
+                if is_logical {
+                    style.set_border_width_logical(mask, w);
+                } else {
+                    style.set_border_widths(
+                        ((mask & 1) != 0).then_some(w),
+                        ((mask & 2) != 0).then_some(w),
+                        ((mask & 4) != 0).then_some(w),
+                        ((mask & 8) != 0).then_some(w),
+                    );
+                }
                 return Ok(true);
             }
             if let Some(color) = parse_color_token(rest) {
-                style.set_border_side_color(mask, color);
+                if is_logical {
+                    style.set_border_side_color_logical(mask, color);
+                } else {
+                    style.set_border_side_color(mask, color);
+                }
                 return Ok(true);
             }
             return Err(ParseError::unknown(raw_token));
@@ -508,6 +524,24 @@ pub(super) fn try_apply_bg_border_outline_prefix<T: StyleSink>(
     }
 
     Ok(false)
+}
+
+pub(super) fn parse_rounded_token_logical(token: &str) -> Option<([Option<f32>; 4], bool)> {
+    let corners = parse_rounded_token(token)?;
+    let is_logical = matches!(
+        token,
+        "rounded-s" | "rounded-e" | "rounded-ss" | "rounded-se" | "rounded-ee" | "rounded-es"
+    ) || token
+        .strip_prefix("rounded-")
+        .is_some_and(|rest| {
+            rest.starts_with("s-")
+                || rest.starts_with("e-")
+                || rest.starts_with("ss-")
+                || rest.starts_with("se-")
+                || rest.starts_with("ee-")
+                || rest.starts_with("es-")
+        });
+    Some((corners, is_logical))
 }
 
 pub(super) fn parse_rounded_token(token: &str) -> Option<[Option<f32>; 4]> {

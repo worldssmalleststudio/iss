@@ -480,7 +480,11 @@ impl<'a> StyleRef<'a> {
             } else {
                 decls
             };
-            rules.push(format!("{sel} {{ {body}; }}"));
+            let mut rule = format!("{sel} {{ {body}; }}");
+            for at_rule in selectors::collect_media_at_rules(&chain).into_iter().rev() {
+                rule = format!("{at_rule} {{ {rule} }}");
+            }
+            rules.push(rule);
         }
         rules
     }

@@ -239,12 +239,32 @@ pub fn resolve_fast_wrapping(style: &StyleRef<'_>) -> text::Wrapping {
     text::Wrapping::Word
 }
 
-/// Resolves horizontal alignment for Iced `Text`.
+/// Resolves horizontal alignment for Iced `Text` (LTR default).
 #[inline]
 pub fn resolve_horizontal_align(align: Option<TextAlign>) -> alignment::Horizontal {
+    resolve_horizontal_align_dir(align, false)
+}
+
+/// Resolves horizontal alignment for Iced `Text`, flipping logical `start`/`end` when `rtl == true`.
+#[inline]
+pub fn resolve_horizontal_align_dir(align: Option<TextAlign>, rtl: bool) -> alignment::Horizontal {
     match align {
         Some(TextAlign::Center) => alignment::Horizontal::Center,
-        Some(TextAlign::Right | TextAlign::End) => alignment::Horizontal::Right,
+        Some(TextAlign::Right) => alignment::Horizontal::Right,
+        Some(TextAlign::Start) => {
+            if rtl {
+                alignment::Horizontal::Right
+            } else {
+                alignment::Horizontal::Left
+            }
+        }
+        Some(TextAlign::End) => {
+            if rtl {
+                alignment::Horizontal::Left
+            } else {
+                alignment::Horizontal::Right
+            }
+        }
         _ => alignment::Horizontal::Left,
     }
 }

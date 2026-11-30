@@ -98,17 +98,29 @@ impl<'a> StyleRef<'a> {
                 Position::Sticky => String::from("position: sticky"),
             });
         }
+        let lbits = self
+            .cold()
+            .filter(|c| !c.rtl_flipped())
+            .map_or(0, crate::style::ColdLayout::logical_bits);
         if let Some(t) = self.pos_top() {
             decls.push(format!("top: {}", fmt_offset(t)));
         }
         if let Some(r) = self.pos_right() {
-            decls.push(format!("right: {}", fmt_offset(r)));
+            if (lbits & crate::style::ColdLayout::LOGICAL_INSET_END_BIT) != 0 {
+                decls.push(format!("inset-inline-end: {}", fmt_offset(r)));
+            } else {
+                decls.push(format!("right: {}", fmt_offset(r)));
+            }
         }
         if let Some(b) = self.pos_bottom() {
             decls.push(format!("bottom: {}", fmt_offset(b)));
         }
         if let Some(l) = self.pos_left() {
-            decls.push(format!("left: {}", fmt_offset(l)));
+            if (lbits & crate::style::ColdLayout::LOGICAL_INSET_START_BIT) != 0 {
+                decls.push(format!("inset-inline-start: {}", fmt_offset(l)));
+            } else {
+                decls.push(format!("left: {}", fmt_offset(l)));
+            }
         }
         if let Some(z) = self.z_index() {
             match z {
@@ -299,25 +311,56 @@ impl<'a> StyleRef<'a> {
 
         // Spacing: Padding
         if self.has_padding() {
-            let [t, r, b, l] = self.resolved_padding();
-            if t == r && r == b && b == l {
-                decls.push(format!("padding: {}", fmt_px(t)));
-            } else if t == b && l == r {
-                decls.push(format!("padding: {} {}", fmt_px(t), fmt_px(r)));
+            let pad_logical = (lbits
+                & (crate::style::ColdLayout::LOGICAL_PAD_START_BIT
+                    | crate::style::ColdLayout::LOGICAL_PAD_END_BIT))
+                != 0;
+            if pad_logical {
+                if let Some(t) = self.pad_top() {
+                    decls.push(format!("padding-top: {}", fmt_px(t)));
+                }
+                if let Some(b) = self.pad_bottom() {
+                    decls.push(format!("padding-bottom: {}", fmt_px(b)));
+                }
+                if let Some(l) = self.pad_left() {
+                    if (lbits & crate::style::ColdLayout::LOGICAL_PAD_START_BIT) != 0 {
+                        decls.push(format!("padding-inline-start: {}", fmt_px(l)));
+                    } else {
+                        decls.push(format!("padding-left: {}", fmt_px(l)));
+                    }
+                }
+                if let Some(r) = self.pad_right() {
+                    if (lbits & crate::style::ColdLayout::LOGICAL_PAD_END_BIT) != 0 {
+                        decls.push(format!("padding-inline-end: {}", fmt_px(r)));
+                    } else {
+                        decls.push(format!("padding-right: {}", fmt_px(r)));
+                    }
+                }
             } else {
-                decls.push(format!(
-                    "padding: {} {} {} {}",
-                    fmt_px(t),
-                    fmt_px(r),
-                    fmt_px(b),
-                    fmt_px(l)
-                ));
+                let [t, r, b, l] = self.resolved_padding();
+                if t == r && r == b && b == l {
+                    decls.push(format!("padding: {}", fmt_px(t)));
+                } else if t == b && l == r {
+                    decls.push(format!("padding: {} {}", fmt_px(t), fmt_px(r)));
+                } else {
+                    decls.push(format!(
+                        "padding: {} {} {} {}",
+                        fmt_px(t),
+                        fmt_px(r),
+                        fmt_px(b),
+                        fmt_px(l)
+                    ));
+                }
             }
         }
 
         // Spacing: Margin
         let auto_mask = self.margin_auto_mask();
-        if auto_mask != 0 {
+        let margin_logical = (lbits
+            & (crate::style::ColdLayout::LOGICAL_MARGIN_START_BIT
+                | crate::style::ColdLayout::LOGICAL_MARGIN_END_BIT))
+            != 0;
+        if auto_mask != 0 || margin_logical {
             if (auto_mask & 1) != 0 {
                 decls.push(String::from("margin-top: auto"));
             } else if let Some(t) = self.margin_top() {
@@ -328,15 +371,25 @@ impl<'a> StyleRef<'a> {
             } else if let Some(b) = self.margin_bottom() {
                 decls.push(format!("margin-bottom: {}", fmt_px(b)));
             }
+            let l_prop = if (lbits & crate::style::ColdLayout::LOGICAL_MARGIN_START_BIT) != 0 {
+                "margin-inline-start"
+            } else {
+                "margin-left"
+            };
             if (auto_mask & 8) != 0 {
-                decls.push(String::from("margin-left: auto"));
+                decls.push(format!("{l_prop}: auto"));
             } else if let Some(l) = self.margin_left() {
-                decls.push(format!("margin-left: {}", fmt_px(l)));
+                decls.push(format!("{l_prop}: {}", fmt_px(l)));
             }
+            let r_prop = if (lbits & crate::style::ColdLayout::LOGICAL_MARGIN_END_BIT) != 0 {
+                "margin-inline-end"
+            } else {
+                "margin-right"
+            };
             if (auto_mask & 2) != 0 {
-                decls.push(String::from("margin-right: auto"));
+                decls.push(format!("{r_prop}: auto"));
             } else if let Some(r) = self.margin_right() {
-                decls.push(format!("margin-right: {}", fmt_px(r)));
+                decls.push(format!("{r_prop}: {}", fmt_px(r)));
             }
         } else if self.has_margin() {
             let [t, r, b, l] = self.resolved_margin();

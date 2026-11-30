@@ -45,6 +45,7 @@ mod interactivity;
 mod iss_box;
 mod layout_m5;
 mod layout_widgets;
+mod pseudo;
 mod selector_box;
 mod selector_ctx;
 mod svg;
@@ -74,8 +75,12 @@ pub use crate::interactivity::{
 pub use crate::iss_box::IssBox;
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
+pub use crate::pseudo::IssPseudoBox;
 pub use crate::selector_box::IssSelectorBox;
-pub use crate::selector_ctx::{with_group_state, IssGroupState, IssNodeState};
+pub use crate::selector_ctx::{
+    dir_ltr, dir_rtl, with_direction, with_group_state, with_media_prefs, IssDirScope,
+    IssGroupState, IssNodeState,
+};
 pub use crate::svg::{
     svg_handle_tw, svg_tw, IssSvg, SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape,
 };
@@ -92,34 +97,36 @@ pub use iss_core as __private_core;
 pub use iss_core::{
     compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
     format_selector_css, palette, parse_classes, AccentColor, AlignContent, AlignItems, AlignSelf,
-    AnPlusB, AnimationPreset, Appearance, AspectRatio, BackfaceVisibility, BgAttachment,
-    BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
-    BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle,
-    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, CaretColor,
-    ChildPosition, Clear, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdFull,
-    ColdGrid, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdStorage, ColdTextStrings,
-    ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, ColorScheme, Columns,
-    CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, Cursor, DecorationColor, Display,
-    DropShadowPreset, ExtendedVariantEntry, FeatureFlags, FieldSizing, FlexDirection, FlexWrap,
-    Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
-    ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
-    GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset, Isolation,
-    IssColor, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
+    AnPlusB, AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget, BackfaceVisibility,
+    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
+    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
+    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
+    Breakpoint, CaptionSide, CaretColor, ChildPosition, Clear, ColdBackground, ColdBorderOutline,
+    ColdEffects, ColdFilters, ColdFull, ColdGrid, ColdInteractivity, ColdLayout, ColdMotionSvg,
+    ColdStorage, ColdTextStrings, ColdTransforms, ColdTypoStorage, ColdTypoWithStrings,
+    ColdTypography, ColorScheme, Columns, CompactGridTrack, CompactShadow, CompiledStyle,
+    ContentValue, Cursor, DecorationColor, Display, DropShadowPreset, ExtendedVariantEntry,
+    FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
+    FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust, GradientDirection,
+    GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle,
+    Hyphens, InlineStr, InsetShadowPreset, Isolation, IssColor, IssContrast, IssDirection,
+    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
     LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
-    NodeStateFlags, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
-    OverflowWrap, OverscrollBehavior, OwnedExtendedVariants, ParseError, PointerEvents, Position,
-    Px, RadialExtent, RadialShape, Resize, ResolvedStyle, ScrollBehavior, ScrollSnapAlign,
-    ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart, ScrollbarGutter,
-    ScrollbarWidth, SelectorAtom, SelectorChain, SelectorEvalContext, SelectorMarkers, ShadowColor,
-    ShadowPreset, SimpleState, StateStyle, StaticCold, StaticExtendedVariants, StaticTypo,
-    StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint, TableLayout, TextAlign,
-    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
-    TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
-    TouchAction, TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle,
-    TwUnit, UserSelect, VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign,
-    Visibility, WhiteSpace, WillChange, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
-    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref,
+    MixBlendMode, NodeAttr, NodeStateFlags, ObjectFit, ObjectPosition, OptF32, OutlineColor,
+    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, OwnedExtendedVariants, ParseError,
+    PointerEvents, Position, PseudoElement, Px, RadialExtent, RadialShape, Resize, ResolvedStyle,
+    ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType,
+    ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, SelectorAtom, SelectorChain,
+    SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset, SimpleState, StateStyle,
+    StaticCold, StaticExtendedVariants, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef,
+    SvgPaint, TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot, TextTransform,
+    TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior,
+    TransitionProperty, TransitionTiming, TwStyle, TwUnit, UserSelect, VariantBuilder,
+    VariantEntry, VariantKey, VariantStorage, VerticalAlign, ViewportResolveCtx, Visibility,
+    WhiteSpace, WillChange, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
+    MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -229,33 +236,140 @@ pub fn tw_resolve<'s>(
     classes.into_iss().resolve(viewport_width, is_dark)
 }
 
-/// Lightweight viewport + light/dark mode context for resolving responsive and themed styles
-/// across an Iced `view()` tree without duplicating conditional style closures.
+/// Lightweight viewport, direction, theme, and media-preference context for resolving
+/// responsive, themed, `rtl:`/`ltr:`, logical-flipped, and media-query styles across an Iced
+/// `view()` tree without duplicating conditional style closures.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IssViewport {
     pub width: f32,
+    pub height: f32,
     pub is_dark: bool,
+    pub direction: IssDirection,
+    pub reduced_motion: bool,
+    pub contrast: IssContrast,
+    pub forced_colors: bool,
+    pub is_print: bool,
+    pub is_noscript: bool,
 }
 
 impl IssViewport {
     #[inline]
     pub const fn new(width: f32) -> Self {
-        Self { width, is_dark: false }
+        Self {
+            width,
+            height: 0.0,
+            is_dark: false,
+            direction: IssDirection::Ltr,
+            reduced_motion: false,
+            contrast: IssContrast::NoPreference,
+            forced_colors: false,
+            is_print: false,
+            is_noscript: false,
+        }
     }
 
     #[inline]
     pub const fn with_theme(width: f32, is_dark: bool) -> Self {
-        Self { width, is_dark }
+        Self {
+            is_dark,
+            ..Self::new(width)
+        }
+    }
+
+    #[inline]
+    pub const fn with_theme_flag(mut self, is_dark: bool) -> Self {
+        self.is_dark = is_dark;
+        self
     }
 
     #[inline]
     pub const fn dark(width: f32) -> Self {
-        Self { width, is_dark: true }
+        Self {
+            is_dark: true,
+            ..Self::new(width)
+        }
     }
 
     #[inline]
     pub const fn light(width: f32) -> Self {
-        Self { width, is_dark: false }
+        Self::new(width)
+    }
+
+    #[inline]
+    pub const fn with_size(width: f32, height: f32) -> Self {
+        Self {
+            height,
+            ..Self::new(width)
+        }
+    }
+
+    #[inline]
+    pub const fn with_height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    #[inline]
+    pub const fn with_direction(mut self, direction: IssDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    #[inline]
+    pub const fn rtl(mut self) -> Self {
+        self.direction = IssDirection::Rtl;
+        self
+    }
+
+    #[inline]
+    pub const fn ltr(mut self) -> Self {
+        self.direction = IssDirection::Ltr;
+        self
+    }
+
+    #[inline]
+    pub const fn with_reduced_motion(mut self, reduced_motion: bool) -> Self {
+        self.reduced_motion = reduced_motion;
+        self
+    }
+
+    #[inline]
+    pub const fn with_contrast(mut self, contrast: IssContrast) -> Self {
+        self.contrast = contrast;
+        self
+    }
+
+    #[inline]
+    pub const fn with_forced_colors(mut self, forced_colors: bool) -> Self {
+        self.forced_colors = forced_colors;
+        self
+    }
+
+    #[inline]
+    pub const fn with_print(mut self, is_print: bool) -> Self {
+        self.is_print = is_print;
+        self
+    }
+
+    #[inline]
+    pub const fn with_noscript(mut self, is_noscript: bool) -> Self {
+        self.is_noscript = is_noscript;
+        self
+    }
+
+    #[inline]
+    pub const fn to_resolve_ctx(&self) -> ViewportResolveCtx {
+        ViewportResolveCtx {
+            width: self.width,
+            height: self.height,
+            is_dark: self.is_dark,
+            direction: self.direction,
+            reduced_motion: self.reduced_motion,
+            contrast: self.contrast,
+            forced_colors: self.forced_colors,
+            is_print: self.is_print,
+            is_noscript: self.is_noscript,
+        }
     }
 
     #[inline]
@@ -268,10 +382,11 @@ impl IssViewport {
         IssTheme::from_dark(self.is_dark)
     }
 
-    /// Resolves responsive breakpoints and `dark:` overrides in **0 ns** for static styles without variants.
+    /// Resolves responsive breakpoints, `dark:`, `rtl:`/`ltr:`, logical RTL flipping, and
+    /// media preferences in **0 ns** for static LTR styles without variants.
     #[inline]
     pub fn resolve<'s>(&self, classes: impl IntoIss<'s>) -> StyleRef<'s> {
-        classes.into_iss().resolve(self.width, self.is_dark)
+        classes.into_iss().resolve_viewport(&self.to_resolve_ctx())
     }
 
     /// Shorthand alias for [`Self::resolve`].

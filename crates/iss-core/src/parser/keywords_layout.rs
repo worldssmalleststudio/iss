@@ -581,16 +581,24 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             style.set_margin_auto(0b0001);
             true
         }
-        "mr-auto" | "me-auto" => {
+        "mr-auto" => {
             style.set_margin_auto(0b0010);
+            true
+        }
+        "me-auto" => {
+            style.set_margin_auto_logical(0b0010);
             true
         }
         "mb-auto" => {
             style.set_margin_auto(0b0100);
             true
         }
-        "ml-auto" | "ms-auto" => {
+        "ml-auto" => {
             style.set_margin_auto(0b1000);
+            true
+        }
+        "ms-auto" => {
+            style.set_margin_auto_logical(0b0001);
             true
         }
         "space-x-reverse" => {
@@ -749,11 +757,11 @@ pub(super) fn try_apply_layout_keyword<T: StyleSink>(style: &mut T, token: &str)
             true
         }
         "border-s" => {
-            style.set_border_widths(None, None, None, Some(1.0));
+            style.set_border_width_logical(0b0001, 1.0);
             true
         }
         "border-e" => {
-            style.set_border_widths(None, Some(1.0), None, None);
+            style.set_border_width_logical(0b0010, 1.0);
             true
         }
         "border-solid" => {

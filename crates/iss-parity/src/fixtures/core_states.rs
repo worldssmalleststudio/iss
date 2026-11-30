@@ -162,7 +162,7 @@ pub fn page_55_group_peer_relational() -> ParityFixture {
                         ParityNode::text("Group", "text-xs font-semibold text-zinc-400"),
                         ParityNode::stateful_row(
                             "group w-full p-2 gap-2 items-center justify-between bg-zinc-950 border border-zinc-800 rounded-lg",
-                            hovered,
+                            hovered.clone(),
                             vec![
                                 ParityNode::text(
                                     "Hover",
@@ -192,7 +192,7 @@ pub fn page_55_group_peer_relational() -> ParityFixture {
                 // Q2: Named `group/card` nested inside hovered `group/outer` (proving isolation)
                 ParityNode::stateful_col(
                     "group/outer w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
-                    hovered,
+                    hovered.clone(),
                     vec![
                         ParityNode::text("Named Group", "text-xs font-semibold text-zinc-400"),
                         // Inner group/card NOT hovered -> only group-hover/outer fires
@@ -230,7 +230,7 @@ pub fn page_55_group_peer_relational() -> ParityFixture {
                             vec![
                                 ParityNode::stateful_empty_box(
                                     "peer w-4 h-4 rounded-sm bg-emerald-500",
-                                    checked,
+                                    checked.clone(),
                                 ),
                                 ParityNode::box_with(
                                     "flex-1 px-2 py-1 rounded-md bg-zinc-800 peer-checked:bg-emerald-700",
@@ -256,7 +256,7 @@ pub fn page_55_group_peer_relational() -> ParityFixture {
                             vec![
                                 ParityNode::stateful_empty_box(
                                     "peer/toggle w-4 h-4 rounded-full bg-sky-500",
-                                    checked,
+                                    checked.clone(),
                                 ),
                                 ParityNode::box_with(
                                     "flex-1 px-2 py-1 rounded-md bg-zinc-800 peer-checked/toggle:bg-sky-700",
