@@ -1140,10 +1140,15 @@ pub enum TextStrSlot {
     EaseCustom = 12,
     DelayCustom = 13,
     AnimationCustom = 14,
+    AccentColorCustom = 15,
+    CaretColorCustom = 16,
+    CursorCustom = 17,
+    ScrollbarColorCustom = 18,
+    WillChangeCustom = 19,
 }
 
 impl TextStrSlot {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 20] = [
         Self::FontFamilyCustom,
         Self::FontFeatureSettings,
         Self::ListStyleTypeCustom,
@@ -1159,6 +1164,11 @@ impl TextStrSlot {
         Self::EaseCustom,
         Self::DelayCustom,
         Self::AnimationCustom,
+        Self::AccentColorCustom,
+        Self::CaretColorCustom,
+        Self::CursorCustom,
+        Self::ScrollbarColorCustom,
+        Self::WillChangeCustom,
     ];
 }
 
@@ -2714,6 +2724,9 @@ impl FeatureFlags {
     /// Section 11 Active keyframe animations (`animate-spin`, `animate-ping`, `animate-pulse`,
     /// `animate-bounce`) evaluated against the active animation clock.
     pub const HAS_ANIMATION: Self = Self(1 << 22);
+    /// Section 13 Interactivity features requiring `IssBox` (`cursor-*`, `pointer-events-*`,
+    /// `scrollbar-gutter-*`, `scrollbar-width`/`scrollbar-color`, `scroll-snap-*`).
+    pub const HAS_INTERACTIVITY: Self = Self(1 << 23);
 
     /// Container-affecting feature bits (simple boxes ignore typography/list flags on fast path).
     pub const CONTAINER_MASK: u32 = !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0);
@@ -7073,6 +7086,930 @@ impl ColdMotionSvg {
     }
 }
 
+/// CSS `accent-color` (`#161`: `accent-auto`, `accent-inherit`, `accent-current`, `accent-<color>`, `accent-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccentColor {
+    Auto,
+    Inherit,
+    Current,
+    Color(IssColor),
+    Custom,
+}
+
+/// CSS `appearance` (`#162`: `appearance-none`, `appearance-auto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Appearance {
+    None = 1,
+    Auto = 2,
+}
+
+/// CSS `caret-color` (`#163`: `caret-auto`, `caret-inherit`, `caret-current`, `caret-<color>`, `caret-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaretColor {
+    Auto,
+    Inherit,
+    Current,
+    Color(IssColor),
+    Custom,
+}
+
+/// CSS `color-scheme` (`#164`: `scheme-normal`, `scheme-dark`, `scheme-light`,
+/// `scheme-light-dark`, `scheme-only-dark`, `scheme-only-light`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ColorScheme {
+    Normal = 1,
+    Dark = 2,
+    Light = 3,
+    LightDark = 4,
+    OnlyDark = 5,
+    OnlyLight = 6,
+}
+
+/// CSS `cursor` (`#165`: all 36 Tailwind v4 named cursor utilities + arbitrary `cursor-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Cursor {
+    Auto = 1,
+    Default = 2,
+    Pointer = 3,
+    Wait = 4,
+    Text = 5,
+    Move = 6,
+    Help = 7,
+    NotAllowed = 8,
+    None = 9,
+    ContextMenu = 10,
+    Progress = 11,
+    Cell = 12,
+    Crosshair = 13,
+    VerticalText = 14,
+    Alias = 15,
+    Copy = 16,
+    NoDrop = 17,
+    Grab = 18,
+    Grabbing = 19,
+    AllScroll = 20,
+    ColResize = 21,
+    RowResize = 22,
+    NResize = 23,
+    EResize = 24,
+    SResize = 25,
+    WResize = 26,
+    NeResize = 27,
+    NwResize = 28,
+    SeResize = 29,
+    SwResize = 30,
+    EwResize = 31,
+    NsResize = 32,
+    NeswResize = 33,
+    NwseResize = 34,
+    ZoomIn = 35,
+    ZoomOut = 36,
+    Custom = 37,
+}
+
+impl Cursor {
+    #[inline]
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::Auto),
+            2 => Some(Self::Default),
+            3 => Some(Self::Pointer),
+            4 => Some(Self::Wait),
+            5 => Some(Self::Text),
+            6 => Some(Self::Move),
+            7 => Some(Self::Help),
+            8 => Some(Self::NotAllowed),
+            9 => Some(Self::None),
+            10 => Some(Self::ContextMenu),
+            11 => Some(Self::Progress),
+            12 => Some(Self::Cell),
+            13 => Some(Self::Crosshair),
+            14 => Some(Self::VerticalText),
+            15 => Some(Self::Alias),
+            16 => Some(Self::Copy),
+            17 => Some(Self::NoDrop),
+            18 => Some(Self::Grab),
+            19 => Some(Self::Grabbing),
+            20 => Some(Self::AllScroll),
+            21 => Some(Self::ColResize),
+            22 => Some(Self::RowResize),
+            23 => Some(Self::NResize),
+            24 => Some(Self::EResize),
+            25 => Some(Self::SResize),
+            26 => Some(Self::WResize),
+            27 => Some(Self::NeResize),
+            28 => Some(Self::NwResize),
+            29 => Some(Self::SeResize),
+            30 => Some(Self::SwResize),
+            31 => Some(Self::EwResize),
+            32 => Some(Self::NsResize),
+            33 => Some(Self::NeswResize),
+            34 => Some(Self::NwseResize),
+            35 => Some(Self::ZoomIn),
+            36 => Some(Self::ZoomOut),
+            37 => Some(Self::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Default => "default",
+            Self::Pointer => "pointer",
+            Self::Wait => "wait",
+            Self::Text => "text",
+            Self::Move => "move",
+            Self::Help => "help",
+            Self::NotAllowed => "not-allowed",
+            Self::None => "none",
+            Self::ContextMenu => "context-menu",
+            Self::Progress => "progress",
+            Self::Cell => "cell",
+            Self::Crosshair => "crosshair",
+            Self::VerticalText => "vertical-text",
+            Self::Alias => "alias",
+            Self::Copy => "copy",
+            Self::NoDrop => "no-drop",
+            Self::Grab => "grab",
+            Self::Grabbing => "grabbing",
+            Self::AllScroll => "all-scroll",
+            Self::ColResize => "col-resize",
+            Self::RowResize => "row-resize",
+            Self::NResize => "n-resize",
+            Self::EResize => "e-resize",
+            Self::SResize => "s-resize",
+            Self::WResize => "w-resize",
+            Self::NeResize => "ne-resize",
+            Self::NwResize => "nw-resize",
+            Self::SeResize => "se-resize",
+            Self::SwResize => "sw-resize",
+            Self::EwResize => "ew-resize",
+            Self::NsResize => "ns-resize",
+            Self::NeswResize => "nesw-resize",
+            Self::NwseResize => "nwse-resize",
+            Self::ZoomIn => "zoom-in",
+            Self::ZoomOut => "zoom-out",
+            Self::Custom => "auto",
+        }
+    }
+}
+
+/// CSS `field-sizing` (`#166`: `field-sizing-fixed`, `field-sizing-content`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FieldSizing {
+    Fixed = 1,
+    Content = 2,
+}
+
+/// CSS `pointer-events` (`#167`: `pointer-events-none`, `pointer-events-auto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PointerEvents {
+    None = 1,
+    Auto = 2,
+}
+
+/// CSS `resize` (`#168`: `resize-none`, `resize`, `resize-y`, `resize-x`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Resize {
+    None = 1,
+    Both = 2,
+    Vertical = 3,
+    Horizontal = 4,
+}
+
+/// CSS `scroll-behavior` (`#169`: `scroll-auto`, `scroll-smooth`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ScrollBehavior {
+    Auto = 1,
+    Smooth = 2,
+}
+
+/// Color component for CSS `scrollbar-color` (`#170`: `scrollbar-thumb-*`, `scrollbar-track-*`,
+/// `scrollbar-color-auto`, `scrollbar-color-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollbarColorPart {
+    Auto,
+    Inherit,
+    Current,
+    Color(IssColor),
+    Custom,
+}
+
+/// CSS `scrollbar-width` (`#171`: `scrollbar-auto`, `scrollbar-thin`, `scrollbar-none`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ScrollbarWidth {
+    Auto = 1,
+    Thin = 2,
+    None = 3,
+}
+
+/// CSS `scrollbar-gutter` (`#172`: `scrollbar-gutter-auto`, `scrollbar-gutter-stable`,
+/// `scrollbar-gutter-both`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ScrollbarGutter {
+    Auto = 1,
+    Stable = 2,
+    StableBothEdges = 3,
+}
+
+/// CSS `scroll-snap-align` (`#175`: `snap-start`, `snap-end`, `snap-center`, `snap-align-none`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ScrollSnapAlign {
+    Start = 1,
+    End = 2,
+    Center = 3,
+    None = 4,
+}
+
+/// CSS `scroll-snap-stop` (`#176`: `snap-normal`, `snap-always`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ScrollSnapStop {
+    Normal = 1,
+    Always = 2,
+}
+
+/// CSS `scroll-snap-type` axis (`#177`: `snap-none`, `snap-x`, `snap-y`, `snap-both`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ScrollSnapType {
+    None = 1,
+    X = 2,
+    Y = 3,
+    Both = 4,
+}
+
+/// CSS `scroll-snap-type` strictness (`#177`: `snap-mandatory`, `snap-proximity`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ScrollSnapStrictness {
+    Mandatory = 1,
+    Proximity = 2,
+}
+
+/// CSS `touch-action` (`#178`): composable `pan-x`/`pan-left`/`pan-right` + `pan-y`/`pan-up`/`pan-down`
+/// + `pinch-zoom`, or exclusive `auto`/`none`/`manipulation`, packed in 7 bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(transparent)]
+pub struct TouchAction(pub u8);
+
+impl TouchAction {
+    pub const EMPTY: Self = Self(0);
+    pub const PAN_X: Self = Self(1);
+    pub const PAN_LEFT: Self = Self(2);
+    pub const PAN_RIGHT: Self = Self(3);
+    pub const PAN_Y: Self = Self(1 << 2);
+    pub const PAN_UP: Self = Self(2 << 2);
+    pub const PAN_DOWN: Self = Self(3 << 2);
+    pub const PINCH_ZOOM: Self = Self(1 << 4);
+    pub const AUTO: Self = Self(1 << 5);
+    pub const NONE: Self = Self(2 << 5);
+    pub const MANIPULATION: Self = Self(3 << 5);
+
+    const PAN_X_MASK: u8 = 0b000_0011;
+    const PAN_Y_MASK: u8 = 0b000_1100;
+    const PINCH_MASK: u8 = 0b001_0000;
+    const EXCL_MASK: u8 = 0b110_0000;
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[inline]
+    pub const fn apply(self, other: Self) -> Self {
+        if other.0 == 0 {
+            return self;
+        }
+        if (other.0 & Self::EXCL_MASK) != 0 {
+            return other;
+        }
+        let mut base = if (self.0 & Self::EXCL_MASK) != 0 {
+            0
+        } else {
+            self.0
+        };
+        if (other.0 & Self::PAN_X_MASK) != 0 {
+            base = (base & !Self::PAN_X_MASK) | (other.0 & Self::PAN_X_MASK);
+        }
+        if (other.0 & Self::PAN_Y_MASK) != 0 {
+            base = (base & !Self::PAN_Y_MASK) | (other.0 & Self::PAN_Y_MASK);
+        }
+        if (other.0 & Self::PINCH_MASK) != 0 {
+            base |= Self::PINCH_MASK;
+        }
+        Self(base)
+    }
+
+    #[inline]
+    pub const fn exclusive_css(self) -> Option<&'static str> {
+        match self.0 & Self::EXCL_MASK {
+            0x20 => Some("auto"),
+            0x40 => Some("none"),
+            0x60 => Some("manipulation"),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn pan_x_css(self) -> Option<&'static str> {
+        match self.0 & Self::PAN_X_MASK {
+            1 => Some("pan-x"),
+            2 => Some("pan-left"),
+            3 => Some("pan-right"),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn pan_y_css(self) -> Option<&'static str> {
+        match (self.0 & Self::PAN_Y_MASK) >> 2 {
+            1 => Some("pan-y"),
+            2 => Some("pan-up"),
+            3 => Some("pan-down"),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn has_pinch_zoom(self) -> bool {
+        (self.0 & Self::PINCH_MASK) != 0
+    }
+}
+
+/// CSS `user-select` (`#179`: `select-none`, `select-text`, `select-all`, `select-auto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum UserSelect {
+    None = 1,
+    Text = 2,
+    All = 3,
+    Auto = 4,
+}
+
+/// CSS `will-change` (`#180`: `will-change-auto`, `will-change-scroll`, `will-change-contents`,
+/// `will-change-transform`, arbitrary `will-change-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WillChange {
+    Auto = 1,
+    Scroll = 2,
+    Contents = 3,
+    Transform = 4,
+    Custom = 5,
+}
+
+/// Compact out-of-line storage (`56 B`, single CPU cache line, hard budget `<= 64 B`) for
+/// ALL 20 Tailwind CSS v4 Section 13 Interactivity pages (`#161..#180`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdInteractivity {
+    /// Bitpacked interactivity enums, cursor, touch-action, and scroll-margin/padding presence bits.
+    pub flags: u64,
+    /// `accent-color` RGBA (when accent mode == 4).
+    pub accent_color: IssColor,
+    /// `caret-color` RGBA (when caret mode == 4).
+    pub caret_color: IssColor,
+    /// `scrollbar-thumb-*` RGBA (when scrollbar thumb mode == 4).
+    pub scrollbar_thumb: IssColor,
+    /// `scrollbar-track-*` RGBA (when scrollbar track mode == 4).
+    pub scrollbar_track: IssColor,
+    /// `[top, right, bottom, left]` `scroll-margin` in px (`16 B`).
+    pub scroll_margin: [OptF32; 4],
+    /// `[top, right, bottom, left]` `scroll-padding` in px (`16 B`).
+    pub scroll_padding: [OptF32; 4],
+}
+
+impl Default for ColdInteractivity {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdInteractivity {
+    const ACCENT_SHIFT: u32 = 0;
+    const ACCENT_MASK: u64 = 0x7 << Self::ACCENT_SHIFT;
+    const APPEARANCE_SHIFT: u32 = 3;
+    const APPEARANCE_MASK: u64 = 0x3 << Self::APPEARANCE_SHIFT;
+    const CARET_SHIFT: u32 = 5;
+    const CARET_MASK: u64 = 0x7 << Self::CARET_SHIFT;
+    const SCHEME_SHIFT: u32 = 8;
+    const SCHEME_MASK: u64 = 0x7 << Self::SCHEME_SHIFT;
+    const FIELD_SIZING_SHIFT: u32 = 11;
+    const FIELD_SIZING_MASK: u64 = 0x3 << Self::FIELD_SIZING_SHIFT;
+    const POINTER_EVENTS_SHIFT: u32 = 13;
+    const POINTER_EVENTS_MASK: u64 = 0x3 << Self::POINTER_EVENTS_SHIFT;
+    const RESIZE_SHIFT: u32 = 15;
+    const RESIZE_MASK: u64 = 0x7 << Self::RESIZE_SHIFT;
+    const SCROLL_BEHAVIOR_SHIFT: u32 = 18;
+    const SCROLL_BEHAVIOR_MASK: u64 = 0x3 << Self::SCROLL_BEHAVIOR_SHIFT;
+    const SB_THUMB_SHIFT: u32 = 20;
+    const SB_THUMB_MASK: u64 = 0x7 << Self::SB_THUMB_SHIFT;
+    const SB_TRACK_SHIFT: u32 = 23;
+    const SB_TRACK_MASK: u64 = 0x7 << Self::SB_TRACK_SHIFT;
+    const SB_WIDTH_SHIFT: u32 = 26;
+    const SB_WIDTH_MASK: u64 = 0x3 << Self::SB_WIDTH_SHIFT;
+    const SB_GUTTER_SHIFT: u32 = 28;
+    const SB_GUTTER_MASK: u64 = 0x3 << Self::SB_GUTTER_SHIFT;
+    const SNAP_ALIGN_SHIFT: u32 = 30;
+    const SNAP_ALIGN_MASK: u64 = 0x7 << Self::SNAP_ALIGN_SHIFT;
+    const SNAP_STOP_SHIFT: u32 = 33;
+    const SNAP_STOP_MASK: u64 = 0x3 << Self::SNAP_STOP_SHIFT;
+    const SNAP_TYPE_SHIFT: u32 = 35;
+    const SNAP_TYPE_MASK: u64 = 0x7 << Self::SNAP_TYPE_SHIFT;
+    const SNAP_STRICT_SHIFT: u32 = 38;
+    const SNAP_STRICT_MASK: u64 = 0x3 << Self::SNAP_STRICT_SHIFT;
+    const USER_SELECT_SHIFT: u32 = 40;
+    const USER_SELECT_MASK: u64 = 0x7 << Self::USER_SELECT_SHIFT;
+    const WILL_CHANGE_SHIFT: u32 = 43;
+    const WILL_CHANGE_MASK: u64 = 0x7 << Self::WILL_CHANGE_SHIFT;
+    const CURSOR_SHIFT: u32 = 46;
+    const CURSOR_MASK: u64 = 0x3F << Self::CURSOR_SHIFT;
+    const TOUCH_SHIFT: u32 = 52;
+    const TOUCH_MASK: u64 = 0x7F << Self::TOUCH_SHIFT;
+    pub const HAS_SCROLL_MARGIN: u64 = 1 << 59;
+    pub const HAS_SCROLL_PADDING: u64 = 1 << 60;
+
+    pub const EMPTY: Self = Self {
+        flags: 0,
+        accent_color: IssColor::TRANSPARENT,
+        caret_color: IssColor::TRANSPARENT,
+        scrollbar_thumb: IssColor::TRANSPARENT,
+        scrollbar_track: IssColor::TRANSPARENT,
+        scroll_margin: [OptF32::NONE; 4],
+        scroll_padding: [OptF32::NONE; 4],
+    };
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.flags == 0
+    }
+
+    #[inline]
+    pub const fn needs_container_interactivity(&self) -> bool {
+        self.cursor().is_some()
+            || self.pointer_events().is_some()
+            || self.scrollbar_width().is_some()
+            || self.scrollbar_gutter().is_some()
+            || self.scrollbar_thumb().is_some()
+            || self.scrollbar_track().is_some()
+            || self.scroll_snap_type().is_some()
+            || self.scroll_snap_align().is_some()
+    }
+
+    #[inline]
+    pub const fn accent_color(&self) -> Option<AccentColor> {
+        match (self.flags & Self::ACCENT_MASK) >> Self::ACCENT_SHIFT {
+            1 => Some(AccentColor::Auto),
+            2 => Some(AccentColor::Inherit),
+            3 => Some(AccentColor::Current),
+            4 => Some(AccentColor::Color(self.accent_color)),
+            5 => Some(AccentColor::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_accent_color(&mut self, v: Option<AccentColor>) {
+        let (code, color) = match v {
+            None => (0, IssColor::TRANSPARENT),
+            Some(AccentColor::Auto) => (1, IssColor::TRANSPARENT),
+            Some(AccentColor::Inherit) => (2, IssColor::TRANSPARENT),
+            Some(AccentColor::Current) => (3, IssColor::TRANSPARENT),
+            Some(AccentColor::Color(c)) => (4, c),
+            Some(AccentColor::Custom) => (5, IssColor::TRANSPARENT),
+        };
+        self.flags = (self.flags & !Self::ACCENT_MASK) | (code << Self::ACCENT_SHIFT);
+        self.accent_color = color;
+    }
+
+    #[inline]
+    pub const fn appearance(&self) -> Option<Appearance> {
+        match (self.flags & Self::APPEARANCE_MASK) >> Self::APPEARANCE_SHIFT {
+            1 => Some(Appearance::None),
+            2 => Some(Appearance::Auto),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_appearance(&mut self, v: Option<Appearance>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::APPEARANCE_MASK) | (code << Self::APPEARANCE_SHIFT);
+    }
+
+    #[inline]
+    pub const fn caret_color(&self) -> Option<CaretColor> {
+        match (self.flags & Self::CARET_MASK) >> Self::CARET_SHIFT {
+            1 => Some(CaretColor::Auto),
+            2 => Some(CaretColor::Inherit),
+            3 => Some(CaretColor::Current),
+            4 => Some(CaretColor::Color(self.caret_color)),
+            5 => Some(CaretColor::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_caret_color(&mut self, v: Option<CaretColor>) {
+        let (code, color) = match v {
+            None => (0, IssColor::TRANSPARENT),
+            Some(CaretColor::Auto) => (1, IssColor::TRANSPARENT),
+            Some(CaretColor::Inherit) => (2, IssColor::TRANSPARENT),
+            Some(CaretColor::Current) => (3, IssColor::TRANSPARENT),
+            Some(CaretColor::Color(c)) => (4, c),
+            Some(CaretColor::Custom) => (5, IssColor::TRANSPARENT),
+        };
+        self.flags = (self.flags & !Self::CARET_MASK) | (code << Self::CARET_SHIFT);
+        self.caret_color = color;
+    }
+
+    #[inline]
+    pub const fn color_scheme(&self) -> Option<ColorScheme> {
+        match (self.flags & Self::SCHEME_MASK) >> Self::SCHEME_SHIFT {
+            1 => Some(ColorScheme::Normal),
+            2 => Some(ColorScheme::Dark),
+            3 => Some(ColorScheme::Light),
+            4 => Some(ColorScheme::LightDark),
+            5 => Some(ColorScheme::OnlyDark),
+            6 => Some(ColorScheme::OnlyLight),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_color_scheme(&mut self, v: Option<ColorScheme>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::SCHEME_MASK) | (code << Self::SCHEME_SHIFT);
+    }
+
+    #[inline]
+    pub const fn cursor(&self) -> Option<Cursor> {
+        Cursor::from_code(((self.flags & Self::CURSOR_MASK) >> Self::CURSOR_SHIFT) as u8)
+    }
+
+    #[inline]
+    pub fn set_cursor(&mut self, v: Option<Cursor>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::CURSOR_MASK) | (code << Self::CURSOR_SHIFT);
+    }
+
+    #[inline]
+    pub const fn field_sizing(&self) -> Option<FieldSizing> {
+        match (self.flags & Self::FIELD_SIZING_MASK) >> Self::FIELD_SIZING_SHIFT {
+            1 => Some(FieldSizing::Fixed),
+            2 => Some(FieldSizing::Content),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_field_sizing(&mut self, v: Option<FieldSizing>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::FIELD_SIZING_MASK) | (code << Self::FIELD_SIZING_SHIFT);
+    }
+
+    #[inline]
+    pub const fn pointer_events(&self) -> Option<PointerEvents> {
+        match (self.flags & Self::POINTER_EVENTS_MASK) >> Self::POINTER_EVENTS_SHIFT {
+            1 => Some(PointerEvents::None),
+            2 => Some(PointerEvents::Auto),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_pointer_events(&mut self, v: Option<PointerEvents>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags =
+            (self.flags & !Self::POINTER_EVENTS_MASK) | (code << Self::POINTER_EVENTS_SHIFT);
+    }
+
+    #[inline]
+    pub const fn resize(&self) -> Option<Resize> {
+        match (self.flags & Self::RESIZE_MASK) >> Self::RESIZE_SHIFT {
+            1 => Some(Resize::None),
+            2 => Some(Resize::Both),
+            3 => Some(Resize::Vertical),
+            4 => Some(Resize::Horizontal),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_resize(&mut self, v: Option<Resize>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::RESIZE_MASK) | (code << Self::RESIZE_SHIFT);
+    }
+
+    #[inline]
+    pub const fn scroll_behavior(&self) -> Option<ScrollBehavior> {
+        match (self.flags & Self::SCROLL_BEHAVIOR_MASK) >> Self::SCROLL_BEHAVIOR_SHIFT {
+            1 => Some(ScrollBehavior::Auto),
+            2 => Some(ScrollBehavior::Smooth),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_scroll_behavior(&mut self, v: Option<ScrollBehavior>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags =
+            (self.flags & !Self::SCROLL_BEHAVIOR_MASK) | (code << Self::SCROLL_BEHAVIOR_SHIFT);
+    }
+
+    #[inline]
+    pub const fn scrollbar_thumb(&self) -> Option<ScrollbarColorPart> {
+        match (self.flags & Self::SB_THUMB_MASK) >> Self::SB_THUMB_SHIFT {
+            1 => Some(ScrollbarColorPart::Auto),
+            2 => Some(ScrollbarColorPart::Inherit),
+            3 => Some(ScrollbarColorPart::Current),
+            4 => Some(ScrollbarColorPart::Color(self.scrollbar_thumb)),
+            5 => Some(ScrollbarColorPart::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_scrollbar_thumb(&mut self, v: Option<ScrollbarColorPart>) {
+        let (code, color) = match v {
+            None => (0, IssColor::TRANSPARENT),
+            Some(ScrollbarColorPart::Auto) => (1, IssColor::TRANSPARENT),
+            Some(ScrollbarColorPart::Inherit) => (2, IssColor::TRANSPARENT),
+            Some(ScrollbarColorPart::Current) => (3, IssColor::TRANSPARENT),
+            Some(ScrollbarColorPart::Color(c)) => (4, c),
+            Some(ScrollbarColorPart::Custom) => (5, IssColor::TRANSPARENT),
+        };
+        self.flags = (self.flags & !Self::SB_THUMB_MASK) | (code << Self::SB_THUMB_SHIFT);
+        self.scrollbar_thumb = color;
+    }
+
+    #[inline]
+    pub const fn scrollbar_track(&self) -> Option<ScrollbarColorPart> {
+        match (self.flags & Self::SB_TRACK_MASK) >> Self::SB_TRACK_SHIFT {
+            1 => Some(ScrollbarColorPart::Auto),
+            2 => Some(ScrollbarColorPart::Inherit),
+            3 => Some(ScrollbarColorPart::Current),
+            4 => Some(ScrollbarColorPart::Color(self.scrollbar_track)),
+            5 => Some(ScrollbarColorPart::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_scrollbar_track(&mut self, v: Option<ScrollbarColorPart>) {
+        let (code, color) = match v {
+            None => (0, IssColor::TRANSPARENT),
+            Some(ScrollbarColorPart::Auto) => (1, IssColor::TRANSPARENT),
+            Some(ScrollbarColorPart::Inherit) => (2, IssColor::TRANSPARENT),
+            Some(ScrollbarColorPart::Current) => (3, IssColor::TRANSPARENT),
+            Some(ScrollbarColorPart::Color(c)) => (4, c),
+            Some(ScrollbarColorPart::Custom) => (5, IssColor::TRANSPARENT),
+        };
+        self.flags = (self.flags & !Self::SB_TRACK_MASK) | (code << Self::SB_TRACK_SHIFT);
+        self.scrollbar_track = color;
+    }
+
+    #[inline]
+    pub fn set_scrollbar_color_auto(&mut self) {
+        self.set_scrollbar_thumb(Some(ScrollbarColorPart::Auto));
+        self.set_scrollbar_track(None);
+    }
+
+    #[inline]
+    pub const fn scrollbar_width(&self) -> Option<ScrollbarWidth> {
+        match (self.flags & Self::SB_WIDTH_MASK) >> Self::SB_WIDTH_SHIFT {
+            1 => Some(ScrollbarWidth::Auto),
+            2 => Some(ScrollbarWidth::Thin),
+            3 => Some(ScrollbarWidth::None),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_scrollbar_width(&mut self, v: Option<ScrollbarWidth>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::SB_WIDTH_MASK) | (code << Self::SB_WIDTH_SHIFT);
+    }
+
+    #[inline]
+    pub const fn scrollbar_gutter(&self) -> Option<ScrollbarGutter> {
+        match (self.flags & Self::SB_GUTTER_MASK) >> Self::SB_GUTTER_SHIFT {
+            1 => Some(ScrollbarGutter::Auto),
+            2 => Some(ScrollbarGutter::Stable),
+            3 => Some(ScrollbarGutter::StableBothEdges),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_scrollbar_gutter(&mut self, v: Option<ScrollbarGutter>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::SB_GUTTER_MASK) | (code << Self::SB_GUTTER_SHIFT);
+    }
+
+    #[inline]
+    pub fn set_scroll_margin(&mut self, mask: u8, px: f32) {
+        let v = OptF32::some(px);
+        if (mask & 1) != 0 { self.scroll_margin[0] = v; }
+        if (mask & 2) != 0 { self.scroll_margin[1] = v; }
+        if (mask & 4) != 0 { self.scroll_margin[2] = v; }
+        if (mask & 8) != 0 { self.scroll_margin[3] = v; }
+        if mask != 0 {
+            self.flags |= Self::HAS_SCROLL_MARGIN;
+        }
+    }
+
+    #[inline]
+    pub fn set_scroll_padding(&mut self, mask: u8, px: f32) {
+        let v = OptF32::some(px);
+        if (mask & 1) != 0 { self.scroll_padding[0] = v; }
+        if (mask & 2) != 0 { self.scroll_padding[1] = v; }
+        if (mask & 4) != 0 { self.scroll_padding[2] = v; }
+        if (mask & 8) != 0 { self.scroll_padding[3] = v; }
+        if mask != 0 {
+            self.flags |= Self::HAS_SCROLL_PADDING;
+        }
+    }
+
+    #[inline]
+    pub const fn has_scroll_margin(&self) -> bool {
+        (self.flags & Self::HAS_SCROLL_MARGIN) != 0
+    }
+
+    #[inline]
+    pub const fn has_scroll_padding(&self) -> bool {
+        (self.flags & Self::HAS_SCROLL_PADDING) != 0
+    }
+
+    #[inline]
+    pub const fn scroll_snap_align(&self) -> Option<ScrollSnapAlign> {
+        match (self.flags & Self::SNAP_ALIGN_MASK) >> Self::SNAP_ALIGN_SHIFT {
+            1 => Some(ScrollSnapAlign::Start),
+            2 => Some(ScrollSnapAlign::End),
+            3 => Some(ScrollSnapAlign::Center),
+            4 => Some(ScrollSnapAlign::None),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_scroll_snap_align(&mut self, v: Option<ScrollSnapAlign>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::SNAP_ALIGN_MASK) | (code << Self::SNAP_ALIGN_SHIFT);
+    }
+
+    #[inline]
+    pub const fn scroll_snap_stop(&self) -> Option<ScrollSnapStop> {
+        match (self.flags & Self::SNAP_STOP_MASK) >> Self::SNAP_STOP_SHIFT {
+            1 => Some(ScrollSnapStop::Normal),
+            2 => Some(ScrollSnapStop::Always),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_scroll_snap_stop(&mut self, v: Option<ScrollSnapStop>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::SNAP_STOP_MASK) | (code << Self::SNAP_STOP_SHIFT);
+    }
+
+    #[inline]
+    pub const fn scroll_snap_type(&self) -> Option<ScrollSnapType> {
+        match (self.flags & Self::SNAP_TYPE_MASK) >> Self::SNAP_TYPE_SHIFT {
+            1 => Some(ScrollSnapType::None),
+            2 => Some(ScrollSnapType::X),
+            3 => Some(ScrollSnapType::Y),
+            4 => Some(ScrollSnapType::Both),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_scroll_snap_type(&mut self, v: Option<ScrollSnapType>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::SNAP_TYPE_MASK) | (code << Self::SNAP_TYPE_SHIFT);
+    }
+
+    #[inline]
+    pub const fn scroll_snap_strictness(&self) -> Option<ScrollSnapStrictness> {
+        match (self.flags & Self::SNAP_STRICT_MASK) >> Self::SNAP_STRICT_SHIFT {
+            1 => Some(ScrollSnapStrictness::Mandatory),
+            2 => Some(ScrollSnapStrictness::Proximity),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_scroll_snap_strictness(&mut self, v: Option<ScrollSnapStrictness>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::SNAP_STRICT_MASK) | (code << Self::SNAP_STRICT_SHIFT);
+    }
+
+    #[inline]
+    pub const fn touch_action(&self) -> TouchAction {
+        TouchAction(((self.flags & Self::TOUCH_MASK) >> Self::TOUCH_SHIFT) as u8)
+    }
+
+    #[inline]
+    pub fn apply_touch_action(&mut self, ta: TouchAction) {
+        let merged = self.touch_action().apply(ta);
+        self.flags = (self.flags & !Self::TOUCH_MASK) | ((merged.0 as u64) << Self::TOUCH_SHIFT);
+    }
+
+    #[inline]
+    pub const fn user_select(&self) -> Option<UserSelect> {
+        match (self.flags & Self::USER_SELECT_MASK) >> Self::USER_SELECT_SHIFT {
+            1 => Some(UserSelect::None),
+            2 => Some(UserSelect::Text),
+            3 => Some(UserSelect::All),
+            4 => Some(UserSelect::Auto),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_user_select(&mut self, v: Option<UserSelect>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::USER_SELECT_MASK) | (code << Self::USER_SELECT_SHIFT);
+    }
+
+    #[inline]
+    pub const fn will_change(&self) -> Option<WillChange> {
+        match (self.flags & Self::WILL_CHANGE_MASK) >> Self::WILL_CHANGE_SHIFT {
+            1 => Some(WillChange::Auto),
+            2 => Some(WillChange::Scroll),
+            3 => Some(WillChange::Contents),
+            4 => Some(WillChange::Transform),
+            5 => Some(WillChange::Custom),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_will_change(&mut self, v: Option<WillChange>) {
+        let code = match v {
+            Some(x) => x as u64,
+            None => 0,
+        };
+        self.flags = (self.flags & !Self::WILL_CHANGE_MASK) | (code << Self::WILL_CHANGE_SHIFT);
+    }
+}
+
 /// Combined cold bundle allocated only when a widget combines multiple cold families
 /// (e.g. cold layout + gradient background + custom border/outline + effects + filters + transforms + motion/svg).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -7084,6 +8021,7 @@ pub struct ColdFull {
     pub filters: ColdFilters,
     pub transforms: ColdTransforms,
     pub motion: ColdMotionSvg,
+    pub interactivity: ColdInteractivity,
 }
 
 impl Default for ColdFull {
@@ -7102,6 +8040,7 @@ impl ColdFull {
         filters: ColdFilters::EMPTY,
         transforms: ColdTransforms::EMPTY,
         motion: ColdMotionSvg::EMPTY,
+        interactivity: ColdInteractivity::EMPTY,
     };
 }
 
@@ -7116,6 +8055,7 @@ pub enum StaticCold {
     Filters(&'static ColdFilters),
     Transforms(&'static ColdTransforms),
     Motion(&'static ColdMotionSvg),
+    Interactivity(&'static ColdInteractivity),
     Full(&'static ColdFull),
 }
 
@@ -7131,7 +8071,8 @@ impl StaticCold {
             | Self::Effects(_)
             | Self::Filters(_)
             | Self::Transforms(_)
-            | Self::Motion(_) => None,
+            | Self::Motion(_)
+            | Self::Interactivity(_) => None,
         }
     }
 
@@ -7146,7 +8087,8 @@ impl StaticCold {
             | Self::Effects(_)
             | Self::Filters(_)
             | Self::Transforms(_)
-            | Self::Motion(_) => None,
+            | Self::Motion(_)
+            | Self::Interactivity(_) => None,
         }
     }
 
@@ -7161,7 +8103,8 @@ impl StaticCold {
             | Self::Effects(_)
             | Self::Filters(_)
             | Self::Transforms(_)
-            | Self::Motion(_) => None,
+            | Self::Motion(_)
+            | Self::Interactivity(_) => None,
         }
     }
 
@@ -7176,7 +8119,8 @@ impl StaticCold {
             | Self::Border(_)
             | Self::Filters(_)
             | Self::Transforms(_)
-            | Self::Motion(_) => None,
+            | Self::Motion(_)
+            | Self::Interactivity(_) => None,
         }
     }
 
@@ -7191,7 +8135,8 @@ impl StaticCold {
             | Self::Border(_)
             | Self::Effects(_)
             | Self::Transforms(_)
-            | Self::Motion(_) => None,
+            | Self::Motion(_)
+            | Self::Interactivity(_) => None,
         }
     }
 
@@ -7206,7 +8151,8 @@ impl StaticCold {
             | Self::Border(_)
             | Self::Effects(_)
             | Self::Filters(_)
-            | Self::Motion(_) => None,
+            | Self::Motion(_)
+            | Self::Interactivity(_) => None,
         }
     }
 
@@ -7221,7 +8167,24 @@ impl StaticCold {
             | Self::Border(_)
             | Self::Effects(_)
             | Self::Filters(_)
-            | Self::Transforms(_) => None,
+            | Self::Transforms(_)
+            | Self::Interactivity(_) => None,
+        }
+    }
+
+    #[inline]
+    pub const fn interactivity(self) -> Option<&'static ColdInteractivity> {
+        match self {
+            Self::Interactivity(ia) => Some(ia),
+            Self::Full(f) => Some(&f.interactivity),
+            Self::None
+            | Self::Layout(_)
+            | Self::Bg(_)
+            | Self::Border(_)
+            | Self::Effects(_)
+            | Self::Filters(_)
+            | Self::Transforms(_)
+            | Self::Motion(_) => None,
         }
     }
 }
@@ -7232,7 +8195,7 @@ pub const fn compute_features(
     cold: Option<&ColdLayout>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_all(hot, cold, None, None, None, None, None, None, typo)
+    compute_features_all(hot, cold, None, None, None, None, None, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot, cold layout, cold background,
@@ -7245,11 +8208,11 @@ pub const fn compute_features_full(
     effects: Option<&ColdEffects>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_all(hot, cold, bg, border, effects, None, None, None, typo)
+    compute_features_all(hot, cold, bg, border, effects, None, None, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot and ALL cold storage families
-/// (layout, background, border/outline, effects, filters, transforms, motion/svg, and typography).
+/// (layout, background, border/outline, effects, filters, transforms, motion/svg, interactivity, and typography).
 #[allow(clippy::too_many_arguments)]
 pub const fn compute_features_all(
     hot: &HotStyle,
@@ -7260,6 +8223,7 @@ pub const fn compute_features_all(
     filters: Option<&ColdFilters>,
     transforms: Option<&ColdTransforms>,
     motion: Option<&ColdMotionSvg>,
+    interactivity: Option<&ColdInteractivity>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
     let mut bits: u32 = 0;
@@ -7491,11 +8455,17 @@ pub const fn compute_features_all(
         }
     }
 
+    if let Some(ia) = interactivity {
+        if ia.needs_container_interactivity() {
+            bits |= FeatureFlags::HAS_INTERACTIVITY.0;
+        }
+    }
+
     FeatureFlags(bits)
 }
 
 /// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdBackground`], [`ColdBorderOutline`],
-/// [`ColdEffects`], [`ColdFilters`], [`ColdTransforms`], and [`ColdMotionSvg`].
+/// [`ColdEffects`], [`ColdFilters`], [`ColdTransforms`], [`ColdMotionSvg`], and [`ColdInteractivity`].
 /// Single-pointer payload variants keep `size_of::<ColdStorage>() == 16 B` and `size_of::<IssStyle>() <= 192 B`.
 #[derive(Debug, Clone, Default)]
 pub enum ColdStorage {
@@ -7508,6 +8478,7 @@ pub enum ColdStorage {
     StaticFilters(&'static ColdFilters),
     StaticTransforms(&'static ColdTransforms),
     StaticMotion(&'static ColdMotionSvg),
+    StaticInteractivity(&'static ColdInteractivity),
     StaticFull(&'static ColdFull),
     Owned(Box<ColdLayout>),
     OwnedBg(Box<ColdBackground>),
@@ -7516,6 +8487,7 @@ pub enum ColdStorage {
     OwnedFilters(Box<ColdFilters>),
     OwnedTransforms(Box<ColdTransforms>),
     OwnedMotion(Box<ColdMotionSvg>),
+    OwnedInteractivity(Box<ColdInteractivity>),
     OwnedFull(Box<ColdFull>),
 }
 
@@ -7534,12 +8506,14 @@ impl ColdStorage {
             | Self::StaticFilters(_)
             | Self::StaticTransforms(_)
             | Self::StaticMotion(_)
+            | Self::StaticInteractivity(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
             | Self::OwnedFilters(_)
             | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_) => None,
+            | Self::OwnedMotion(_)
+            | Self::OwnedInteractivity(_) => None,
         }
     }
 
@@ -7557,12 +8531,14 @@ impl ColdStorage {
             | Self::StaticFilters(_)
             | Self::StaticTransforms(_)
             | Self::StaticMotion(_)
+            | Self::StaticInteractivity(_)
             | Self::Owned(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
             | Self::OwnedFilters(_)
             | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_) => None,
+            | Self::OwnedMotion(_)
+            | Self::OwnedInteractivity(_) => None,
         }
     }
 
@@ -7580,12 +8556,14 @@ impl ColdStorage {
             | Self::StaticFilters(_)
             | Self::StaticTransforms(_)
             | Self::StaticMotion(_)
+            | Self::StaticInteractivity(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedEffects(_)
             | Self::OwnedFilters(_)
             | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_) => None,
+            | Self::OwnedMotion(_)
+            | Self::OwnedInteractivity(_) => None,
         }
     }
 
@@ -7603,12 +8581,14 @@ impl ColdStorage {
             | Self::StaticFilters(_)
             | Self::StaticTransforms(_)
             | Self::StaticMotion(_)
+            | Self::StaticInteractivity(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedFilters(_)
             | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_) => None,
+            | Self::OwnedMotion(_)
+            | Self::OwnedInteractivity(_) => None,
         }
     }
 
@@ -7626,12 +8606,14 @@ impl ColdStorage {
             | Self::StaticEffects(_)
             | Self::StaticTransforms(_)
             | Self::StaticMotion(_)
+            | Self::StaticInteractivity(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
             | Self::OwnedTransforms(_)
-            | Self::OwnedMotion(_) => None,
+            | Self::OwnedMotion(_)
+            | Self::OwnedInteractivity(_) => None,
         }
     }
 
@@ -7649,12 +8631,14 @@ impl ColdStorage {
             | Self::StaticEffects(_)
             | Self::StaticFilters(_)
             | Self::StaticMotion(_)
+            | Self::StaticInteractivity(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
             | Self::OwnedFilters(_)
-            | Self::OwnedMotion(_) => None,
+            | Self::OwnedMotion(_)
+            | Self::OwnedInteractivity(_) => None,
         }
     }
 
@@ -7672,12 +8656,39 @@ impl ColdStorage {
             | Self::StaticEffects(_)
             | Self::StaticFilters(_)
             | Self::StaticTransforms(_)
+            | Self::StaticInteractivity(_)
             | Self::Owned(_)
             | Self::OwnedBg(_)
             | Self::OwnedBorder(_)
             | Self::OwnedEffects(_)
             | Self::OwnedFilters(_)
-            | Self::OwnedTransforms(_) => None,
+            | Self::OwnedTransforms(_)
+            | Self::OwnedInteractivity(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn interactivity_ref(&self) -> Option<&ColdInteractivity> {
+        match self {
+            Self::StaticInteractivity(ia) => Some(ia),
+            Self::OwnedInteractivity(ia) => Some(ia),
+            Self::StaticFull(f) => Some(&f.interactivity),
+            Self::OwnedFull(f) => Some(&f.interactivity),
+            Self::None
+            | Self::Static(_)
+            | Self::StaticBg(_)
+            | Self::StaticBorder(_)
+            | Self::StaticEffects(_)
+            | Self::StaticFilters(_)
+            | Self::StaticTransforms(_)
+            | Self::StaticMotion(_)
+            | Self::Owned(_)
+            | Self::OwnedBg(_)
+            | Self::OwnedBorder(_)
+            | Self::OwnedEffects(_)
+            | Self::OwnedFilters(_)
+            | Self::OwnedTransforms(_)
+            | Self::OwnedMotion(_) => None,
         }
     }
 
@@ -7690,6 +8701,7 @@ impl ColdStorage {
             filters: self.filters_ref().copied().unwrap_or(ColdFilters::EMPTY),
             transforms: self.transforms_ref().copied().unwrap_or(ColdTransforms::EMPTY),
             motion: self.motion_ref().copied().unwrap_or(ColdMotionSvg::EMPTY),
+            interactivity: self.interactivity_ref().copied().unwrap_or(ColdInteractivity::EMPTY),
         };
         *self = Self::OwnedFull(Box::new(full));
         match self {
@@ -7865,6 +8877,30 @@ impl ColdStorage {
             _ => &mut self.promote_to_full().motion,
         }
     }
+
+    #[inline]
+    pub fn make_mut_interactivity(&mut self) -> &mut ColdInteractivity {
+        match self {
+            Self::None => {
+                *self = Self::OwnedInteractivity(Box::new(ColdInteractivity::EMPTY));
+                match self {
+                    Self::OwnedInteractivity(ia) => ia,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticInteractivity(s) => {
+                let copy = **s;
+                *self = Self::OwnedInteractivity(Box::new(copy));
+                match self {
+                    Self::OwnedInteractivity(ia) => ia,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedInteractivity(ia) => ia,
+            Self::OwnedFull(f) => &mut f.interactivity,
+            _ => &mut self.promote_to_full().interactivity,
+        }
+    }
 }
 
 impl PartialEq for ColdStorage {
@@ -7883,7 +8919,16 @@ impl PartialEq for ColdStorage {
         let tb = other.transforms_ref().unwrap_or(&ColdTransforms::EMPTY);
         let ma = self.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY);
         let mb = other.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY);
-        la == lb && ba == bb && boa == bob && ea == eb && fa == fb && ta == tb && ma == mb
+        let iaa = self.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY);
+        let iab = other.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY);
+        la == lb
+            && ba == bb
+            && boa == bob
+            && ea == eb
+            && fa == fb
+            && ta == tb
+            && ma == mb
+            && iaa == iab
     }
 }
 
@@ -8313,6 +9358,31 @@ pub enum StyleOp {
     // Section 15: Accessibility (#184 + sr-only / not-sr-only)
     ForcedColorAdjust(ForcedColorAdjust),
     SrOnly(bool),
+
+    // Section 13: Interactivity (#161..#180)
+    AccentColor(AccentColor),
+    Appearance(Appearance),
+    CaretColor(CaretColor),
+    ColorScheme(ColorScheme),
+    Cursor(Cursor),
+    FieldSizing(FieldSizing),
+    PointerEvents(PointerEvents),
+    Resize(Resize),
+    ScrollBehavior(ScrollBehavior),
+    ScrollbarThumb(ScrollbarColorPart),
+    ScrollbarTrack(ScrollbarColorPart),
+    ScrollbarColorAuto,
+    ScrollbarWidth(ScrollbarWidth),
+    ScrollbarGutter(ScrollbarGutter),
+    ScrollMargin { mask: u8, px: f32 },
+    ScrollPadding { mask: u8, px: f32 },
+    ScrollSnapAlign(ScrollSnapAlign),
+    ScrollSnapStop(ScrollSnapStop),
+    ScrollSnapType(ScrollSnapType),
+    ScrollSnapStrictness(ScrollSnapStrictness),
+    TouchAction(TouchAction),
+    UserSelect(UserSelect),
+    WillChange(WillChange),
 }
 
 /// One sparse conditional style override entry (`VariantKey` + [`StyleOp`]).
@@ -8390,6 +9460,9 @@ pub struct StateStyle {
     pub ring_color: Option<IssColor>,
     pub shadow: Option<ShadowPreset>,
     pub opacity: Option<f32>,
+    pub cursor: Option<Cursor>,
+    pub accent_color: Option<AccentColor>,
+    pub caret_color: Option<CaretColor>,
 }
 
 impl StateStyle {
@@ -8403,6 +9476,9 @@ impl StateStyle {
         ring_color: None,
         shadow: None,
         opacity: None,
+        cursor: None,
+        accent_color: None,
+        caret_color: None,
     };
 
     pub const fn is_empty(&self) -> bool {
@@ -8415,6 +9491,9 @@ impl StateStyle {
             && self.ring_color.is_none()
             && self.shadow.is_none()
             && self.opacity.is_none()
+            && self.cursor.is_none()
+            && self.accent_color.is_none()
+            && self.caret_color.is_none()
     }
 
     pub fn merge(&self, overlay: &Self) -> Self {
@@ -8428,6 +9507,9 @@ impl StateStyle {
             ring_color: overlay.ring_color.or(self.ring_color),
             shadow: overlay.shadow.or(self.shadow),
             opacity: overlay.opacity.or(self.opacity),
+            cursor: overlay.cursor.or(self.cursor),
+            accent_color: overlay.accent_color.or(self.accent_color),
+            caret_color: overlay.caret_color.or(self.caret_color),
         }
     }
 
@@ -8450,6 +9532,9 @@ impl StateStyle {
             StyleOp::RingColor(c) => self.ring_color = Some(c),
             StyleOp::Shadow(sh) => self.shadow = Some(sh),
             StyleOp::Opacity(op) => self.opacity = Some(op),
+            StyleOp::Cursor(c) => self.cursor = Some(c),
+            StyleOp::AccentColor(c) => self.accent_color = Some(c),
+            StyleOp::CaretColor(c) => self.caret_color = Some(c),
             _ => {}
         }
     }
@@ -8529,6 +9614,11 @@ impl TwStyle {
     }
 
     #[inline]
+    pub const fn cold_interactivity(self) -> Option<&'static ColdInteractivity> {
+        self.0.cold.interactivity()
+    }
+
+    #[inline]
     pub const fn typo(self) -> Option<&'static ColdTypography> {
         self.0.typo.typo()
     }
@@ -8567,6 +9657,7 @@ impl TwStyle {
                 StaticCold::Filters(fi) => ColdStorage::StaticFilters(fi),
                 StaticCold::Transforms(tr) => ColdStorage::StaticTransforms(tr),
                 StaticCold::Motion(m) => ColdStorage::StaticMotion(m),
+                StaticCold::Interactivity(ia) => ColdStorage::StaticInteractivity(ia),
                 StaticCold::Full(f) => ColdStorage::StaticFull(f),
             },
             typo: match self.0.typo {
@@ -8756,6 +9847,8 @@ impl PartialEq for TwStyle {
                 == other.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
             && self.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
                 == other.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
+            && self.0.cold.interactivity().unwrap_or(&ColdInteractivity::EMPTY)
+                == other.0.cold.interactivity().unwrap_or(&ColdInteractivity::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8781,6 +9874,8 @@ impl PartialEq<IssStyle> for TwStyle {
                 == other.cold.transforms_ref().unwrap_or(&ColdTransforms::EMPTY)
             && self.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
                 == other.cold.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY)
+            && self.0.cold.interactivity().unwrap_or(&ColdInteractivity::EMPTY)
+                == other.cold.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8811,6 +9906,8 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
                 == other.cold.transforms_ref().unwrap_or(&ColdTransforms::EMPTY)
             && self.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
                 == other.cold.motion_ref().unwrap_or(&ColdMotionSvg::EMPTY)
+            && self.cold_interactivity().unwrap_or(&ColdInteractivity::EMPTY)
+                == other.cold.interactivity_ref().unwrap_or(&ColdInteractivity::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8836,6 +9933,8 @@ impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
                 == other.0.cold.transforms().unwrap_or(&ColdTransforms::EMPTY)
             && self.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
                 == other.0.cold.motion().unwrap_or(&ColdMotionSvg::EMPTY)
+            && self.cold_interactivity().unwrap_or(&ColdInteractivity::EMPTY)
+                == other.0.cold.interactivity().unwrap_or(&ColdInteractivity::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8860,6 +9959,8 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
                 == other.cold_transforms().unwrap_or(&ColdTransforms::EMPTY)
             && self.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
                 == other.cold_motion().unwrap_or(&ColdMotionSvg::EMPTY)
+            && self.cold_interactivity().unwrap_or(&ColdInteractivity::EMPTY)
+                == other.cold_interactivity().unwrap_or(&ColdInteractivity::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -8894,6 +9995,7 @@ fn resolve_into_owned(
     cold_filters: Option<&ColdFilters>,
     cold_transforms: Option<&ColdTransforms>,
     cold_motion: Option<&ColdMotionSvg>,
+    cold_interactivity: Option<&ColdInteractivity>,
     typo: Option<&ColdTypography>,
     text_strings: Option<&ColdTextStrings>,
     variants: &[VariantEntry],
@@ -8920,16 +10022,18 @@ fn resolve_into_owned(
         cold_filters,
         cold_transforms,
         cold_motion,
+        cold_interactivity,
     ) {
-        (None, None, None, None, None, None, None) => ColdStorage::None,
-        (Some(l), None, None, None, None, None, None) => ColdStorage::Owned(Box::new(*l)),
-        (None, Some(b), None, None, None, None, None) => ColdStorage::OwnedBg(Box::new(*b)),
-        (None, None, Some(bo), None, None, None, None) => ColdStorage::OwnedBorder(Box::new(*bo)),
-        (None, None, None, Some(e), None, None, None) => ColdStorage::OwnedEffects(Box::new(*e)),
-        (None, None, None, None, Some(fi), None, None) => ColdStorage::OwnedFilters(Box::new(*fi)),
-        (None, None, None, None, None, Some(tr), None) => ColdStorage::OwnedTransforms(Box::new(*tr)),
-        (None, None, None, None, None, None, Some(m)) => ColdStorage::OwnedMotion(Box::new(*m)),
-        (l, b, bo, e, fi, tr, m) => ColdStorage::OwnedFull(Box::new(ColdFull {
+        (None, None, None, None, None, None, None, None) => ColdStorage::None,
+        (Some(l), None, None, None, None, None, None, None) => ColdStorage::Owned(Box::new(*l)),
+        (None, Some(b), None, None, None, None, None, None) => ColdStorage::OwnedBg(Box::new(*b)),
+        (None, None, Some(bo), None, None, None, None, None) => ColdStorage::OwnedBorder(Box::new(*bo)),
+        (None, None, None, Some(e), None, None, None, None) => ColdStorage::OwnedEffects(Box::new(*e)),
+        (None, None, None, None, Some(fi), None, None, None) => ColdStorage::OwnedFilters(Box::new(*fi)),
+        (None, None, None, None, None, Some(tr), None, None) => ColdStorage::OwnedTransforms(Box::new(*tr)),
+        (None, None, None, None, None, None, Some(m), None) => ColdStorage::OwnedMotion(Box::new(*m)),
+        (None, None, None, None, None, None, None, Some(ia)) => ColdStorage::OwnedInteractivity(Box::new(*ia)),
+        (l, b, bo, e, fi, tr, m, ia) => ColdStorage::OwnedFull(Box::new(ColdFull {
             layout: l.copied().unwrap_or(ColdLayout::EMPTY),
             bg: b.copied().unwrap_or(ColdBackground::EMPTY),
             border: bo.copied().unwrap_or(ColdBorderOutline::EMPTY),
@@ -8937,6 +10041,7 @@ fn resolve_into_owned(
             filters: fi.copied().unwrap_or(ColdFilters::EMPTY),
             transforms: tr.copied().unwrap_or(ColdTransforms::EMPTY),
             motion: m.copied().unwrap_or(ColdMotionSvg::EMPTY),
+            interactivity: ia.copied().unwrap_or(ColdInteractivity::EMPTY),
         })),
     };
     let mut out = IssStyle {
@@ -9071,6 +10176,15 @@ impl<'a> StyleRef<'a> {
     }
 
     #[inline]
+    pub fn cold_interactivity(&self) -> Option<&ColdInteractivity> {
+        match self {
+            Self::Static(c) => c.cold.interactivity(),
+            Self::Borrowed(s) => s.cold.interactivity_ref(),
+            Self::Owned(s) => s.cold.interactivity_ref(),
+        }
+    }
+
+    #[inline]
     pub fn typo(&self) -> Option<&ColdTypography> {
         match self {
             Self::Static(c) => c.typo.typo(),
@@ -9131,6 +10245,7 @@ impl<'a> StyleRef<'a> {
             self.cold_filters(),
             self.cold_transforms(),
             self.cold_motion(),
+            self.cold_interactivity(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -9155,6 +10270,7 @@ impl<'a> StyleRef<'a> {
             self.cold_filters(),
             self.cold_transforms(),
             self.cold_motion(),
+            self.cold_interactivity(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -9179,6 +10295,7 @@ impl<'a> StyleRef<'a> {
             self.cold_filters(),
             self.cold_transforms(),
             self.cold_motion(),
+            self.cold_interactivity(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -9936,6 +11053,55 @@ impl<'a> StyleRef<'a> {
     #[inline] pub fn sr_only_opt(&self) -> Option<bool> { self.cold_motion().and_then(ColdMotionSvg::sr_only_opt) }
     #[inline] pub fn is_sr_only(&self) -> bool { self.cold_motion().is_some_and(ColdMotionSvg::is_sr_only) }
     #[inline] pub fn is_not_sr_only(&self) -> bool { self.cold_motion().is_some_and(ColdMotionSvg::is_not_sr_only) }
+
+    // Section 13: Interactivity (#161..#180)
+    #[inline] pub fn accent_color(&self) -> Option<AccentColor> { self.cold_interactivity().and_then(ColdInteractivity::accent_color) }
+    #[inline] pub fn accent_color_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::AccentColorCustom)) }
+    #[inline] pub fn appearance(&self) -> Option<Appearance> { self.cold_interactivity().and_then(ColdInteractivity::appearance) }
+    #[inline] pub fn caret_color(&self) -> Option<CaretColor> { self.cold_interactivity().and_then(ColdInteractivity::caret_color) }
+    #[inline] pub fn caret_color_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::CaretColorCustom)) }
+    #[inline] pub fn color_scheme(&self) -> Option<ColorScheme> { self.cold_interactivity().and_then(ColdInteractivity::color_scheme) }
+    #[inline] pub fn cursor(&self) -> Option<Cursor> { self.cold_interactivity().and_then(ColdInteractivity::cursor) }
+    #[inline] pub fn cursor_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::CursorCustom)) }
+    #[inline] pub fn field_sizing(&self) -> Option<FieldSizing> { self.cold_interactivity().and_then(ColdInteractivity::field_sizing) }
+    #[inline] pub fn pointer_events(&self) -> Option<PointerEvents> { self.cold_interactivity().and_then(ColdInteractivity::pointer_events) }
+    #[inline] pub fn resize(&self) -> Option<Resize> { self.cold_interactivity().and_then(ColdInteractivity::resize) }
+    #[inline] pub fn scroll_behavior(&self) -> Option<ScrollBehavior> { self.cold_interactivity().and_then(ColdInteractivity::scroll_behavior) }
+    #[inline] pub fn scrollbar_thumb(&self) -> Option<ScrollbarColorPart> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_thumb) }
+    #[inline] pub fn scrollbar_track(&self) -> Option<ScrollbarColorPart> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_track) }
+    #[inline] pub fn scrollbar_color_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::ScrollbarColorCustom)) }
+    #[inline] pub fn scrollbar_width(&self) -> Option<ScrollbarWidth> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_width) }
+    #[inline] pub fn scrollbar_gutter(&self) -> Option<ScrollbarGutter> { self.cold_interactivity().and_then(ColdInteractivity::scrollbar_gutter) }
+    #[inline] pub fn scroll_margin(&self) -> [Option<f32>; 4] {
+        match self.cold_interactivity() {
+            Some(ia) => [
+                ia.scroll_margin[0].get(),
+                ia.scroll_margin[1].get(),
+                ia.scroll_margin[2].get(),
+                ia.scroll_margin[3].get(),
+            ],
+            None => [None; 4],
+        }
+    }
+    #[inline] pub fn scroll_padding(&self) -> [Option<f32>; 4] {
+        match self.cold_interactivity() {
+            Some(ia) => [
+                ia.scroll_padding[0].get(),
+                ia.scroll_padding[1].get(),
+                ia.scroll_padding[2].get(),
+                ia.scroll_padding[3].get(),
+            ],
+            None => [None; 4],
+        }
+    }
+    #[inline] pub fn scroll_snap_align(&self) -> Option<ScrollSnapAlign> { self.cold_interactivity().and_then(ColdInteractivity::scroll_snap_align) }
+    #[inline] pub fn scroll_snap_stop(&self) -> Option<ScrollSnapStop> { self.cold_interactivity().and_then(ColdInteractivity::scroll_snap_stop) }
+    #[inline] pub fn scroll_snap_type(&self) -> Option<ScrollSnapType> { self.cold_interactivity().and_then(ColdInteractivity::scroll_snap_type) }
+    #[inline] pub fn scroll_snap_strictness(&self) -> Option<ScrollSnapStrictness> { self.cold_interactivity().and_then(ColdInteractivity::scroll_snap_strictness) }
+    #[inline] pub fn touch_action(&self) -> TouchAction { self.cold_interactivity().map_or(TouchAction::EMPTY, ColdInteractivity::touch_action) }
+    #[inline] pub fn user_select(&self) -> Option<UserSelect> { self.cold_interactivity().and_then(ColdInteractivity::user_select) }
+    #[inline] pub fn will_change(&self) -> Option<WillChange> { self.cold_interactivity().and_then(ColdInteractivity::will_change) }
+    #[inline] pub fn will_change_custom(&self) -> Option<&str> { self.text_strings().and_then(|s| s.get(TextStrSlot::WillChangeCustom)) }
 }
 
 impl IssStyle {
@@ -9969,6 +11135,7 @@ impl IssStyle {
             self.cold.filters_ref(),
             self.cold.transforms_ref(),
             self.cold.motion_ref(),
+            self.cold.interactivity_ref(),
             self.typo.as_ref(),
         );
     }
@@ -10533,6 +11700,31 @@ impl IssStyle {
                             .make_mut_motion()
                             .set_animation(Some(AnimationPreset::Custom));
                     }
+                    TextStrSlot::AccentColorCustom => {
+                        self.cold
+                            .make_mut_interactivity()
+                            .set_accent_color(Some(AccentColor::Custom));
+                    }
+                    TextStrSlot::CaretColorCustom => {
+                        self.cold
+                            .make_mut_interactivity()
+                            .set_caret_color(Some(CaretColor::Custom));
+                    }
+                    TextStrSlot::CursorCustom => {
+                        self.cold
+                            .make_mut_interactivity()
+                            .set_cursor(Some(Cursor::Custom));
+                    }
+                    TextStrSlot::ScrollbarColorCustom => {
+                        let ia = self.cold.make_mut_interactivity();
+                        ia.set_scrollbar_thumb(Some(ScrollbarColorPart::Custom));
+                        ia.set_scrollbar_track(None);
+                    }
+                    TextStrSlot::WillChangeCustom => {
+                        self.cold
+                            .make_mut_interactivity()
+                            .set_will_change(Some(WillChange::Custom));
+                    }
                 }
                 s.clear_slot(slot);
             }
@@ -11028,6 +12220,100 @@ impl IssStyle {
             }
             StyleOp::SrOnly(v) => {
                 self.cold.make_mut_motion().set_sr_only(Some(v));
+            }
+
+            // Section 13: Interactivity (#161..#180)
+            StyleOp::AccentColor(ac) => {
+                self.cold.make_mut_interactivity().set_accent_color(Some(ac));
+                if ac != AccentColor::Custom {
+                    self.clear_text_str_slot(TextStrSlot::AccentColorCustom);
+                }
+            }
+            StyleOp::Appearance(ap) => {
+                self.cold.make_mut_interactivity().set_appearance(Some(ap));
+            }
+            StyleOp::CaretColor(cc) => {
+                self.cold.make_mut_interactivity().set_caret_color(Some(cc));
+                if cc != CaretColor::Custom {
+                    self.clear_text_str_slot(TextStrSlot::CaretColorCustom);
+                }
+            }
+            StyleOp::ColorScheme(cs) => {
+                self.cold.make_mut_interactivity().set_color_scheme(Some(cs));
+            }
+            StyleOp::Cursor(cur) => {
+                self.cold.make_mut_interactivity().set_cursor(Some(cur));
+                if cur != Cursor::Custom {
+                    self.clear_text_str_slot(TextStrSlot::CursorCustom);
+                }
+            }
+            StyleOp::FieldSizing(fs) => {
+                self.cold.make_mut_interactivity().set_field_sizing(Some(fs));
+            }
+            StyleOp::PointerEvents(pe) => {
+                self.cold.make_mut_interactivity().set_pointer_events(Some(pe));
+            }
+            StyleOp::Resize(r) => {
+                self.cold.make_mut_interactivity().set_resize(Some(r));
+            }
+            StyleOp::ScrollBehavior(sb) => {
+                self.cold.make_mut_interactivity().set_scroll_behavior(Some(sb));
+            }
+            StyleOp::ScrollbarThumb(p) => {
+                self.cold.make_mut_interactivity().set_scrollbar_thumb(Some(p));
+                if p != ScrollbarColorPart::Custom {
+                    self.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
+                }
+            }
+            StyleOp::ScrollbarTrack(p) => {
+                let ia = self.cold.make_mut_interactivity();
+                if ia.scrollbar_thumb() == Some(ScrollbarColorPart::Custom)
+                    || ia.scrollbar_thumb() == Some(ScrollbarColorPart::Auto)
+                {
+                    ia.set_scrollbar_thumb(None);
+                }
+                ia.set_scrollbar_track(Some(p));
+                self.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
+            }
+            StyleOp::ScrollbarColorAuto => {
+                self.cold.make_mut_interactivity().set_scrollbar_color_auto();
+                self.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
+            }
+            StyleOp::ScrollbarWidth(sw) => {
+                self.cold.make_mut_interactivity().set_scrollbar_width(Some(sw));
+            }
+            StyleOp::ScrollbarGutter(sg) => {
+                self.cold.make_mut_interactivity().set_scrollbar_gutter(Some(sg));
+            }
+            StyleOp::ScrollMargin { mask, px } => {
+                self.cold.make_mut_interactivity().set_scroll_margin(mask, px);
+            }
+            StyleOp::ScrollPadding { mask, px } => {
+                self.cold.make_mut_interactivity().set_scroll_padding(mask, px);
+            }
+            StyleOp::ScrollSnapAlign(a) => {
+                self.cold.make_mut_interactivity().set_scroll_snap_align(Some(a));
+            }
+            StyleOp::ScrollSnapStop(s) => {
+                self.cold.make_mut_interactivity().set_scroll_snap_stop(Some(s));
+            }
+            StyleOp::ScrollSnapType(t) => {
+                self.cold.make_mut_interactivity().set_scroll_snap_type(Some(t));
+            }
+            StyleOp::ScrollSnapStrictness(st) => {
+                self.cold.make_mut_interactivity().set_scroll_snap_strictness(Some(st));
+            }
+            StyleOp::TouchAction(ta) => {
+                self.cold.make_mut_interactivity().apply_touch_action(ta);
+            }
+            StyleOp::UserSelect(us) => {
+                self.cold.make_mut_interactivity().set_user_select(Some(us));
+            }
+            StyleOp::WillChange(wc) => {
+                self.cold.make_mut_interactivity().set_will_change(Some(wc));
+                if wc != WillChange::Custom {
+                    self.clear_text_str_slot(TextStrSlot::WillChangeCustom);
+                }
             }
         }
         self.recompute_features();
@@ -11536,6 +12822,111 @@ impl IssStyle {
             }
         }
 
+        if let Some(oia) = other.cold_interactivity() {
+            if !oia.is_empty() {
+                if let Some(ac) = oia.accent_color() {
+                    self.cold.make_mut_interactivity().set_accent_color(Some(ac));
+                    if ac != AccentColor::Custom {
+                        self.clear_text_str_slot(TextStrSlot::AccentColorCustom);
+                    }
+                }
+                if let Some(ap) = oia.appearance() {
+                    self.cold.make_mut_interactivity().set_appearance(Some(ap));
+                }
+                if let Some(cc) = oia.caret_color() {
+                    self.cold.make_mut_interactivity().set_caret_color(Some(cc));
+                    if cc != CaretColor::Custom {
+                        self.clear_text_str_slot(TextStrSlot::CaretColorCustom);
+                    }
+                }
+                if let Some(cs) = oia.color_scheme() {
+                    self.cold.make_mut_interactivity().set_color_scheme(Some(cs));
+                }
+                if let Some(cur) = oia.cursor() {
+                    self.cold.make_mut_interactivity().set_cursor(Some(cur));
+                    if cur != Cursor::Custom {
+                        self.clear_text_str_slot(TextStrSlot::CursorCustom);
+                    }
+                }
+                if let Some(fs) = oia.field_sizing() {
+                    self.cold.make_mut_interactivity().set_field_sizing(Some(fs));
+                }
+                if let Some(pe) = oia.pointer_events() {
+                    self.cold.make_mut_interactivity().set_pointer_events(Some(pe));
+                }
+                if let Some(r) = oia.resize() {
+                    self.cold.make_mut_interactivity().set_resize(Some(r));
+                }
+                if let Some(sb) = oia.scroll_behavior() {
+                    self.cold.make_mut_interactivity().set_scroll_behavior(Some(sb));
+                }
+                if let Some(thumb) = oia.scrollbar_thumb() {
+                    if thumb == ScrollbarColorPart::Auto && oia.scrollbar_track().is_none() {
+                        self.cold.make_mut_interactivity().set_scrollbar_color_auto();
+                        self.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
+                    } else if thumb == ScrollbarColorPart::Custom {
+                        let ia = self.cold.make_mut_interactivity();
+                        ia.set_scrollbar_thumb(Some(ScrollbarColorPart::Custom));
+                        ia.set_scrollbar_track(None);
+                    } else {
+                        self.cold.make_mut_interactivity().set_scrollbar_thumb(Some(thumb));
+                        self.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
+                    }
+                }
+                if let Some(track) = oia.scrollbar_track() {
+                    let ia = self.cold.make_mut_interactivity();
+                    if ia.scrollbar_thumb() == Some(ScrollbarColorPart::Custom)
+                        || ia.scrollbar_thumb() == Some(ScrollbarColorPart::Auto)
+                    {
+                        ia.set_scrollbar_thumb(None);
+                    }
+                    ia.set_scrollbar_track(Some(track));
+                    self.clear_text_str_slot(TextStrSlot::ScrollbarColorCustom);
+                }
+                if let Some(sw) = oia.scrollbar_width() {
+                    self.cold.make_mut_interactivity().set_scrollbar_width(Some(sw));
+                }
+                if let Some(sg) = oia.scrollbar_gutter() {
+                    self.cold.make_mut_interactivity().set_scrollbar_gutter(Some(sg));
+                }
+                for (idx, v) in oia.scroll_margin.iter().enumerate() {
+                    if let Some(px) = v.get() {
+                        self.cold.make_mut_interactivity().set_scroll_margin(1u8 << idx, px);
+                    }
+                }
+                for (idx, v) in oia.scroll_padding.iter().enumerate() {
+                    if let Some(px) = v.get() {
+                        self.cold.make_mut_interactivity().set_scroll_padding(1u8 << idx, px);
+                    }
+                }
+                if let Some(a) = oia.scroll_snap_align() {
+                    self.cold.make_mut_interactivity().set_scroll_snap_align(Some(a));
+                }
+                if let Some(s) = oia.scroll_snap_stop() {
+                    self.cold.make_mut_interactivity().set_scroll_snap_stop(Some(s));
+                }
+                if let Some(t) = oia.scroll_snap_type() {
+                    self.cold.make_mut_interactivity().set_scroll_snap_type(Some(t));
+                }
+                if let Some(st) = oia.scroll_snap_strictness() {
+                    self.cold.make_mut_interactivity().set_scroll_snap_strictness(Some(st));
+                }
+                let ta = oia.touch_action();
+                if !ta.is_empty() {
+                    self.cold.make_mut_interactivity().apply_touch_action(ta);
+                }
+                if let Some(us) = oia.user_select() {
+                    self.cold.make_mut_interactivity().set_user_select(Some(us));
+                }
+                if let Some(wc) = oia.will_change() {
+                    self.cold.make_mut_interactivity().set_will_change(Some(wc));
+                    if wc != WillChange::Custom {
+                        self.clear_text_str_slot(TextStrSlot::WillChangeCustom);
+                    }
+                }
+            }
+        }
+
         if let Some(ot) = other.typo() {
             let t = self.typo.make_mut();
             if ot.font_weight_custom.is_some() { t.font_weight_custom = ot.font_weight_custom; }
@@ -11616,6 +13007,7 @@ impl IssStyle {
             self.cold.filters_ref(),
             self.cold.transforms_ref(),
             self.cold.motion_ref(),
+            self.cold.interactivity_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -11638,6 +13030,7 @@ impl IssStyle {
             self.cold.filters_ref(),
             self.cold.transforms_ref(),
             self.cold.motion_ref(),
+            self.cold.interactivity_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -11660,6 +13053,7 @@ impl IssStyle {
             self.cold.filters_ref(),
             self.cold.transforms_ref(),
             self.cold.motion_ref(),
+            self.cold.interactivity_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -11840,6 +13234,28 @@ impl IssStyle {
     #[inline] pub fn get_forced_color_adjust(&self) -> Option<ForcedColorAdjust> { self.as_style_ref().forced_color_adjust() }
     #[inline] pub fn is_sr_only(&self) -> bool { self.as_style_ref().is_sr_only() }
     #[inline] pub fn is_not_sr_only(&self) -> bool { self.as_style_ref().is_not_sr_only() }
+    #[inline] pub fn get_accent_color(&self) -> Option<AccentColor> { self.as_style_ref().accent_color() }
+    #[inline] pub fn get_appearance(&self) -> Option<Appearance> { self.as_style_ref().appearance() }
+    #[inline] pub fn get_caret_color(&self) -> Option<CaretColor> { self.as_style_ref().caret_color() }
+    #[inline] pub fn get_color_scheme(&self) -> Option<ColorScheme> { self.as_style_ref().color_scheme() }
+    #[inline] pub fn get_cursor(&self) -> Option<Cursor> { self.as_style_ref().cursor() }
+    #[inline] pub fn get_field_sizing(&self) -> Option<FieldSizing> { self.as_style_ref().field_sizing() }
+    #[inline] pub fn get_pointer_events(&self) -> Option<PointerEvents> { self.as_style_ref().pointer_events() }
+    #[inline] pub fn get_resize(&self) -> Option<Resize> { self.as_style_ref().resize() }
+    #[inline] pub fn get_scroll_behavior(&self) -> Option<ScrollBehavior> { self.as_style_ref().scroll_behavior() }
+    #[inline] pub fn get_scrollbar_thumb(&self) -> Option<ScrollbarColorPart> { self.as_style_ref().scrollbar_thumb() }
+    #[inline] pub fn get_scrollbar_track(&self) -> Option<ScrollbarColorPart> { self.as_style_ref().scrollbar_track() }
+    #[inline] pub fn get_scrollbar_width(&self) -> Option<ScrollbarWidth> { self.as_style_ref().scrollbar_width() }
+    #[inline] pub fn get_scrollbar_gutter(&self) -> Option<ScrollbarGutter> { self.as_style_ref().scrollbar_gutter() }
+    #[inline] pub fn get_scroll_margin(&self) -> [Option<f32>; 4] { self.as_style_ref().scroll_margin() }
+    #[inline] pub fn get_scroll_padding(&self) -> [Option<f32>; 4] { self.as_style_ref().scroll_padding() }
+    #[inline] pub fn get_scroll_snap_align(&self) -> Option<ScrollSnapAlign> { self.as_style_ref().scroll_snap_align() }
+    #[inline] pub fn get_scroll_snap_stop(&self) -> Option<ScrollSnapStop> { self.as_style_ref().scroll_snap_stop() }
+    #[inline] pub fn get_scroll_snap_type(&self) -> Option<ScrollSnapType> { self.as_style_ref().scroll_snap_type() }
+    #[inline] pub fn get_scroll_snap_strictness(&self) -> Option<ScrollSnapStrictness> { self.as_style_ref().scroll_snap_strictness() }
+    #[inline] pub fn get_touch_action(&self) -> TouchAction { self.as_style_ref().touch_action() }
+    #[inline] pub fn get_user_select(&self) -> Option<UserSelect> { self.as_style_ref().user_select() }
+    #[inline] pub fn get_will_change(&self) -> Option<WillChange> { self.as_style_ref().will_change() }
 }
 
 // Ladybird-style hard compile-time memory-budget assertions.
@@ -11859,5 +13275,6 @@ const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);
 const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdTransforms>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdMotionSvg>() <= 40);
+const _: () = assert!(core::mem::size_of::<ColdInteractivity>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

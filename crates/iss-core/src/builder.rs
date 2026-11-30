@@ -7,24 +7,27 @@
 use crate::color::IssColor;
 use crate::parser::{apply_glass_preset_sink, StyleSink};
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, AnimationPreset, AspectRatio, BackfaceVisibility,
-    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset,
-    BgRepeat, BgSizeDim, BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle,
-    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, CaptionSide, Clear, Columns,
-    CompactGridTrack, CompactShadow, ContentValue, DecorationColor, Display, DropShadowPreset,
-    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
-    FontVariantNumeric, FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp,
-    GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset,
-    Isolation, IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf,
-    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskType, MixBlendMode, ObjectFit,
-    ObjectPosition, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
-    Position, RadialExtent, RadialShape, ShadowColor, ShadowPreset, StepPosition, StyleOp,
-    SvgPaint, TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot, TextTransform,
-    TextUnderlineOffset, TextWrap, TransformStyle, TransitionBehavior, TransitionProperty,
-    TransitionTiming, VariantEntry, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak,
-    ZIndex,
+    AccentColor, AlignContent, AlignItems, AlignSelf, AnimationPreset, Appearance, AspectRatio,
+    BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgOrigin,
+    BgPositionPreset, BgRepeat, BgSizeDim, BgSizePreset, BorderCollapse, BorderColorKeyword,
+    BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, CaptionSide, CaretColor,
+    Clear, ColorScheme, Columns, CompactGridTrack, CompactShadow, ContentValue, Cursor,
+    DecorationColor, Display, DropShadowPreset, FieldSizing, FlexDirection, FlexWrap, Float,
+    FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+    ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
+    GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength, IssOffset,
+    IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
+    MaskOrigin, MaskRepeat, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OutlineColor,
+    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, Position,
+    RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
+    ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth,
+    ShadowColor, ShadowPreset, StepPosition, StyleOp, SvgPaint, TableLayout, TextAlign,
+    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
+    TouchAction, TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming,
+    UserSelect, VariantEntry, VariantKey, VerticalAlign, Visibility, WhiteSpace, WillChange,
+    WordBreak, ZIndex,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -1668,6 +1671,150 @@ macro_rules! impl_style_builders {
                 sr_only                  => StyleOp::SrOnly(true);
                 not_sr_only              => StyleOp::SrOnly(false);
             }
+
+            // Section 13: Interactivity (#161..#180)
+            op_fns! {
+                accent_auto              => StyleOp::AccentColor(AccentColor::Auto);
+                accent_inherit           => StyleOp::AccentColor(AccentColor::Inherit);
+                accent_current           => StyleOp::AccentColor(AccentColor::Current);
+                accent_transparent       => StyleOp::AccentColor(AccentColor::Color(IssColor::TRANSPARENT));
+                appearance_none          => StyleOp::Appearance(Appearance::None);
+                appearance_auto          => StyleOp::Appearance(Appearance::Auto);
+                caret_auto               => StyleOp::CaretColor(CaretColor::Auto);
+                caret_inherit            => StyleOp::CaretColor(CaretColor::Inherit);
+                caret_current            => StyleOp::CaretColor(CaretColor::Current);
+                caret_transparent        => StyleOp::CaretColor(CaretColor::Color(IssColor::TRANSPARENT));
+                scheme_normal            => StyleOp::ColorScheme(ColorScheme::Normal);
+                scheme_dark              => StyleOp::ColorScheme(ColorScheme::Dark);
+                scheme_light             => StyleOp::ColorScheme(ColorScheme::Light);
+                scheme_light_dark        => StyleOp::ColorScheme(ColorScheme::LightDark);
+                scheme_only_dark         => StyleOp::ColorScheme(ColorScheme::OnlyDark);
+                scheme_only_light        => StyleOp::ColorScheme(ColorScheme::OnlyLight);
+                cursor_auto              => StyleOp::Cursor(Cursor::Auto);
+                cursor_default           => StyleOp::Cursor(Cursor::Default);
+                cursor_pointer           => StyleOp::Cursor(Cursor::Pointer);
+                cursor_wait              => StyleOp::Cursor(Cursor::Wait);
+                cursor_text              => StyleOp::Cursor(Cursor::Text);
+                cursor_move              => StyleOp::Cursor(Cursor::Move);
+                cursor_help              => StyleOp::Cursor(Cursor::Help);
+                cursor_not_allowed       => StyleOp::Cursor(Cursor::NotAllowed);
+                cursor_none              => StyleOp::Cursor(Cursor::None);
+                cursor_context_menu      => StyleOp::Cursor(Cursor::ContextMenu);
+                cursor_progress          => StyleOp::Cursor(Cursor::Progress);
+                cursor_cell              => StyleOp::Cursor(Cursor::Cell);
+                cursor_crosshair         => StyleOp::Cursor(Cursor::Crosshair);
+                cursor_vertical_text     => StyleOp::Cursor(Cursor::VerticalText);
+                cursor_alias             => StyleOp::Cursor(Cursor::Alias);
+                cursor_copy              => StyleOp::Cursor(Cursor::Copy);
+                cursor_no_drop           => StyleOp::Cursor(Cursor::NoDrop);
+                cursor_grab              => StyleOp::Cursor(Cursor::Grab);
+                cursor_grabbing          => StyleOp::Cursor(Cursor::Grabbing);
+                cursor_all_scroll        => StyleOp::Cursor(Cursor::AllScroll);
+                cursor_col_resize        => StyleOp::Cursor(Cursor::ColResize);
+                cursor_row_resize        => StyleOp::Cursor(Cursor::RowResize);
+                cursor_n_resize          => StyleOp::Cursor(Cursor::NResize);
+                cursor_e_resize          => StyleOp::Cursor(Cursor::EResize);
+                cursor_s_resize          => StyleOp::Cursor(Cursor::SResize);
+                cursor_w_resize          => StyleOp::Cursor(Cursor::WResize);
+                cursor_ne_resize         => StyleOp::Cursor(Cursor::NeResize);
+                cursor_nw_resize         => StyleOp::Cursor(Cursor::NwResize);
+                cursor_se_resize         => StyleOp::Cursor(Cursor::SeResize);
+                cursor_sw_resize         => StyleOp::Cursor(Cursor::SwResize);
+                cursor_ew_resize         => StyleOp::Cursor(Cursor::EwResize);
+                cursor_ns_resize         => StyleOp::Cursor(Cursor::NsResize);
+                cursor_nesw_resize       => StyleOp::Cursor(Cursor::NeswResize);
+                cursor_nwse_resize       => StyleOp::Cursor(Cursor::NwseResize);
+                cursor_zoom_in           => StyleOp::Cursor(Cursor::ZoomIn);
+                cursor_zoom_out          => StyleOp::Cursor(Cursor::ZoomOut);
+                field_sizing_fixed       => StyleOp::FieldSizing(FieldSizing::Fixed);
+                field_sizing_content     => StyleOp::FieldSizing(FieldSizing::Content);
+                pointer_events_none      => StyleOp::PointerEvents(PointerEvents::None);
+                pointer_events_auto      => StyleOp::PointerEvents(PointerEvents::Auto);
+                resize_none              => StyleOp::Resize(Resize::None);
+                resize                   => StyleOp::Resize(Resize::Both);
+                resize_y                 => StyleOp::Resize(Resize::Vertical);
+                resize_x                 => StyleOp::Resize(Resize::Horizontal);
+                scroll_auto              => StyleOp::ScrollBehavior(ScrollBehavior::Auto);
+                scroll_smooth            => StyleOp::ScrollBehavior(ScrollBehavior::Smooth);
+                scrollbar_color_auto     => StyleOp::ScrollbarColorAuto;
+                scrollbar_thumb_auto     => StyleOp::ScrollbarThumb(ScrollbarColorPart::Auto);
+                scrollbar_thumb_inherit  => StyleOp::ScrollbarThumb(ScrollbarColorPart::Inherit);
+                scrollbar_thumb_current  => StyleOp::ScrollbarThumb(ScrollbarColorPart::Current);
+                scrollbar_thumb_transparent => StyleOp::ScrollbarThumb(ScrollbarColorPart::Color(IssColor::TRANSPARENT));
+                scrollbar_track_auto     => StyleOp::ScrollbarTrack(ScrollbarColorPart::Auto);
+                scrollbar_track_inherit  => StyleOp::ScrollbarTrack(ScrollbarColorPart::Inherit);
+                scrollbar_track_current  => StyleOp::ScrollbarTrack(ScrollbarColorPart::Current);
+                scrollbar_track_transparent => StyleOp::ScrollbarTrack(ScrollbarColorPart::Color(IssColor::TRANSPARENT));
+                scrollbar_auto           => StyleOp::ScrollbarWidth(ScrollbarWidth::Auto);
+                scrollbar_thin           => StyleOp::ScrollbarWidth(ScrollbarWidth::Thin);
+                scrollbar_none           => StyleOp::ScrollbarWidth(ScrollbarWidth::None);
+                scrollbar_gutter_auto    => StyleOp::ScrollbarGutter(ScrollbarGutter::Auto);
+                scrollbar_gutter_stable  => StyleOp::ScrollbarGutter(ScrollbarGutter::Stable);
+                scrollbar_gutter_both    => StyleOp::ScrollbarGutter(ScrollbarGutter::StableBothEdges);
+                snap_start               => StyleOp::ScrollSnapAlign(ScrollSnapAlign::Start);
+                snap_end                 => StyleOp::ScrollSnapAlign(ScrollSnapAlign::End);
+                snap_center              => StyleOp::ScrollSnapAlign(ScrollSnapAlign::Center);
+                snap_align_none          => StyleOp::ScrollSnapAlign(ScrollSnapAlign::None);
+                snap_normal              => StyleOp::ScrollSnapStop(ScrollSnapStop::Normal);
+                snap_always              => StyleOp::ScrollSnapStop(ScrollSnapStop::Always);
+                snap_none                => StyleOp::ScrollSnapType(ScrollSnapType::None);
+                snap_x                   => StyleOp::ScrollSnapType(ScrollSnapType::X);
+                snap_y                   => StyleOp::ScrollSnapType(ScrollSnapType::Y);
+                snap_both                => StyleOp::ScrollSnapType(ScrollSnapType::Both);
+                snap_mandatory           => StyleOp::ScrollSnapStrictness(ScrollSnapStrictness::Mandatory);
+                snap_proximity           => StyleOp::ScrollSnapStrictness(ScrollSnapStrictness::Proximity);
+                touch_auto               => StyleOp::TouchAction(TouchAction::AUTO);
+                touch_none               => StyleOp::TouchAction(TouchAction::NONE);
+                touch_pan_x              => StyleOp::TouchAction(TouchAction::PAN_X);
+                touch_pan_left           => StyleOp::TouchAction(TouchAction::PAN_LEFT);
+                touch_pan_right          => StyleOp::TouchAction(TouchAction::PAN_RIGHT);
+                touch_pan_y              => StyleOp::TouchAction(TouchAction::PAN_Y);
+                touch_pan_up             => StyleOp::TouchAction(TouchAction::PAN_UP);
+                touch_pan_down           => StyleOp::TouchAction(TouchAction::PAN_DOWN);
+                touch_pinch_zoom         => StyleOp::TouchAction(TouchAction::PINCH_ZOOM);
+                touch_manipulation       => StyleOp::TouchAction(TouchAction::MANIPULATION);
+                select_none              => StyleOp::UserSelect(UserSelect::None);
+                select_text              => StyleOp::UserSelect(UserSelect::Text);
+                select_all               => StyleOp::UserSelect(UserSelect::All);
+                select_auto              => StyleOp::UserSelect(UserSelect::Auto);
+                will_change_auto         => StyleOp::WillChange(WillChange::Auto);
+                will_change_scroll       => StyleOp::WillChange(WillChange::Scroll);
+                will_change_contents     => StyleOp::WillChange(WillChange::Contents);
+                will_change_transform    => StyleOp::WillChange(WillChange::Transform);
+            }
+            #[inline] pub fn accent(mut self, c: IssColor) -> Self { self.push_op(StyleOp::AccentColor(AccentColor::Color(c))); self }
+            #[inline] pub fn accent_custom(mut self, value: &str) -> Self { self.set_text_str(TextStrSlot::AccentColorCustom, value); self }
+            #[inline] pub fn caret(mut self, c: IssColor) -> Self { self.push_op(StyleOp::CaretColor(CaretColor::Color(c))); self }
+            #[inline] pub fn caret_custom(mut self, value: &str) -> Self { self.set_text_str(TextStrSlot::CaretColorCustom, value); self }
+            #[inline] pub fn cursor_custom(mut self, value: &str) -> Self { self.set_text_str(TextStrSlot::CursorCustom, value); self }
+            #[inline] pub fn scrollbar_thumb(mut self, c: IssColor) -> Self { self.push_op(StyleOp::ScrollbarThumb(ScrollbarColorPart::Color(c))); self }
+            #[inline] pub fn scrollbar_track(mut self, c: IssColor) -> Self { self.push_op(StyleOp::ScrollbarTrack(ScrollbarColorPart::Color(c))); self }
+            #[inline] pub fn scrollbar_color_custom(mut self, value: &str) -> Self { self.set_text_str(TextStrSlot::ScrollbarColorCustom, value); self }
+            #[inline] pub fn will_change_custom(mut self, value: &str) -> Self { self.set_text_str(TextStrSlot::WillChangeCustom, value); self }
+            #[inline] pub fn scroll_m(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b1111, px: u.to_px() }); self }
+            #[inline] pub fn scroll_m_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b1111, px: px.to_px_raw() }); self }
+            #[inline] pub fn scroll_mx(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b1010, px: u.to_px() }); self }
+            #[inline] pub fn scroll_mx_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b1010, px: px.to_px_raw() }); self }
+            #[inline] pub fn scroll_my(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b0101, px: u.to_px() }); self }
+            #[inline] pub fn scroll_my_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b0101, px: px.to_px_raw() }); self }
+            #[inline] pub fn scroll_mt(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b0001, px: u.to_px() }); self }
+            #[inline] pub fn scroll_mr(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b0010, px: u.to_px() }); self }
+            #[inline] pub fn scroll_mb(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b0100, px: u.to_px() }); self }
+            #[inline] pub fn scroll_ml(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b1000, px: u.to_px() }); self }
+            #[inline] pub fn scroll_ms(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b1000, px: u.to_px() }); self }
+            #[inline] pub fn scroll_me(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b0010, px: u.to_px() }); self }
+            #[inline] pub fn scroll_p(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1111, px: u.to_px() }); self }
+            #[inline] pub fn scroll_p_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1111, px: px.to_px_raw() }); self }
+            #[inline] pub fn scroll_px(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1010, px: u.to_px() }); self }
+            #[inline] pub fn scroll_px_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1010, px: px.to_px_raw() }); self }
+            #[inline] pub fn scroll_py(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b0101, px: u.to_px() }); self }
+            #[inline] pub fn scroll_py_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b0101, px: px.to_px_raw() }); self }
+            #[inline] pub fn scroll_pt(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b0001, px: u.to_px() }); self }
+            #[inline] pub fn scroll_pr(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b0010, px: u.to_px() }); self }
+            #[inline] pub fn scroll_pb(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b0100, px: u.to_px() }); self }
+            #[inline] pub fn scroll_pl(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1000, px: u.to_px() }); self }
+            #[inline] pub fn scroll_ps(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1000, px: u.to_px() }); self }
+            #[inline] pub fn scroll_pe(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b0010, px: u.to_px() }); self }
 
             // Glass presets
             #[inline] pub fn glass_sheet_dark(mut self) -> Self { let _ = apply_glass_preset_sink(&mut self, "glass-sheet-dark"); self }

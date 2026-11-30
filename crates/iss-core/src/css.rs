@@ -2,21 +2,24 @@
 
 use crate::color::IssColor;
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, AnimationPreset, AspectRatio, BgAttachment, BgClip,
-    BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim,
-    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear,
-    ColdBackground, ColdEffects, Columns, ContentValue, DecorationColor, Display, DropShadowPreset,
-    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
-    FontVariantNumeric, ForcedColorAdjust, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
-    GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength, IssOffset,
-    IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    AccentColor, AlignContent, AlignItems, AlignSelf, AnimationPreset, Appearance, AspectRatio,
+    BgAttachment, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize,
+    BgSizeDim, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, CaretColor, Clear, ColdBackground, ColdEffects, ColorScheme, Columns,
+    ContentValue, Cursor, DecorationColor, Display, DropShadowPreset, FieldSizing, FlexDirection,
+    FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
+    ForcedColorAdjust, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength, IssOffset, IssStyle,
+    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
     ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OutlineColor,
-    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape,
+    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, Position,
+    RadialExtent, RadialShape, Resize, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
+    ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth,
     ShadowColor, ShadowPreset, StepPosition, StyleRef, SvgPaint, TextAlign, TextColorKeyword,
     TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
     TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TransitionBehavior,
-    TransitionProperty, TransitionTiming, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
-    DEFAULT_BORDER_COLOR,
+    TransitionProperty, TransitionTiming, UserSelect, VerticalAlign, Visibility, WhiteSpace,
+    WillChange, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
 };
 
 fn fmt_num(v: f32) -> String {
@@ -2035,6 +2038,238 @@ impl<'a> StyleRef<'a> {
                 decls.push(String::from("clip-path: inset(50%)"));
                 decls.push(String::from("white-space: nowrap"));
                 decls.push(String::from("border-width: 0"));
+            }
+        }
+
+        // Section 13: Interactivity (#161..#180)
+        if let Some(ia) = self.cold_interactivity() {
+            if let Some(ac) = ia.accent_color() {
+                match ac {
+                    AccentColor::Auto => decls.push(String::from("accent-color: auto")),
+                    AccentColor::Inherit => decls.push(String::from("accent-color: inherit")),
+                    AccentColor::Current => decls.push(String::from("accent-color: currentColor")),
+                    AccentColor::Color(c) => decls.push(format!("accent-color: {}", c.to_css())),
+                    AccentColor::Custom => {
+                        if let Some(custom) = self.accent_color_custom() {
+                            decls.push(format!("accent-color: {custom}"));
+                        }
+                    }
+                }
+            }
+            if let Some(ap) = ia.appearance() {
+                let s = match ap {
+                    Appearance::None => "none",
+                    Appearance::Auto => "auto",
+                };
+                decls.push(format!("appearance: {s}"));
+            }
+            if let Some(cc) = ia.caret_color() {
+                match cc {
+                    CaretColor::Auto => decls.push(String::from("caret-color: auto")),
+                    CaretColor::Inherit => decls.push(String::from("caret-color: inherit")),
+                    CaretColor::Current => decls.push(String::from("caret-color: currentColor")),
+                    CaretColor::Color(c) => decls.push(format!("caret-color: {}", c.to_css())),
+                    CaretColor::Custom => {
+                        if let Some(custom) = self.caret_color_custom() {
+                            decls.push(format!("caret-color: {custom}"));
+                        }
+                    }
+                }
+            }
+            if let Some(cs) = ia.color_scheme() {
+                let s = match cs {
+                    ColorScheme::Normal => "normal",
+                    ColorScheme::Dark => "dark",
+                    ColorScheme::Light => "light",
+                    ColorScheme::LightDark => "light dark",
+                    ColorScheme::OnlyDark => "only dark",
+                    ColorScheme::OnlyLight => "only light",
+                };
+                decls.push(format!("color-scheme: {s}"));
+            }
+            if let Some(cur) = ia.cursor() {
+                match cur {
+                    Cursor::Custom => {
+                        if let Some(custom) = self.cursor_custom() {
+                            decls.push(format!("cursor: {custom}"));
+                        }
+                    }
+                    other => decls.push(format!("cursor: {}", other.to_css())),
+                }
+            }
+            if let Some(fs) = ia.field_sizing() {
+                let s = match fs {
+                    FieldSizing::Fixed => "fixed",
+                    FieldSizing::Content => "content",
+                };
+                decls.push(format!("field-sizing: {s}"));
+            }
+            if let Some(pe) = ia.pointer_events() {
+                let s = match pe {
+                    PointerEvents::None => "none",
+                    PointerEvents::Auto => "auto",
+                };
+                decls.push(format!("pointer-events: {s}"));
+            }
+            if let Some(r) = ia.resize() {
+                let s = match r {
+                    Resize::None => "none",
+                    Resize::Both => "both",
+                    Resize::Vertical => "vertical",
+                    Resize::Horizontal => "horizontal",
+                };
+                decls.push(format!("resize: {s}"));
+            }
+            if let Some(sb) = ia.scroll_behavior() {
+                let s = match sb {
+                    ScrollBehavior::Auto => "auto",
+                    ScrollBehavior::Smooth => "smooth",
+                };
+                decls.push(format!("scroll-behavior: {s}"));
+            }
+            let thumb = ia.scrollbar_thumb();
+            let track = ia.scrollbar_track();
+            if thumb.is_some() || track.is_some() {
+                if thumb == Some(ScrollbarColorPart::Custom) {
+                    if let Some(custom) = self.scrollbar_color_custom() {
+                        decls.push(format!("scrollbar-color: {custom}"));
+                    }
+                } else if thumb == Some(ScrollbarColorPart::Auto) && track.is_none() {
+                    decls.push(String::from("scrollbar-color: auto"));
+                } else {
+                    let fmt_part = |p: Option<ScrollbarColorPart>, default_css: &str| -> String {
+                        match p {
+                            Some(ScrollbarColorPart::Auto) | None => String::from(default_css),
+                            Some(ScrollbarColorPart::Inherit) => String::from("inherit"),
+                            Some(ScrollbarColorPart::Current) => String::from("currentColor"),
+                            Some(ScrollbarColorPart::Color(c)) => c.to_css(),
+                            Some(ScrollbarColorPart::Custom) => String::from(default_css),
+                        }
+                    };
+                    let th_s = fmt_part(thumb, "currentColor");
+                    let tr_s = fmt_part(track, "transparent");
+                    decls.push(format!("scrollbar-color: {th_s} {tr_s}"));
+                }
+            }
+            if let Some(sw) = ia.scrollbar_width() {
+                let s = match sw {
+                    ScrollbarWidth::Auto => "auto",
+                    ScrollbarWidth::Thin => "thin",
+                    ScrollbarWidth::None => "none",
+                };
+                decls.push(format!("scrollbar-width: {s}"));
+            }
+            if let Some(sg) = ia.scrollbar_gutter() {
+                let s = match sg {
+                    ScrollbarGutter::Auto => "auto",
+                    ScrollbarGutter::Stable => "stable",
+                    ScrollbarGutter::StableBothEdges => "stable both-edges",
+                };
+                decls.push(format!("scrollbar-gutter: {s}"));
+            }
+            if ia.has_scroll_margin() {
+                if let Some(v) = ia.scroll_margin[0].get() {
+                    decls.push(format!("scroll-margin-top: {}", fmt_px(v)));
+                }
+                if let Some(v) = ia.scroll_margin[1].get() {
+                    decls.push(format!("scroll-margin-right: {}", fmt_px(v)));
+                }
+                if let Some(v) = ia.scroll_margin[2].get() {
+                    decls.push(format!("scroll-margin-bottom: {}", fmt_px(v)));
+                }
+                if let Some(v) = ia.scroll_margin[3].get() {
+                    decls.push(format!("scroll-margin-left: {}", fmt_px(v)));
+                }
+            }
+            if ia.has_scroll_padding() {
+                if let Some(v) = ia.scroll_padding[0].get() {
+                    decls.push(format!("scroll-padding-top: {}", fmt_px(v)));
+                }
+                if let Some(v) = ia.scroll_padding[1].get() {
+                    decls.push(format!("scroll-padding-right: {}", fmt_px(v)));
+                }
+                if let Some(v) = ia.scroll_padding[2].get() {
+                    decls.push(format!("scroll-padding-bottom: {}", fmt_px(v)));
+                }
+                if let Some(v) = ia.scroll_padding[3].get() {
+                    decls.push(format!("scroll-padding-left: {}", fmt_px(v)));
+                }
+            }
+            if let Some(ssa) = ia.scroll_snap_align() {
+                let s = match ssa {
+                    ScrollSnapAlign::Start => "start",
+                    ScrollSnapAlign::End => "end",
+                    ScrollSnapAlign::Center => "center",
+                    ScrollSnapAlign::None => "none",
+                };
+                decls.push(format!("scroll-snap-align: {s}"));
+            }
+            if let Some(sss) = ia.scroll_snap_stop() {
+                let s = match sss {
+                    ScrollSnapStop::Normal => "normal",
+                    ScrollSnapStop::Always => "always",
+                };
+                decls.push(format!("scroll-snap-stop: {s}"));
+            }
+            if let Some(sst) = ia.scroll_snap_type() {
+                match sst {
+                    ScrollSnapType::None => decls.push(String::from("scroll-snap-type: none")),
+                    axis => {
+                        let axis_s = match axis {
+                            ScrollSnapType::X => "x",
+                            ScrollSnapType::Y => "y",
+                            ScrollSnapType::Both => "both",
+                            ScrollSnapType::None => unreachable!(),
+                        };
+                        let strict_s = match ia.scroll_snap_strictness() {
+                            Some(ScrollSnapStrictness::Mandatory) => "mandatory",
+                            Some(ScrollSnapStrictness::Proximity) | None => "proximity",
+                        };
+                        decls.push(format!("scroll-snap-type: {axis_s} {strict_s}"));
+                    }
+                }
+            }
+            let ta = ia.touch_action();
+            if !ta.is_empty() {
+                if let Some(excl) = ta.exclusive_css() {
+                    decls.push(format!("touch-action: {excl}"));
+                } else {
+                    let mut parts: Vec<&'static str> = Vec::with_capacity(3);
+                    if let Some(px) = ta.pan_x_css() {
+                        parts.push(px);
+                    }
+                    if let Some(py) = ta.pan_y_css() {
+                        parts.push(py);
+                    }
+                    if ta.has_pinch_zoom() {
+                        parts.push("pinch-zoom");
+                    }
+                    if !parts.is_empty() {
+                        decls.push(format!("touch-action: {}", parts.join(" ")));
+                    }
+                }
+            }
+            if let Some(us) = ia.user_select() {
+                let s = match us {
+                    UserSelect::None => "none",
+                    UserSelect::Text => "text",
+                    UserSelect::All => "all",
+                    UserSelect::Auto => "auto",
+                };
+                decls.push(format!("user-select: {s}"));
+            }
+            if let Some(wc) = ia.will_change() {
+                match wc {
+                    WillChange::Auto => decls.push(String::from("will-change: auto")),
+                    WillChange::Scroll => decls.push(String::from("will-change: scroll-position")),
+                    WillChange::Contents => decls.push(String::from("will-change: contents")),
+                    WillChange::Transform => decls.push(String::from("will-change: transform")),
+                    WillChange::Custom => {
+                        if let Some(custom) = self.will_change_custom() {
+                            decls.push(format!("will-change: {custom}"));
+                        }
+                    }
+                }
             }
         }
 

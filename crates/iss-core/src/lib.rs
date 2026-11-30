@@ -12,29 +12,32 @@ pub use builder::{Px, TwUnit, VariantBuilder};
 pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
-    compute_features, compute_features_all, compute_features_full, AlignContent, AlignItems,
-    AlignSelf, AnimationPreset, AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip,
-    BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
-    BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing,
-    BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear, ColdBackground, ColdBorderOutline,
-    ColdEffects, ColdFilters, ColdFull, ColdLayout, ColdMotionSvg, ColdStorage, ColdTextStrings,
-    ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns,
-    CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, DecorationColor, Display,
-    DropShadowPreset, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
-    FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust, GradientDirection,
-    GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle,
-    Hyphens, InlineStr, InsetShadowPreset, Isolation, IssLength, IssOffset, IssStyle, IssTheme,
-    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
-    MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OptF32,
-    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent,
-    RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle, StaticCold, StaticTypo,
-    StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint, TableLayout, TextAlign,
-    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    compute_features, compute_features_all, compute_features_full, AccentColor, AlignContent,
+    AlignItems, AlignSelf, AnimationPreset, Appearance, AspectRatio, BackfaceVisibility,
+    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
+    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
+    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
+    Breakpoint, CaptionSide, CaretColor, Clear, ColdBackground, ColdBorderOutline, ColdEffects,
+    ColdFilters, ColdFull, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdStorage,
+    ColdTextStrings, ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography,
+    ColorScheme, Columns, CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, Cursor,
+    DecorationColor, Display, DropShadowPreset, FeatureFlags, FieldSizing, FlexDirection, FlexWrap,
+    Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+    ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
+    GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset, Isolation,
+    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
+    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
+    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+    OverscrollBehavior, PointerEvents, Position, RadialExtent, RadialShape, Resize, ResolvedStyle,
+    ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType,
+    ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, ShadowColor, ShadowPreset, StateStyle,
+    StaticCold, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint, TableLayout,
+    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
     TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
-    TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle,
-    VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility, WhiteSpace, WordBreak,
-    ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    TouchAction, TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle,
+    UserSelect, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility, WhiteSpace,
+    WillChange, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
 #[cfg(test)]
@@ -60,12 +63,13 @@ mod tests {
             assert!(core::mem::size_of::<ColdFilters>() <= 64);
             assert!(core::mem::size_of::<ColdTransforms>() <= 64);
             assert!(core::mem::size_of::<ColdMotionSvg>() <= 40);
+            assert!(core::mem::size_of::<ColdInteractivity>() <= 64);
             assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
             assert!(core::mem::size_of::<ColdTypography>() <= 96);
             assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
         }
         println!(
-            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdFilters={} ColdTransforms={} ColdMotionSvg={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
+            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdFilters={} ColdTransforms={} ColdMotionSvg={} ColdInteractivity={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
             core::mem::size_of::<TwStyle>(),
             core::mem::size_of::<HotStyle>(),
             core::mem::size_of::<IssStyle>(),
@@ -78,6 +82,7 @@ mod tests {
             core::mem::size_of::<ColdFilters>(),
             core::mem::size_of::<ColdTransforms>(),
             core::mem::size_of::<ColdMotionSvg>(),
+            core::mem::size_of::<ColdInteractivity>(),
             core::mem::size_of::<ColdTypography>(),
             core::mem::size_of::<ColdTextStrings>(),
             core::mem::size_of::<CompiledStyle>(),

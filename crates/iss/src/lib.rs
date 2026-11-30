@@ -40,6 +40,7 @@ mod decorators;
 mod effects;
 mod filters;
 mod flex_grid;
+mod interactivity;
 mod iss_box;
 mod layout_m5;
 mod layout_widgets;
@@ -63,6 +64,10 @@ pub use crate::animations::{
 };
 pub use crate::decorators::IssRoundedClip;
 pub use crate::flex_grid::{IssFlex, IssGrid};
+pub use crate::interactivity::{
+    checkbox_tw, cursor_to_iced_interaction, cursor_with_custom_to_iced_interaction,
+    scroll_box_tw, scrollbar_gutter_insets, snap_offset_for_items, ScrollbarStyleSnapshot,
+};
 pub use crate::iss_box::IssBox;
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
@@ -81,29 +86,32 @@ pub use crate::typography::{
 pub use iss_core as __private_core;
 pub use iss_core::{
     compute_features, compute_features_all, compute_features_full, palette, parse_classes,
-    AlignContent, AlignItems, AlignSelf, AnimationPreset, AspectRatio, BackfaceVisibility,
-    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
-    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
+    AccentColor, AlignContent, AlignItems, AlignSelf, AnimationPreset, Appearance, AspectRatio,
+    BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind,
+    BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
     BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    Breakpoint, CaptionSide, Clear, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters,
-    ColdFull, ColdLayout, ColdMotionSvg, ColdStorage, ColdTextStrings, ColdTransforms,
-    ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns, CompactGridTrack, CompactShadow,
-    CompiledStyle, ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags,
-    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
-    FontVariantNumeric, FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp,
-    GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr,
-    InsetShadowPreset, Isolation, IssColor, IssLength, IssOffset, IssStyle, IssTheme,
-    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
-    MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit, ObjectPosition, OptF32,
-    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, ParseError, Position,
-    Px, RadialExtent, RadialShape, ResolvedStyle, ShadowColor, ShadowPreset, StateStyle,
-    StaticCold, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint, TableLayout,
-    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
-    TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
-    TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle, TwUnit,
-    VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility,
-    WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    Breakpoint, CaptionSide, CaretColor, Clear, ColdBackground, ColdBorderOutline, ColdEffects,
+    ColdFilters, ColdFull, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdStorage,
+    ColdTextStrings, ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography,
+    ColorScheme, Columns, CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, Cursor,
+    DecorationColor, Display, DropShadowPreset, FeatureFlags, FieldSizing, FlexDirection, FlexWrap,
+    Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+    ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
+    GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset, Isolation,
+    IssColor, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
+    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+    MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
+    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+    OverscrollBehavior, ParseError, PointerEvents, Position, Px, RadialExtent, RadialShape, Resize,
+    ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness,
+    ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, ShadowColor, ShadowPreset,
+    StateStyle, StaticCold, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint,
+    TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot, TextTransform,
+    TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior,
+    TransitionProperty, TransitionTiming, TwStyle, TwUnit, UserSelect, VariantBuilder,
+    VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility, WhiteSpace, WillChange,
+    WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -112,34 +120,40 @@ pub use iss_macros::tw;
 /// Unused surfaces tree-shake cleanly to 0 bytes with `lto = "thin"`.
 pub mod typed {
     pub use crate::{
-        box_tw, button_tw, col_tw, columns_tw, eval_animation, eval_animation_frame,
+        box_tw, button_tw, checkbox_tw, col_tw, columns_tw, cursor_to_iced_interaction,
+        cursor_with_custom_to_iced_interaction, eval_animation, eval_animation_frame,
         eval_cubic_bezier, eval_steps, eval_timing, flex_tw, flow_tw, grid_tw, image_tw,
         inline_box_tw, input_tw, interpolate_styles, list_item_tw, list_tw, palette, row_tw,
-        stack_tw, svg_handle_tw, svg_tw, table_caption_tw, table_cell_tw, table_header_cell_tw,
-        table_row_tw, table_tw, table_with_caption_tw, text_tw, tw_resolve, tw_responsive,
-        tw_themed, AlignContent, AlignItems, AlignSelf, AnimationFrame, AnimationPreset,
+        scroll_box_tw, scrollbar_gutter_insets, snap_offset_for_items, stack_tw, svg_handle_tw,
+        svg_tw, table_caption_tw, table_cell_tw, table_header_cell_tw, table_row_tw, table_tw,
+        table_with_caption_tw, text_tw, tw_resolve, tw_responsive, tw_themed, AccentColor,
+        AlignContent, AlignItems, AlignSelf, AnimationFrame, AnimationPreset, Appearance,
         AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
         BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
         BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak,
-        BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear, Columns, CompactShadow,
-        ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags, FlexDirection,
-        FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
-        FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
-        GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation,
-        IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns, IssContext, IssFlex,
-        IssFloatFlow, IssGrid, IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip,
-        IssScrollable, IssStyle, IssSvg, IssTable, IssTableCaption, IssTableCell, IssTableRow,
-        IssText, IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf,
-        LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-        MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType,
-        MixBlendMode, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
-        OverflowWrap, OverscrollBehavior, Position, Px, RadialExtent, RadialShape, ResolvedStyle,
-        ShadowColor, ShadowPreset, StateStyle, StepPosition, StyleRef, SvgFillRule, SvgLineCap,
-        SvgLineJoin, SvgPaint, SvgScene, SvgShape, TableLayout, TextAlign, TextColorKeyword,
-        TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-        TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TransformStyle,
-        TransitionBehavior, TransitionProperty, TransitionTiming, TwExt, TwStyle, TwUnit,
-        VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+        BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, CaretColor, Clear, ColorScheme,
+        Columns, CompactShadow, ContentValue, Cursor, DecorationColor, Display, DropShadowPreset,
+        FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
+        FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust,
+        GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+        GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation, IssAspectRatio, IssBox,
+        IssBoxDecoration, IssColor, IssColumns, IssContext, IssFlex, IssFloatFlow, IssGrid,
+        IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable,
+        IssStyle, IssSvg, IssTable, IssTableCaption, IssTableCell, IssTableRow, IssText, IssTheme,
+        IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf, LetterSpacing,
+        LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip,
+        MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
+        ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+        OverscrollBehavior, PointerEvents, Position, Px, RadialExtent, RadialShape, Resize,
+        ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness,
+        ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarStyleSnapshot,
+        ScrollbarWidth, ShadowColor, ShadowPreset, StateStyle, StepPosition, StyleRef, SvgFillRule,
+        SvgLineCap, SvgLineJoin, SvgPaint, SvgScene, SvgShape, TableLayout, TextAlign,
+        TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+        TextOverflow, TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TouchAction,
+        TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwExt, TwStyle,
+        TwUnit, UserSelect, VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace,
+        WillChange, WordBreak, ZIndex,
     };
 
     /// Starts a new typed [`IssStyle`] builder (`IssStyle::new()`).
@@ -153,34 +167,40 @@ pub mod typed {
 /// `tw!`, and widget constructors over the single [`IssStyle`] IR.
 pub mod short {
     pub use crate::{
-        box_tw, button_tw, col_tw, columns_tw, eval_animation, eval_animation_frame,
+        box_tw, button_tw, checkbox_tw, col_tw, columns_tw, cursor_to_iced_interaction,
+        cursor_with_custom_to_iced_interaction, eval_animation, eval_animation_frame,
         eval_cubic_bezier, eval_steps, eval_timing, flex_tw, flow_tw, grid_tw, image_tw,
         inline_box_tw, input_tw, interpolate_styles, list_item_tw, list_tw, palette, row_tw,
-        stack_tw, svg_handle_tw, svg_tw, table_caption_tw, table_cell_tw, table_header_cell_tw,
-        table_row_tw, table_tw, table_with_caption_tw, text_tw, tw, tw_resolve, tw_responsive,
-        tw_themed, AlignContent, AlignItems, AlignSelf, AnimationFrame, AnimationPreset,
+        scroll_box_tw, scrollbar_gutter_insets, snap_offset_for_items, stack_tw, svg_handle_tw,
+        svg_tw, table_caption_tw, table_cell_tw, table_header_cell_tw, table_row_tw, table_tw,
+        table_with_caption_tw, text_tw, tw, tw_resolve, tw_responsive, tw_themed, AccentColor,
+        AlignContent, AlignItems, AlignSelf, AnimationFrame, AnimationPreset, Appearance,
         AspectRatio, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
         BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim,
         BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak,
-        BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, Clear, Columns, CompactShadow,
-        ContentValue, DecorationColor, Display, DropShadowPreset, FeatureFlags, FlexDirection,
-        FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
-        FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
-        GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation,
-        IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns, IssContext, IssFlex,
-        IssFloatFlow, IssGrid, IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip,
-        IssScrollable, IssStyle, IssSvg, IssTable, IssTableCaption, IssTableCell, IssTableRow,
-        IssText, IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf,
-        LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-        MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType,
-        MixBlendMode, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
-        OverflowWrap, OverscrollBehavior, Position, Px, RadialExtent, RadialShape, ResolvedStyle,
-        ShadowColor, ShadowPreset, StateStyle, StepPosition, StyleRef, SvgFillRule, SvgLineCap,
-        SvgLineJoin, SvgPaint, SvgScene, SvgShape, TableLayout, TextAlign, TextColorKeyword,
-        TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
-        TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TransformStyle,
-        TransitionBehavior, TransitionProperty, TransitionTiming, TwExt, TwStyle, TwUnit,
-        VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+        BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, CaretColor, Clear, ColorScheme,
+        Columns, CompactShadow, ContentValue, Cursor, DecorationColor, Display, DropShadowPreset,
+        FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing,
+        FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust,
+        GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+        GridTrackBound, Hyphens, InsetShadowPreset, IntoIss, Isolation, IssAspectRatio, IssBox,
+        IssBoxDecoration, IssColor, IssColumns, IssContext, IssFlex, IssFloatFlow, IssGrid,
+        IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable,
+        IssStyle, IssSvg, IssTable, IssTableCaption, IssTableCell, IssTableRow, IssText, IssTheme,
+        IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf, LetterSpacing,
+        LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip,
+        MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
+        ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+        OverscrollBehavior, PointerEvents, Position, Px, RadialExtent, RadialShape, Resize,
+        ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness,
+        ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarStyleSnapshot,
+        ScrollbarWidth, ShadowColor, ShadowPreset, StateStyle, StepPosition, StyleRef, SvgFillRule,
+        SvgLineCap, SvgLineJoin, SvgPaint, SvgScene, SvgShape, TableLayout, TextAlign,
+        TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+        TextOverflow, TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, TouchAction,
+        TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwExt, TwStyle,
+        TwUnit, UserSelect, VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace,
+        WillChange, WordBreak, ZIndex,
     };
 
     /// Shorthand for `IssStyle::new()`.
@@ -555,39 +575,6 @@ fn resolve_border_color(style: &StyleRef<'_>) -> Color {
     }
 }
 
-fn slim_scrollbar() -> scrollable::Scrollbar {
-    scrollable::Scrollbar::new()
-        .width(4)
-        .scroller_width(4)
-        .margin(2)
-}
-
-fn slim_scrollable_style(status: scrollable::Status) -> scrollable::Style {
-    let scroller_color = match status {
-        scrollable::Status::Active => Color::TRANSPARENT,
-        scrollable::Status::Hovered { .. } => Color::from_rgba8(161, 161, 170, 0.35),
-        scrollable::Status::Dragged { .. } => Color::from_rgba8(161, 161, 170, 0.65),
-    };
-    let rail = scrollable::Rail {
-        background: None,
-        border: Border::default(),
-        scroller: scrollable::Scroller {
-            color: scroller_color,
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: Radius::from(4.0),
-            },
-        },
-    };
-    scrollable::Style {
-        container: container::Style::default(),
-        vertical_rail: rail,
-        horizontal_rail: rail,
-        gap: None,
-    }
-}
-
 fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
     let baseline_hint = style.font_size().map(|sz| {
         let [pt, _, pb, _] = style.resolved_padding();
@@ -741,13 +728,15 @@ where
     let (inner_elem, clip_x, clip_y, clip_rounded) = if is_scrollable {
         let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll));
         let scroll_y = matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll));
+        let sb_snap = crate::interactivity::ScrollbarStyleSnapshot::from_style(style);
+        let bar = sb_snap.scrollbar();
         let dir = match (scroll_x, scroll_y) {
             (true, true) => scrollable::Direction::Both {
-                vertical: slim_scrollbar(),
-                horizontal: slim_scrollbar(),
+                vertical: bar,
+                horizontal: bar,
             },
-            (true, false) => scrollable::Direction::Horizontal(slim_scrollbar()),
-            _ => scrollable::Direction::Vertical(slim_scrollbar()),
+            (true, false) => scrollable::Direction::Horizontal(bar),
+            _ => scrollable::Direction::Vertical(bar),
         };
 
         let inner_w = if content.as_widget().size_hint().width.is_fill()
@@ -779,7 +768,7 @@ where
             .direction(dir)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(|_theme: &Theme, status| slim_scrollable_style(status))
+            .style(move |_theme: &Theme, status| sb_snap.to_iced_style(status))
             .into();
 
         (scroller, true, true, has_radius)
@@ -971,6 +960,10 @@ where
         pos_right: style.pos_right(),
         pos_bottom: style.pos_bottom(),
         pos_left: style.pos_left(),
+        cursor: style.cursor(),
+        cursor_custom: style.cursor_custom().map(str::to_owned),
+        hover_cursor: style.hover_state().cursor,
+        pointer_events: style.pointer_events(),
         meta: IssItemMeta {
             has_position,
             is_relative,
@@ -979,6 +972,7 @@ where
             isolated: style.isolation() == Some(Isolation::Isolate) && !skip_user_padding,
             has_mix_blend,
             has_backdrop_filter,
+            has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),
             float: style.float(),
             clear: style.clear(),
             break_before: style.break_before(),
@@ -1820,6 +1814,10 @@ where
         pos_right: style.pos_right(),
         pos_bottom: style.pos_bottom(),
         pos_left: style.pos_left(),
+        cursor: style.cursor(),
+        cursor_custom: style.cursor_custom().map(str::to_owned),
+        hover_cursor: style.hover_state().cursor,
+        pointer_events: style.pointer_events(),
         meta: IssItemMeta {
             has_position: pos_mode != PosMode::None,
             is_relative: false,
@@ -1830,6 +1828,7 @@ where
             has_backdrop_filter: style
                 .cold_filters()
                 .is_some_and(ColdFilters::has_active_backdrop_filter),
+            has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),
             float: style.float(),
             clear: style.clear(),
             break_before: style.break_before(),
@@ -1985,6 +1984,8 @@ struct InteractiveSnapshot {
     ring_color: Option<IssColor>,
     shadow: Option<ShadowPreset>,
     opacity: Option<f32>,
+    caret_selection: Color,
+    is_appearance_none: bool,
     hover: StateStyle,
     active: StateStyle,
     focus: StateStyle,
@@ -2006,6 +2007,8 @@ impl InteractiveSnapshot {
             ring_color: style.ring_color(),
             shadow: style.shadow(),
             opacity: style.opacity(),
+            caret_selection: crate::interactivity::resolve_caret_selection_tint(style),
+            is_appearance_none: style.appearance() == Some(Appearance::None),
             hover: style.hover_state(),
             active: style.active_state(),
             focus: style.focus_state(),
@@ -2168,7 +2171,17 @@ impl InteractiveSnapshot {
             .or(self.border_radius)
             .unwrap_or([0.0; 4]);
 
-        let selection = Color::from_rgba(0.23, 0.51, 0.96, 0.35);
+        let selection = match state_opt.and_then(|s| s.caret_color) {
+            Some(CaretColor::Color(c)) => {
+                let mut col = to_iced_color(c);
+                col.a = (col.a * 0.35).clamp(0.15, 0.65);
+                col
+            }
+            _ => self.caret_selection,
+        };
+        if self.is_appearance_none && bw == 0.0 {
+            border_color = Color::TRANSPARENT;
+        }
 
         text_input::Style {
             background,
@@ -2235,7 +2248,10 @@ where
     Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
 {
     let style = classes.into_iss();
-    let (width, _, _) = resolve_box_lengths(&style);
+    let (mut width, _, _) = resolve_box_lengths(&style);
+    if style.effective_width().is_none() && style.field_sizing() == Some(FieldSizing::Content) {
+        width = Length::Shrink;
+    }
 
     let mut pad = effective_padding(&style);
     if let Some(IssLength::Px(target_h)) = style.height() {
@@ -3040,6 +3056,420 @@ mod tests {
         assert!(
             mid_col.as_style_ref().cold_transforms().is_none(),
             "interpolating colors/opacity must not allocate ColdTransforms"
+        );
+    }
+
+    #[test]
+    fn milestone14_interactivity_dual_surface_variants_mix_and_css() {
+        // 1. All 20 Interactivity pages (#161..#180) match across tw!(), parse_classes, typed builders, and CSS!
+        let cls = "accent-sky-500 appearance-none caret-rose-500 scheme-dark cursor-pointer \
+                   field-sizing-content pointer-events-none resize-y scroll-smooth \
+                   scrollbar-thin scrollbar-thumb-sky-500 scrollbar-track-zinc-800 scrollbar-gutter-stable \
+                   scroll-m-4 -scroll-mt-2 scroll-p-3 scroll-px-6 \
+                   snap-x snap-mandatory snap-center snap-always \
+                   touch-pan-x touch-pinch-zoom select-none will-change-transform";
+        let compiled = tw!(
+            "accent-sky-500 appearance-none caret-rose-500 scheme-dark cursor-pointer \
+             field-sizing-content pointer-events-none resize-y scroll-smooth \
+             scrollbar-thin scrollbar-thumb-sky-500 scrollbar-track-zinc-800 scrollbar-gutter-stable \
+             scroll-m-4 -scroll-mt-2 scroll-p-3 scroll-px-6 \
+             snap-x snap-mandatory snap-center snap-always \
+             touch-pan-x touch-pinch-zoom select-none will-change-transform"
+        );
+        let parsed = parse_classes(cls).unwrap();
+        let typed = IssStyle::new()
+            .accent(palette::SKY_500)
+            .appearance_none()
+            .caret(palette::ROSE_500)
+            .scheme_dark()
+            .cursor_pointer()
+            .field_sizing_content()
+            .pointer_events_none()
+            .resize_y()
+            .scroll_smooth()
+            .scrollbar_thin()
+            .scrollbar_thumb(palette::SKY_500)
+            .scrollbar_track(palette::ZINC_800)
+            .scrollbar_gutter_stable()
+            .scroll_m(4)
+            .scroll_mt(-2)
+            .scroll_p(3)
+            .scroll_px(6)
+            .snap_x()
+            .snap_mandatory()
+            .snap_center()
+            .snap_always()
+            .touch_pan_x()
+            .touch_pinch_zoom()
+            .select_none()
+            .will_change_transform();
+
+        assert_eq!(compiled, parsed);
+        assert_eq!(compiled, typed);
+        assert_eq!(core::mem::size_of::<ColdInteractivity>(), 56);
+        assert!(core::mem::size_of::<ColdInteractivity>() <= 64);
+
+        let css = compiled.to_inline_css();
+        for expected in [
+            "accent-color: #0ea5e9",
+            "appearance: none",
+            "caret-color: #f43f5e",
+            "color-scheme: dark",
+            "cursor: pointer",
+            "field-sizing: content",
+            "pointer-events: none",
+            "resize: vertical",
+            "scroll-behavior: smooth",
+            "scrollbar-color: #0ea5e9 #27272a",
+            "scrollbar-width: thin",
+            "scrollbar-gutter: stable",
+            "scroll-margin-top: -8px",
+            "scroll-margin-right: 16px",
+            "scroll-padding-left: 24px",
+            "scroll-padding-top: 12px",
+            "scroll-snap-align: center",
+            "scroll-snap-stop: always",
+            "scroll-snap-type: x mandatory",
+            "touch-action: pan-x pinch-zoom",
+            "user-select: none",
+            "will-change: transform",
+        ] {
+            assert!(css.contains(expected), "missing '{expected}' in CSS: {css}");
+        }
+
+        // 2. Responsive / dark / hover VariantEntry overlays & resets
+        let var_tw = tw!(
+            "accent-sky-500 dark:accent-emerald-400 \
+             scheme-light dark:scheme-dark \
+             cursor-default hover:cursor-pointer \
+             pointer-events-none md:pointer-events-auto \
+             snap-x snap-mandatory md:snap-none \
+             select-none dark:select-auto \
+             touch-pan-x dark:touch-none"
+        );
+        let var_typed = IssStyle::new()
+            .accent(palette::SKY_500)
+            .scheme_light()
+            .cursor_default()
+            .pointer_events_none()
+            .snap_x()
+            .snap_mandatory()
+            .select_none()
+            .touch_pan_x()
+            .dark(|s| {
+                s.accent(palette::EMERALD_400)
+                    .scheme_dark()
+                    .select_auto()
+                    .touch_none()
+            })
+            .hover(|s| s.cursor_pointer())
+            .md(|s| s.pointer_events_auto().snap_none());
+        assert_eq!(var_tw, var_typed);
+
+        let narrow_light = var_tw.resolve(480.0, false);
+        assert_eq!(narrow_light.accent_color(), Some(AccentColor::Color(palette::SKY_500)));
+        assert_eq!(narrow_light.color_scheme(), Some(ColorScheme::Light));
+        assert_eq!(narrow_light.pointer_events(), Some(PointerEvents::None));
+        assert_eq!(narrow_light.scroll_snap_type(), Some(ScrollSnapType::X));
+        assert_eq!(narrow_light.user_select(), Some(UserSelect::None));
+        assert_eq!(narrow_light.touch_action(), TouchAction::PAN_X);
+        assert_eq!(narrow_light.hover_state().cursor, Some(Cursor::Pointer));
+
+        let wide_dark = var_tw.resolve(800.0, true);
+        assert_eq!(wide_dark.accent_color(), Some(AccentColor::Color(palette::EMERALD_400)));
+        assert_eq!(wide_dark.color_scheme(), Some(ColorScheme::Dark));
+        assert_eq!(wide_dark.pointer_events(), Some(PointerEvents::Auto));
+        assert_eq!(wide_dark.scroll_snap_type(), Some(ScrollSnapType::None));
+        assert_eq!(wide_dark.user_select(), Some(UserSelect::Auto));
+        assert_eq!(wide_dark.touch_action(), TouchAction::NONE);
+
+        // 3. `IssStyle::mix()` overlay semantics
+        let base = tw!("cursor-grab pointer-events-none select-none scrollbar-thin scrollbar-thumb-sky-500");
+        let over = tw!("cursor-grabbing pointer-events-auto select-text scrollbar-none");
+        let mixed = base.mix(over);
+        assert_eq!(mixed.get_cursor(), Some(Cursor::Grabbing));
+        assert_eq!(mixed.get_pointer_events(), Some(PointerEvents::Auto));
+        assert_eq!(mixed.get_user_select(), Some(UserSelect::Text));
+        assert_eq!(mixed.get_scrollbar_width(), Some(ScrollbarWidth::None));
+        assert_eq!(mixed.get_scrollbar_thumb(), Some(ScrollbarColorPart::Color(palette::SKY_500)));
+
+        // 4. All 37 cursor variants map cleanly to Iced mouse::Interaction
+        use iced::mouse::Interaction;
+        let expected_cursors = [
+            (Cursor::Auto, Interaction::None),
+            (Cursor::Default, Interaction::Idle),
+            (Cursor::Pointer, Interaction::Pointer),
+            (Cursor::Wait, Interaction::Working),
+            (Cursor::Text, Interaction::Text),
+            (Cursor::Move, Interaction::Move),
+            (Cursor::Help, Interaction::Help),
+            (Cursor::NotAllowed, Interaction::NotAllowed),
+            (Cursor::None, Interaction::None),
+            (Cursor::ContextMenu, Interaction::Pointer),
+            (Cursor::Progress, Interaction::Working),
+            (Cursor::Cell, Interaction::Cell),
+            (Cursor::Crosshair, Interaction::Crosshair),
+            (Cursor::VerticalText, Interaction::Text),
+            (Cursor::Alias, Interaction::Copy),
+            (Cursor::Copy, Interaction::Copy),
+            (Cursor::NoDrop, Interaction::NotAllowed),
+            (Cursor::Grab, Interaction::Grab),
+            (Cursor::Grabbing, Interaction::Grabbing),
+            (Cursor::AllScroll, Interaction::Move),
+            (Cursor::ColResize, Interaction::ResizingHorizontally),
+            (Cursor::RowResize, Interaction::ResizingVertically),
+            (Cursor::NResize, Interaction::ResizingVertically),
+            (Cursor::EResize, Interaction::ResizingHorizontally),
+            (Cursor::SResize, Interaction::ResizingVertically),
+            (Cursor::WResize, Interaction::ResizingHorizontally),
+            (Cursor::NeResize, Interaction::ResizingDiagonallyUp),
+            (Cursor::NwResize, Interaction::ResizingDiagonallyDown),
+            (Cursor::SeResize, Interaction::ResizingDiagonallyDown),
+            (Cursor::SwResize, Interaction::ResizingDiagonallyUp),
+            (Cursor::EwResize, Interaction::ResizingHorizontally),
+            (Cursor::NsResize, Interaction::ResizingVertically),
+            (Cursor::NeswResize, Interaction::ResizingDiagonallyUp),
+            (Cursor::NwseResize, Interaction::ResizingDiagonallyDown),
+            (Cursor::ZoomIn, Interaction::ZoomIn),
+            (Cursor::ZoomOut, Interaction::ZoomOut),
+            (Cursor::Custom, Interaction::Pointer),
+        ];
+        for (cur, expected) in expected_cursors {
+            assert_eq!(cursor_to_iced_interaction(cur), expected, "cursor {cur:?}");
+        }
+        assert_eq!(
+            cursor_with_custom_to_iced_interaction(Cursor::Custom, Some("url(hand.cur), grab")),
+            Interaction::Grab
+        );
+
+        // 5. Simple cards stay on FeatureFlags::NONE fast path (0 interactivity overhead)
+        let plain = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl");
+        assert_eq!(plain.features(), FeatureFlags::NONE);
+        assert!(plain.cold_interactivity().is_none());
+
+        // 6. Scroll snap target solver, scrollbar snapshot & control helper checks
+        let items = [(0.0, 100.0), (116.0, 100.0), (232.0, 100.0)];
+        let snapped = snap_offset_for_items(
+            100.0,
+            &items,
+            200.0,
+            ScrollSnapAlign::Start,
+            16.0,
+            0.0,
+            ScrollSnapStrictness::Mandatory,
+        );
+        assert!((snapped - 100.0).abs() < 1e-4, "expected 100.0 (116 - 16), got {snapped}");
+
+        let sb_style = tw!("overflow-y-auto scrollbar-thin scrollbar-thumb-sky-500 scrollbar-track-zinc-800 scrollbar-gutter-both");
+        let sb_snap = ScrollbarStyleSnapshot::from_style(&sb_style.into_iss());
+        assert_eq!(sb_snap.width_mode, Some(ScrollbarWidth::Thin));
+        assert_eq!(sb_snap.thumb_color, Some(to_iced_color(palette::SKY_500)));
+        assert_eq!(sb_snap.track_color, Some(to_iced_color(palette::ZINC_800)));
+        assert_eq!(scrollbar_gutter_insets(&sb_style.into_iss()), (8.0, 8.0));
+
+        let _cb: iced::widget::Checkbox<'_, (), iced::Theme, iced::Renderer> =
+            checkbox_tw("Enable", true, tw!("accent-sky-500 scheme-dark text-xs text-white"));
+        let _sb: Element<'_, (), iced::Theme, iced::Renderer> =
+            scroll_box_tw(Space::new(0, 0), tw!("w-40 h-24 overflow-y-auto scrollbar-thin scrollbar-thumb-sky-500 scroll-p-2"));
+        let _inp: TextInput<'_, (), iced::Theme, iced::Renderer> =
+            input_tw("Type", "", tw!("caret-rose-500 field-sizing-content appearance-none"));
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    #[test]
+    fn milestone14_iss_box_cursor_and_pointer_events_runtime_behavior() {
+        use iced::advanced::layout::Limits;
+        use iced::advanced::widget::Tree;
+        use iced::advanced::{Clipboard, Shell};
+        use iced::{event, mouse, Event, Point, Rectangle, Size};
+
+        struct NoopClipboard;
+        impl Clipboard for NoopClipboard {
+            fn read(&self, _kind: iced::advanced::clipboard::Kind) -> Option<String> { None }
+            fn write(&mut self, _kind: iced::advanced::clipboard::Kind, _contents: String) {}
+        }
+
+        let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+        let viewport = Rectangle::new(Point::ORIGIN, Size::new(300.0, 200.0));
+        let limits = Limits::new(Size::ZERO, Size::new(300.0, 200.0));
+
+        // 1. Verify IssBox::mouse_interaction returns exact cursor interaction when hovered
+        let cursor_box: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
+            box_tw(Space::new(0, 0), tw!("w-24 h-12 cursor-grab bg-sky-500"));
+        let mut tree = Tree::new(cursor_box.as_widget());
+        let layout_node = cursor_box.as_widget().layout(&mut tree, &renderer, &limits);
+        let layout = iced::advanced::Layout::new(&layout_node);
+
+        let inside = mouse::Cursor::Available(Point::new(20.0, 20.0));
+        let outside = mouse::Cursor::Available(Point::new(200.0, 150.0));
+        assert_eq!(
+            cursor_box.as_widget().mouse_interaction(&tree, layout, inside, &viewport, &renderer),
+            mouse::Interaction::Grab
+        );
+        assert_eq!(
+            cursor_box.as_widget().mouse_interaction(&tree, layout, outside, &viewport, &renderer),
+            mouse::Interaction::None
+        );
+
+        // 2. Verify `pointer-events-none` suppresses clicks AND cursor interaction on a child Button
+        let blocked_btn = button_tw(Space::new(80, 32), tw!("w-20 h-8 bg-sky-500")).on_press("blocked");
+        let mut blocked_box: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
+            box_tw(blocked_btn, tw!("w-24 h-12 pointer-events-none cursor-pointer"));
+        let mut blocked_tree = Tree::new(blocked_box.as_widget());
+        let blocked_node = blocked_box.as_widget().layout(&mut blocked_tree, &renderer, &limits);
+        let blocked_layout = iced::advanced::Layout::new(&blocked_node);
+
+        assert_eq!(
+            blocked_box.as_widget().mouse_interaction(
+                &blocked_tree,
+                blocked_layout,
+                inside,
+                &viewport,
+                &renderer,
+            ),
+            mouse::Interaction::None,
+            "pointer-events-none must suppress mouse_interaction"
+        );
+
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut clip = NoopClipboard;
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let s1 = blocked_box.as_widget_mut().on_event(
+            &mut blocked_tree,
+            press.clone(),
+            blocked_layout,
+            inside,
+            &renderer,
+            &mut clip,
+            &mut shell,
+            &viewport,
+        );
+        let s2 = blocked_box.as_widget_mut().on_event(
+            &mut blocked_tree,
+            release.clone(),
+            blocked_layout,
+            inside,
+            &renderer,
+            &mut clip,
+            &mut shell,
+            &viewport,
+        );
+        assert_eq!(s1, event::Status::Ignored);
+        assert_eq!(s2, event::Status::Ignored);
+        assert!(msgs.is_empty(), "pointer-events-none must suppress button clicks");
+
+        // 3. Verify nested `pointer-events-auto` descendant inside `pointer-events-none` opts back IN
+        // while a plain sibling button inside the same `pointer-events-none` parent stays suppressed!
+        let sibling_blocked = button_tw(Space::new(60, 32), tw!("w-[60px] h-8 bg-rose-500"))
+            .on_press("sibling_blocked");
+        let child_enabled = box_tw(
+            button_tw(Space::new(60, 32), tw!("w-[60px] h-8 bg-emerald-500"))
+                .on_press("child_enabled"),
+            tw!("pointer-events-auto cursor-zoom-in"),
+        );
+        let mut layered: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> = box_tw(
+            row_tw(vec![sibling_blocked.into(), child_enabled], tw!("gap-2")),
+            tw!("w-48 h-12 pointer-events-none"),
+        );
+        let mut layered_tree = Tree::new(layered.as_widget());
+        let layered_node = layered.as_widget().layout(&mut layered_tree, &renderer, &limits);
+        let layered_layout = iced::advanced::Layout::new(&layered_node);
+
+        // Over sibling_blocked (x=20, y=16): still suppressed!
+        let over_sibling = mouse::Cursor::Available(Point::new(20.0, 16.0));
+        assert_eq!(
+            layered.as_widget().mouse_interaction(
+                &layered_tree,
+                layered_layout,
+                over_sibling,
+                &viewport,
+                &renderer,
+            ),
+            mouse::Interaction::None
+        );
+        let mut sib_msgs = Vec::new();
+        let mut sib_shell = Shell::new(&mut sib_msgs);
+        layered.as_widget_mut().on_event(
+            &mut layered_tree,
+            press.clone(),
+            layered_layout,
+            over_sibling,
+            &renderer,
+            &mut clip,
+            &mut sib_shell,
+            &viewport,
+        );
+        layered.as_widget_mut().on_event(
+            &mut layered_tree,
+            release.clone(),
+            layered_layout,
+            over_sibling,
+            &renderer,
+            &mut clip,
+            &mut sib_shell,
+            &viewport,
+        );
+        assert!(sib_msgs.is_empty(), "plain sibling inside pointer-events-none must stay blocked");
+
+        // Over child_enabled (x=90, y=16): opted back in via pointer-events-auto!
+        let over_enabled = mouse::Cursor::Available(Point::new(90.0, 16.0));
+        assert_eq!(
+            layered.as_widget().mouse_interaction(
+                &layered_tree,
+                layered_layout,
+                over_enabled,
+                &viewport,
+                &renderer,
+            ),
+            mouse::Interaction::Pointer,
+            "nested pointer-events-auto button must restore interaction"
+        );
+        let mut ok_msgs = Vec::new();
+        let mut ok_shell = Shell::new(&mut ok_msgs);
+        let st_p = layered.as_widget_mut().on_event(
+            &mut layered_tree,
+            press,
+            layered_layout,
+            over_enabled,
+            &renderer,
+            &mut clip,
+            &mut ok_shell,
+            &viewport,
+        );
+        let st_r = layered.as_widget_mut().on_event(
+            &mut layered_tree,
+            release,
+            layered_layout,
+            over_enabled,
+            &renderer,
+            &mut clip,
+            &mut ok_shell,
+            &viewport,
+        );
+        assert_eq!(st_p, event::Status::Captured);
+        assert_eq!(st_r, event::Status::Captured);
+        assert_eq!(ok_msgs, vec!["child_enabled"]);
+
+        // 4. Verify nested `pointer-events-auto` wrapping non-button widget returns its own `cursor-zoom-in`
+        let zoom_child: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
+            box_tw(
+                box_tw(Space::new(60, 32), tw!("w-[60px] h-8 pointer-events-auto cursor-zoom-in")),
+                tw!("w-32 h-12 pointer-events-none"),
+            );
+        let mut z_tree = Tree::new(zoom_child.as_widget());
+        let z_node = zoom_child.as_widget().layout(&mut z_tree, &renderer, &limits);
+        let z_layout = iced::advanced::Layout::new(&z_node);
+        assert_eq!(
+            zoom_child.as_widget().mouse_interaction(
+                &z_tree,
+                z_layout,
+                mouse::Cursor::Available(Point::new(20.0, 16.0)),
+                &viewport,
+                &renderer,
+            ),
+            mouse::Interaction::ZoomIn
         );
     }
 }

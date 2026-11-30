@@ -7,11 +7,12 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AspectRatio, BgCoord, BgSizeDim, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdFilters, ColdLayout, ColdMotionSvg, ColdTextStrings, ColdTransforms, ColdTypography,
-    Columns, CompactGridTrack, CompactShadow, DecorationColor, FontStretch, FontWeight, GridLine,
-    GridTemplate, GridTrack, GridTrackBound, HotStyle, IssColor, IssLength, IssOffset, IssStyle,
-    LetterSpacing, LineClamp, LineHeight, OptF32, OutlineColor, ShadowColor, StyleOp, SvgPaint,
+    parse_classes, AccentColor, AspectRatio, BgCoord, BgSizeDim, CaretColor, ColdBackground,
+    ColdBorderOutline, ColdEffects, ColdFilters, ColdInteractivity, ColdLayout, ColdMotionSvg,
+    ColdTextStrings, ColdTransforms, ColdTypography, Columns, CompactGridTrack, CompactShadow,
+    DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack, GridTrackBound,
+    HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp, LineHeight,
+    OptF32, OutlineColor, ScrollbarColorPart, ShadowColor, StyleOp, SvgPaint,
     TextDecorationThickness, TextStrSlot, TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
 };
 
@@ -587,6 +588,68 @@ fn emit_svg_paint(p: SvgPaint) -> String {
     }
 }
 
+fn emit_accent_color(v: AccentColor) -> String {
+    match v {
+        AccentColor::Auto => String::from("_i::AccentColor::Auto"),
+        AccentColor::Inherit => String::from("_i::AccentColor::Inherit"),
+        AccentColor::Current => String::from("_i::AccentColor::Current"),
+        AccentColor::Color(c) => format!("_i::AccentColor::Color({})", emit_color(c)),
+        AccentColor::Custom => String::from("_i::AccentColor::Custom"),
+    }
+}
+
+fn emit_caret_color(v: CaretColor) -> String {
+    match v {
+        CaretColor::Auto => String::from("_i::CaretColor::Auto"),
+        CaretColor::Inherit => String::from("_i::CaretColor::Inherit"),
+        CaretColor::Current => String::from("_i::CaretColor::Current"),
+        CaretColor::Color(c) => format!("_i::CaretColor::Color({})", emit_color(c)),
+        CaretColor::Custom => String::from("_i::CaretColor::Custom"),
+    }
+}
+
+fn emit_scrollbar_color_part(v: ScrollbarColorPart) -> String {
+    match v {
+        ScrollbarColorPart::Auto => String::from("_i::ScrollbarColorPart::Auto"),
+        ScrollbarColorPart::Inherit => String::from("_i::ScrollbarColorPart::Inherit"),
+        ScrollbarColorPart::Current => String::from("_i::ScrollbarColorPart::Current"),
+        ScrollbarColorPart::Color(c) => format!("_i::ScrollbarColorPart::Color({})", emit_color(c)),
+        ScrollbarColorPart::Custom => String::from("_i::ScrollbarColorPart::Custom"),
+    }
+}
+
+fn emit_cold_interactivity(ia: &ColdInteractivity) -> String {
+    let mut f: Vec<String> = Vec::new();
+    if ia.flags != 0 {
+        f.push(format!("flags:{:#x}", ia.flags));
+    }
+    if ia.accent_color != IssColor::TRANSPARENT {
+        f.push(format!("accent_color:{}", emit_color(ia.accent_color)));
+    }
+    if ia.caret_color != IssColor::TRANSPARENT {
+        f.push(format!("caret_color:{}", emit_color(ia.caret_color)));
+    }
+    if ia.scrollbar_thumb != IssColor::TRANSPARENT {
+        f.push(format!("scrollbar_thumb:{}", emit_color(ia.scrollbar_thumb)));
+    }
+    if ia.scrollbar_track != IssColor::TRANSPARENT {
+        f.push(format!("scrollbar_track:{}", emit_color(ia.scrollbar_track)));
+    }
+    if ia.scroll_margin.iter().any(|v| v.is_some()) {
+        f.push(format!("scroll_margin:{}", emit_opt_f32_arr4(ia.scroll_margin)));
+    }
+    if ia.scroll_padding.iter().any(|v| v.is_some()) {
+        f.push(format!("scroll_padding:{}", emit_opt_f32_arr4(ia.scroll_padding)));
+    }
+    if f.is_empty() {
+        String::from("_i::ColdInteractivity::EMPTY")
+    } else if f.len() == 7 {
+        format!("_i::ColdInteractivity{{{}}}", f.join(","))
+    } else {
+        format!("_i::ColdInteractivity{{{},.._i::ColdInteractivity::EMPTY}}", f.join(","))
+    }
+}
+
 fn emit_cold_motion(m: &ColdMotionSvg) -> String {
     let mut f: Vec<String> = Vec::new();
     if m.flags != 0 { f.push(format!("flags:{}", m.flags)); }
@@ -1088,6 +1151,29 @@ fn emit_op(op: StyleOp) -> String {
             format!("_i::StyleOp::ForcedColorAdjust(_i::ForcedColorAdjust::{v:?})")
         }
         StyleOp::SrOnly(v) => format!("_i::StyleOp::SrOnly({v})"),
+        StyleOp::AccentColor(v) => format!("_i::StyleOp::AccentColor({})", emit_accent_color(v)),
+        StyleOp::Appearance(v) => format!("_i::StyleOp::Appearance(_i::Appearance::{v:?})"),
+        StyleOp::CaretColor(v) => format!("_i::StyleOp::CaretColor({})", emit_caret_color(v)),
+        StyleOp::ColorScheme(v) => format!("_i::StyleOp::ColorScheme(_i::ColorScheme::{v:?})"),
+        StyleOp::Cursor(v) => format!("_i::StyleOp::Cursor(_i::Cursor::{v:?})"),
+        StyleOp::FieldSizing(v) => format!("_i::StyleOp::FieldSizing(_i::FieldSizing::{v:?})"),
+        StyleOp::PointerEvents(v) => format!("_i::StyleOp::PointerEvents(_i::PointerEvents::{v:?})"),
+        StyleOp::Resize(v) => format!("_i::StyleOp::Resize(_i::Resize::{v:?})"),
+        StyleOp::ScrollBehavior(v) => format!("_i::StyleOp::ScrollBehavior(_i::ScrollBehavior::{v:?})"),
+        StyleOp::ScrollbarThumb(v) => format!("_i::StyleOp::ScrollbarThumb({})", emit_scrollbar_color_part(v)),
+        StyleOp::ScrollbarTrack(v) => format!("_i::StyleOp::ScrollbarTrack({})", emit_scrollbar_color_part(v)),
+        StyleOp::ScrollbarColorAuto => String::from("_i::StyleOp::ScrollbarColorAuto"),
+        StyleOp::ScrollbarWidth(v) => format!("_i::StyleOp::ScrollbarWidth(_i::ScrollbarWidth::{v:?})"),
+        StyleOp::ScrollbarGutter(v) => format!("_i::StyleOp::ScrollbarGutter(_i::ScrollbarGutter::{v:?})"),
+        StyleOp::ScrollMargin { mask, px } => format!("_i::StyleOp::ScrollMargin{{mask:{mask},px:{px:?}}}"),
+        StyleOp::ScrollPadding { mask, px } => format!("_i::StyleOp::ScrollPadding{{mask:{mask},px:{px:?}}}"),
+        StyleOp::ScrollSnapAlign(v) => format!("_i::StyleOp::ScrollSnapAlign(_i::ScrollSnapAlign::{v:?})"),
+        StyleOp::ScrollSnapStop(v) => format!("_i::StyleOp::ScrollSnapStop(_i::ScrollSnapStop::{v:?})"),
+        StyleOp::ScrollSnapType(v) => format!("_i::StyleOp::ScrollSnapType(_i::ScrollSnapType::{v:?})"),
+        StyleOp::ScrollSnapStrictness(v) => format!("_i::StyleOp::ScrollSnapStrictness(_i::ScrollSnapStrictness::{v:?})"),
+        StyleOp::TouchAction(v) => format!("_i::StyleOp::TouchAction(_i::TouchAction({}))", v.0),
+        StyleOp::UserSelect(v) => format!("_i::StyleOp::UserSelect(_i::UserSelect::{v:?})"),
+        StyleOp::WillChange(v) => format!("_i::StyleOp::WillChange(_i::WillChange::{v:?})"),
     }
 }
 
@@ -1107,6 +1193,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     let filters_opt = s.cold.filters_ref().filter(|fi| !fi.is_empty());
     let transforms_opt = s.cold.transforms_ref().filter(|tr| !tr.is_empty());
     let motion_opt = s.cold.motion_ref().filter(|m| !m.is_empty());
+    let interactivity_opt = s.cold.interactivity_ref().filter(|ia| !ia.is_empty());
     let typo_opt = s.typo.as_ref().filter(|t| !t.is_empty());
     let strs_opt = s.typo.strings_ref().filter(|st| !st.is_empty());
     let variants = s.variants.as_slice();
@@ -1118,6 +1205,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
         && filters_opt.is_none()
         && transforms_opt.is_none()
         && motion_opt.is_none()
+        && interactivity_opt.is_none()
         && typo_opt.is_none()
         && strs_opt.is_none()
         && variants.is_empty()
@@ -1137,30 +1225,34 @@ fn emit_compiled_style(s: &IssStyle) -> String {
         filters_opt,
         transforms_opt,
         motion_opt,
+        interactivity_opt,
     ) {
-        (None, None, None, None, None, None, None) => {}
-        (Some(c), None, None, None, None, None, None) => {
+        (None, None, None, None, None, None, None, None) => {}
+        (Some(c), None, None, None, None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Layout(&{})", emit_cold_layout_val(c)));
         }
-        (None, Some(b), None, None, None, None, None) => {
+        (None, Some(b), None, None, None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Bg(&{})", emit_cold_bg(b)));
         }
-        (None, None, Some(bo), None, None, None, None) => {
+        (None, None, Some(bo), None, None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Border(&{})", emit_cold_border(bo)));
         }
-        (None, None, None, Some(e), None, None, None) => {
+        (None, None, None, Some(e), None, None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Effects(&{})", emit_cold_effects(e)));
         }
-        (None, None, None, None, Some(fi), None, None) => {
+        (None, None, None, None, Some(fi), None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Filters(&{})", emit_cold_filters(fi)));
         }
-        (None, None, None, None, None, Some(tr), None) => {
+        (None, None, None, None, None, Some(tr), None, None) => {
             fields.push(format!("cold:_i::StaticCold::Transforms(&{})", emit_cold_transforms(tr)));
         }
-        (None, None, None, None, None, None, Some(m)) => {
+        (None, None, None, None, None, None, Some(m), None) => {
             fields.push(format!("cold:_i::StaticCold::Motion(&{})", emit_cold_motion(m)));
         }
-        (l, b, bo, e, fi, tr, m) => {
+        (None, None, None, None, None, None, None, Some(ia)) => {
+            fields.push(format!("cold:_i::StaticCold::Interactivity(&{})", emit_cold_interactivity(ia)));
+        }
+        (l, b, bo, e, fi, tr, m, ia) => {
             let l_expr = l.map_or_else(|| String::from("_i::ColdLayout::EMPTY"), emit_cold_layout_val);
             let b_expr = b.map_or_else(|| String::from("_i::ColdBackground::EMPTY"), emit_cold_bg);
             let bo_expr = bo.map_or_else(|| String::from("_i::ColdBorderOutline::EMPTY"), emit_cold_border);
@@ -1168,8 +1260,9 @@ fn emit_compiled_style(s: &IssStyle) -> String {
             let fi_expr = fi.map_or_else(|| String::from("_i::ColdFilters::EMPTY"), emit_cold_filters);
             let tr_expr = tr.map_or_else(|| String::from("_i::ColdTransforms::EMPTY"), emit_cold_transforms);
             let m_expr = m.map_or_else(|| String::from("_i::ColdMotionSvg::EMPTY"), emit_cold_motion);
+            let ia_expr = ia.map_or_else(|| String::from("_i::ColdInteractivity::EMPTY"), emit_cold_interactivity);
             fields.push(format!(
-                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr},effects:{e_expr},filters:{fi_expr},transforms:{tr_expr},motion:{m_expr}}})"
+                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr},effects:{e_expr},filters:{fi_expr},transforms:{tr_expr},motion:{m_expr},interactivity:{ia_expr}}})"
             ));
         }
     }

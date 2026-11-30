@@ -1376,6 +1376,9 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_47_animations_transitions(),
         page_48_svg_fill_stroke(),
         page_49_accessibility_sr_only(),
+        page_50_interactivity_controls(),
+        page_51_interactivity_scroll_snap(),
+        page_52_interactivity_cursor_pointer(),
     ]
 }
 
@@ -5910,6 +5913,351 @@ pub fn page_49_accessibility_sr_only() -> ParityFixture {
                                 ParityNode::box_with(
                                     "px-3 py-2 bg-indigo-500 border-2 border-indigo-300 rounded-lg forced-color-adjust-auto",
                                     ParityNode::text("Auto", "text-xs font-bold text-white"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 50: Section 13 Interactivity Controls (`#161 accent-color`, `#162 appearance`,
+/// `#163 caret-color`, `#164 color-scheme`, `#166 field-sizing`, `#168 resize`, `#179 user-select`).
+pub fn page_50_interactivity_controls() -> ParityFixture {
+    let check_icon = SvgScene::new(16.0, 16.0).path("M3.5 8.5L6.5 11.5L12.5 4.5");
+    ParityFixture::standard(
+        "page_50_interactivity_controls",
+        "Page 50: Interactivity Controls (accent, appearance, caret, scheme, field-sizing, resize & select)",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: `accent-sky-500`, `accent-emerald-500`, `appearance-none` custom checkboxes & radios
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Accent", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::col(
+                            "w-full flex-1 gap-2.5 justify-center",
+                            vec![
+                                ParityNode::row(
+                                    "w-full gap-2.5 items-center",
+                                    vec![
+                                        ParityNode::box_with(
+                                            "w-5 h-5 bg-sky-500 rounded-sm items-center justify-center accent-sky-500 appearance-none",
+                                            ParityNode::svg(check_icon.clone(), "w-3.5 h-3.5 fill-none stroke-white stroke-2"),
+                                        ),
+                                        ParityNode::text("Sky", "text-xs font-medium text-zinc-200 select-none"),
+                                    ],
+                                ),
+                                ParityNode::row(
+                                    "w-full gap-2.5 items-center",
+                                    vec![
+                                        ParityNode::box_with(
+                                            "w-5 h-5 bg-emerald-500 rounded-full items-center justify-center accent-emerald-500 appearance-none",
+                                            ParityNode::empty_box("w-2 h-2 bg-white rounded-full"),
+                                        ),
+                                        ParityNode::text("Emerald", "text-xs font-medium text-zinc-200 select-none"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: `caret-rose-500`, `field-sizing-content`, `field-sizing-fixed`, `appearance-none`
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Caret & Field", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::col(
+                            "w-full flex-1 gap-2 justify-center",
+                            vec![
+                                ParityNode::row(
+                                    "w-full px-2.5 py-1.5 bg-zinc-950 border border-rose-500/70 rounded-md items-center gap-1 caret-rose-500 field-sizing-fixed appearance-none",
+                                    vec![
+                                        ParityNode::text("Rose", "text-xs font-mono text-zinc-100 select-text"),
+                                        ParityNode::empty_box("w-0.5 h-3.5 bg-rose-500"),
+                                    ],
+                                ),
+                                ParityNode::row(
+                                    "px-2.5 py-1.5 bg-zinc-800 border border-zinc-700 rounded-md items-center caret-amber-400 field-sizing-content",
+                                    vec![
+                                        ParityNode::text("Content", "text-xs font-medium text-amber-300 select-all"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: `scheme-dark`, `scheme-light`
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Color Scheme", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2 items-center",
+                            vec![
+                                ParityNode::col(
+                                    "flex-1 p-2.5 gap-1.5 bg-zinc-950 border border-zinc-700 rounded-lg scheme-dark",
+                                    vec![
+                                        ParityNode::text("Dark", "text-xs font-bold text-white"),
+                                        ParityNode::empty_box("w-full h-2 bg-sky-500 rounded-sm"),
+                                    ],
+                                ),
+                                ParityNode::col(
+                                    "flex-1 p-2.5 gap-1.5 bg-zinc-100 border border-zinc-300 rounded-lg scheme-light",
+                                    vec![
+                                        ParityNode::text("Light", "text-xs font-bold text-zinc-900"),
+                                        ParityNode::empty_box("w-full h-2 bg-emerald-500 rounded-sm"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: `resize-none`, `resize`, `resize-x`, `resize-y`, `select-none/text/all/auto`
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Resize & Select", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-zinc-800 border border-zinc-700 rounded-md items-center justify-center resize-none select-none",
+                                    ParityNode::text("None", "text-xs font-medium text-zinc-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-zinc-800 border border-sky-500/40 rounded-md items-center justify-center resize-y select-text",
+                                    ParityNode::text("Text", "text-xs font-medium text-sky-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-zinc-800 border border-emerald-500/40 rounded-md items-center justify-center resize-x select-all",
+                                    ParityNode::text("All", "text-xs font-medium text-emerald-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-zinc-800 border border-violet-500/40 rounded-md items-center justify-center resize select-auto",
+                                    ParityNode::text("Both", "text-xs font-medium text-violet-300"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 51: Section 13 Interactivity Scroll & Snap (`#169 scroll-behavior`, `#170 scrollbar-color`,
+/// `#171 scrollbar-width`, `#172 scrollbar-gutter`, `#173 scroll-margin`, `#174 scroll-padding`,
+/// `#175 scroll-snap-align`, `#176 scroll-snap-stop`, `#177 scroll-snap-type`).
+pub fn page_51_interactivity_scroll_snap() -> ParityFixture {
+    ParityFixture::standard(
+        "page_51_interactivity_scroll_snap",
+        "Page 51: Interactivity Scroll & Snap (scroll-smooth, scrollbar-*, scroll-m/p-* & snap-*)",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: Horizontal snap carousel (`snap-x snap-mandatory scroll-smooth scrollbar-none scroll-px-2`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Snap-X", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2 p-1.5 bg-zinc-950 border border-zinc-800 rounded-lg overflow-x-auto scroll-smooth scrollbar-none snap-x snap-mandatory scroll-px-2 items-center",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-20 h-14 bg-sky-500 rounded-md shrink-0 items-center justify-center snap-start snap-always scroll-m-1",
+                                    ParityNode::text("A", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-20 h-14 bg-indigo-500 rounded-md shrink-0 items-center justify-center snap-center snap-normal scroll-m-1",
+                                    ParityNode::text("B", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-20 h-14 bg-violet-500 rounded-md shrink-0 items-center justify-center snap-end scroll-m-1",
+                                    ParityNode::text("C", "text-xs font-bold text-white"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: Styled scrollbar (`scrollbar-thin scrollbar-thumb-sky-500 scrollbar-track-zinc-800 scroll-p-2`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Scrollbar", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::col(
+                            "w-full flex-1 gap-1.5 p-1.5 bg-zinc-950 border border-zinc-800 rounded-lg overflow-y-auto scrollbar-thin scrollbar-thumb-sky-500 scrollbar-track-zinc-800 scroll-p-2",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-full h-6 shrink-0 px-2 bg-zinc-800 rounded-md items-center snap-start scroll-mt-2",
+                                    ParityNode::text("Thumb", "text-xs text-sky-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-6 shrink-0 px-2 bg-zinc-800 rounded-md items-center snap-start scroll-mt-2",
+                                    ParityNode::text("Track", "text-xs text-zinc-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-6 shrink-0 px-2 bg-zinc-800 rounded-md items-center snap-start scroll-mt-2",
+                                    ParityNode::text("Thin", "text-xs text-zinc-400"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: Scrollbar Gutter (`scrollbar-gutter-stable`, `scrollbar-gutter-both`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Gutter", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::col(
+                            "w-full flex-1 gap-2 justify-center",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-full px-2.5 py-2 bg-zinc-800 border border-emerald-500/40 rounded-md overflow-hidden scrollbar-gutter-stable scrollbar-none",
+                                    ParityNode::text("Stable", "text-xs font-medium text-emerald-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full px-2.5 py-2 bg-zinc-800 border border-amber-500/40 rounded-md overflow-hidden scrollbar-gutter-both scrollbar-none",
+                                    ParityNode::text("Both", "text-xs font-medium text-amber-300"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: Snap-Y Proximity + Scroll Padding/Margin (`snap-y snap-proximity scroll-auto scroll-py-2 -scroll-m-1`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Snap-Y", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::col(
+                            "w-full flex-1 gap-2 p-1.5 bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden snap-y snap-proximity scroll-auto scroll-py-2 scroll-ps-2 scroll-pe-2",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-full px-2.5 py-1.5 bg-emerald-600 rounded-md snap-center snap-always -scroll-m-1",
+                                    ParityNode::text("Center", "text-xs font-semibold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full px-2.5 py-1.5 bg-zinc-800 rounded-md snap-align-none scroll-ms-2 scroll-me-2",
+                                    ParityNode::text("None", "text-xs text-zinc-300"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 52: Section 13 Interactivity Cursor, Pointer Events, Touch Action & Will Change
+/// (`#165 cursor`, `#167 pointer-events`, `#178 touch-action`, `#180 will-change`).
+pub fn page_52_interactivity_cursor_pointer() -> ParityFixture {
+    ParityFixture::standard(
+        "page_52_interactivity_cursor_pointer",
+        "Page 52: Interactivity Cursor, Pointer Events, Touch Action & Will Change",
+        98.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: Cursor palette (`cursor-pointer`, `cursor-not-allowed`, `cursor-grab`, `cursor-zoom-in`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Cursors", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-sky-600 rounded-md items-center justify-center cursor-pointer",
+                                    ParityNode::text("Pointer", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-rose-600 rounded-md items-center justify-center cursor-not-allowed",
+                                    ParityNode::text("Deny", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-amber-500 rounded-md items-center justify-center cursor-grab",
+                                    ParityNode::text("Grab", "text-xs font-bold text-zinc-950"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-emerald-600 rounded-md items-center justify-center cursor-zoom-in",
+                                    ParityNode::text("Zoom", "text-xs font-bold text-white"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: Layered `pointer-events-none` overlay + nested `pointer-events-auto` action pill
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Pointer", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::stack(
+                            "relative w-full flex-1 bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-full h-full p-2 items-start justify-start",
+                                    ParityNode::empty_box("w-8 h-3 bg-zinc-800 rounded-sm"),
+                                ),
+                                ParityNode::box_with(
+                                    "absolute inset-0 bg-indigo-500/20 pointer-events-none items-center justify-center",
+                                    ParityNode::box_with(
+                                        "px-3 py-1.5 bg-indigo-500 border border-indigo-300 rounded-lg pointer-events-auto cursor-pointer",
+                                        ParityNode::text("Auto", "text-xs font-bold text-white"),
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: Touch Action (`touch-none`, `touch-pan-x`, `touch-pan-y`, `touch-manipulation`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Touch", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::grid(
+                            "w-full flex-1 grid-cols-2 grid-rows-2 gap-1.5 items-stretch",
+                            vec![
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-zinc-800 border border-zinc-700 rounded-md items-center justify-center touch-none cursor-crosshair",
+                                    ParityNode::text("None", "text-xs font-medium text-rose-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-zinc-800 border border-zinc-700 rounded-md items-center justify-center touch-pan-x cursor-ew-resize",
+                                    ParityNode::text("X", "text-xs font-medium text-sky-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-zinc-800 border border-zinc-700 rounded-md items-center justify-center touch-pan-y cursor-ns-resize",
+                                    ParityNode::text("Y", "text-xs font-medium text-emerald-300"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-full h-full px-2 py-1 bg-zinc-800 border border-zinc-700 rounded-md items-center justify-center touch-manipulation",
+                                    ParityNode::text("Tap", "text-xs font-medium text-amber-300"),
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q4: Will-Change (`will-change-transform`, `will-change-scroll`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Will Change", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full flex-1 gap-2 items-center justify-around",
+                            vec![
+                                ParityNode::box_with(
+                                    "px-3 py-2 bg-violet-600 rounded-lg will-change-transform cursor-move",
+                                    ParityNode::text("GPU", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "px-3 py-2 bg-cyan-600 rounded-lg will-change-scroll cursor-all-scroll",
+                                    ParityNode::text("Scroll", "text-xs font-bold text-white"),
                                 ),
                             ],
                         ),

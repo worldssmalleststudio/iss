@@ -530,7 +530,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-49).\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-52).\n",
         results.len()
     ));
 
@@ -850,6 +850,35 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         ("transform-style", "page_46_transforms_3d_zoom"),
         ("translate", "page_45_transforms_2d"),
         ("zoom", "page_46_transforms_3d_zoom"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
+    md.push_str("\n## Tailwind CSS v4 Interactivity Docs Sidebar Progress (20/20 DONE)\n\n");
+    for (name, page_id) in [
+        ("accent-color", "page_50_interactivity_controls"),
+        ("appearance", "page_50_interactivity_controls"),
+        ("caret-color", "page_50_interactivity_controls"),
+        ("color-scheme", "page_50_interactivity_controls"),
+        ("cursor", "page_52_interactivity_cursor_pointer"),
+        ("field-sizing", "page_50_interactivity_controls"),
+        ("pointer-events", "page_52_interactivity_cursor_pointer"),
+        ("resize", "page_50_interactivity_controls"),
+        ("scroll-behavior", "page_51_interactivity_scroll_snap"),
+        ("scrollbar-color", "page_51_interactivity_scroll_snap"),
+        ("scrollbar-width", "page_51_interactivity_scroll_snap"),
+        ("scrollbar-gutter", "page_51_interactivity_scroll_snap"),
+        ("scroll-margin", "page_51_interactivity_scroll_snap"),
+        ("scroll-padding", "page_51_interactivity_scroll_snap"),
+        ("scroll-snap-align", "page_51_interactivity_scroll_snap"),
+        ("scroll-snap-stop", "page_51_interactivity_scroll_snap"),
+        ("scroll-snap-type", "page_51_interactivity_scroll_snap"),
+        ("touch-action", "page_52_interactivity_cursor_pointer"),
+        ("user-select", "page_50_interactivity_controls"),
+        ("will-change", "page_52_interactivity_cursor_pointer"),
     ] {
         md.push_str(&format!(
             "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",

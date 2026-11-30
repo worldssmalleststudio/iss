@@ -20,8 +20,8 @@ use iced::{
 
 use iss_core::{
     BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects, ColdFilters,
-    ColdTransforms, Float, IssLength, IssOffset, MixBlendMode, OutlineStyle, OverscrollBehavior,
-    ShadowPreset, Visibility,
+    ColdTransforms, Cursor, Float, IssLength, IssOffset, MixBlendMode, OutlineStyle,
+    OverscrollBehavior, PointerEvents, ShadowPreset, Visibility,
 };
 
 use crate::decorators::{
@@ -29,6 +29,9 @@ use crate::decorators::{
     subtree_has_escaping_z, ChildClampRadiusGuard, RoundedClipGuard, RoundedClipRect, ZPassGuard,
 };
 use crate::flex_grid::FlexGridItemMeta;
+use crate::interactivity::{
+    cursor_with_custom_to_iced_interaction, subtree_has_pointer_events_auto, PointerEventsGuard,
+};
 
 /// Unified tree state stored on [`IssBox`] and read directly by [`crate::IssFlex`],
 /// [`crate::IssGrid`], [`crate::IssColumns`], [`crate::IssFloatFlow`], and
@@ -42,6 +45,7 @@ pub(crate) struct IssItemMeta {
     pub(crate) isolated: bool,
     pub(crate) has_mix_blend: bool,
     pub(crate) has_backdrop_filter: bool,
+    pub(crate) has_pointer_events_auto: bool,
     pub(crate) float: Option<Float>,
     pub(crate) clear: Option<Clear>,
     pub(crate) break_before: Option<BreakEdge>,
@@ -133,6 +137,12 @@ pub(crate) struct IssBoxConfig {
     pub(crate) pos_right: Option<IssOffset>,
     pub(crate) pos_bottom: Option<IssOffset>,
     pub(crate) pos_left: Option<IssOffset>,
+
+    // Section 13: Interactivity (#165 cursor, #167 pointer-events)
+    pub(crate) cursor: Option<Cursor>,
+    pub(crate) cursor_custom: Option<String>,
+    pub(crate) hover_cursor: Option<Cursor>,
+    pub(crate) pointer_events: Option<PointerEvents>,
 
     // Unified child metadata for parent containers
     pub(crate) meta: IssItemMeta,
@@ -1827,7 +1837,15 @@ where
         let Some(content_layout) = surface_layout.children().next() else {
             return event::Status::Ignored;
         };
-        let wheel_delta = if self.cfg.is_scrollable {
+
+        let (_pe_guard, suppressed, eff_cursor) =
+            PointerEventsGuard::enter(self.cfg.pointer_events, cursor);
+        let is_pointer_event = matches!(event, Event::Mouse(_) | Event::Touch(_));
+        if suppressed && is_pointer_event && !subtree_has_pointer_events_auto(&tree.children[0]) {
+            return event::Status::Ignored;
+        }
+
+        let wheel_delta = if !suppressed && self.cfg.is_scrollable {
             match &event {
                 Event::Mouse(mouse::Event::WheelScrolled { delta }) => Some(*delta),
                 _ => None,
@@ -1845,7 +1863,7 @@ where
             &mut tree.children[0],
             event,
             content_layout,
-            cursor,
+            eff_cursor,
             renderer,
             clipboard,
             shell,
@@ -1855,7 +1873,7 @@ where
             return status;
         }
         if let Some(delta) = wheel_delta {
-            if cursor.is_over(surface_layout.bounds()) {
+            if eff_cursor.is_over(surface_layout.bounds()) {
                 let (dx, dy) = match delta {
                     mouse::ScrollDelta::Lines { x, y } | mouse::ScrollDelta::Pixels { x, y } => {
                         (x, y)
@@ -1993,19 +2011,47 @@ where
         let Some(content_layout) = surface_layout.children().next() else {
             return mouse::Interaction::None;
         };
+
+        let (_pe_guard, suppressed, eff_cursor) =
+            PointerEventsGuard::enter(self.cfg.pointer_events, cursor);
+        if suppressed && !subtree_has_pointer_events_auto(&tree.children[0]) {
+            return mouse::Interaction::None;
+        }
+
         let child_viewport = if self.cfg.clip_x || self.cfg.clip_y {
             self.axis_clip_bounds(surface_layout.bounds(), viewport)
                 .unwrap_or_else(|| Rectangle::with_size(Size::ZERO))
         } else {
             *viewport
         };
-        self.content.as_widget().mouse_interaction(
+        let child_interaction = self.content.as_widget().mouse_interaction(
             &tree.children[0],
             content_layout,
-            cursor,
+            eff_cursor,
             &child_viewport,
             renderer,
-        )
+        );
+        if child_interaction != mouse::Interaction::None {
+            return child_interaction;
+        }
+        if !suppressed {
+            let hit_bounds = surface_layout
+                .bounds()
+                .intersection(viewport)
+                .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+            if eff_cursor.is_over(hit_bounds) {
+                if let Some(hc) = self.cfg.hover_cursor {
+                    return cursor_with_custom_to_iced_interaction(hc, None);
+                }
+                if let Some(cur) = self.cfg.cursor {
+                    return cursor_with_custom_to_iced_interaction(
+                        cur,
+                        self.cfg.cursor_custom.as_deref(),
+                    );
+                }
+            }
+        }
+        mouse::Interaction::None
     }
 
     fn overlay<'b>(

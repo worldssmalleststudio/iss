@@ -7,9 +7,9 @@ use iced::Element;
 use iss::{
     box_tw, col_tw, eval_animation, interpolate_styles, row_tw, svg_tw, table_caption_tw,
     table_cell_tw, table_row_tw, table_with_caption_tw, text_tw, tw, ColdBackground,
-    ColdBorderOutline, ColdEffects, ColdFilters, ColdLayout, ColdMotionSvg, ColdTextStrings,
-    ColdTransforms, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport, OptF32,
-    ResolvedStyle, StyleFlags, StyleOp, SvgScene, TwStyle,
+    ColdBorderOutline, ColdEffects, ColdFilters, ColdInteractivity, ColdLayout, ColdMotionSvg,
+    ColdTextStrings, ColdTransforms, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport,
+    OptF32, ResolvedStyle, StyleFlags, StyleOp, SvgScene, TwStyle,
 };
 
 #[test]
@@ -35,6 +35,7 @@ fn benchmark_core_style_and_view_construction() {
     println!("size_of::<ColdFilters>() = {} B", size_of::<ColdFilters>());
     println!("size_of::<ColdTransforms>() = {} B", size_of::<ColdTransforms>());
     println!("size_of::<ColdMotionSvg>() = {} B", size_of::<ColdMotionSvg>());
+    println!("size_of::<ColdInteractivity>() = {} B", size_of::<ColdInteractivity>());
     println!("size_of::<ColdTypography>() = {} B", size_of::<ColdTypography>());
     println!("size_of::<ColdTextStrings>() = {} B", size_of::<ColdTextStrings>());
 
@@ -420,9 +421,50 @@ fn benchmark_core_style_and_view_construction() {
     let m13_svg_sr_us = t17.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
     println!("1000-node M13 svg_tw+sr-only view() = {:.2} us", m13_svg_sr_us);
 
+    // Benchmark 18: 1,000x Milestone 14 interactivity box_tw() view() + responsive/dark resolve()
+    let m14_box_style = tw!(
+        "p-3 bg-zinc-900 border border-zinc-800 rounded-xl \
+         cursor-pointer pointer-events-auto select-none touch-manipulation \
+         accent-sky-500 caret-rose-500 scheme-dark will-change-transform"
+    );
+    let m14_resp_style = tw!(
+        "accent-sky-500 dark:accent-emerald-400 scheme-light dark:scheme-dark \
+         cursor-default hover:cursor-pointer pointer-events-none md:pointer-events-auto \
+         snap-x snap-mandatory md:snap-none select-none dark:select-auto \
+         scrollbar-thin scrollbar-thumb-sky-500 dark:scrollbar-none"
+    );
+    for _ in 0..10 {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m14_box_style));
+        }
+        black_box(nodes);
+    }
+    let t18 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m14_box_style));
+        }
+        black_box(nodes);
+    }
+    let m14_box_us = t18.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000-node M14 interactivity box_tw() = {:.2} us", m14_box_us);
+
+    let t19 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..1000 {
+            let r = vp.resolve(black_box(m14_resp_style));
+            black_box(r);
+        }
+    }
+    let m14_resp_us = t19.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000x M14 responsive+dark interactivity resolve() = {:.2} us", m14_resp_us);
+
     assert!(size_of::<ColdEffects>() <= 128);
     assert!(size_of::<ColdFilters>() <= 64);
     assert!(size_of::<ColdTransforms>() <= 64);
     assert!(size_of::<ColdMotionSvg>() <= 40);
+    assert!(size_of::<ColdInteractivity>() <= 64);
     assert!(size_of::<ColdTextStrings>() <= 160);
 }

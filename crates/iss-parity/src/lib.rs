@@ -25,7 +25,9 @@ mod tests {
         page_41_filters_color_matrix, page_42_filters_blur_drop_shadow,
         page_43_backdrop_filters_glass, page_44_tables, page_45_transforms_2d,
         page_46_transforms_3d_zoom, page_47_animations_transitions, page_48_svg_fill_stroke,
-        page_49_accessibility_sr_only, test_pattern_handle, ParityFixture,
+        page_49_accessibility_sr_only, page_50_interactivity_controls,
+        page_51_interactivity_scroll_snap, page_52_interactivity_cursor_pointer,
+        test_pattern_handle, ParityFixture,
     };
     use crate::harness::{
         format_parity_markdown, run_fixture, run_fixture_with_image, stack_images_vertical,
@@ -377,6 +379,400 @@ mod tests {
     #[test]
     fn parity_page_49_accessibility_sr_only() {
         assert_fixture_parity(page_49_accessibility_sr_only());
+    }
+
+    #[test]
+    fn parity_page_50_interactivity_controls() {
+        assert_fixture_parity(page_50_interactivity_controls());
+    }
+
+    #[test]
+    fn parity_page_51_interactivity_scroll_snap() {
+        assert_fixture_parity(page_51_interactivity_scroll_snap());
+    }
+
+    #[test]
+    fn parity_page_52_interactivity_cursor_pointer() {
+        assert_fixture_parity(page_52_interactivity_cursor_pointer());
+    }
+
+    #[test]
+    fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m14() {
+        assert_typed_matches_tw_page_50();
+        assert_typed_matches_tw_page_51();
+        assert_typed_matches_tw_page_52();
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_50() {
+        use iced::widget::Space;
+        use iss::typed::*;
+
+        let tw_img = crate::harness::render_iced(&page_50_interactivity_controls());
+        let check_icon = SvgScene::new(16.0, 16.0).path("M3.5 8.5L6.5 11.5L12.5 4.5");
+        let card = || {
+            style()
+                .w_full()
+                .h_full()
+                .p(2.5)
+                .gap(2)
+                .bg(palette::ZINC_900)
+                .border()
+                .border_color(palette::ZINC_800)
+                .rounded_xl()
+        };
+        let typed_elem = grid_tw(
+            [
+                col_tw(
+                    [
+                        text_tw("Accent", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        col_tw(
+                            [
+                                row_tw(
+                                    [
+                                        box_tw(
+                                            svg_tw(check_icon, style().w(3.5).h(3.5).fill_none().stroke(palette::WHITE).stroke_2()),
+                                            style().w(5).h(5).bg(palette::SKY_500).rounded_sm().items_center().justify_center().accent(palette::SKY_500).appearance_none(),
+                                        ),
+                                        text_tw("Sky", style().text_xs().font_medium().text_color(palette::ZINC_200).select_none()).into(),
+                                    ],
+                                    style().w_full().gap(2.5).items_center(),
+                                ),
+                                row_tw(
+                                    [
+                                        box_tw(
+                                            box_tw(Space::new(0, 0), style().w(2).h(2).bg(palette::WHITE).rounded_full()),
+                                            style().w(5).h(5).bg(palette::EMERALD_500).rounded_full().items_center().justify_center().accent(palette::EMERALD_500).appearance_none(),
+                                        ),
+                                        text_tw("Emerald", style().text_xs().font_medium().text_color(palette::ZINC_200).select_none()).into(),
+                                    ],
+                                    style().w_full().gap(2.5).items_center(),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(2.5).justify_center(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Caret & Field", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        col_tw(
+                            [
+                                row_tw(
+                                    [
+                                        text_tw("Rose", style().text_xs().font_mono().text_color(palette::ZINC_100).select_text()).into(),
+                                        box_tw(Space::new(0, 0), style().w(0.5).h(3.5).bg(palette::ROSE_500)),
+                                    ],
+                                    style().w_full().px(2.5).py(1.5).bg(palette::ZINC_950).border().border_color(palette::ROSE_500.with_opacity(0.7)).rounded_md().items_center().gap(1).caret(palette::ROSE_500).field_sizing_fixed().appearance_none(),
+                                ),
+                                row_tw(
+                                    [
+                                        text_tw("Content", style().text_xs().font_medium().text_color(palette::AMBER_300).select_all()).into(),
+                                    ],
+                                    style().px(2.5).py(1.5).bg(palette::ZINC_800).border().border_color(palette::ZINC_700).rounded_md().items_center().caret(palette::AMBER_400).field_sizing_content(),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(2).justify_center(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Color Scheme", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        row_tw(
+                            [
+                                col_tw(
+                                    [
+                                        text_tw("Dark", style().text_xs().font_bold().text_color(palette::WHITE)).into(),
+                                        box_tw(Space::new(0, 0), style().w_full().h(2).bg(palette::SKY_500).rounded_sm()),
+                                    ],
+                                    style().flex_1().p(2.5).gap(1.5).bg(palette::ZINC_950).border().border_color(palette::ZINC_700).rounded_lg().scheme_dark(),
+                                ),
+                                col_tw(
+                                    [
+                                        text_tw("Light", style().text_xs().font_bold().text_color(palette::ZINC_900)).into(),
+                                        box_tw(Space::new(0, 0), style().w_full().h(2).bg(palette::EMERALD_500).rounded_sm()),
+                                    ],
+                                    style().flex_1().p(2.5).gap(1.5).bg(palette::ZINC_100).border().border_color(palette::ZINC_300).rounded_lg().scheme_light(),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(2).items_center(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Resize & Select", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        grid_tw(
+                            [
+                                box_tw(
+                                    text_tw("None", style().text_xs().font_medium().text_color(palette::ZINC_300)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::ZINC_800).border().border_color(palette::ZINC_700).rounded_md().items_center().justify_center().resize_none().select_none(),
+                                ),
+                                box_tw(
+                                    text_tw("Text", style().text_xs().font_medium().text_color(palette::SKY_300)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::ZINC_800).border().border_color(palette::SKY_500.with_opacity(0.4)).rounded_md().items_center().justify_center().resize_y().select_text(),
+                                ),
+                                box_tw(
+                                    text_tw("All", style().text_xs().font_medium().text_color(palette::EMERALD_300)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::ZINC_800).border().border_color(palette::EMERALD_500.with_opacity(0.4)).rounded_md().items_center().justify_center().resize_x().select_all(),
+                                ),
+                                box_tw(
+                                    text_tw("Both", style().text_xs().font_medium().text_color(palette::VIOLET_300)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::ZINC_800).border().border_color(palette::VIOLET_500.with_opacity(0.4)).rounded_md().items_center().justify_center().resize().select_auto(),
+                                ),
+                            ],
+                            style().w_full().flex_1().grid_cols(2).grid_rows(2).gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    card(),
+                ),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        );
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_50_interactivity_controls"
+        );
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_51() {
+        use iss::typed::*;
+
+        let tw_img = crate::harness::render_iced(&page_51_interactivity_scroll_snap());
+        let card = || {
+            style()
+                .w_full()
+                .h_full()
+                .p(2.5)
+                .gap(2)
+                .bg(palette::ZINC_900)
+                .border()
+                .border_color(palette::ZINC_800)
+                .rounded_xl()
+        };
+        let typed_elem = grid_tw(
+            [
+                col_tw(
+                    [
+                        text_tw("Snap-X", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        row_tw(
+                            [
+                                box_tw(
+                                    text_tw("A", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w(20).h(14).bg(palette::SKY_500).rounded_md().shrink_0().items_center().justify_center().snap_start().snap_always().scroll_m(1),
+                                ),
+                                box_tw(
+                                    text_tw("B", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w(20).h(14).bg(palette::INDIGO_500).rounded_md().shrink_0().items_center().justify_center().snap_center().snap_normal().scroll_m(1),
+                                ),
+                                box_tw(
+                                    text_tw("C", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w(20).h(14).bg(palette::VIOLET_500).rounded_md().shrink_0().items_center().justify_center().snap_end().scroll_m(1),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(2).p(1.5).bg(palette::ZINC_950).border().border_color(palette::ZINC_800).rounded_lg().overflow_x_auto().scroll_smooth().scrollbar_none().snap_x().snap_mandatory().scroll_px(2).items_center(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Scrollbar", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        col_tw(
+                            [
+                                box_tw(
+                                    text_tw("Thumb", style().text_xs().text_color(palette::SKY_300)),
+                                    style().w_full().h(6).shrink_0().px(2).bg(palette::ZINC_800).rounded_md().items_center().snap_start().scroll_mt(2),
+                                ),
+                                box_tw(
+                                    text_tw("Track", style().text_xs().text_color(palette::ZINC_300)),
+                                    style().w_full().h(6).shrink_0().px(2).bg(palette::ZINC_800).rounded_md().items_center().snap_start().scroll_mt(2),
+                                ),
+                                box_tw(
+                                    text_tw("Thin", style().text_xs().text_color(palette::ZINC_400)),
+                                    style().w_full().h(6).shrink_0().px(2).bg(palette::ZINC_800).rounded_md().items_center().snap_start().scroll_mt(2),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(1.5).p(1.5).bg(palette::ZINC_950).border().border_color(palette::ZINC_800).rounded_lg().overflow_y_auto().scrollbar_thin().scrollbar_thumb(palette::SKY_500).scrollbar_track(palette::ZINC_800).scroll_p(2),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Gutter", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        col_tw(
+                            [
+                                box_tw(
+                                    text_tw("Stable", style().text_xs().font_medium().text_color(palette::EMERALD_300)),
+                                    style().w_full().px(2.5).py(2).bg(palette::ZINC_800).border().border_color(palette::EMERALD_500.with_opacity(0.4)).rounded_md().overflow_hidden().scrollbar_gutter_stable().scrollbar_none(),
+                                ),
+                                box_tw(
+                                    text_tw("Both", style().text_xs().font_medium().text_color(palette::AMBER_300)),
+                                    style().w_full().px(2.5).py(2).bg(palette::ZINC_800).border().border_color(palette::AMBER_500.with_opacity(0.4)).rounded_md().overflow_hidden().scrollbar_gutter_both().scrollbar_none(),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(2).justify_center(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Snap-Y", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        col_tw(
+                            [
+                                box_tw(
+                                    text_tw("Center", style().text_xs().font_semibold().text_color(palette::WHITE)),
+                                    style().w_full().px(2.5).py(1.5).bg(palette::EMERALD_600).rounded_md().snap_center().snap_always().scroll_m(-1),
+                                ),
+                                box_tw(
+                                    text_tw("None", style().text_xs().text_color(palette::ZINC_300)),
+                                    style().w_full().px(2.5).py(1.5).bg(palette::ZINC_800).rounded_md().snap_align_none().scroll_ms(2).scroll_me(2),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(2).p(1.5).bg(palette::ZINC_950).border().border_color(palette::ZINC_800).rounded_lg().overflow_hidden().snap_y().snap_proximity().scroll_auto().scroll_py(2).scroll_ps(2).scroll_pe(2),
+                        ),
+                    ],
+                    card(),
+                ),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        );
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_51_interactivity_scroll_snap"
+        );
+    }
+
+    #[inline(never)]
+    fn assert_typed_matches_tw_page_52() {
+        use iss::typed::*;
+
+        let tw_img = crate::harness::render_iced(&page_52_interactivity_cursor_pointer());
+        let card = || {
+            style()
+                .w_full()
+                .h_full()
+                .p(2.5)
+                .gap(2)
+                .bg(palette::ZINC_900)
+                .border()
+                .border_color(palette::ZINC_800)
+                .rounded_xl()
+        };
+        let typed_elem = grid_tw(
+            [
+                col_tw(
+                    [
+                        text_tw("Cursors", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        grid_tw(
+                            [
+                                box_tw(
+                                    text_tw("Pointer", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::SKY_600).rounded_md().items_center().justify_center().cursor_pointer(),
+                                ),
+                                box_tw(
+                                    text_tw("Deny", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::ROSE_600).rounded_md().items_center().justify_center().cursor_not_allowed(),
+                                ),
+                                box_tw(
+                                    text_tw("Grab", style().text_xs().font_bold().text_color(palette::ZINC_950)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::AMBER_500).rounded_md().items_center().justify_center().cursor_grab(),
+                                ),
+                                box_tw(
+                                    text_tw("Zoom", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::EMERALD_600).rounded_md().items_center().justify_center().cursor_zoom_in(),
+                                ),
+                            ],
+                            style().w_full().flex_1().grid_cols(2).grid_rows(2).gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Pointer", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        stack_tw(
+                            [
+                                box_tw(
+                                    box_tw(iced::widget::Space::new(0, 0), style().w(8).h(3).bg(palette::ZINC_800).rounded_sm()),
+                                    style().w_full().h_full().p(2).items_start().justify_start(),
+                                ),
+                                box_tw(
+                                    box_tw(
+                                        text_tw("Auto", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                        style().px(3).py(1.5).bg(palette::INDIGO_500).border().border_color(palette::INDIGO_300).rounded_lg().pointer_events_auto().cursor_pointer(),
+                                    ),
+                                    style().absolute().inset_0().bg(palette::INDIGO_500.with_opacity(0.2)).pointer_events_none().items_center().justify_center(),
+                                ),
+                            ],
+                            style().relative().w_full().flex_1().bg(palette::ZINC_950).border().border_color(palette::ZINC_800).rounded_lg().overflow_hidden(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Touch", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        grid_tw(
+                            [
+                                box_tw(
+                                    text_tw("None", style().text_xs().font_medium().text_color(palette::ROSE_300)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::ZINC_800).border().border_color(palette::ZINC_700).rounded_md().items_center().justify_center().touch_none().cursor_crosshair(),
+                                ),
+                                box_tw(
+                                    text_tw("X", style().text_xs().font_medium().text_color(palette::SKY_300)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::ZINC_800).border().border_color(palette::ZINC_700).rounded_md().items_center().justify_center().touch_pan_x().cursor_ew_resize(),
+                                ),
+                                box_tw(
+                                    text_tw("Y", style().text_xs().font_medium().text_color(palette::EMERALD_300)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::ZINC_800).border().border_color(palette::ZINC_700).rounded_md().items_center().justify_center().touch_pan_y().cursor_ns_resize(),
+                                ),
+                                box_tw(
+                                    text_tw("Tap", style().text_xs().font_medium().text_color(palette::AMBER_300)),
+                                    style().w_full().h_full().px(2).py(1).bg(palette::ZINC_800).border().border_color(palette::ZINC_700).rounded_md().items_center().justify_center().touch_manipulation(),
+                                ),
+                            ],
+                            style().w_full().flex_1().grid_cols(2).grid_rows(2).gap(1.5).items_stretch(),
+                        ),
+                    ],
+                    card(),
+                ),
+                col_tw(
+                    [
+                        text_tw("Will Change", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
+                        row_tw(
+                            [
+                                box_tw(
+                                    text_tw("GPU", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().px(3).py(2).bg(palette::VIOLET_600).rounded_lg().will_change_transform().cursor_move(),
+                                ),
+                                box_tw(
+                                    text_tw("Scroll", style().text_xs().font_bold().text_color(palette::WHITE)),
+                                    style().px(3).py(2).bg(palette::CYAN_600).rounded_lg().will_change_scroll().cursor_all_scroll(),
+                                ),
+                            ],
+                            style().w_full().flex_1().gap(2).items_center().justify_around(),
+                        ),
+                    ],
+                    card(),
+                ),
+            ],
+            style().w_full().h_full().p(3).grid_cols(2).grid_rows(2).gap(2.5).bg(palette::ZINC_950).items_stretch(),
+        );
+        let typed_img = crate::harness::render_iced_element(typed_elem);
+        assert_eq!(
+            tw_img.data, typed_img.data,
+            "Typed Rust builder surface must render bit-for-bit identically to tw!() on page_52_interactivity_cursor_pointer"
+        );
     }
 
     #[test]
