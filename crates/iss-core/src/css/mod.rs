@@ -2,8 +2,11 @@
 
 mod layout;
 mod motion_interactivity;
+mod selectors;
 mod typography;
 mod visual;
+
+pub use selectors::{escape_css_class_ident, format_selector_css};
 
 use crate::color::IssColor;
 use crate::style::{
@@ -428,6 +431,60 @@ impl<'a> StyleRef<'a> {
     }
 
 
+    /// Emits exact CSS stylesheet rules for extended selector variants (`group-*`, `peer-*`,
+    /// structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`) scoped to `scope_selector` (e.g. `".n0"`).
+    pub fn to_css_rules(&self, scope_selector: &str) -> Vec<String> {
+        let ext = self.extended_variants();
+        if ext.is_empty() {
+            return Vec::new();
+        }
+        let mut groups: Vec<(crate::style::VariantKey, crate::style::SelectorChain)> = Vec::new();
+        for e in ext {
+            let pair = (e.key, e.chain);
+            if !groups.contains(&pair) {
+                groups.push(pair);
+            }
+        }
+        let mut rules = Vec::with_capacity(groups.len());
+        for (key, chain) in groups {
+            let mut sub = IssStyle::EMPTY;
+            for e in ext {
+                if e.key == key && e.chain == chain {
+                    sub.apply_op_raw(e.op);
+                }
+            }
+            // If a conditional rule sets a border width without its own border color,
+            // inherit the base element's border color so CSS doesn't clobber it with
+            // `DEFAULT_BORDER_COLOR` (`#e5e7eb`).
+            if sub.as_style_ref().has_any_border_width_set()
+                && sub.as_style_ref().border_color().is_none()
+                && sub.as_style_ref().border_color_keyword().is_none()
+            {
+                if let Some(bc) = self.border_color() {
+                    sub.apply_op_raw(crate::style::StyleOp::BorderColor(bc));
+                } else if let Some(kw) = self.border_color_keyword() {
+                    sub.apply_op_raw(crate::style::StyleOp::BorderColorKeyword(kw));
+                }
+            }
+            let decls = sub.to_inline_css();
+            if decls.is_empty() {
+                continue;
+            }
+            let sel = crate::style::format_selector_css(scope_selector, key, &chain);
+            let body = if key.has_important() {
+                decls
+                    .split("; ")
+                    .map(|d| format!("{d} !important"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            } else {
+                decls
+            };
+            rules.push(format!("{sel} {{ {body}; }}"));
+        }
+        rules
+    }
+
     /// Returns inline CSS border rule applied between children for `divide-y` or `divide-x`.
     pub fn divide_separator_css(&self, vertical_stack: bool) -> Option<(f32, String)> {
         let w = if vertical_stack {
@@ -492,6 +549,12 @@ impl IssStyle {
     #[inline]
     pub fn to_inline_css(&self) -> String {
         self.as_style_ref().to_inline_css()
+    }
+
+    /// Emits exact CSS stylesheet rules for extended selector variants scoped to `scope_selector`.
+    #[inline]
+    pub fn to_css_rules(&self, scope_selector: &str) -> Vec<String> {
+        self.as_style_ref().to_css_rules(scope_selector)
     }
 
     /// Returns inline CSS border rule applied between children for `divide-y` or `divide-x`.

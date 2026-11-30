@@ -1,7 +1,7 @@
 //! Parse error diagnostics, Levenshtein typo suggestions, variant splitting, CSS `calc()`,
 //! and shared spacing/sizing/numeric value parsers.
 
-use super::parse_variant_prefix;
+use super::is_known_variant_prefix;
 use super::typography::decode_tailwind_arbitrary_str;
 use super::visual::split_top_level_slash;
 use std::fmt;
@@ -82,7 +82,11 @@ fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> Option<usize> {
 fn suggest_class_fix(raw_token: &str) -> Option<String> {
     const VARIANTS: &[&str] = &[
         "sm", "md", "lg", "xl", "2xl", "dark", "hover", "active", "focus", "focus-visible",
-        "disabled",
+        "disabled", "first", "last", "only", "odd", "even", "empty", "first-of-type",
+        "last-of-type", "only-of-type", "group-hover", "group-focus", "group-active",
+        "group-disabled", "group-checked", "peer-hover", "peer-focus", "peer-checked",
+        "peer-invalid", "peer-disabled", "has-checked", "has-focus", "has-hover",
+        "not-first", "not-last", "not-hover", "not-disabled", "in-focus", "in-hover",
     ];
     const COLOR_FAMILIES: &[&str] = &[
         "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber", "yellow", "lime",
@@ -137,7 +141,7 @@ fn suggest_class_fix(raw_token: &str) -> Option<String> {
     let mut prefix_acc = String::new();
     let mut rest = raw_token;
     while let Some((p, next)) = split_variant_colon(rest) {
-        if parse_variant_prefix(p).is_none() {
+        if !is_known_variant_prefix(p) {
             let mut best: Option<(&str, usize)> = None;
             for &v in VARIANTS {
                 if let Some(d) = levenshtein_bounded(p, v, 2) {

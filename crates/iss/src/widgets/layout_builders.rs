@@ -13,12 +13,43 @@ use crate::flex_grid::{FlexGridItemMeta, IssFlex, IssGrid};
 use crate::iss_box::{IssBox, IssBoxConfig, IssBoxExtras, IssItemMeta, PosMode};
 use crate::layout_m5::{is_hidden_element, IssFloatFlow, IssHidden, IssImage};
 use crate::layout_widgets::{IssBoxDecoration, IssColumns};
+use crate::selector_box::IssSelectorBox;
+use crate::selector_ctx::{IssNodeState, IssSelectorTreeState};
 use crate::{to_iced_color, to_iced_shadow, IntoIss};
 use super::text_and_controls::text_tw;
 use super::container::{
     build_flex_grid_meta, is_out_of_flow_position, make_divider, resolve_border_color,
     resolve_box_lengths, user_padding, wrap_in_styled_container,
+    wrap_in_styled_container_with_state,
 };
+
+fn wrap_direct_children_if_needed<'a, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    style: &StyleRef<'_>,
+) -> Vec<Element<'a, Message, Theme, Renderer>>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
+    let has_direct_ops = !style.direct_child_entries().is_empty();
+    children
+        .into_iter()
+        .filter(|c| !is_hidden_element(c))
+        .map(|c| {
+            if has_direct_ops
+                && c.as_widget().tag()
+                    != iced::advanced::widget::tree::Tag::of::<IssSelectorTreeState>()
+            {
+                IssSelectorBox::direct_child_host(c).into()
+            } else {
+                c
+            }
+        })
+        .collect()
+}
 
 
 pub(super) fn row_tw_impl<'a, Message, Theme, Renderer>(
@@ -33,13 +64,26 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
+    row_tw_impl_state(children, style, force_iss_box, IssNodeState::NONE)
+}
+
+fn row_tw_impl_state<'a, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    style: &StyleRef<'_>,
+    force_iss_box: bool,
+    forced_state: IssNodeState,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
-        .into_iter()
-        .filter(|c| !is_hidden_element(c))
-        .collect();
+    let children_vec = wrap_direct_children_if_needed(children, style);
     let has_fill_child = children_vec
         .iter()
         .any(|c| c.as_widget().size_hint().width.is_fill());
@@ -163,7 +207,16 @@ where
         inner_width,
         inner_height,
     );
-    wrap_in_styled_container(flex.into(), style, None, None, false, force_iss_box)
+    wrap_in_styled_container_with_state(
+        flex.into(),
+        style,
+        None,
+        None,
+        false,
+        force_iss_box,
+        forced_state,
+        true,
+    )
 }
 
 /// Creates a Tailwind-styled horizontal flex container (`flex-row` / `flex-row-reverse`).
@@ -178,7 +231,23 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
-    row_tw_impl(children, &classes.into_iss(), false)
+    row_tw_impl_state(children, &classes.into_iss(), false, IssNodeState::NONE)
+}
+
+/// Like [`row_tw`], with an explicit deterministic [`IssNodeState`].
+pub fn row_tw_state<'a, 's, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+    state: IssNodeState,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
+    row_tw_impl_state(children, &classes.into_iss(), false, state)
 }
 
 pub(super) fn col_tw_impl<'a, Message, Theme, Renderer>(
@@ -193,13 +262,26 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
+    col_tw_impl_state(children, style, force_iss_box, IssNodeState::NONE)
+}
+
+fn col_tw_impl_state<'a, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    style: &StyleRef<'_>,
+    force_iss_box: bool,
+    forced_state: IssNodeState,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
-        .into_iter()
-        .filter(|c| !is_hidden_element(c))
-        .collect();
+    let children_vec = wrap_direct_children_if_needed(children, style);
     let has_fill_child = children_vec
         .iter()
         .any(|c| c.as_widget().size_hint().height.is_fill());
@@ -327,7 +409,16 @@ where
         inner_width,
         inner_height,
     );
-    wrap_in_styled_container(flex.into(), style, None, None, false, force_iss_box)
+    wrap_in_styled_container_with_state(
+        flex.into(),
+        style,
+        None,
+        None,
+        false,
+        force_iss_box,
+        forced_state,
+        true,
+    )
 }
 
 /// Creates a Tailwind-styled vertical flex container (`flex-col` / `flex-col-reverse`).
@@ -342,7 +433,23 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
-    col_tw_impl(children, &classes.into_iss(), false)
+    col_tw_impl_state(children, &classes.into_iss(), false, IssNodeState::NONE)
+}
+
+/// Like [`col_tw`], with an explicit deterministic [`IssNodeState`].
+pub fn col_tw_state<'a, 's, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+    state: IssNodeState,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
+    col_tw_impl_state(children, &classes.into_iss(), false, state)
 }
 
 /// Creates a responsive flex container dispatching to [`row_tw`] or [`col_tw`].
@@ -357,10 +464,28 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
+    flex_tw_state(children, classes, IssNodeState::NONE)
+}
+
+/// Like [`flex_tw`], with an explicit deterministic [`IssNodeState`].
+pub fn flex_tw_state<'a, 's, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+    state: IssNodeState,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
     let style = classes.into_iss();
     match style.flex_direction() {
-        Some(FlexDirection::Row | FlexDirection::RowReverse) => row_tw_impl(children, &style, false),
-        _ => col_tw_impl(children, &style, false),
+        Some(FlexDirection::Row | FlexDirection::RowReverse) => {
+            row_tw_impl_state(children, &style, false, state)
+        }
+        _ => col_tw_impl_state(children, &style, false, state),
     }
 }
 
@@ -486,14 +611,27 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
+    grid_tw_state(children, classes, IssNodeState::NONE)
+}
+
+/// Like [`grid_tw`], with an explicit deterministic [`IssNodeState`].
+pub fn grid_tw_state<'a, 's, Message, Theme, Renderer>(
+    children: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+    state: IssNodeState,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
     let style = classes.into_iss();
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    let children_vec: Vec<Element<'a, Message, Theme, Renderer>> = children
-        .into_iter()
-        .filter(|c| !is_hidden_element(c))
-        .collect();
+    let children_vec = wrap_direct_children_if_needed(children, &style);
 
     let (box_w, box_h, _) = resolve_box_lengths(&style);
     let pos = style.position();
@@ -537,7 +675,16 @@ where
         inner_h,
     );
 
-    wrap_in_styled_container(grid.into(), &style, None, None, false, false)
+    wrap_in_styled_container_with_state(
+        grid.into(),
+        &style,
+        None,
+        None,
+        false,
+        false,
+        state,
+        true,
+    )
 }
 
 /// Creates a Tailwind-styled CSS Multi-column Layout container (`columns_tw`).

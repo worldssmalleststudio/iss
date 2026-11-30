@@ -374,13 +374,19 @@ pub struct VariantEntry {
     pub op: StyleOp,
 }
 
-/// Zero-copy out-of-line storage for conditional variant overrides (`sm:`, `md:`, `dark:`, `hover:`, etc.).
+/// Zero-copy out-of-line storage for conditional variant overrides (`sm:`, `md:`, `dark:`, `hover:`,
+/// `group-*`, `peer-*`, structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`) and `group`/`peer` markers.
+///
+/// Extended selector payloads are stored behind single-pointer `StaticExt` / `OwnedExt` variants so
+/// `size_of::<VariantStorage>()` and `size_of::<IssStyle>()` stay completely unchanged.
 #[derive(Debug, Clone, Default)]
 pub enum VariantStorage {
     #[default]
     None,
     Static(&'static [VariantEntry]),
     Owned(Vec<VariantEntry>),
+    StaticExt(&'static StaticExtendedVariants),
+    OwnedExt(Box<OwnedExtendedVariants>),
 }
 
 impl VariantStorage {
@@ -390,12 +396,72 @@ impl VariantStorage {
             Self::None => &[],
             Self::Static(s) => s,
             Self::Owned(v) => v.as_slice(),
+            Self::StaticExt(e) => e.variants,
+            Self::OwnedExt(e) => e.variants.as_slice(),
         }
     }
 
     #[inline]
+    pub fn extended_slice(&self) -> &[ExtendedVariantEntry] {
+        match self {
+            Self::None | Self::Static(_) | Self::Owned(_) => &[],
+            Self::StaticExt(e) => e.extended,
+            Self::OwnedExt(e) => e.extended.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn markers(&self) -> &SelectorMarkers {
+        match self {
+            Self::None | Self::Static(_) | Self::Owned(_) => &SelectorMarkers::EMPTY,
+            Self::StaticExt(e) => &e.markers,
+            Self::OwnedExt(e) => &e.markers,
+        }
+    }
+
+    #[inline]
+    pub fn has_extended_or_markers(&self) -> bool {
+        !self.extended_slice().is_empty() || !self.markers().is_empty()
+    }
+
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.as_slice().is_empty()
+        self.as_slice().is_empty() && !self.has_extended_or_markers()
+    }
+
+    fn ensure_owned_ext(&mut self) -> &mut OwnedExtendedVariants {
+        match self {
+            Self::None => {
+                *self = Self::OwnedExt(Box::default());
+            }
+            Self::Static(s) => {
+                *self = Self::OwnedExt(Box::new(OwnedExtendedVariants {
+                    variants: s.to_vec(),
+                    extended: Vec::new(),
+                    markers: SelectorMarkers::EMPTY,
+                }));
+            }
+            Self::Owned(v) => {
+                let variants = core::mem::take(v);
+                *self = Self::OwnedExt(Box::new(OwnedExtendedVariants {
+                    variants,
+                    extended: Vec::new(),
+                    markers: SelectorMarkers::EMPTY,
+                }));
+            }
+            Self::StaticExt(e) => {
+                *self = Self::OwnedExt(Box::new(OwnedExtendedVariants {
+                    variants: e.variants.to_vec(),
+                    extended: e.extended.to_vec(),
+                    markers: e.markers,
+                }));
+            }
+            Self::OwnedExt(_) => {}
+        }
+        match self {
+            Self::OwnedExt(e) => e,
+            _ => unreachable!(),
+        }
     }
 
     #[inline]
@@ -409,6 +475,9 @@ impl VariantStorage {
                 *self = Self::Owned(v);
             }
             Self::Owned(v) => v.push(entry),
+            Self::StaticExt(_) | Self::OwnedExt(_) => {
+                self.ensure_owned_ext().variants.push(entry);
+            }
         }
     }
 
@@ -426,7 +495,36 @@ impl VariantStorage {
                 *self = Self::Owned(v);
             }
             Self::Owned(v) => v.extend_from_slice(entries),
+            Self::StaticExt(_) | Self::OwnedExt(_) => {
+                self.ensure_owned_ext().variants.extend_from_slice(entries);
+            }
         }
+    }
+
+    #[inline]
+    pub fn push_extended(&mut self, entry: ExtendedVariantEntry) {
+        self.ensure_owned_ext().extended.push(entry);
+    }
+
+    #[inline]
+    pub fn extend_extended(&mut self, entries: &[ExtendedVariantEntry]) {
+        if entries.is_empty() {
+            return;
+        }
+        self.ensure_owned_ext().extended.extend_from_slice(entries);
+    }
+
+    #[inline]
+    pub fn markers_mut(&mut self) -> &mut SelectorMarkers {
+        &mut self.ensure_owned_ext().markers
+    }
+
+    #[inline]
+    pub fn merge_markers(&mut self, other: &SelectorMarkers) {
+        if other.is_empty() {
+            return;
+        }
+        self.ensure_owned_ext().markers.merge(other);
     }
 }
 

@@ -232,6 +232,11 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     pub(crate) fn new(content: Element<'a, Message, Theme, Renderer>, cfg: IssBoxConfig) -> Self {
         Self { content, cfg }
     }
+
+    #[inline]
+    pub(crate) fn into_content(self) -> Element<'a, Message, Theme, Renderer> {
+        self.content
+    }
 }
 
 

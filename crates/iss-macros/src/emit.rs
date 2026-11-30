@@ -761,6 +761,121 @@ fn emit_variants(entries: &[VariantEntry]) -> String {
     format!("&[{}]", items.join(","))
 }
 
+fn emit_inline_str24(s: InlineStr<24>) -> String {
+    if s.is_empty() {
+        String::from("_i::InlineStr::EMPTY")
+    } else {
+        format!("_i::InlineStr::from_str({:?})", s.as_str())
+    }
+}
+
+fn emit_an_plus_b(ab: AnPlusB) -> String {
+    format!("_i::AnPlusB{{a:{},b:{}}}", ab.a, ab.b)
+}
+
+fn emit_selector_atom(atom: SelectorAtom) -> String {
+    match atom {
+        SelectorAtom::Structural(st) => format!("_i::SelectorAtom::Structural(_i::SimpleState::{st:?})"),
+        SelectorAtom::NthChild(ab) => format!("_i::SelectorAtom::NthChild({})", emit_an_plus_b(ab)),
+        SelectorAtom::NthLastChild(ab) => format!("_i::SelectorAtom::NthLastChild({})", emit_an_plus_b(ab)),
+        SelectorAtom::NthOfType(ab) => format!("_i::SelectorAtom::NthOfType({})", emit_an_plus_b(ab)),
+        SelectorAtom::NthLastOfType(ab) => format!("_i::SelectorAtom::NthLastOfType({})", emit_an_plus_b(ab)),
+        SelectorAtom::Group { state, name } => format!(
+            "_i::SelectorAtom::Group{{state:_i::SimpleState::{state:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::GroupHas { state, name } => format!(
+            "_i::SelectorAtom::GroupHas{{state:_i::SimpleState::{state:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::GroupHasArbitrary { raw, name } => format!(
+            "_i::SelectorAtom::GroupHasArbitrary{{raw:{},name:{}}}",
+            emit_inline_str24(raw),
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::GroupNot { state, name } => format!(
+            "_i::SelectorAtom::GroupNot{{state:_i::SimpleState::{state:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::Peer { state, name } => format!(
+            "_i::SelectorAtom::Peer{{state:_i::SimpleState::{state:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::PeerHas { state, name } => format!(
+            "_i::SelectorAtom::PeerHas{{state:_i::SimpleState::{state:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::PeerHasArbitrary { raw, name } => format!(
+            "_i::SelectorAtom::PeerHasArbitrary{{raw:{},name:{}}}",
+            emit_inline_str24(raw),
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::PeerNot { state, name } => format!(
+            "_i::SelectorAtom::PeerNot{{state:_i::SimpleState::{state:?},name:{}}}",
+            emit_inline_str24(name)
+        ),
+        SelectorAtom::DirectChild => String::from("_i::SelectorAtom::DirectChild"),
+        SelectorAtom::AllDescendants => String::from("_i::SelectorAtom::AllDescendants"),
+        SelectorAtom::NotState(st) => format!("_i::SelectorAtom::NotState(_i::SimpleState::{st:?})"),
+        SelectorAtom::NotNthChild(ab) => format!("_i::SelectorAtom::NotNthChild({})", emit_an_plus_b(ab)),
+        SelectorAtom::NotNthLastChild(ab) => format!("_i::SelectorAtom::NotNthLastChild({})", emit_an_plus_b(ab)),
+        SelectorAtom::NotHas(st) => format!("_i::SelectorAtom::NotHas(_i::SimpleState::{st:?})"),
+        SelectorAtom::NotArbitrary(raw) => format!("_i::SelectorAtom::NotArbitrary({})", emit_inline_str24(raw)),
+        SelectorAtom::HasState(st) => format!("_i::SelectorAtom::HasState(_i::SimpleState::{st:?})"),
+        SelectorAtom::HasArbitrary(raw) => format!("_i::SelectorAtom::HasArbitrary({})", emit_inline_str24(raw)),
+        SelectorAtom::InState(st) => format!("_i::SelectorAtom::InState(_i::SimpleState::{st:?})"),
+        SelectorAtom::InArbitrary(raw) => format!("_i::SelectorAtom::InArbitrary({})", emit_inline_str24(raw)),
+    }
+}
+
+fn emit_selector_chain(chain: SelectorChain) -> String {
+    let atoms: Vec<String> = chain
+        .atoms
+        .iter()
+        .map(|opt| match opt {
+            Some(a) => format!("Some({})", emit_selector_atom(*a)),
+            None => String::from("None"),
+        })
+        .collect();
+    format!(
+        "_i::SelectorChain{{atoms:[{}],len:{}}}",
+        atoms.join(","),
+        chain.len
+    )
+}
+
+fn emit_selector_markers(m: &SelectorMarkers) -> String {
+    if m.is_empty() {
+        return String::from("_i::SelectorMarkers::EMPTY");
+    }
+    format!(
+        "_i::SelectorMarkers{{is_group:{},is_peer:{},group_names:[{},{}],group_name_len:{},peer_names:[{},{}],peer_name_len:{}}}",
+        m.is_group,
+        m.is_peer,
+        emit_inline_str24(m.group_names[0]),
+        emit_inline_str24(m.group_names[1]),
+        m.group_name_len,
+        emit_inline_str24(m.peer_names[0]),
+        emit_inline_str24(m.peer_names[1]),
+        m.peer_name_len,
+    )
+}
+
+fn emit_extended_variants(entries: &[ExtendedVariantEntry]) -> String {
+    let items: Vec<String> = entries
+        .iter()
+        .map(|e| {
+            format!(
+                "_i::ExtendedVariantEntry{{key:_i::VariantKey({}),chain:{},op:{}}}",
+                e.key.0,
+                emit_selector_chain(e.chain),
+                emit_op(e.op)
+            )
+        })
+        .collect();
+    format!("&[{}]", items.join(","))
+}
+
 pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
     let cold_opt = s.cold.as_ref().filter(|c| !c.is_empty());
     let grid_opt = s.cold.grid_ref().filter(|g| !g.is_empty());
@@ -774,6 +889,7 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
     let typo_opt = s.typo.as_ref().filter(|t| !t.is_empty());
     let strs_opt = s.typo.strings_ref().filter(|st| !st.is_empty());
     let variants = s.variants.as_slice();
+    let has_ext = s.variants.has_extended_or_markers();
     if s.hot == HotStyle::EMPTY
         && cold_opt.is_none()
         && grid_opt.is_none()
@@ -787,6 +903,7 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
         && typo_opt.is_none()
         && strs_opt.is_none()
         && variants.is_empty()
+        && !has_ext
     {
         return String::from("::iss::__private_core::TwStyle::EMPTY");
     }
@@ -874,14 +991,21 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
         }
         (None, None) => {}
     }
-    if !variants.is_empty() {
+    if has_ext {
+        fields.push(format!(
+            "ext_variants:Some(&_i::StaticExtendedVariants{{variants:{},extended:{},markers:{}}})",
+            emit_variants(variants),
+            emit_extended_variants(s.variants.extended_slice()),
+            emit_selector_markers(s.variants.markers()),
+        ));
+    } else if !variants.is_empty() {
         fields.push(format!("variants:{}", emit_variants(variants)));
     }
     if !s.hot.features.is_none() {
         fields.push(format!("features:_i::FeatureFlags({})", s.hot.features.0));
     }
 
-    let body = if fields.len() == 5 {
+    let body = if fields.len() == 6 {
         format!("_i::CompiledStyle{{{}}}", fields.join(","))
     } else {
         format!("_i::CompiledStyle{{{},.._i::CompiledStyle::EMPTY}}", fields.join(","))

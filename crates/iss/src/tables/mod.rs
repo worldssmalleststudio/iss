@@ -71,6 +71,7 @@ impl CellStyleCfg {
 pub struct IssTableCell<'a, Message, Theme, Renderer> {
     pub(super) content: Element<'a, Message, Theme, Renderer>,
     pub(super) cfg: CellStyleCfg,
+    pub(super) selector_style: Option<Box<iss_core::IssStyle>>,
 }
 
 impl<'a, Message, Theme, Renderer> IssTableCell<'a, Message, Theme, Renderer> {
@@ -81,9 +82,15 @@ impl<'a, Message, Theme, Renderer> IssTableCell<'a, Message, Theme, Renderer> {
     ) -> Self {
         let style = classes.into_iss();
         let cfg = CellStyleCfg::from_style(&style, is_header);
+        let selector_style = if style.has_selector_features() {
+            Some(Box::new(style.into_owned()))
+        } else {
+            None
+        };
         Self {
             content: content.into(),
             cfg,
+            selector_style,
         }
     }
 }
@@ -96,14 +103,11 @@ pub struct IssTableRow<'a, Message, Theme, Renderer> {
     pub(super) border_widths: [f32; 4],
     pub(super) border_colors: [Color; 4],
     pub(super) border_style: BorderStyle,
+    pub(super) selector_style: Option<Box<iss_core::IssStyle>>,
 }
 
 impl<'a, Message, Theme, Renderer> IssTableRow<'a, Message, Theme, Renderer> {
-    pub fn new<'s>(
-        cells: impl IntoIterator<Item = IssTableCell<'a, Message, Theme, Renderer>>,
-        classes: impl IntoIss<'s>,
-    ) -> Self {
-        let style = classes.into_iss();
+    fn apply_row_style(&mut self, style: &StyleRef<'_>) {
         let border_style = style.border_style().unwrap_or(BorderStyle::Solid);
         let border_widths = if matches!(border_style, BorderStyle::None | BorderStyle::Hidden) {
             [0.0; 4]
@@ -122,14 +126,34 @@ impl<'a, Message, Theme, Renderer> IssTableRow<'a, Message, Theme, Renderer> {
         } else {
             [Color::TRANSPARENT; 4]
         };
-        Self {
+        self.bg = style.bg().map(to_iced_color);
+        self.text_color = style.text_color().map(to_iced_color);
+        self.border_widths = border_widths;
+        self.border_colors = border_colors;
+        self.border_style = border_style;
+    }
+
+    pub fn new<'s>(
+        cells: impl IntoIterator<Item = IssTableCell<'a, Message, Theme, Renderer>>,
+        classes: impl IntoIss<'s>,
+    ) -> Self {
+        let style = classes.into_iss();
+        let selector_style = if style.has_selector_features() {
+            Some(Box::new(style.clone().into_owned()))
+        } else {
+            None
+        };
+        let mut row = Self {
             cells: cells.into_iter().collect(),
-            bg: style.bg().map(to_iced_color),
-            text_color: style.text_color().map(to_iced_color),
-            border_widths,
-            border_colors,
-            border_style,
-        }
+            bg: None,
+            text_color: None,
+            border_widths: [0.0; 4],
+            border_colors: [Color::TRANSPARENT; 4],
+            border_style: BorderStyle::Solid,
+            selector_style,
+        };
+        row.apply_row_style(&style);
+        row
     }
 }
 
@@ -330,9 +354,63 @@ impl<'a, Message, Theme, Renderer> IssTable<'a, Message, Theme, Renderer> {
         } else {
             style.border_spacing_y().unwrap_or(0.0)
         };
+        let mut rows_vec: Vec<IssTableRow<'a, Message, Theme, Renderer>> =
+            rows.into_iter().collect();
+        let row_count = rows_vec.len();
+        let table_desc_ops = style.descendant_entries();
+        for (r_idx, row) in rows_vec.iter_mut().enumerate() {
+            let row_direct_ops = row
+                .selector_style
+                .as_ref()
+                .map(|rs| rs.as_style_ref().direct_child_entries())
+                .unwrap_or_default();
+            if let Some(ref rs) = row.selector_style {
+                let rctx = iss_core::SelectorEvalContext::new()
+                    .with_child_pos(iss_core::ChildPosition::new(r_idx, row_count));
+                let resolved = crate::selector_ctx::resolve_cascaded_style(
+                    rs,
+                    &rctx,
+                    &table_desc_ops,
+                    &[],
+                );
+                row.apply_row_style(&resolved.as_style_ref());
+            }
+            let cell_count = row.cells.len();
+            for (c_idx, cell) in row.cells.iter_mut().enumerate() {
+                if cell.selector_style.is_some()
+                    || !row_direct_ops.is_empty()
+                    || !table_desc_ops.is_empty()
+                {
+                    let cctx = iss_core::SelectorEvalContext::new()
+                        .with_child_pos(iss_core::ChildPosition::new(c_idx, cell_count));
+                    let base = cell
+                        .selector_style
+                        .as_deref()
+                        .cloned()
+                        .unwrap_or(iss_core::IssStyle::EMPTY);
+                    let resolved = crate::selector_ctx::resolve_cascaded_style(
+                        &base,
+                        &cctx,
+                        &table_desc_ops,
+                        &row_direct_ops,
+                    );
+                    if cell.selector_style.is_some() {
+                        cell.cfg = CellStyleCfg::from_style(&resolved.as_style_ref(), cell.cfg.is_header);
+                    } else if !row_direct_ops.is_empty() || !table_desc_ops.is_empty() {
+                        let sref = resolved.as_style_ref();
+                        if let Some(bg) = sref.bg() {
+                            cell.cfg.bg = cell.cfg.bg.or(Some(to_iced_color(bg)));
+                        }
+                        if let Some(tc) = sref.text_color() {
+                            cell.cfg.text_color = cell.cfg.text_color.or(Some(to_iced_color(tc)));
+                        }
+                    }
+                }
+            }
+        }
         Self {
             caption: None,
-            rows: rows.into_iter().collect(),
+            rows: rows_vec,
             width: style.effective_width(),
             height: style.effective_height(),
             bg: style.bg().map(to_iced_color),

@@ -7,20 +7,23 @@
 //! - an Iced widget tree (`iss::box_tw`, `iss::row_tw`, `iss::col_tw`, `iss::flex_tw`, `iss::grid_tw`, `iss::columns_tw`, `iss::inline_box_tw`, `iss::stack_tw`, `iss::text_tw`, `iss::button_tw`)
 //! - an HTML document using `iss_core::parse_classes(classes).unwrap().resolve(width, is_dark).to_inline_css()`
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 thread_local! {
     pub(super) static EXTRA_KEYFRAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    pub(super) static EXTRA_CSS_RULES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    pub(super) static NODE_CLASS_SEQ: Cell<usize> = const { Cell::new(0) };
 }
 
-use iced::widget::{image as iced_image, Space};
+use iced::widget::{button, checkbox, container, image as iced_image, text, text_input, Space};
 use iced::{Element, Theme};
 use iss::{
-    box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-    interpolate_styles, list_item_tw, list_tw, row_tw, stack_tw, svg_tw, table_caption_tw,
-    table_cell_tw, table_header_cell_tw, table_row_tw, table_tw, table_with_caption_tw, text_tw,
-    IssColor, IssContext, SvgScene,
+    box_tw, box_tw_state, button_tw, col_tw, col_tw_state, columns_tw, flex_tw, flow_tw, grid_tw,
+    grid_tw_state, image_tw, inline_box_tw, interpolate_styles, list_item_tw, list_tw, row_tw,
+    row_tw_state, stack_tw, svg_tw, table_caption_tw, table_cell_tw, table_header_cell_tw,
+    table_row_tw, table_tw, table_with_caption_tw, text_tw, IssColor, IssContext, IssNodeState,
+    SvgScene, TwExt,
 };
 
 pub type ParityElement = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
@@ -137,6 +140,57 @@ pub enum ParityNode {
     ViewportScope {
         width: f32,
         child: Box<ParityNode>,
+    },
+    /// Box with deterministic simulated interactive/group/peer state (`box_tw_state`).
+    StatefulBox {
+        classes: &'static str,
+        state: IssNodeState,
+        child: Option<Box<ParityNode>>,
+    },
+    /// Horizontal flex row with deterministic state (`row_tw_state`).
+    StatefulRow {
+        classes: &'static str,
+        state: IssNodeState,
+        children: Vec<ParityNode>,
+    },
+    /// Vertical flex column with deterministic state (`col_tw_state`).
+    StatefulCol {
+        classes: &'static str,
+        state: IssNodeState,
+        children: Vec<ParityNode>,
+    },
+    /// 2D Grid with deterministic state (`grid_tw_state`).
+    StatefulGrid {
+        classes: &'static str,
+        state: IssNodeState,
+        children: Vec<ParityNode>,
+    },
+    /// Native `iced::widget::button(...).on_press(()).tw(...)` ergonomics node.
+    NativeButton {
+        classes: &'static str,
+        child: Box<ParityNode>,
+    },
+    /// Native `iced::widget::text(...).tw(...)` ergonomics node.
+    NativeText {
+        content: &'static str,
+        classes: &'static str,
+    },
+    /// Native `iced::widget::container(...).tw(...)` ergonomics node.
+    NativeContainer {
+        classes: &'static str,
+        child: Box<ParityNode>,
+    },
+    /// Native `iced::widget::checkbox(...).on_toggle(...).tw(...)` ergonomics node.
+    NativeCheckbox {
+        label: &'static str,
+        checked: bool,
+        classes: &'static str,
+    },
+    /// Native `iced::widget::text_input(...).on_input(...).tw(...)` ergonomics node.
+    NativeTextInput {
+        placeholder: &'static str,
+        value: &'static str,
+        classes: &'static str,
     },
 }
 
@@ -295,6 +349,96 @@ impl ParityNode {
         }
     }
 
+    pub fn stateful_empty_box(classes: &'static str, state: IssNodeState) -> Self {
+        Self::StatefulBox {
+            classes,
+            state,
+            child: None,
+        }
+    }
+
+    pub fn stateful_box(classes: &'static str, state: IssNodeState, child: ParityNode) -> Self {
+        Self::StatefulBox {
+            classes,
+            state,
+            child: Some(Box::new(child)),
+        }
+    }
+
+    pub fn stateful_row(
+        classes: &'static str,
+        state: IssNodeState,
+        children: Vec<ParityNode>,
+    ) -> Self {
+        Self::StatefulRow {
+            classes,
+            state,
+            children,
+        }
+    }
+
+    pub fn stateful_col(
+        classes: &'static str,
+        state: IssNodeState,
+        children: Vec<ParityNode>,
+    ) -> Self {
+        Self::StatefulCol {
+            classes,
+            state,
+            children,
+        }
+    }
+
+    pub fn stateful_grid(
+        classes: &'static str,
+        state: IssNodeState,
+        children: Vec<ParityNode>,
+    ) -> Self {
+        Self::StatefulGrid {
+            classes,
+            state,
+            children,
+        }
+    }
+
+    pub fn native_button(classes: &'static str, child: ParityNode) -> Self {
+        Self::NativeButton {
+            classes,
+            child: Box::new(child),
+        }
+    }
+
+    pub fn native_text(content: &'static str, classes: &'static str) -> Self {
+        Self::NativeText { content, classes }
+    }
+
+    pub fn native_container(classes: &'static str, child: ParityNode) -> Self {
+        Self::NativeContainer {
+            classes,
+            child: Box::new(child),
+        }
+    }
+
+    pub fn native_checkbox(label: &'static str, checked: bool, classes: &'static str) -> Self {
+        Self::NativeCheckbox {
+            label,
+            checked,
+            classes,
+        }
+    }
+
+    pub fn native_text_input(
+        placeholder: &'static str,
+        value: &'static str,
+        classes: &'static str,
+    ) -> Self {
+        Self::NativeTextInput {
+            placeholder,
+            value,
+            classes,
+        }
+    }
+
     /// Converts this fixture node into an Iced widget tree at default `480px` light context.
     pub fn to_iced(&self) -> ParityElement {
         self.to_iced_with(VIEWPORT_WIDTH as f32, false)
@@ -307,11 +451,16 @@ impl ParityNode {
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
+                let is_empty = child.is_none();
                 let inner: ParityElement = match child {
                     Some(c) => c.to_iced_with(viewport_width, is_dark),
                     None => Space::new(0, 0).into(),
                 };
-                box_tw(inner, style)
+                if is_empty && style.has_selector_features() {
+                    box_tw_state(inner, style, IssNodeState::new().empty())
+                } else {
+                    box_tw(inner, style)
+                }
             }
             Self::Row { classes, children } => {
                 let style = iss_core::parse_classes(classes)
@@ -501,6 +650,107 @@ impl ParityNode {
                 svg_tw(scene.clone(), style)
             }
             Self::ViewportScope { width, child } => child.to_iced_with(*width, is_dark),
+            Self::StatefulBox {
+                classes,
+                state,
+                child,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let eff_state = if child.is_none() {
+                    state.empty()
+                } else {
+                    *state
+                };
+                let inner: ParityElement = match child {
+                    Some(c) => c.to_iced_with(viewport_width, is_dark),
+                    None => Space::new(0, 0).into(),
+                };
+                box_tw_state(inner, style, eff_state)
+            }
+            Self::StatefulRow {
+                classes,
+                state,
+                children,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let elems: Vec<ParityElement> = children
+                    .iter()
+                    .map(|c| c.to_iced_with(viewport_width, is_dark))
+                    .collect();
+                row_tw_state(elems, style, *state)
+            }
+            Self::StatefulCol {
+                classes,
+                state,
+                children,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let elems: Vec<ParityElement> = children
+                    .iter()
+                    .map(|c| c.to_iced_with(viewport_width, is_dark))
+                    .collect();
+                col_tw_state(elems, style, *state)
+            }
+            Self::StatefulGrid {
+                classes,
+                state,
+                children,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let elems: Vec<ParityElement> = children
+                    .iter()
+                    .map(|c| c.to_iced_with(viewport_width, is_dark))
+                    .collect();
+                grid_tw_state(elems, style, *state)
+            }
+            Self::NativeButton { classes, child } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                button(child.to_iced_with(viewport_width, is_dark))
+                    .on_press(())
+                    .tw(style)
+            }
+            Self::NativeText { content, classes } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                text(*content).tw(style)
+            }
+            Self::NativeContainer { classes, child } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                container(child.to_iced_with(viewport_width, is_dark)).tw(style)
+            }
+            Self::NativeCheckbox {
+                label,
+                checked,
+                classes,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                checkbox(*label, *checked).on_toggle(|_| ()).tw(style)
+            }
+            Self::NativeTextInput {
+                placeholder,
+                value,
+                classes,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                text_input(placeholder, value).on_input(|_| ()).tw(style)
+            }
         }
     }
 }

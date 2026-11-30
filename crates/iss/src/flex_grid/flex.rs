@@ -13,6 +13,10 @@ use iss_core::{
 };
 
 use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
+use crate::selector_ctx::{
+    collect_preceding_peers, is_selector_tree, take_pending_direct_ops, ChildSelectorGuard,
+};
+use iss_core::ChildPosition;
 use super::{
     align_content_to_distribution, compute_distribution, effective_align_items,
     justify_to_distribution, read_child_meta, resolve_iss_length, FlexGridItemMeta,
@@ -113,6 +117,11 @@ where
         let is_row = self.is_row();
         let main_reverse = self.is_main_reverse();
         let n = self.children.len();
+        let direct_ops = take_pending_direct_ops();
+        let peer_snaps = collect_preceding_peers(&tree.children);
+        let need_sel = !direct_ops.is_empty()
+            || peer_snaps.is_some()
+            || tree.children.iter().any(is_selector_tree);
 
         let (min_main, max_main, min_cross, max_cross, main_len_spec, cross_len_spec) = if is_row {
             (
@@ -236,6 +245,10 @@ where
                         };
                         layout::Limits::new(Size::ZERO, Size::new(avail_cross, ph))
                     };
+                    let _sel_guard = need_sel.then(|| {
+                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                        ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                    });
                     let probe = self.children[i].as_widget().layout(
                         &mut tree.children[i],
                         renderer,
@@ -265,6 +278,10 @@ where
                     };
                     layout::Limits::new(Size::ZERO, Size::new(avail_cross, ph))
                 };
+                let _sel_guard = need_sel.then(|| {
+                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                    ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                });
                 let probe = self.children[i].as_widget().layout(
                     &mut tree.children[i],
                     renderer,
@@ -504,6 +521,10 @@ where
                         Size::new(avail_cross, final_main[i] + slack),
                     )
                 };
+                let _sel_guard = need_sel.then(|| {
+                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                    ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                });
                 let node =
                     self.children[i]
                         .as_widget()
@@ -678,6 +699,10 @@ where
                             Size::new(lc, final_main[i]),
                         )
                     };
+                    let _sel_guard = need_sel.then(|| {
+                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                        ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                    });
                     self.children[i].as_widget().layout(
                         &mut tree.children[i],
                         renderer,
@@ -855,8 +880,18 @@ where
             .downcast_ref::<FlexPaintOrderState>()
             .ordered_indices;
         let clip_active = has_active_rounded_clip();
+        let n = self.children.len();
+        let direct_ops = take_pending_direct_ops();
+        let peer_snaps = collect_preceding_peers(&tree.children);
+        let need_sel = !direct_ops.is_empty()
+            || peer_snaps.is_some()
+            || tree.children.iter().any(is_selector_tree);
         for &idx in order {
             if idx < self.children.len() && idx < layouts.len() {
+                let _sel_guard = need_sel.then(|| {
+                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[idx].as_slice());
+                    ChildSelectorGuard::enter(ChildPosition::new(idx, n), &direct_ops, peers)
+                });
                 let _r = if clip_active {
                     Some(ChildClampRadiusGuard::set_for_bounds(layouts[idx].bounds()))
                 } else {

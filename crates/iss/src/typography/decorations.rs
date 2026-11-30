@@ -294,6 +294,113 @@ where
     }
 }
 
+struct DynamicText<'a, Theme, Renderer>
+where
+    Theme: text::Catalog,
+    Renderer: adv_text::Renderer<Font = Font>,
+{
+    raw_content: String,
+    base_style: Box<iss_core::IssStyle>,
+    forced_states: iss_core::NodeStateFlags,
+    class: Theme::Class<'a>,
+    _marker: std::marker::PhantomData<Renderer>,
+}
+
+impl<'a, Theme, Renderer> DynamicText<'a, Theme, Renderer>
+where
+    Theme: text::Catalog + 'a,
+    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: adv_text::Renderer<Font = Font> + 'static,
+{
+    fn build_extended(&self) -> Option<ExtendedText<'a, Theme, Renderer>> {
+        let is_empty = self.raw_content.is_empty();
+        let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
+            self.forced_states,
+            iss_core::NodeStateFlags::NONE,
+            is_empty,
+        );
+        let resolved = crate::selector_ctx::resolve_cascaded_style(
+            &self.base_style,
+            &ctx,
+            &desc_ops,
+            &direct_ops,
+        );
+        let sref = resolved.as_style_ref();
+        if sref.is_hidden() || sref.is_sr_only() {
+            return None;
+        }
+        let ext = IssText::from_style_forced_extended(self.raw_content.clone(), &sref);
+        match ext.inner {
+            IssTextInner::Extended(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for DynamicText<'a, Theme, Renderer>
+where
+    Theme: text::Catalog + 'a,
+    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: adv_text::Renderer<Font = Font> + 'static,
+{
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<ExtendedState<Renderer::Paragraph>>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(ExtendedState::<Renderer::Paragraph>::default())
+    }
+
+    fn size(&self) -> Size<Length> {
+        let sref = self.base_style.as_style_ref();
+        let w = sref
+            .effective_width()
+            .map(length_for_text)
+            .unwrap_or(Length::Shrink);
+        let h = sref
+            .effective_height()
+            .map(length_for_text)
+            .unwrap_or(Length::Shrink);
+        Size::new(w, h)
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let Some(ext) = self.build_extended() else {
+            return layout::Node::new(Size::ZERO);
+        };
+        <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
+            &ext, tree, renderer, limits,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        defaults: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let Some(mut ext) = self.build_extended() else {
+            return;
+        };
+        let _ = &self.class;
+        // Ensure paragraph matches the resolved dynamic text style when state changes on draw.
+        ext.class = Theme::default();
+        <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
+            &ext, tree, renderer, theme, defaults, layout, cursor, viewport,
+        );
+    }
+}
+
 enum IssTextInner<'a, Theme, Renderer>
 where
     Theme: text::Catalog,
@@ -301,6 +408,7 @@ where
 {
     Fast(Text<'a, Theme, Renderer>),
     Extended(ExtendedText<'a, Theme, Renderer>),
+    Dynamic(Box<DynamicText<'a, Theme, Renderer>>),
     Hidden(crate::layout_m5::IssHidden),
 }
 
@@ -328,6 +436,26 @@ where
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
     ) -> Self {
+        Self::from_style_with_state(content, style, iss_core::NodeStateFlags::NONE)
+    }
+
+    pub(crate) fn from_style_with_state(
+        content: impl text::IntoFragment<'a>,
+        style: &StyleRef<'_>,
+        forced_states: iss_core::NodeStateFlags,
+    ) -> Self {
+        if style.has_selector_features() || !forced_states.is_empty() {
+            let frag = content.into_fragment();
+            return Self {
+                inner: IssTextInner::Dynamic(Box::new(DynamicText {
+                    raw_content: frag.into_owned(),
+                    base_style: Box::new(style.clone().into_owned()),
+                    forced_states,
+                    class: Theme::default(),
+                    _marker: std::marker::PhantomData,
+                })),
+            };
+        }
         Self::from_style_opts(content, style, false)
     }
 
@@ -543,13 +671,15 @@ fn length_for_text(len: IssLength) -> Length {
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssText<'a, Theme, Renderer>
 where
-    Theme: text::Catalog,
+    Theme: text::Catalog + 'a,
+    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
     Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
     fn tag(&self) -> tree::Tag {
         match &self.inner {
             IssTextInner::Fast(t) => <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(t),
             IssTextInner::Extended(e) => <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(e),
+            IssTextInner::Dynamic(d) => <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(d),
             IssTextInner::Hidden(h) => <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::tag(h),
         }
     }
@@ -558,6 +688,7 @@ where
         match &self.inner {
             IssTextInner::Fast(t) => <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(t),
             IssTextInner::Extended(e) => <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(e),
+            IssTextInner::Dynamic(d) => <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(d),
             IssTextInner::Hidden(h) => <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::state(h),
         }
     }
@@ -566,6 +697,7 @@ where
         match &self.inner {
             IssTextInner::Fast(t) => <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size(t),
             IssTextInner::Extended(e) => <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size(e),
+            IssTextInner::Dynamic(d) => <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size(d),
             IssTextInner::Hidden(h) => <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::size(h),
         }
     }
@@ -585,6 +717,11 @@ where
             IssTextInner::Extended(e) => {
                 <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
                     e, tree, renderer, limits,
+                )
+            }
+            IssTextInner::Dynamic(d) => {
+                <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
+                    d, tree, renderer, limits,
                 )
             }
             IssTextInner::Hidden(h) => {
@@ -616,6 +753,11 @@ where
                     e, tree, renderer, theme, style, layout, cursor, viewport,
                 )
             }
+            IssTextInner::Dynamic(d) => {
+                <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
+                    d, tree, renderer, theme, style, layout, cursor, viewport,
+                )
+            }
             IssTextInner::Hidden(_) => {}
         }
     }
@@ -626,6 +768,7 @@ impl<'a, Message, Theme, Renderer> From<IssText<'a, Theme, Renderer>>
 where
     Message: 'a,
     Theme: text::Catalog + 'a,
+    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
     Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
     fn from(t: IssText<'a, Theme, Renderer>) -> Self {

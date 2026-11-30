@@ -344,3 +344,18 @@ use super::{assert_fixture_parity, optional_out_dir};
     fn parity_page_53_kitchen_sink_stress() {
         assert_fixture_parity(page_53_kitchen_sink_stress());
     }
+
+    #[test]
+    fn parity_page_54_structural_nth_child_star() {
+        assert_fixture_parity(page_54_structural_nth_child_star());
+    }
+
+    #[test]
+    fn parity_page_55_group_peer_relational() {
+        assert_fixture_parity(page_55_group_peer_relational());
+    }
+
+    #[test]
+    fn parity_page_56_native_tw_ergonomics() {
+        assert_fixture_parity(page_56_native_tw_ergonomics());
+    }

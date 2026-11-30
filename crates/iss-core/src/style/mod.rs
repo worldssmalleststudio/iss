@@ -20,6 +20,7 @@ mod cold_visual;
 mod hot;
 mod ops;
 mod resolve;
+mod selectors;
 mod types;
 
 pub use cold_effects::*;
@@ -33,7 +34,9 @@ pub use cold_transforms::*;
 pub use cold_visual::*;
 pub use hot::*;
 pub use ops::*;
+pub use selectors::*;
 pub use types::*;
+pub use crate::css::{escape_css_class_ident, format_selector_css};
 
 // Ladybird-style hard compile-time memory-budget assertions.
 const _: () = assert!(core::mem::size_of::<TwStyle>() == 8);

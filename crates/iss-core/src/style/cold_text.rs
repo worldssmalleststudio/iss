@@ -428,7 +428,7 @@ impl TextStrSlot {
 }
 
 /// Fixed-capacity `Copy` & `const`-constructible inline UTF-8 string stored inside [`ColdTypography`].
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InlineStr<const N: usize> {
     pub bytes: [u8; N],
     pub len: u8,

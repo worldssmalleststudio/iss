@@ -11,6 +11,7 @@ mod keywords_layout;
 mod keywords_visual;
 mod layout;
 mod motion;
+mod selectors;
 mod transforms;
 mod typography;
 mod visual;
@@ -532,43 +533,70 @@ impl<'a> StyleSink for VariantSink<'a> {
     }
 }
 
+struct ExtendedVariantSink<'a> {
+    key: VariantKey,
+    chain: SelectorChain,
+    style: &'a mut IssStyle,
+}
+
+impl<'a> StyleSink for ExtendedVariantSink<'a> {
+    #[inline]
+    fn push_op(&mut self, op: StyleOp) {
+        self.style.variants.push_extended(ExtendedVariantEntry {
+            key: self.key,
+            chain: self.chain,
+            op,
+        });
+    }
+
+    #[inline]
+    fn push_variant_op(&mut self, sub_key: VariantKey, op: StyleOp) {
+        self.style.variants.push_extended(ExtendedVariantEntry {
+            key: self.key.union(sub_key),
+            chain: self.chain,
+            op,
+        });
+    }
+}
+
 /// Parses a whitespace-separated list of Tailwind CSS v4 utility classes into an [`IssStyle`].
 ///
 /// Supports both Tailwind v4 trailing `!` (`bg-red-500!`, `md:p-4!`) and Tailwind v3 leading `!`
-/// (`!bg-red-500`, `md:!p-4`) important modifiers, stacked responsive/dark/interactive variants
-/// across all 15 Tailwind CSS v4 sections, and bracket-safe arbitrary values.
+/// (`!bg-red-500`, `md:!p-4`) important modifiers, stacked responsive/dark/interactive/group/peer/
+/// structural/child/relational variants across all 15 Tailwind CSS v4 sections, and bracket-safe
+/// arbitrary values.
 pub fn parse_classes(input: &str) -> Result<IssStyle, ParseError> {
     let mut style = IssStyle::EMPTY;
 
     if !input.contains('!') {
         for token in input.split_whitespace() {
-            let (key, util, _) = parse_token_header(token)?;
-            apply_parsed_token(&mut style, key, util, token, false, false)?;
+            let (key, chain, util, _) = parse_token_header(token)?;
+            apply_parsed_token(&mut style, key, chain, util, token, false, false)?;
         }
         style.recompute_features();
         return Ok(style);
     }
 
-    let mut parsed: Vec<(VariantKey, &str, bool, &str)> = Vec::new();
+    let mut parsed: Vec<(VariantKey, SelectorChain, &str, bool, &str)> = Vec::new();
     let mut has_any_variant = false;
     for token in input.split_whitespace() {
-        let (key, util, important) = parse_token_header(token)?;
-        if key != VariantKey::BASE {
+        let (key, chain, util, important) = parse_token_header(token)?;
+        if key != VariantKey::BASE || !chain.is_empty() {
             has_any_variant = true;
         }
-        parsed.push((key, util, important, token));
+        parsed.push((key, chain, util, important, token));
     }
 
     // Pass 1: apply non-important tokens in source order.
-    for &(key, util, important, raw) in &parsed {
+    for &(key, chain, util, important, raw) in &parsed {
         if !important {
-            apply_parsed_token(&mut style, key, util, raw, false, has_any_variant)?;
+            apply_parsed_token(&mut style, key, chain, util, raw, false, has_any_variant)?;
         }
     }
     // Pass 2: apply `!important` tokens so they take cascade precedence over non-important utilities.
-    for &(key, util, important, raw) in &parsed {
+    for &(key, chain, util, important, raw) in &parsed {
         if important {
-            apply_parsed_token(&mut style, key, util, raw, true, has_any_variant)?;
+            apply_parsed_token(&mut style, key, chain, util, raw, true, has_any_variant)?;
         }
     }
 
@@ -593,21 +621,38 @@ pub(super) fn parse_variant_prefix(prefix: &str) -> Option<VariantKey> {
     }
 }
 
-fn parse_token_header(raw_token: &str) -> Result<(VariantKey, &str, bool), ParseError> {
+pub(super) fn is_known_variant_prefix(prefix: &str) -> bool {
+    parse_variant_prefix(prefix).is_some()
+        || selectors::parse_extended_variant_prefix(prefix).is_some()
+}
+
+fn parse_token_header(
+    raw_token: &str,
+) -> Result<(VariantKey, SelectorChain, &str, bool), ParseError> {
     let mut key = VariantKey::BASE;
+    let mut chain = SelectorChain::EMPTY;
     let mut rest = raw_token;
 
     while let Some((prefix, next)) = split_variant_colon(rest) {
         if next.is_empty() {
             return Err(ParseError::unknown(raw_token));
         }
-        let Some(flag) = parse_variant_prefix(prefix) else {
-            return Err(ParseError::unknown(raw_token));
-        };
-        if key.contains(flag) {
+        if let Some(flag) = parse_variant_prefix(prefix) {
+            if key.contains(flag) {
+                return Err(ParseError::unknown(raw_token));
+            }
+            key = key.union(flag);
+        } else if let Some(atom) = selectors::parse_extended_variant_prefix(prefix) {
+            let Some(next_chain) = chain.push(atom) else {
+                return Err(ParseError::invalid(
+                    raw_token,
+                    "too many stacked extended selector variants (max 4)",
+                ));
+            };
+            chain = next_chain;
+        } else {
             return Err(ParseError::unknown(raw_token));
         }
-        key = key.union(flag);
         rest = next;
     }
 
@@ -626,18 +671,26 @@ fn parse_token_header(raw_token: &str) -> Result<(VariantKey, &str, bool), Parse
         (false, rest)
     };
 
-    Ok((key, util, important))
+    Ok((key, chain, util, important))
 }
 
 fn apply_parsed_token(
     style: &mut IssStyle,
     key: VariantKey,
+    chain: SelectorChain,
     util: &str,
     raw_token: &str,
     important: bool,
     has_any_variant: bool,
 ) -> Result<(), ParseError> {
-    if key == VariantKey::BASE {
+    if key == VariantKey::BASE && chain.is_empty() {
+        if !important {
+            let mut probe = SelectorMarkers::EMPTY;
+            if selectors::try_apply_selector_marker(&mut probe, util) {
+                style.variants.merge_markers(&probe);
+                return Ok(());
+            }
+        }
         if important && has_any_variant {
             let mut sink = BaseImportantSink(style);
             return apply_base_token(&mut sink, util, raw_token);
@@ -651,6 +704,14 @@ fn apply_parsed_token(
     } else {
         key
     };
+    if !chain.is_empty() {
+        let mut sink = ExtendedVariantSink {
+            key: eff_key,
+            chain,
+            style,
+        };
+        return apply_base_token(&mut sink, util, raw_token);
+    }
     let mut sink = VariantSink { key: eff_key, style };
     apply_base_token(&mut sink, util, raw_token)
 }

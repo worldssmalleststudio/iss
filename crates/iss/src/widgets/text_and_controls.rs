@@ -10,15 +10,20 @@ use iss_core::*;
 
 use crate::decorators::{corners_to_radius, IssAlignSnap};
 use crate::layout_m5::{is_hidden_element, IssHidden};
+use crate::selector_box::IssSelectorBox;
+use crate::selector_ctx::{IssNodeState, IssSelectorTreeState};
 use crate::typography::{resolve_iced_font, IssList, IssText};
 use crate::{
     to_iced_color, to_iced_line_height, to_iced_shadow, IntoIss,
 };
-use super::container::{effective_padding, resolve_box_lengths, wrap_in_styled_container};
+use super::container::{
+    effective_padding, resolve_box_lengths, wrap_in_styled_container,
+    wrap_in_styled_container_with_state,
+};
 
 
 /// Creates a Tailwind-styled [`IssText`] widget (takes the zero-overhead native Iced `Text`
-/// fast path when no extended typography features are active).
+/// fast path when no extended typography or extended selector features are active).
 pub fn text_tw<'a, 's, Theme, Renderer>(
     content: impl text::IntoFragment<'a>,
     classes: impl IntoIss<'s>,
@@ -30,6 +35,21 @@ where
 {
     let style = classes.into_iss();
     IssText::from_style(content, &style)
+}
+
+/// Like [`text_tw`], with an explicit deterministic [`IssNodeState`].
+pub fn text_tw_state<'a, 's, Theme, Renderer>(
+    content: impl text::IntoFragment<'a>,
+    classes: impl IntoIss<'s>,
+    state: IssNodeState,
+) -> IssText<'a, Theme, Renderer>
+where
+    Theme: text::Catalog + 'a,
+    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'static,
+{
+    let style = classes.into_iss();
+    IssText::from_style_with_state(content, &style, state.flags())
 }
 
 /// Differential-testing helper forcing the `ExtendedText` path even for plain styles.
@@ -66,9 +86,20 @@ where
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
+    let has_direct_child_ops = !style.direct_child_entries().is_empty();
     let items_vec: Vec<Element<'a, Message, Theme, Renderer>> = items
         .into_iter()
         .filter(|c| !is_hidden_element(c))
+        .map(|c| {
+            if has_direct_child_ops
+                && c.as_widget().tag()
+                    != iced::advanced::widget::tree::Tag::of::<IssSelectorTreeState>()
+            {
+                IssSelectorBox::direct_child_host(c).into()
+            } else {
+                c
+            }
+        })
         .collect();
     let list_type = style.list_style_type().unwrap_or(ListStyleType::Disc);
     let custom_marker = style.list_style_type_custom().unwrap_or("").to_owned();
@@ -108,7 +139,16 @@ where
         inner_w,
         inner_h,
     );
-    wrap_in_styled_container(list.into(), &style, None, None, false, false)
+    wrap_in_styled_container_with_state(
+        list.into(),
+        &style,
+        None,
+        None,
+        false,
+        false,
+        IssNodeState::NONE,
+        true,
+    )
 }
 
 /// Creates a Tailwind-styled list item (`li`) for use inside [`list_tw`].

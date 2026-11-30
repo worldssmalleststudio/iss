@@ -5,7 +5,9 @@
 //! single [`StyleOp`] schema.
 
 use crate::parser::StyleSink;
-use crate::style::{IssStyle, StyleOp, VariantEntry, VariantKey};
+use crate::style::{
+    ExtendedVariantEntry, IssStyle, SelectorAtom, SelectorChain, StyleOp, VariantEntry, VariantKey,
+};
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
 /// (e.g. `.p(4)` -> `16px`, `.px(2.5)` -> `10px`, `.top(-1)` -> `-4px`).
@@ -66,11 +68,13 @@ impl Px for f64 {
 
 /// Sparse recorder passed to conditional variant closures (`.sm(|s| ...)`, `.md(|s| ...)`,
 /// `.lg(|s| ...)`, `.xl(|s| ...)`, `.dark(|s| ...)`, `.hover(|s| ...)`, `.active(|s| ...)`,
-/// `.focus(|s| ...)`, `.disabled(|s| ...)`, `.dark_hover(|s| ...)`, etc.).
+/// `.focus(|s| ...)`, `.disabled(|s| ...)`, `.group_hover(|s| ...)`, `.first(|s| ...)`, etc.).
 #[derive(Debug, Clone)]
 pub struct VariantBuilder {
     key: VariantKey,
+    chain: SelectorChain,
     entries: Vec<VariantEntry>,
+    extended: Vec<ExtendedVariantEntry>,
 }
 
 impl VariantBuilder {
@@ -78,28 +82,54 @@ impl VariantBuilder {
     pub fn new(key: VariantKey) -> Self {
         Self {
             key,
+            chain: SelectorChain::EMPTY,
             entries: Vec::new(),
+            extended: Vec::new(),
         }
     }
 
     #[inline]
-    pub(crate) fn into_entries(self) -> Vec<VariantEntry> {
-        self.entries
+    pub fn with_chain(key: VariantKey, chain: SelectorChain) -> Self {
+        Self {
+            key,
+            chain,
+            entries: Vec::new(),
+            extended: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn into_parts(self) -> (Vec<VariantEntry>, Vec<ExtendedVariantEntry>) {
+        (self.entries, self.extended)
     }
 }
 
 impl StyleSink for VariantBuilder {
     #[inline]
     fn push_op(&mut self, op: StyleOp) {
-        self.entries.push(VariantEntry { key: self.key, op });
+        if self.chain.is_empty() {
+            self.entries.push(VariantEntry { key: self.key, op });
+        } else {
+            self.extended.push(ExtendedVariantEntry {
+                key: self.key,
+                chain: self.chain,
+                op,
+            });
+        }
     }
 
     #[inline]
     fn push_variant_op(&mut self, sub_key: VariantKey, op: StyleOp) {
-        self.entries.push(VariantEntry {
-            key: self.key.union(sub_key),
-            op,
-        });
+        let key = self.key.union(sub_key);
+        if self.chain.is_empty() {
+            self.entries.push(VariantEntry { key, op });
+        } else {
+            self.extended.push(ExtendedVariantEntry {
+                key,
+                chain: self.chain,
+                op,
+            });
+        }
     }
 }
 
@@ -179,13 +209,34 @@ mod layout;
 mod visual;
 #[macro_use]
 mod typography_motion;
+mod selectors;
 
 impl VariantBuilder {
     /// Stacks another [`VariantKey`] layer on top of this builder (e.g. `.sm(|s| s.dark(|s| s.hover(|s| ...)))`).
     #[inline]
     pub fn variant(mut self, key: VariantKey, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-        let entries = f(VariantBuilder::new(self.key.union(key))).into_entries();
+        let (entries, extended) =
+            f(VariantBuilder::with_chain(self.key.union(key), self.chain)).into_parts();
         self.entries.extend(entries);
+        self.extended.extend(extended);
+        self
+    }
+
+    /// Stacks an extended [`SelectorAtom`] onto this builder (e.g. `.children(|s| s.odd(|s| ...))`).
+    #[inline]
+    pub fn selector(
+        mut self,
+        atom: SelectorAtom,
+        f: impl FnOnce(VariantBuilder) -> VariantBuilder,
+    ) -> Self {
+        let next_chain = self
+            .chain
+            .push(atom)
+            .expect("too many stacked extended selector variants (max 4)");
+        let (entries, extended) =
+            f(VariantBuilder::with_chain(self.key, next_chain)).into_parts();
+        self.entries.extend(entries);
+        self.extended.extend(extended);
         self
     }
 
@@ -213,8 +264,12 @@ impl IssStyle {
     /// Applies conditional overrides for any [`VariantKey`] combination (e.g. `VariantKey::SM.union(VariantKey::DARK)`).
     #[inline]
     pub fn variant(mut self, key: VariantKey, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-        let entries = f(VariantBuilder::new(key)).into_entries();
+        let (entries, extended) = f(VariantBuilder::new(key)).into_parts();
         self.variants.extend_from_slice(&entries);
+        self.variants.extend_extended(&extended);
+        if !extended.is_empty() {
+            self.recompute_features();
+        }
         self
     }
 
@@ -241,12 +296,13 @@ impl IssStyle {
     /// so important declarations still outrank subsequent non-important variant overrides on `.resolve()`.
     #[inline]
     pub fn important(mut self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-        let entries = f(VariantBuilder::new(VariantKey::IMPORTANT)).into_entries();
+        let (entries, extended) = f(VariantBuilder::new(VariantKey::IMPORTANT)).into_parts();
         for entry in &entries {
             self.apply_op_raw(entry.op);
         }
-        self.recompute_features();
         self.variants.extend_from_slice(&entries);
+        self.variants.extend_extended(&extended);
+        self.recompute_features();
         self
     }
 }

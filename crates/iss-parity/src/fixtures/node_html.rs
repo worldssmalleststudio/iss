@@ -1,8 +1,140 @@
 //! HTML document and inline CSS serialization for [`ParityNode`] reference Chromium rendering.
 
-use iss::{SvgFillRule, SvgLineCap, SvgLineJoin};
-use super::node::EXTRA_KEYFRAMES;
+use iss::{IssNodeState, NodeStateFlags, SvgFillRule, SvgLineCap, SvgLineJoin};
+use super::node::{EXTRA_CSS_RULES, EXTRA_KEYFRAMES, NODE_CLASS_SEQ};
 use super::{test_pattern_data_url, ParityNode, CANVAS_BG, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+
+fn next_node_class() -> String {
+    NODE_CLASS_SEQ.with(|c| {
+        let id = c.get();
+        c.set(id + 1);
+        format!("n{id}")
+    })
+}
+
+fn format_marker_and_state_classes(
+    style: &iss_core::IssStyle,
+    state: IssNodeState,
+    base_cls: &str,
+) -> String {
+    let mut parts: Vec<String> = vec![base_cls.to_owned()];
+    let m = style.selector_markers();
+    if m.is_group {
+        parts.push(String::from("group"));
+    }
+    for name in m.group_names_slice() {
+        parts.push(format!("group/{}", name.as_str()));
+    }
+    if m.is_peer {
+        parts.push(String::from("peer"));
+    }
+    for name in m.peer_names_slice() {
+        parts.push(format!("peer/{}", name.as_str()));
+    }
+    let f = state.flags();
+    if f.contains(NodeStateFlags::HOVER) { parts.push(String::from("iss-hover")); }
+    if f.contains(NodeStateFlags::FOCUS) { parts.push(String::from("iss-focus")); }
+    if f.contains(NodeStateFlags::FOCUS_WITHIN) { parts.push(String::from("iss-focus-within")); }
+    if f.contains(NodeStateFlags::FOCUS_VISIBLE) { parts.push(String::from("iss-focus-visible")); }
+    if f.contains(NodeStateFlags::ACTIVE) { parts.push(String::from("iss-active")); }
+    if f.contains(NodeStateFlags::DISABLED) { parts.push(String::from("iss-disabled")); }
+    if f.contains(NodeStateFlags::CHECKED) { parts.push(String::from("iss-checked")); }
+    if f.contains(NodeStateFlags::INVALID) { parts.push(String::from("iss-invalid")); }
+    if f.contains(NodeStateFlags::VALID) { parts.push(String::from("iss-valid")); }
+    if f.contains(NodeStateFlags::REQUIRED) { parts.push(String::from("iss-required")); }
+    if f.contains(NodeStateFlags::PLACEHOLDER_SHOWN) { parts.push(String::from("iss-placeholder-shown")); }
+    if f.contains(NodeStateFlags::OPEN) { parts.push(String::from("iss-open")); }
+    if f.contains(NodeStateFlags::DARK) { parts.push(String::from("iss-dark")); }
+    parts.join(" ")
+}
+
+fn emit_element_attrs(
+    style: &iss_core::IssStyle,
+    state: IssNodeState,
+    full_css: &str,
+    stylesheet_mode: bool,
+) -> String {
+    if !stylesheet_mode {
+        return format!(r#"style="{full_css}""#);
+    }
+    let cls = next_node_class();
+    let selector = format!(".{cls}");
+    let rules = style.to_css_rules(&selector);
+    EXTRA_CSS_RULES.with(|buf| {
+        let mut v = buf.borrow_mut();
+        v.push(format!("{selector} {{ {full_css} }}"));
+        v.extend(rules);
+    });
+    let class_attr = format_marker_and_state_classes(style, state, &cls);
+    format!(r#"class="{class_attr}""#)
+}
+
+fn tree_uses_stylesheet_selectors(node: &ParityNode) -> bool {
+    let classes_have_sel = |cls: &str| {
+        iss_core::parse_classes(cls)
+            .ok()
+            .is_some_and(|s| s.has_selector_features())
+    };
+    match node {
+        ParityNode::StatefulBox { .. }
+        | ParityNode::StatefulRow { .. }
+        | ParityNode::StatefulCol { .. }
+        | ParityNode::StatefulGrid { .. } => true,
+        ParityNode::Box { classes, child } => {
+            classes_have_sel(classes)
+                || child.as_deref().is_some_and(tree_uses_stylesheet_selectors)
+        }
+        ParityNode::Row { classes, children }
+        | ParityNode::Col { classes, children }
+        | ParityNode::Flex { classes, children }
+        | ParityNode::Grid { classes, children }
+        | ParityNode::Columns { classes, children }
+        | ParityNode::Stack { classes, children }
+        | ParityNode::Flow { classes, children }
+        | ParityNode::List { classes, children } => {
+            classes_have_sel(classes) || children.iter().any(tree_uses_stylesheet_selectors)
+        }
+        ParityNode::Text { classes, .. }
+        | ParityNode::ListItem { classes, .. }
+        | ParityNode::InlineBox { classes, .. }
+        | ParityNode::TestImage { classes }
+        | ParityNode::Svg { classes, .. }
+        | ParityNode::NativeText { classes, .. }
+        | ParityNode::NativeCheckbox { classes, .. }
+        | ParityNode::NativeTextInput { classes, .. } => classes_have_sel(classes),
+        ParityNode::Button { classes, child }
+        | ParityNode::NativeButton { classes, child }
+        | ParityNode::NativeContainer { classes, child } => {
+            classes_have_sel(classes) || tree_uses_stylesheet_selectors(child)
+        }
+        ParityNode::ThemeScope { child, .. } | ParityNode::ViewportScope { child, .. } => {
+            tree_uses_stylesheet_selectors(child)
+        }
+        ParityNode::Table {
+            classes,
+            caption,
+            rows,
+        } => {
+            classes_have_sel(classes)
+                || caption
+                    .as_ref()
+                    .is_some_and(|(c, n)| classes_have_sel(c) || tree_uses_stylesheet_selectors(n))
+                || rows.iter().any(|r| {
+                    classes_have_sel(r.classes)
+                        || r.cells
+                            .iter()
+                            .any(|c| classes_have_sel(c.classes) || tree_uses_stylesheet_selectors(&c.child))
+                })
+        }
+        ParityNode::AnimatedBox { classes, child, .. } => {
+            classes_have_sel(classes)
+                || child.as_deref().is_some_and(tree_uses_stylesheet_selectors)
+        }
+        ParityNode::TransitionBox { child, .. } => {
+            child.as_deref().is_some_and(tree_uses_stylesheet_selectors)
+        }
+    }
+}
 
 impl ParityNode {
     pub fn to_html(&self) -> String {
@@ -11,7 +143,8 @@ impl ParityNode {
 
     /// Emits exact HTML markup styled by `iss_core::parse_classes(classes).resolve(...).to_inline_css()`.
     pub fn to_html_with(&self, viewport_width: f32, is_dark: bool) -> String {
-        self.to_html_ctx(viewport_width, is_dark, false, false)
+        let ss = tree_uses_stylesheet_selectors(self);
+        self.to_html_ctx(viewport_width, is_dark, false, false, ss)
     }
 
     fn to_html_ctx(
@@ -20,9 +153,19 @@ impl ParityNode {
         is_dark: bool,
         parent_stretch_x: bool,
         parent_stretch_y: bool,
+        stylesheet_mode: bool,
     ) -> String {
         match self {
-            Self::Box { classes, child } => {
+            Self::Box { classes, child }
+            | Self::StatefulBox {
+                classes,
+                child,
+                ..
+            } => {
+                let state = match self {
+                    Self::StatefulBox { state, .. } => *state,
+                    _ => IssNodeState::NONE,
+                };
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
@@ -88,12 +231,22 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                let inner = child
-                    .as_deref()
-                    .map_or_else(String::new, |c| c.to_html_with(viewport_width, is_dark));
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                let attrs = emit_element_attrs(&style, state, &css, stylesheet_mode);
+                let inner = child.as_deref().map_or_else(String::new, |c| {
+                    c.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode)
+                });
+                format!("<div {attrs}>{inner}</div>")
             }
-            Self::Row { classes, children } => {
+            Self::Row { classes, children }
+            | Self::StatefulRow {
+                classes,
+                children,
+                ..
+            } => {
+                let state = match self {
+                    Self::StatefulRow { state, .. } => *state,
+                    _ => IssNodeState::NONE,
+                };
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
@@ -118,6 +271,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
+                let attrs = emit_element_attrs(&style, state, &css, stylesheet_mode);
                 let f_stretch_y = style.align_items() == Some(iss_core::AlignItems::Stretch);
                 let inner = render_children_with_dividers_ctx(
                     children,
@@ -127,10 +281,20 @@ impl ParityNode {
                     is_dark,
                     false,
                     f_stretch_y,
+                    stylesheet_mode,
                 );
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                format!("<div {attrs}>{inner}</div>")
             }
-            Self::Col { classes, children } => {
+            Self::Col { classes, children }
+            | Self::StatefulCol {
+                classes,
+                children,
+                ..
+            } => {
+                let state = match self {
+                    Self::StatefulCol { state, .. } => *state,
+                    _ => IssNodeState::NONE,
+                };
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
@@ -155,6 +319,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
+                let attrs = emit_element_attrs(&style, state, &css, stylesheet_mode);
                 let f_stretch_x = style.align_items() == Some(iss_core::AlignItems::Stretch);
                 let inner = render_children_with_dividers_ctx(
                     children,
@@ -164,8 +329,9 @@ impl ParityNode {
                     is_dark,
                     f_stretch_x,
                     false,
+                    stylesheet_mode,
                 );
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                format!("<div {attrs}>{inner}</div>")
             }
             Self::Flex { classes, children } => {
                 let style = iss_core::parse_classes(classes)
@@ -199,6 +365,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
+                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
                 let stretch_cross = style.align_items() == Some(iss_core::AlignItems::Stretch);
                 let inner = render_children_with_dividers_ctx(
                     children,
@@ -208,10 +375,20 @@ impl ParityNode {
                     is_dark,
                     !is_row && stretch_cross,
                     is_row && stretch_cross,
+                    stylesheet_mode,
                 );
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                format!("<div {attrs}>{inner}</div>")
             }
-            Self::Grid { classes, children } => {
+            Self::Grid { classes, children }
+            | Self::StatefulGrid {
+                classes,
+                children,
+                ..
+            } => {
+                let state = match self {
+                    Self::StatefulGrid { state, .. } => *state,
+                    _ => IssNodeState::NONE,
+                };
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
@@ -222,6 +399,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
+                let attrs = emit_element_attrs(&style, state, &css, stylesheet_mode);
                 let g_stretch_x = matches!(
                     style.hot.flags.justify_items(),
                     None | Some(iss_core::JustifyItems::Stretch | iss_core::JustifyItems::Normal)
@@ -229,9 +407,17 @@ impl ParityNode {
                 let g_stretch_y = style.align_items() == Some(iss_core::AlignItems::Stretch);
                 let inner: String = children
                     .iter()
-                    .map(|c| c.to_html_ctx(viewport_width, is_dark, g_stretch_x, g_stretch_y))
+                    .map(|c| {
+                        c.to_html_ctx(
+                            viewport_width,
+                            is_dark,
+                            g_stretch_x,
+                            g_stretch_y,
+                            stylesheet_mode,
+                        )
+                    })
                     .collect();
-                format!(r#"<div style="{css}">{inner}</div>"#)
+                format!("<div {attrs}>{inner}</div>")
             }
             Self::Columns { classes, children } => {
                 let style = iss_core::parse_classes(classes)
@@ -347,7 +533,7 @@ impl ParityNode {
                 let data_url = test_pattern_data_url();
                 format!(r#"<img src="{data_url}" style="{css}" />"#)
             }
-            Self::Text { content, classes } => {
+            Self::Text { content, classes } | Self::NativeText { content, classes } => {
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
@@ -366,9 +552,10 @@ impl ParityNode {
                     }
                     None => content,
                 };
-                format!(r#"<span style="{css}">{text_body}</span>"#)
+                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
+                format!("<span {attrs}>{text_body}</span>")
             }
-            Self::Button { classes, child } => {
+            Self::Button { classes, child } | Self::NativeButton { classes, child } => {
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
@@ -382,8 +569,9 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                let inner = child.to_html_with(viewport_width, is_dark);
-                format!(r#"<button type="button" style="{css}">{inner}</button>"#)
+                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
+                let inner = child.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode);
+                format!(r#"<button type="button" {attrs}>{inner}</button>"#)
             }
             Self::List { classes, children } => {
                 let style = iss_core::parse_classes(classes)
@@ -607,7 +795,124 @@ impl ParityNode {
                     r#"<svg viewBox="{vx} {vy} {vw} {vh}" stroke-linecap="{cap}" stroke-linejoin="{join}" fill-rule="{rule}" style="{css}">{shapes}</svg>"#
                 )
             }
-            Self::ViewportScope { width, child } => child.to_html_ctx(*width, is_dark, parent_stretch_x, parent_stretch_y),
+            Self::ViewportScope { width, child } => {
+                child.to_html_ctx(*width, is_dark, parent_stretch_x, parent_stretch_y, stylesheet_mode)
+            }
+            Self::NativeContainer { classes, child } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let mut css = String::from(
+                    "display: flex; align-items: flex-start; justify-content: flex-start;",
+                );
+                if style.effective_width().is_none() && !parent_stretch_x {
+                    css.push_str(" width: fit-content;");
+                }
+                if style.effective_height().is_none() && !parent_stretch_y {
+                    css.push_str(" height: fit-content;");
+                }
+                let inline = style.to_inline_css();
+                if !inline.is_empty() {
+                    css.push(' ');
+                    css.push_str(&inline);
+                    css.push(';');
+                }
+                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
+                let inner = child.to_html_ctx(viewport_width, is_dark, false, false, stylesheet_mode);
+                format!("<div {attrs}>{inner}</div>")
+            }
+            Self::NativeCheckbox {
+                label,
+                checked,
+                classes,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let sref = style.as_style_ref();
+                let accent = match sref.accent_color() {
+                    Some(iss_core::AccentColor::Color(c)) => c.to_css(),
+                    _ => String::from("rgb(59 130 246)"),
+                };
+                let is_dark_scheme = matches!(
+                    sref.color_scheme(),
+                    Some(iss_core::ColorScheme::Dark | iss_core::ColorScheme::OnlyDark)
+                );
+                let unchecked_bg = sref
+                    .bg()
+                    .map(|c| c.to_css())
+                    .unwrap_or_else(|| {
+                        if sref.appearance() == Some(iss_core::Appearance::None) {
+                            String::from("transparent")
+                        } else if is_dark_scheme {
+                            String::from("#18181b")
+                        } else {
+                            String::from("#ffffff")
+                        }
+                    });
+                let border_col = sref.border_color().map(|c| c.to_css()).unwrap_or_else(|| {
+                    if is_dark_scheme {
+                        String::from("#52525b")
+                    } else {
+                        iss_core::DEFAULT_BORDER_COLOR.to_css()
+                    }
+                });
+                let bw = sref.uniform_border_width().unwrap_or(1.5);
+                let rad = if sref.has_border_radius() {
+                    sref.resolved_border_radius()[0]
+                } else {
+                    4.0
+                };
+                let sz = match sref.effective_width() {
+                    Some(iss_core::IssLength::Px(px)) if px > 0.0 => px,
+                    _ => 16.0,
+                };
+                let spacing = sref.gap_x().unwrap_or(8.0);
+                let text_col = sref
+                    .text_color()
+                    .map(|c| c.to_css())
+                    .unwrap_or_else(|| String::from("#ffffff"));
+                let font_sz = sref.font_size().unwrap_or(16.0);
+                let lh_css = match sref.resolved_line_height() {
+                    Some(iss_core::LineHeight::Absolute(px)) => format!("{px}px"),
+                    Some(iss_core::LineHeight::Relative(r)) => format!("{r}"),
+                    None => String::from("1.3"),
+                };
+                let box_bg = if *checked { accent.as_str() } else { unchecked_bg.as_str() };
+                let box_bc = if *checked { accent.as_str() } else { border_col.as_str() };
+                let check_svg = if *checked {
+                    format!(
+                        r##"<svg viewBox="0 0 12 12" style="width: {}px; height: {}px; display: block;"><path d="M2.2 6.3 L4.8 8.9 L9.8 3.3" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+                        (sz * 0.72).round(),
+                        (sz * 0.72).round()
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    r#"<div style="display: inline-flex; align-items: center; gap: {spacing}px;"><div style="width: {sz}px; height: {sz}px; background-color: {box_bg}; border: {bw}px solid {box_bc}; border-radius: {rad}px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">{check_svg}</div><span style="color: {text_col}; font-size: {font_sz}px; line-height: {lh_css};">{label}</span></div>"#
+                )
+            }
+            Self::NativeTextInput {
+                placeholder,
+                value,
+                classes,
+            } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let mut css = String::from(
+                    "appearance: none; outline: none; font-family: 'Inter', sans-serif; display: block;",
+                );
+                let inline = style.to_inline_css();
+                if !inline.is_empty() {
+                    css.push(' ');
+                    css.push_str(&inline);
+                    css.push(';');
+                }
+                let attrs = emit_element_attrs(&style, IssNodeState::NONE, &css, stylesheet_mode);
+                format!(r#"<input type="text" placeholder="{placeholder}" value="{value}" {attrs} />"#)
+            }
         }
     }
 
@@ -615,8 +920,11 @@ impl ParityNode {
     /// using the exact same pinned SIL OFL `Inter` and `Liberation Mono` fonts loaded into `iced_tiny_skia`.
     pub fn to_html_document_sized(&self, width: u32, height: u32, is_dark: bool) -> String {
         EXTRA_KEYFRAMES.with(|kf| kf.borrow_mut().clear());
+        EXTRA_CSS_RULES.with(|r| r.borrow_mut().clear());
+        NODE_CLASS_SEQ.with(|c| c.set(0));
         let body = self.to_html_with(width as f32, is_dark);
         let extra_kf = EXTRA_KEYFRAMES.with(|kf| kf.borrow().join("\n"));
+        let extra_css = EXTRA_CSS_RULES.with(|r| r.borrow().join("\n"));
         let bg = CANVAS_BG.to_css();
         format!(
             r#"<!doctype html>
@@ -715,6 +1023,7 @@ html, body {{
   50% {{ transform: none; animation-timing-function: cubic-bezier(0, 0, 0.2, 1); }}
 }}
 {extra_kf}
+{extra_css}
 </style>
 </head>
 <body>{body}</body>
@@ -742,6 +1051,7 @@ fn inject_inline_style(html: String, extra: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_children_with_dividers_ctx(
     children: &[ParityNode],
     style: &iss_core::IssStyle,
@@ -750,13 +1060,20 @@ fn render_children_with_dividers_ctx(
     is_dark: bool,
     stretch_x: bool,
     stretch_y: bool,
+    stylesheet_mode: bool,
 ) -> String {
     if let Some((_, sep_css)) = style.divide_separator_css(vertical_stack) {
         if children.len() >= 2 {
             let mut out = String::new();
             let last = children.len() - 1;
             for (idx, child) in children.iter().enumerate() {
-                out.push_str(&child.to_html_ctx(viewport_width, is_dark, stretch_x, stretch_y));
+                out.push_str(&child.to_html_ctx(
+                    viewport_width,
+                    is_dark,
+                    stretch_x,
+                    stretch_y,
+                    stylesheet_mode,
+                ));
                 if idx < last {
                     out.push_str(&format!(r#"<div style="{sep_css}"></div>"#));
                 }
@@ -780,7 +1097,13 @@ fn render_children_with_dividers_ctx(
         .iter()
         .enumerate()
         .map(|(idx, c)| {
-            let rendered = c.to_html_ctx(viewport_width, is_dark, stretch_x, stretch_y);
+            let rendered = c.to_html_ctx(
+                viewport_width,
+                is_dark,
+                stretch_x,
+                stretch_y,
+                stylesheet_mode,
+            );
             if let Some(px) = space_px {
                 if !space_rev && idx > 0 {
                     let prop = if vertical_stack { "margin-top" } else { "margin-left" };

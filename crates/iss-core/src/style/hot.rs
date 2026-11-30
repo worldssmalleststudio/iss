@@ -241,6 +241,7 @@ pub struct CompiledStyle {
     pub cold: StaticCold,
     pub typo: StaticTypo,
     pub variants: &'static [VariantEntry],
+    pub ext_variants: Option<&'static StaticExtendedVariants>,
     pub features: FeatureFlags,
 }
 
@@ -250,6 +251,7 @@ impl CompiledStyle {
         cold: StaticCold::None,
         typo: StaticTypo::None,
         variants: &[],
+        ext_variants: None,
         features: FeatureFlags::NONE,
     };
 }
@@ -329,7 +331,26 @@ impl TwStyle {
 
     #[inline]
     pub const fn variants(self) -> &'static [VariantEntry] {
-        self.0.variants
+        match self.0.ext_variants {
+            Some(ext) => ext.variants,
+            None => self.0.variants,
+        }
+    }
+
+    #[inline]
+    pub const fn extended_variants(self) -> &'static [ExtendedVariantEntry] {
+        match self.0.ext_variants {
+            Some(ext) => ext.extended,
+            None => &[],
+        }
+    }
+
+    #[inline]
+    pub const fn selector_markers(self) -> &'static SelectorMarkers {
+        match self.0.ext_variants {
+            Some(ext) => &ext.markers,
+            None => &SelectorMarkers::EMPTY,
+        }
     }
 
     #[inline]
@@ -365,10 +386,10 @@ impl TwStyle {
                 StaticTypo::Basic(t) => ColdTypoStorage::Static(t),
                 StaticTypo::WithStrings(w) => ColdTypoStorage::StaticWithStrings(w),
             },
-            variants: if self.0.variants.is_empty() {
-                VariantStorage::None
-            } else {
-                VariantStorage::Static(self.0.variants)
+            variants: match self.0.ext_variants {
+                Some(ext) => VariantStorage::StaticExt(ext),
+                None if self.0.variants.is_empty() => VariantStorage::None,
+                None => VariantStorage::Static(self.0.variants),
             },
         }
     }
@@ -418,6 +439,12 @@ impl TwStyle {
     #[inline]
     pub fn to_inline_css(self) -> String {
         self.as_style_ref().to_inline_css()
+    }
+
+    /// Emits exact CSS stylesheet rules for extended selector variants scoped to `scope_selector`.
+    #[inline]
+    pub fn to_css_rules(self, scope_selector: &str) -> Vec<String> {
+        self.as_style_ref().to_css_rules(scope_selector)
     }
 
     #[inline]
@@ -529,12 +556,54 @@ fn variants_semantically_equal(a: &[VariantEntry], b: &[VariantEntry]) -> bool {
     true
 }
 
+fn extended_variants_semantically_equal(
+    a: &[ExtendedVariantEntry],
+    b: &[ExtendedVariantEntry],
+) -> bool {
+    if a.is_empty() && b.is_empty() {
+        return true;
+    }
+    if a == b {
+        return true;
+    }
+    let mut keys: Vec<(VariantKey, SelectorChain)> = Vec::with_capacity(8);
+    for e in a.iter().chain(b.iter()) {
+        let pair = (e.key, e.chain);
+        if !keys.contains(&pair) {
+            keys.push(pair);
+        }
+    }
+    for (key, chain) in keys {
+        let mut sa = IssStyle::EMPTY;
+        for e in a {
+            if e.key == key && e.chain == chain {
+                sa.apply_op_raw(e.op);
+            }
+        }
+        let mut sb = IssStyle::EMPTY;
+        for e in b {
+            if e.key == key && e.chain == chain {
+                sb.apply_op_raw(e.op);
+            }
+        }
+        if sa.hot != sb.hot || sa.cold != sb.cold || sa.typo != sb.typo {
+            return false;
+        }
+    }
+    true
+}
+
 impl PartialEq for IssStyle {
     fn eq(&self, other: &Self) -> bool {
         self.hot == other.hot
             && self.cold == other.cold
             && self.typo == other.typo
+            && self.variants.markers() == other.variants.markers()
             && variants_semantically_equal(self.variants.as_slice(), other.variants.as_slice())
+            && extended_variants_semantically_equal(
+                self.variants.extended_slice(),
+                other.variants.extended_slice(),
+            )
     }
 }
 
@@ -566,7 +635,12 @@ impl PartialEq for TwStyle {
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
-            && variants_semantically_equal(self.0.variants, other.0.variants)
+            && self.selector_markers() == other.selector_markers()
+            && variants_semantically_equal(self.variants(), other.variants())
+            && extended_variants_semantically_equal(
+                self.extended_variants(),
+                other.extended_variants(),
+            )
     }
 }
 
@@ -595,7 +669,12 @@ impl PartialEq<IssStyle> for TwStyle {
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.typo.strings_ref().unwrap_or(&ColdTextStrings::EMPTY)
-            && variants_semantically_equal(self.0.variants, other.variants.as_slice())
+            && self.selector_markers() == other.variants.markers()
+            && variants_semantically_equal(self.variants(), other.variants.as_slice())
+            && extended_variants_semantically_equal(
+                self.extended_variants(),
+                other.variants.extended_slice(),
+            )
     }
 }
 
@@ -629,7 +708,12 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.typo.strings_ref().unwrap_or(&ColdTextStrings::EMPTY)
+            && self.selector_markers() == other.variants.markers()
             && variants_semantically_equal(self.variants(), other.variants.as_slice())
+            && extended_variants_semantically_equal(
+                self.extended_variants(),
+                other.variants.extended_slice(),
+            )
     }
 }
 
@@ -658,7 +742,12 @@ impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
-            && variants_semantically_equal(self.variants(), other.0.variants)
+            && self.selector_markers() == other.selector_markers()
+            && variants_semantically_equal(self.variants(), other.variants())
+            && extended_variants_semantically_equal(
+                self.extended_variants(),
+                other.extended_variants(),
+            )
     }
 }
 
@@ -686,7 +775,12 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
                 == other.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
                 == other.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
+            && self.selector_markers() == other.selector_markers()
             && variants_semantically_equal(self.variants(), other.variants())
+            && extended_variants_semantically_equal(
+                self.extended_variants(),
+                other.extended_variants(),
+            )
     }
 }
 
@@ -802,10 +896,42 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn variants(&self) -> &[VariantEntry] {
         match self {
-            Self::Static(c) => c.variants,
+            Self::Static(c) => match c.ext_variants {
+                Some(ext) => ext.variants,
+                None => c.variants,
+            },
             Self::Borrowed(s) => s.variants.as_slice(),
             Self::Owned(s) => s.variants.as_slice(),
         }
+    }
+
+    #[inline]
+    pub fn extended_variants(&self) -> &[ExtendedVariantEntry] {
+        match self {
+            Self::Static(c) => match c.ext_variants {
+                Some(ext) => ext.extended,
+                None => &[],
+            },
+            Self::Borrowed(s) => s.variants.extended_slice(),
+            Self::Owned(s) => s.variants.extended_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn selector_markers(&self) -> &SelectorMarkers {
+        match self {
+            Self::Static(c) => match c.ext_variants {
+                Some(ext) => &ext.markers,
+                None => &SelectorMarkers::EMPTY,
+            },
+            Self::Borrowed(s) => s.variants.markers(),
+            Self::Owned(s) => s.variants.markers(),
+        }
+    }
+
+    #[inline]
+    pub fn has_selector_features(&self) -> bool {
+        !self.extended_variants().is_empty() || !self.selector_markers().is_empty()
     }
 
     #[inline]
@@ -841,6 +967,21 @@ impl IssStyle {
     }
 
     #[inline]
+    pub fn extended_variants(&self) -> &[ExtendedVariantEntry] {
+        self.variants.extended_slice()
+    }
+
+    #[inline]
+    pub fn selector_markers(&self) -> &SelectorMarkers {
+        self.variants.markers()
+    }
+
+    #[inline]
+    pub fn has_selector_features(&self) -> bool {
+        self.variants.has_extended_or_markers()
+    }
+
+    #[inline]
     pub(super) fn clear_text_str_slot(&mut self, slot: TextStrSlot) {
         if self.typo.strings_ref().is_some_and(|s| s.has(slot)) {
             self.typo.make_mut_with_strings().1.clear_slot(slot);
@@ -849,7 +990,7 @@ impl IssStyle {
 
     #[inline]
     pub fn recompute_features(&mut self) {
-        self.hot.features = compute_features_all(
+        let mut f = compute_features_all(
             &self.hot,
             self.cold.as_ref(),
             self.cold.grid_ref(),
@@ -862,6 +1003,10 @@ impl IssStyle {
             self.cold.interactivity_ref(),
             self.typo.as_ref(),
         );
+        if self.variants.has_extended_or_markers() {
+            f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
+        }
+        self.hot.features = f;
     }
 
 }

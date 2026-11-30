@@ -1,0 +1,218 @@
+//! Typed Rust builder methods for `group`/`peer` markers and extended selector variants
+//! (`group-*`, `peer-*`, structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`).
+
+use crate::style::{AnPlusB, InlineStr, IssStyle, SelectorAtom, SelectorChain, SimpleState};
+use super::VariantBuilder;
+
+macro_rules! impl_selector_variant_methods {
+    ($target:ident) => {
+        impl $target {
+            // --- Group variants (unnamed) ---
+            #[inline] pub fn group_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Group { state, name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn group_hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::Hover, f) }
+            #[inline] pub fn group_focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::Focus, f) }
+            #[inline] pub fn group_focus_within(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::FocusWithin, f) }
+            #[inline] pub fn group_focus_visible(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::FocusVisible, f) }
+            #[inline] pub fn group_active(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::Active, f) }
+            #[inline] pub fn group_disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::Disabled, f) }
+            #[inline] pub fn group_checked(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::Checked, f) }
+            #[inline] pub fn group_open(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::Open, f) }
+            #[inline] pub fn group_first(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::First, f) }
+            #[inline] pub fn group_last(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::Last, f) }
+            #[inline] pub fn group_odd(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::Odd, f) }
+            #[inline] pub fn group_even(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state(SimpleState::Even, f) }
+            #[inline] pub fn group_has(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::GroupHas { state, name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn group_has_arbitrary(self, raw: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::GroupHasArbitrary { raw: InlineStr::from_str(raw), name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn group_not(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::GroupNot { state, name: InlineStr::EMPTY }, f)
+            }
+
+            // --- Group variants (named: `group-<state>/<name>:*`) ---
+            #[inline] pub fn group_state_named(self, state: SimpleState, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Group { state, name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn group_hover_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state_named(SimpleState::Hover, name, f) }
+            #[inline] pub fn group_focus_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state_named(SimpleState::Focus, name, f) }
+            #[inline] pub fn group_focus_within_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state_named(SimpleState::FocusWithin, name, f) }
+            #[inline] pub fn group_focus_visible_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state_named(SimpleState::FocusVisible, name, f) }
+            #[inline] pub fn group_active_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state_named(SimpleState::Active, name, f) }
+            #[inline] pub fn group_disabled_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state_named(SimpleState::Disabled, name, f) }
+            #[inline] pub fn group_checked_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state_named(SimpleState::Checked, name, f) }
+            #[inline] pub fn group_open_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.group_state_named(SimpleState::Open, name, f) }
+            #[inline] pub fn group_has_named(self, state: SimpleState, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::GroupHas { state, name: InlineStr::from_str(name) }, f)
+            }
+
+            // --- Peer variants (unnamed & named) ---
+            #[inline] pub fn peer_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Peer { state, name: InlineStr::EMPTY }, f)
+            }
+            #[inline] pub fn peer_hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::Hover, f) }
+            #[inline] pub fn peer_focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::Focus, f) }
+            #[inline] pub fn peer_focus_within(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::FocusWithin, f) }
+            #[inline] pub fn peer_active(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::Active, f) }
+            #[inline] pub fn peer_disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::Disabled, f) }
+            #[inline] pub fn peer_checked(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::Checked, f) }
+            #[inline] pub fn peer_invalid(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::Invalid, f) }
+            #[inline] pub fn peer_valid(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::Valid, f) }
+            #[inline] pub fn peer_required(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::Required, f) }
+            #[inline] pub fn peer_placeholder_shown(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::PlaceholderShown, f) }
+            #[inline] pub fn peer_open(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state(SimpleState::Open, f) }
+
+            #[inline] pub fn peer_state_named(self, state: SimpleState, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Peer { state, name: InlineStr::from_str(name) }, f)
+            }
+            #[inline] pub fn peer_hover_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state_named(SimpleState::Hover, name, f) }
+            #[inline] pub fn peer_focus_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state_named(SimpleState::Focus, name, f) }
+            #[inline] pub fn peer_active_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state_named(SimpleState::Active, name, f) }
+            #[inline] pub fn peer_disabled_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state_named(SimpleState::Disabled, name, f) }
+            #[inline] pub fn peer_checked_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state_named(SimpleState::Checked, name, f) }
+            #[inline] pub fn peer_invalid_named(self, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.peer_state_named(SimpleState::Invalid, name, f) }
+
+            // --- Structural pseudo-classes ---
+            #[inline] pub fn first(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.selector(SelectorAtom::Structural(SimpleState::First), f) }
+            #[inline] pub fn last(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.selector(SelectorAtom::Structural(SimpleState::Last), f) }
+            #[inline] pub fn only(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.selector(SelectorAtom::Structural(SimpleState::Only), f) }
+            #[inline] pub fn odd(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.selector(SelectorAtom::Structural(SimpleState::Odd), f) }
+            #[inline] pub fn even(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.selector(SelectorAtom::Structural(SimpleState::Even), f) }
+            #[inline] pub fn first_of_type(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.selector(SelectorAtom::Structural(SimpleState::FirstOfType), f) }
+            #[inline] pub fn last_of_type(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.selector(SelectorAtom::Structural(SimpleState::LastOfType), f) }
+            #[inline] pub fn only_of_type(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.selector(SelectorAtom::Structural(SimpleState::OnlyOfType), f) }
+            #[inline] pub fn empty(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.selector(SelectorAtom::Structural(SimpleState::Empty), f) }
+
+            #[inline] pub fn nth(self, n: i16, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NthChild(AnPlusB::exact(n)), f)
+            }
+            #[inline] pub fn nth_expr(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                let ab = AnPlusB::parse(expr).expect("valid CSS An+B expression");
+                self.selector(SelectorAtom::NthChild(ab), f)
+            }
+            #[inline] pub fn nth_last(self, n: i16, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NthLastChild(AnPlusB::exact(n)), f)
+            }
+            #[inline] pub fn nth_last_expr(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                let ab = AnPlusB::parse(expr).expect("valid CSS An+B expression");
+                self.selector(SelectorAtom::NthLastChild(ab), f)
+            }
+            #[inline] pub fn nth_of_type(self, n: i16, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NthOfType(AnPlusB::exact(n)), f)
+            }
+            #[inline] pub fn nth_last_of_type(self, n: i16, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NthLastOfType(AnPlusB::exact(n)), f)
+            }
+
+            // --- Direct-child `*:*` & all-descendant `**:*` ---
+            #[inline] pub fn children(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::DirectChild, f)
+            }
+            #[inline] pub fn descendants(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::AllDescendants, f)
+            }
+
+            // --- Negation `not-*` ---
+            #[inline] pub fn not_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NotState(state), f)
+            }
+            #[inline] pub fn not_hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::Hover, f) }
+            #[inline] pub fn not_focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::Focus, f) }
+            #[inline] pub fn not_disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::Disabled, f) }
+            #[inline] pub fn not_checked(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::Checked, f) }
+            #[inline] pub fn not_first(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::First, f) }
+            #[inline] pub fn not_last(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::Last, f) }
+            #[inline] pub fn not_only(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::Only, f) }
+            #[inline] pub fn not_odd(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::Odd, f) }
+            #[inline] pub fn not_even(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::Even, f) }
+            #[inline] pub fn not_empty(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.not_state(SimpleState::Empty, f) }
+            #[inline] pub fn not_arbitrary(self, raw: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::NotArbitrary(InlineStr::from_str(raw)), f)
+            }
+
+            // --- Relational `has-*` ---
+            #[inline] pub fn has_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::HasState(state), f)
+            }
+            #[inline] pub fn has_checked(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.has_state(SimpleState::Checked, f) }
+            #[inline] pub fn has_focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.has_state(SimpleState::Focus, f) }
+            #[inline] pub fn has_hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.has_state(SimpleState::Hover, f) }
+            #[inline] pub fn has_disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.has_state(SimpleState::Disabled, f) }
+            #[inline] pub fn has_invalid(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.has_state(SimpleState::Invalid, f) }
+            #[inline] pub fn has_arbitrary(self, raw: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::HasArbitrary(InlineStr::from_str(raw)), f)
+            }
+
+            // --- Implicit ancestor `in-*` ---
+            #[inline] pub fn in_state(self, state: SimpleState, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::InState(state), f)
+            }
+            #[inline] pub fn in_hover(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.in_state(SimpleState::Hover, f) }
+            #[inline] pub fn in_focus(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.in_state(SimpleState::Focus, f) }
+            #[inline] pub fn in_checked(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.in_state(SimpleState::Checked, f) }
+            #[inline] pub fn in_disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.in_state(SimpleState::Disabled, f) }
+            #[inline] pub fn in_dark(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.in_state(SimpleState::Dark, f) }
+            #[inline] pub fn in_arbitrary(self, raw: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::InArbitrary(InlineStr::from_str(raw)), f)
+            }
+        }
+    };
+}
+
+impl_selector_variant_methods!(IssStyle);
+impl_selector_variant_methods!(VariantBuilder);
+
+impl IssStyle {
+    /// Marks this element as an unnamed Tailwind `group` container.
+    #[inline]
+    pub fn group(mut self) -> Self {
+        self.variants.markers_mut().add_group();
+        self.recompute_features();
+        self
+    }
+
+    /// Marks this element as a named Tailwind `group/<name>` container (e.g. `.group_named("card")`).
+    #[inline]
+    pub fn group_named(mut self, name: &str) -> Self {
+        self.variants.markers_mut().add_group_name(name);
+        self.recompute_features();
+        self
+    }
+
+    /// Marks this element as an unnamed Tailwind `peer` sibling.
+    #[inline]
+    pub fn peer(mut self) -> Self {
+        self.variants.markers_mut().add_peer();
+        self.recompute_features();
+        self
+    }
+
+    /// Marks this element as a named Tailwind `peer/<name>` sibling (e.g. `.peer_named("toggle")`).
+    #[inline]
+    pub fn peer_named(mut self, name: &str) -> Self {
+        self.variants.markers_mut().add_peer_name(name);
+        self.recompute_features();
+        self
+    }
+
+    /// Applies overrides under an explicit [`SelectorAtom`] (or nested chain via closure).
+    #[inline]
+    pub fn selector(
+        mut self,
+        atom: SelectorAtom,
+        f: impl FnOnce(VariantBuilder) -> VariantBuilder,
+    ) -> Self {
+        let built = f(VariantBuilder::with_chain(
+            crate::style::VariantKey::BASE,
+            SelectorChain::single(atom),
+        ));
+        let (entries, extended) = built.into_parts();
+        self.variants.extend_from_slice(&entries);
+        self.variants.extend_extended(&extended);
+        self.recompute_features();
+        self
+    }
+}

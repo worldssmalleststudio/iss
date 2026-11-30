@@ -2,14 +2,15 @@ use std::hint::black_box;
 use std::mem::size_of;
 use std::time::Instant;
 
-use iced::widget::Space;
+use iced::widget::{button, container, text, Space};
 use iced::Element;
 use iss::{
     box_tw, col_tw, eval_animation, interpolate_styles, row_tw, svg_tw, table_caption_tw,
-    table_cell_tw, table_row_tw, table_with_caption_tw, text_tw, tw, ColdBackground,
-    ColdBorderOutline, ColdEffects, ColdFilters, ColdGrid, ColdInteractivity, ColdLayout,
-    ColdMotionSvg, ColdTextStrings, ColdTransforms, ColdTypography, FeatureFlags, HotStyle,
-    IssStyle, IssViewport, OptF32, ResolvedStyle, StyleFlags, StyleOp, SvgScene, TwStyle,
+    table_cell_tw, table_row_tw, table_with_caption_tw, text_tw, tw, ChildPosition,
+    ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdGrid, ColdInteractivity,
+    ColdLayout, ColdMotionSvg, ColdTextStrings, ColdTransforms, ColdTypography, FeatureFlags,
+    HotStyle, IntoIss, IssStyle, IssViewport, NodeStateFlags, OptF32, ResolvedStyle,
+    SelectorEvalContext, StyleFlags, StyleOp, SvgScene, TwExt, TwStyle,
 };
 
 #[test]
@@ -461,6 +462,67 @@ fn benchmark_core_style_and_view_construction() {
     }
     let m14_resp_us = t19.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
     println!("1000x M14 responsive+dark interactivity resolve() = {:.2} us", m14_resp_us);
+
+    // Benchmark 19: 1,000x Milestone 17 native Iced `.tw(...)` ergonomics view()
+    let m17_btn_style = tw!("px-4 py-2 bg-sky-500 hover:bg-sky-400 active:bg-sky-600 rounded-lg text-white");
+    let m17_txt_style = tw!("text-xs font-semibold text-white");
+    let m17_box_style = tw!("p-3 bg-zinc-900 border border-zinc-800 rounded-xl");
+    for _ in 0..10 {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            let item = container(
+                button(text("Save").tw(m17_txt_style))
+                    .on_press(())
+                    .tw(m17_btn_style),
+            )
+            .tw(m17_box_style);
+            nodes.push(item);
+        }
+        black_box(nodes);
+    }
+    let t20 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            let item = container(
+                button(text("Save").tw(m17_txt_style))
+                    .on_press(())
+                    .tw(m17_btn_style),
+            )
+            .tw(m17_box_style);
+            nodes.push(item);
+        }
+        black_box(nodes);
+    }
+    let m17_native_tw_us = t20.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000-node M17 native .tw() button+text+container view() = {:.2} us", m17_native_tw_us);
+
+    // Benchmark 20: 1,000x Milestone 17 group/peer/structural selector evaluation
+    let m17_sel_style = tw!(
+        "w-full px-3 py-2 bg-zinc-900 border border-zinc-800 \
+         first:rounded-t-lg last:rounded-b-lg odd:bg-zinc-800 even:bg-zinc-950 \
+         group-hover:bg-sky-600 group-hover/card:border-amber-400 peer-checked:bg-emerald-700 \
+         not-first:mt-2 has-checked:border-sky-400 in-focus:text-white"
+    )
+    .into_iss()
+    .into_owned();
+    let m17_ctx = SelectorEvalContext::new()
+        .with_child_pos(ChildPosition::new(1, 5))
+        .with_group_states(NodeStateFlags::HOVER)
+        .with_named_group("card", NodeStateFlags::HOVER)
+        .with_peer_states(NodeStateFlags::CHECKED);
+    let t21 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..1000 {
+            let r = black_box(&m17_sel_style).resolve_with_selector_ctx(black_box(&m17_ctx));
+            black_box(r);
+        }
+    }
+    let m17_sel_eval_us = t21.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!(
+        "1000x M17 group/peer/structural resolve_with_selector_ctx() = {:.2} us",
+        m17_sel_eval_us
+    );
 
     assert!(size_of::<ColdLayout>() <= 256);
     assert!(size_of::<ColdGrid>() <= 208);

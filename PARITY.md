@@ -62,8 +62,11 @@
 | `page_51_interactivity_scroll_snap` | Page 51: Interactivity Scroll & Snap (scroll-smooth, scrollbar-*, scroll-m/p-* & snap-*) | `480x320` | **99.37%** | 97.28% | 0.155 | >= 98.5% | PASS |
 | `page_52_interactivity_cursor_pointer` | Page 52: Interactivity Cursor, Pointer Events, Touch Action & Will Change | `480x320` | **98.84%** | 86.07% | 0.407 | >= 98.5% | PASS |
 | `page_53_kitchen_sink_stress` | Page 53: Cross-Section Kitchen-Sink Stress (All 15 Sections Combined) | `480x320` | **98.76%** | 56.76% | 0.622 | >= 98.5% | PASS |
+| `page_54_structural_nth_child_star` | Page 54: Structural Pseudo-Classes, `nth-*`, `not-*`, Direct-Child `*:*` & Descendant `**:*` | `480x320` | **98.53%** | 96.53% | 0.326 | >= 98.5% | PASS |
+| `page_55_group_peer_relational` | Page 55: `group` / Named `group/<name>`, `peer` / Named `peer/<name>`, `has-*` & `in-*` | `480x320` | **98.84%** | 97.22% | 0.208 | >= 98.5% | PASS |
+| `page_56_native_tw_ergonomics` | Page 56: Native Iced `.tw(...)` Ergonomics (`button`, `text`, `container`, `checkbox`, `text_input`) | `480x320` | **98.77%** | 96.29% | 0.277 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `98.93%` (tolerance match) / `91.31%` (exact 0-diff match) / `0.355` RGB MAE across all 54 fixture runs (Pages 1-53).
+**Overall Mean Parity:** `98.92%` (tolerance match) / `91.59%` (exact 0-diff match) / `0.350` RGB MAE across all 57 fixture runs (Pages 1-56).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -295,3 +298,9 @@
 ## Cross-Section Kitchen-Sink Stress Verification
 
 - [x] All 15 sections combined (`page_53_kitchen_sink_stress`) - **98.76%** (DONE)
+
+## Tailwind CSS v4 Core Concepts & Native `.tw(...)` Ergonomics (Milestone 17)
+
+- [x] Structural pseudo-classes (`first`, `last`, `only`, `odd`, `even`, `*-of-type`, `nth-*`, `nth-last-*`, `empty`), `not-*`, direct-child `*:*`, and all-descendant `**:*` (`page_54_structural_nth_child_star`) - **98.53%** (DONE)
+- [x] `group` / named `group/<name>` isolation, `peer` / named `peer/<name>` sibling propagation, `has-*`, and `in-*` (`page_55_group_peer_relational`) - **98.84%** (DONE)
+- [x] First-class native Iced `.tw(...)` widget ergonomics on `button`, `text`, `text_input`, `checkbox`, `container`, `scrollable`, `svg`, and `Element` (`page_56_native_tw_ergonomics`) - **98.77%** (DONE)

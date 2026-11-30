@@ -170,7 +170,21 @@ where
         let mut cur_y: f32 = 0.0;
         let mut max_child_w: f32 = 0.0;
 
+        let n = self.items.len();
+        let direct_ops = crate::selector_ctx::take_pending_direct_ops();
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let need_sel = !direct_ops.is_empty()
+            || peer_snaps.is_some()
+            || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
         for (i, child) in self.items.iter().enumerate() {
+            let _sel_guard = need_sel.then(|| {
+                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                crate::selector_ctx::ChildSelectorGuard::enter(
+                    iss_core::ChildPosition::new(i, n),
+                    &direct_ops,
+                    peers,
+                )
+            });
             let shaped_marker = match self.list_type {
                 ListStyleType::Decimal | ListStyleType::Custom => self.marker_text(i).map(|m| {
                     measure_str_plain::<Renderer::Paragraph>(&m, self.font, self.font_size, lh)
@@ -226,6 +240,12 @@ where
             .state
             .downcast_ref::<IssListState<Renderer::Paragraph>>();
 
+        let n = self.items.len();
+        let direct_ops = crate::selector_ctx::take_pending_direct_ops();
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let need_sel = !direct_ops.is_empty()
+            || peer_snaps.is_some()
+            || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
         for (i, ((child, child_tree), child_layout)) in self
             .items
             .iter()
@@ -233,6 +253,14 @@ where
             .zip(layout.children())
             .enumerate()
         {
+            let _sel_guard = need_sel.then(|| {
+                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                crate::selector_ctx::ChildSelectorGuard::enter(
+                    iss_core::ChildPosition::new(i, n),
+                    &direct_ops,
+                    peers,
+                )
+            });
             let cb = child_layout.bounds();
 
             // Draw list marker (`disc`, `decimal`, or custom string) with zero per-frame allocations

@@ -13,6 +13,8 @@ use crate::decorators::{
 use crate::flex_grid::FlexGridItemMeta;
 use crate::iss_box::{IssBox, IssBoxConfig, IssBoxExtras, IssItemMeta, PosMode};
 use crate::layout_m5::IssHidden;
+use crate::selector_box::IssSelectorBox;
+use crate::selector_ctx::IssNodeState;
 use crate::{
     to_iced_color, to_iced_shadow, IntoIss,
 };
@@ -206,6 +208,11 @@ pub(super) fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
     }
 }
 
+#[inline]
+pub(crate) fn resolve_box_lengths_pub(style: &StyleRef<'_>) -> (Length, Length, bool) {
+    resolve_box_lengths(style)
+}
+
 pub(crate) fn wrap_in_styled_container<'a, Message, Theme, Renderer>(
     content: Element<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
@@ -221,6 +228,62 @@ where
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
 {
+    wrap_in_styled_container_with_state(
+        content,
+        style,
+        align_x_override,
+        align_y_override,
+        skip_user_padding,
+        force_iss_box,
+        IssNodeState::NONE,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn wrap_in_styled_container_with_state<'a, Message, Theme, Renderer>(
+    content: Element<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    align_x_override: Option<alignment::Horizontal>,
+    align_y_override: Option<alignment::Vertical>,
+    skip_user_padding: bool,
+    force_iss_box: bool,
+    forced_state: IssNodeState,
+    content_is_layout_delegate: bool,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
+    let has_selector_features = style.has_selector_features() || !forced_state.is_empty();
+    if has_selector_features {
+        let is_empty = forced_state.flags().contains(NodeStateFlags::EMPTY);
+        let direct_entries = style.direct_child_entries();
+        let inner = if !content_is_layout_delegate
+            && !direct_entries.is_empty()
+            && content.as_widget().tag()
+                != iced::advanced::widget::tree::Tag::of::<crate::selector_ctx::IssSelectorTreeState>()
+        {
+            IssSelectorBox::direct_child_host(content).into()
+        } else {
+            content
+        };
+        return IssSelectorBox::new(
+            inner,
+            style.clone().into_owned(),
+            align_x_override,
+            align_y_override,
+            skip_user_padding,
+            forced_state.flags(),
+            content_is_layout_delegate,
+            is_empty,
+        )
+        .into();
+    }
+
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
@@ -284,6 +347,12 @@ where
                 if current_z_pass().is_some_and(|z| z != 0) {
                     return container::Style::default();
                 }
+                if crate::selector_ctx::is_suppressing_native_child_surface() {
+                    return container::Style {
+                        text_color,
+                        ..container::Style::default()
+                    };
+                }
                 let eff_r = match current_child_clamp_radius() {
                     Some(clamped) => [
                         border_radius[0].max(clamped[0]),
@@ -304,6 +373,12 @@ where
                     shadow,
                 }
             });
+        }
+        if !content_is_layout_delegate {
+            let hint = crate::selector_ctx::IssNativeStyleHint::from_style(style);
+            if !hint.is_empty() {
+                return crate::selector_box::IssNativeContainer::new(c, hint).into();
+            }
         }
         return c.into();
     }
@@ -655,11 +730,269 @@ where
     }
 }
 
+/// Builds a complete [`IssBoxConfig`] from a resolved style (shared by [`IssBox`] and [`IssSelectorBox`]).
+pub(crate) fn build_iss_box_config_and_inner(
+    style: &StyleRef<'_>,
+    align_x_override: Option<alignment::Horizontal>,
+    align_y_override: Option<alignment::Vertical>,
+    skip_user_padding: bool,
+    hover_state: Option<StateStyle>,
+) -> IssBoxConfig {
+    let extra = content_box_extra(style);
+    let (width, height, needs_sized) = resolve_box_lengths(style);
+    let border_widths = style.effective_border_widths();
+    let border_radius = style.resolved_border_radius();
+    let has_radius = style.has_border_radius();
+    let max_width = match style.effective_max_width() {
+        Some(IssLength::Px(mw)) => mw + extra.width,
+        Some(IssLength::Ch(c)) => c * 8.0 + extra.width,
+        _ => f32::INFINITY,
+    };
+    let max_height = match style.effective_max_height() {
+        Some(IssLength::Px(mh)) => mh + extra.height,
+        Some(IssLength::Ch(c)) => c * 8.0 + extra.height,
+        _ => f32::INFINITY,
+    };
+    let u_pad = if skip_user_padding {
+        Padding::ZERO
+    } else {
+        user_padding(style)
+    };
+    let b_pad = border_padding(style);
+    let is_scrollable = style.is_scrollable();
+    let is_clipped = !is_scrollable && style.is_clipped();
+    let (clip_x, clip_y, clip_rounded) = if is_scrollable {
+        (true, true, has_radius)
+    } else if is_clipped {
+        let mut cx = matches!(style.overflow_x(), Some(Overflow::Hidden | Overflow::Clip))
+            || style.truncate();
+        let mut cy = matches!(style.overflow_y(), Some(Overflow::Hidden | Overflow::Clip));
+        if style.overflow_x() == Some(Overflow::Hidden)
+            && matches!(style.overflow_y(), None | Some(Overflow::Visible))
+        {
+            cy = true;
+        }
+        if style.overflow_y() == Some(Overflow::Hidden)
+            && matches!(style.overflow_x(), None | Some(Overflow::Visible))
+        {
+            cx = true;
+        }
+        (cx, cy, cx && cy && has_radius)
+    } else {
+        (false, false, false)
+    };
+    let pos = style.position();
+    let abs_stretch_x = is_out_of_flow_position(pos)
+        && style.pos_left().is_some_and(IssOffset::is_definite)
+        && style.pos_right().is_some_and(IssOffset::is_definite);
+    let abs_stretch_y = is_out_of_flow_position(pos)
+        && style.pos_top().is_some_and(IssOffset::is_definite)
+        && style.pos_bottom().is_some_and(IssOffset::is_definite);
+    let (pos_mode, has_position, is_relative) = match pos {
+        Some(Position::Absolute | Position::Fixed) => (PosMode::Absolute, true, false),
+        Some(Position::Relative)
+            if style.pos_top().is_some()
+                || style.pos_right().is_some()
+                || style.pos_bottom().is_some()
+                || style.pos_left().is_some()
+                || style.z_index().is_some() =>
+        {
+            (PosMode::Relative, true, true)
+        }
+        _ => (PosMode::None, false, false),
+    };
+    let (z_index, z_explicit) = match style.z_index() {
+        Some(ZIndex::Value(v)) => (v, true),
+        Some(ZIndex::Auto) | None => (0, false),
+    };
+    let ring_width = style.ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
+    let ring_inset = style.ring_inset();
+    let ring_color = if ring_width > 0.0 {
+        let base_rc = style.ring_color().unwrap_or_else(|| {
+            if style.ring_color_keyword() == Some(BorderColorKeyword::Current) {
+                style.text_color().unwrap_or(DEFAULT_RING_COLOR)
+            } else {
+                DEFAULT_RING_COLOR
+            }
+        });
+        to_iced_color(base_rc)
+    } else {
+        Color::TRANSPARENT
+    };
+    let inset_ring_width = style.inset_ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
+    let inset_ring_color = if inset_ring_width > 0.0 {
+        match style.inset_ring_color() {
+            Some(ShadowColor::Color(c)) => Some(to_iced_color(c)),
+            Some(ShadowColor::Current | ShadowColor::Inherit | ShadowColor::Initial) | None => {
+                style.text_color().map(to_iced_color)
+            }
+        }
+    } else {
+        Some(Color::TRANSPARENT)
+    };
+    let has_flex_grid = style.has_flex_grid_item_meta();
+    let flex_grid = if has_flex_grid {
+        build_flex_grid_meta(style)
+    } else {
+        FlexGridItemMeta::default()
+    };
+    let border_style = style.border_style().unwrap_or(BorderStyle::Solid);
+    let border_colors = if border_widths.iter().any(|&w| w > 0.0)
+        && !matches!(border_style, BorderStyle::None | BorderStyle::Hidden)
+    {
+        let fallback = style.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
+        let sides = style.border_side_colors();
+        [
+            to_iced_color(sides[0].unwrap_or(fallback)),
+            to_iced_color(sides[1].unwrap_or(fallback)),
+            to_iced_color(sides[2].unwrap_or(fallback)),
+            to_iced_color(sides[3].unwrap_or(fallback)),
+        ]
+    } else {
+        [Color::TRANSPARENT; 4]
+    };
+    let outline = style.resolved_outline().map(|(ow, ost, ocol, ooff)| {
+        let raw_col = match style.outline_color() {
+            Some(OutlineColor::Color(c)) => c,
+            Some(OutlineColor::Current) => style.text_color().unwrap_or(ocol),
+            _ => style.text_color().unwrap_or(ocol),
+        };
+        (ow, ost, to_iced_color(raw_col), ooff)
+    });
+    let cold_bg = style.cold_bg().copied();
+    let cold_effects = style.cold_effects().copied();
+    let cold_filters = style.cold_filters().copied();
+    let cold_transforms = style.cold_transforms().copied();
+    let transform_arbitrary = style.transform_arbitrary().map(str::to_owned);
+    let opacity = style.opacity().unwrap_or(1.0);
+    let raw_bg = style.bg().map(to_iced_color);
+    let raw_text_color = style.text_color().map(to_iced_color);
+    let raw_shadow = style
+        .shadow()
+        .map(|sh| to_iced_shadow(sh, None))
+        .unwrap_or_default();
+    let has_mix_blend = cold_effects
+        .as_ref()
+        .and_then(ColdEffects::mix_blend_mode)
+        .is_some_and(|m| m != MixBlendMode::Normal);
+    let has_backdrop_filter = cold_filters
+        .as_ref()
+        .is_some_and(ColdFilters::has_active_backdrop_filter);
+    let margin = style.resolved_margin();
+    IssBoxConfig {
+        width,
+        height,
+        max_width,
+        max_height,
+        border_pad: b_pad,
+        user_pad: u_pad,
+        align_x: align_x_override,
+        align_y: align_y_override,
+        background: raw_bg,
+        cold_bg,
+        cold_effects,
+        cold_filters,
+        cold_transforms,
+        shadow_preset: style.shadow(),
+        opacity,
+        border_widths,
+        border_colors,
+        border_style,
+        border_radius,
+        shadow: raw_shadow,
+        text_color: raw_text_color,
+        outline,
+        is_scrollable,
+        is_clipped,
+        clip_x,
+        clip_y,
+        clip_rounded,
+        allow_overflow_x: !is_scrollable
+            && !is_clipped
+            && matches!(style.overflow_x(), Some(Overflow::Visible)),
+        allow_overflow_y: !is_scrollable
+            && !is_clipped
+            && matches!(style.overflow_y(), Some(Overflow::Visible)),
+        overscroll_x: style.overscroll_x(),
+        overscroll_y: style.overscroll_y(),
+        aspect_ratio: style.aspect_ratio().and_then(AspectRatio::ratio),
+        needs_sized,
+        style_width: style.effective_width(),
+        style_height: style.effective_height(),
+        min_width: style.effective_min_width(),
+        max_width_len: style.effective_max_width(),
+        min_height: style.effective_min_height(),
+        max_height_len: style.effective_max_height(),
+        content_extra: extra,
+        flex_grow: style.is_flex_grow(),
+        is_flex_1: style.is_flex_grow() && style.flex_basis() == Some(IssLength::Percent(0.0)),
+        abs_stretch_x,
+        abs_stretch_y,
+        ring_width,
+        ring_color,
+        ring_inset,
+        inset_ring_width,
+        inset_ring_color,
+        visibility: style.visibility().unwrap_or(Visibility::Visible),
+        margin,
+        has_margin: style.has_margin(),
+        margin_auto_mask: style.margin_auto_mask(),
+        pos_mode,
+        pos_top: style.pos_top(),
+        pos_right: style.pos_right(),
+        pos_bottom: style.pos_bottom(),
+        pos_left: style.pos_left(),
+        cursor: style.cursor(),
+        pointer_events: style.pointer_events(),
+        extras: IssBoxExtras::pack(
+            transform_arbitrary,
+            style.cursor_custom().map(str::to_owned),
+            hover_state.and_then(|hs| hs.cursor),
+            hover_state,
+        ),
+        meta: IssItemMeta {
+            has_position,
+            is_relative,
+            z_index,
+            z_explicit,
+            isolated: style.isolation() == Some(Isolation::Isolate) && !skip_user_padding,
+            has_mix_blend,
+            has_backdrop_filter,
+            has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),
+            float: style.float(),
+            clear: style.clear(),
+            break_before: style.break_before(),
+            break_after: style.break_after(),
+            break_inside: style.break_inside(),
+            margin_bottom: margin[2],
+            has_flex_grid,
+            flex_grid,
+        },
+    }
+}
+
 /// Wraps any element in a Tailwind-styled container (zero-overhead native `Container` fast path
 /// when `features == FeatureFlags::NONE`, or unified single-allocation [`IssBox`] otherwise).
 pub fn box_tw<'a, 's, Message, Theme, Renderer>(
     content: impl Into<Element<'a, Message, Theme, Renderer>>,
     classes: impl IntoIss<'s>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
+{
+    box_tw_state(content, classes, IssNodeState::NONE)
+}
+
+/// Like [`box_tw`], with an explicit deterministic [`IssNodeState`] (e.g. `hovered`, `checked`,
+/// `focused`, `invalid`, `empty`) for controlled interactive states and static parity renders.
+pub fn box_tw_state<'a, 's, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+    state: IssNodeState,
 ) -> Element<'a, Message, Theme, Renderer>
 where
     Message: 'a,
@@ -679,7 +1012,16 @@ where
         Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
         _ => None,
     };
-    wrap_in_styled_container(content.into(), &style, align_x, align_y, false, false)
+    wrap_in_styled_container_with_state(
+        content.into(),
+        &style,
+        align_x,
+        align_y,
+        false,
+        false,
+        state,
+        false,
+    )
 }
 
 /// Differential-check helper forcing the full [`IssBox`] path even when `features == FeatureFlags::NONE`.

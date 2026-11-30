@@ -4,6 +4,7 @@ use super::*;
 
 fn has_context_variants(
     variants: &[VariantEntry],
+    extended: &[ExtendedVariantEntry],
     check_bp: bool,
     check_dark: bool,
     check_states: bool,
@@ -23,14 +24,22 @@ fn has_context_variants(
             return true;
         }
     }
+    for e in extended {
+        if (e.key.0 & mask) != 0 {
+            return true;
+        }
+    }
     false
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_into_owned_storage(
     hot: HotStyle,
     cold: ColdStorage,
     typo: ColdTypoStorage,
     variants: &[VariantEntry],
+    extended: &[ExtendedVariantEntry],
+    markers: &SelectorMarkers,
     viewport_width: Option<f32>,
     is_dark: Option<bool>,
     active_states: Option<VariantKey>,
@@ -68,11 +77,6 @@ fn resolve_into_owned_storage(
         };
         if bp_ok && dark_ok && state_ok {
             let ctx = entry.key.cascade_rank();
-            // Ranks 0..=47:
-            //   0..=11: non-important non-state (base..2xl, then dark+base..2xl)
-            //  12..=23: non-important interactive state
-            //  24..=35: !important non-state
-            //  36..=47: !important interactive state
             let rank = if entry.key.has_important() {
                 let base = ctx - 12;
                 if entry_has_states { 36 + base } else { 24 + base }
@@ -88,8 +92,6 @@ fn resolve_into_owned_storage(
         }
     }
 
-    // Replay ONLY active ranks in canonical Tailwind cascade order, calling `apply_op_raw`
-    // so `recompute_features()` runs ONCE at the end instead of per-op.
     let mut pending = rank_mask;
     while pending != 0 {
         let rank = pending.trailing_zeros() as u8;
@@ -130,7 +132,6 @@ fn resolve_into_owned_storage(
         }
     }
 
-    // Preserve remaining unresolved variants (interactive states and unresolved context layers).
     if has_remaining {
         for entry in variants {
             let mut remaining_key = entry.key;
@@ -152,7 +153,6 @@ fn resolve_into_owned_storage(
                 }
                 remaining_key = VariantKey(remaining_key.0 & !VariantKey::STATE_MASK);
             }
-            // Strip standalone IMPORTANT once no unresolved state/context layers remain.
             if remaining_key == VariantKey::IMPORTANT && (resolve_states || !any_state_entries) {
                 remaining_key = VariantKey::BASE;
             }
@@ -163,6 +163,37 @@ fn resolve_into_owned_storage(
                 });
             }
         }
+    }
+
+    // Preserve markers and extended selector entries (filtering/stripping resolved bp/dark/state keys).
+    if !markers.is_empty() {
+        out.variants.merge_markers(markers);
+    }
+    for entry in extended {
+        let mut remaining_key = entry.key;
+        if let Some(w) = viewport_width {
+            if !entry.key.matches_width(w) {
+                continue;
+            }
+            remaining_key = VariantKey(remaining_key.0 & !VariantKey::BREAKPOINT_MASK);
+        }
+        if let Some(dark) = is_dark {
+            if entry.key.has_dark() && !dark {
+                continue;
+            }
+            remaining_key = remaining_key.without(VariantKey::DARK);
+        }
+        if resolve_states {
+            if !entry.key.matches_states(states) {
+                continue;
+            }
+            remaining_key = VariantKey(remaining_key.0 & !VariantKey::STATE_MASK);
+        }
+        out.variants.push_extended(ExtendedVariantEntry {
+            key: remaining_key,
+            chain: entry.chain,
+            op: entry.op,
+        });
     }
 
     out.recompute_features();
@@ -177,9 +208,11 @@ impl<'a> StyleRef<'a> {
         active_states: Option<VariantKey>,
     ) -> StyleRef<'a> {
         let variants = self.variants();
-        if variants.is_empty()
+        let extended = self.extended_variants();
+        if (variants.is_empty() && extended.is_empty())
             || !has_context_variants(
                 variants,
+                extended,
                 viewport_width.is_some(),
                 is_dark.is_some(),
                 active_states.is_some(),
@@ -190,11 +223,14 @@ impl<'a> StyleRef<'a> {
         let owned = match self {
             Self::Static(c) => {
                 let s = TwStyle(c).to_style();
+                let markers = TwStyle(c).selector_markers();
                 resolve_into_owned_storage(
                     s.hot,
                     s.cold,
                     s.typo,
-                    c.variants,
+                    TwStyle(c).variants(),
+                    TwStyle(c).extended_variants(),
+                    markers,
                     viewport_width,
                     is_dark,
                     active_states,
@@ -205,6 +241,8 @@ impl<'a> StyleRef<'a> {
                 s.cold.clone(),
                 s.typo.clone(),
                 s.variants.as_slice(),
+                s.variants.extended_slice(),
+                s.variants.markers(),
                 viewport_width,
                 is_dark,
                 active_states,
@@ -214,12 +252,128 @@ impl<'a> StyleRef<'a> {
                 s.cold,
                 s.typo,
                 s.variants.as_slice(),
+                s.variants.extended_slice(),
+                s.variants.markers(),
                 viewport_width,
                 is_dark,
                 active_states,
             ),
         };
         StyleRef::Owned(owned)
+    }
+
+    /// Evaluates responsive, dark, interactive, and all extended selector variants
+    /// (`group-*`, `peer-*`, structural, `has-*`, `not-*`, `in-*`) against `ctx`.
+    pub fn resolve_with_selector_ctx(&self, ctx: &SelectorEvalContext) -> IssStyle {
+        let states_key = ctx.self_states.to_variant_key();
+        let base_resolved = resolve_into_owned_storage(
+            *self.hot(),
+            match self {
+                Self::Static(c) => TwStyle(c).to_style().cold,
+                Self::Borrowed(s) => s.cold.clone(),
+                Self::Owned(s) => s.cold.clone(),
+            },
+            match self {
+                Self::Static(c) => TwStyle(c).to_style().typo,
+                Self::Borrowed(s) => s.typo.clone(),
+                Self::Owned(s) => s.typo.clone(),
+            },
+            self.variants(),
+            &[],
+            self.selector_markers(),
+            ctx.viewport_width,
+            ctx.is_dark,
+            Some(states_key),
+        );
+        let ext = self.extended_variants();
+        if ext.is_empty() {
+            return base_resolved;
+        }
+        let mut out = base_resolved;
+        // Pass 1: non-important matching extended entries in source order.
+        for entry in ext {
+            if entry.key.has_important() {
+                continue;
+            }
+            if !entry.key.matches_states(states_key) {
+                continue;
+            }
+            if let Some(w) = ctx.viewport_width {
+                if !entry.key.matches_width(w) {
+                    continue;
+                }
+            }
+            if let Some(d) = ctx.is_dark {
+                if entry.key.has_dark() && !d {
+                    continue;
+                }
+            }
+            if ctx.matches_chain(&entry.chain) {
+                out.apply_op_raw(entry.op);
+            }
+        }
+        // Pass 2: `!important` matching extended entries.
+        for entry in ext {
+            if !entry.key.has_important() {
+                continue;
+            }
+            if !entry.key.matches_states(states_key) {
+                continue;
+            }
+            if let Some(w) = ctx.viewport_width {
+                if !entry.key.matches_width(w) {
+                    continue;
+                }
+            }
+            if let Some(d) = ctx.is_dark {
+                if entry.key.has_dark() && !d {
+                    continue;
+                }
+            }
+            if ctx.matches_chain(&entry.chain) {
+                out.apply_op_raw(entry.op);
+            }
+        }
+        out.recompute_features();
+        out
+    }
+
+    /// Extracts direct-child (`*:*`) style entries with the leading `DirectChild` combinator stripped.
+    pub fn direct_child_entries(&self) -> Vec<ExtendedVariantEntry> {
+        let ext = self.extended_variants();
+        if ext.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for e in ext {
+            if let Some(rest) = e.chain.without_child_combinator(true) {
+                out.push(ExtendedVariantEntry {
+                    key: e.key,
+                    chain: rest,
+                    op: e.op,
+                });
+            }
+        }
+        out
+    }
+
+    /// Extracts all-descendant (`**:*`) style entries with the leading `AllDescendants` combinator stripped.
+    pub fn descendant_entries(&self) -> Vec<ExtendedVariantEntry> {
+        let ext = self.extended_variants();
+        if ext.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for e in ext {
+            if let Some(rest) = e.chain.without_child_combinator(false) {
+                out.push(ExtendedVariantEntry {
+                    key: e.key,
+                    chain: rest,
+                    op: e.op,
+                });
+            }
+        }
+        out
     }
 
     /// Zero-copy fast path: returns `self` unchanged in **0 ns** when no responsive/dark variants exist.
@@ -948,6 +1102,8 @@ impl IssStyle {
         }
 
         self.variants.extend_from_slice(other.variants());
+        self.variants.extend_extended(other.extended_variants());
+        self.variants.merge_markers(other.selector_markers());
         self.recompute_features();
         self
     }
@@ -960,7 +1116,13 @@ impl IssStyle {
 
     /// Resolves responsive breakpoints (`base -> sm -> md -> lg -> xl -> 2xl`).
     pub fn resolve_for_width(&self, viewport_width: f32) -> ResolvedStyle {
-        if !has_context_variants(self.variants.as_slice(), true, false, false) {
+        if !has_context_variants(
+            self.variants.as_slice(),
+            self.variants.extended_slice(),
+            true,
+            false,
+            false,
+        ) {
             return self.clone();
         }
         resolve_into_owned_storage(
@@ -968,6 +1130,8 @@ impl IssStyle {
             self.cold.clone(),
             self.typo.clone(),
             self.variants.as_slice(),
+            self.variants.extended_slice(),
+            self.variants.markers(),
             Some(viewport_width),
             None,
             None,
@@ -976,7 +1140,13 @@ impl IssStyle {
 
     /// Resolves `dark:` overrides according to `is_dark`.
     pub fn resolve_dark(&self, is_dark: bool) -> ResolvedStyle {
-        if !has_context_variants(self.variants.as_slice(), false, true, false) {
+        if !has_context_variants(
+            self.variants.as_slice(),
+            self.variants.extended_slice(),
+            false,
+            true,
+            false,
+        ) {
             return self.clone();
         }
         resolve_into_owned_storage(
@@ -984,6 +1154,8 @@ impl IssStyle {
             self.cold.clone(),
             self.typo.clone(),
             self.variants.as_slice(),
+            self.variants.extended_slice(),
+            self.variants.markers(),
             None,
             Some(is_dark),
             None,
@@ -992,7 +1164,13 @@ impl IssStyle {
 
     /// Resolves both responsive breakpoints and `dark:` overrides in one pass.
     pub fn resolve(&self, viewport_width: f32, is_dark: bool) -> ResolvedStyle {
-        if !has_context_variants(self.variants.as_slice(), true, true, false) {
+        if !has_context_variants(
+            self.variants.as_slice(),
+            self.variants.extended_slice(),
+            true,
+            true,
+            false,
+        ) {
             return self.clone();
         }
         resolve_into_owned_storage(
@@ -1000,6 +1178,8 @@ impl IssStyle {
             self.cold.clone(),
             self.typo.clone(),
             self.variants.as_slice(),
+            self.variants.extended_slice(),
+            self.variants.markers(),
             Some(viewport_width),
             Some(is_dark),
             None,
@@ -1014,7 +1194,13 @@ impl IssStyle {
         is_dark: bool,
         active_states: VariantKey,
     ) -> ResolvedStyle {
-        if !has_context_variants(self.variants.as_slice(), true, true, true) {
+        if !has_context_variants(
+            self.variants.as_slice(),
+            self.variants.extended_slice(),
+            true,
+            true,
+            true,
+        ) {
             return self.clone();
         }
         resolve_into_owned_storage(
@@ -1022,9 +1208,17 @@ impl IssStyle {
             self.cold.clone(),
             self.typo.clone(),
             self.variants.as_slice(),
+            self.variants.extended_slice(),
+            self.variants.markers(),
             Some(viewport_width),
             Some(is_dark),
             Some(active_states),
         )
+    }
+
+    /// Evaluates all standard and extended selector variants against `ctx`.
+    #[inline]
+    pub fn resolve_with_selector_ctx(&self, ctx: &SelectorEvalContext) -> ResolvedStyle {
+        self.as_style_ref().resolve_with_selector_ctx(ctx)
     }
 }

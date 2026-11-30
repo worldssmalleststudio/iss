@@ -392,6 +392,12 @@ where
         limits: &layout::Limits,
     ) -> layout::Node {
         let n = self.children.len();
+        let direct_ops = crate::selector_ctx::take_pending_direct_ops();
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let need_sel = !direct_ops.is_empty()
+            || peer_snaps.is_some()
+            || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
+
         let max_w = limits.max().width;
         let min_w = limits.min().width;
         let max_h = limits.max().height;
@@ -772,6 +778,14 @@ where
             let probe_limits = layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, f32::INFINITY));
             for &i in &ordered {
                 let cell = cells[i];
+                let _sel_guard = need_sel.then(|| {
+                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                    crate::selector_ctx::ChildSelectorGuard::enter(
+                        iss_core::ChildPosition::new(i, n),
+                        &direct_ops,
+                        peers,
+                    )
+                });
                 let node = self.children[i].as_widget().layout(
                     &mut tree.children[i],
                     renderer,
@@ -845,6 +859,14 @@ where
                 Size::new(if stretch_x { area_w } else { 0.0 }, 0.0),
                 Size::new(area_w, f32::INFINITY),
             );
+            let _sel_guard = need_sel.then(|| {
+                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                crate::selector_ctx::ChildSelectorGuard::enter(
+                    iss_core::ChildPosition::new(i, n),
+                    &direct_ops,
+                    peers,
+                )
+            });
             let node = self.children[i].as_widget().layout(
                 &mut tree.children[i],
                 renderer,
@@ -952,6 +974,14 @@ where
                 ),
                 Size::new(area_w, area_h),
             );
+            let _sel_guard = need_sel.then(|| {
+                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                crate::selector_ctx::ChildSelectorGuard::enter(
+                    iss_core::ChildPosition::new(i, n),
+                    &direct_ops,
+                    peers,
+                )
+            });
             let node = self.children[i].as_widget().layout(
                 &mut tree.children[i],
                 renderer,
@@ -1052,8 +1082,22 @@ where
             .downcast_ref::<FlexPaintOrderState>()
             .ordered_indices;
         let clip_active = has_active_rounded_clip();
+        let n = self.children.len();
+        let direct_ops = crate::selector_ctx::take_pending_direct_ops();
+        let peer_snaps = crate::selector_ctx::collect_preceding_peers(&tree.children);
+        let need_sel = !direct_ops.is_empty()
+            || peer_snaps.is_some()
+            || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
         for &idx in order {
             if idx < self.children.len() && idx < layouts.len() {
+                let _sel_guard = need_sel.then(|| {
+                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[idx].as_slice());
+                    crate::selector_ctx::ChildSelectorGuard::enter(
+                        iss_core::ChildPosition::new(idx, n),
+                        &direct_ops,
+                        peers,
+                    )
+                });
                 let _r = if clip_active {
                     Some(ChildClampRadiusGuard::set_for_bounds(layouts[idx].bounds()))
                 } else {

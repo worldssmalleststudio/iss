@@ -972,6 +972,9 @@ impl FeatureFlags {
     /// Section 13 Interactivity features requiring `IssBox` (`cursor-*`, `pointer-events-*`,
     /// `scrollbar-gutter-*`, `scrollbar-width`/`scrollbar-color`, `scroll-snap-*`).
     pub const HAS_INTERACTIVITY: Self = Self(1 << 23);
+    /// Core Concepts extended selector markers (`group`, `group/<name>`, `peer`, `peer/<name>`)
+    /// or extended selector variants (`group-*`, `peer-*`, structural, `*:*`, `**:*`, `has-*`, `not-*`, `in-*`).
+    pub const HAS_SELECTOR_STATE: Self = Self(1 << 24);
 
     /// Container-affecting feature bits (simple boxes ignore typography/list flags on fast path).
     pub const CONTAINER_MASK: u32 = !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0);

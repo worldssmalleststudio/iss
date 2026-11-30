@@ -45,14 +45,20 @@ mod interactivity;
 mod iss_box;
 mod layout_m5;
 mod layout_widgets;
+mod selector_box;
+mod selector_ctx;
 mod svg;
 mod tables;
 mod transforms;
 mod typography;
 
 use iced::border::Radius;
-use iced::widget::{container, image as iced_widget_image, scrollable, text};
-use iced::{Color, Element, Pixels, Shadow, Vector};
+#[cfg(test)]
+use iced::widget::image as iced_widget_image;
+use iced::widget::text;
+#[cfg(test)]
+use iced::Element;
+use iced::{Color, Pixels, Shadow, Vector};
 use crate::decorators::corners_to_radius;
 
 pub use crate::animations::{
@@ -68,6 +74,8 @@ pub use crate::interactivity::{
 pub use crate::iss_box::IssBox;
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
+pub use crate::selector_box::IssSelectorBox;
+pub use crate::selector_ctx::{with_group_state, IssGroupState, IssNodeState};
 pub use crate::svg::{
     svg_handle_tw, svg_tw, IssSvg, SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape,
 };
@@ -82,33 +90,36 @@ pub use crate::typography::{
 #[doc(hidden)]
 pub use iss_core as __private_core;
 pub use iss_core::{
-    compute_features, compute_features_all, compute_features_full, palette, parse_classes,
-    AccentColor, AlignContent, AlignItems, AlignSelf, AnimationPreset, Appearance, AspectRatio,
-    BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind,
-    BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
-    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
-    Breakpoint, CaptionSide, CaretColor, Clear, ColdBackground, ColdBorderOutline, ColdEffects,
-    ColdFilters, ColdFull, ColdGrid, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdStorage,
-    ColdTextStrings, ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography,
-    ColorScheme, Columns, CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, Cursor,
-    DecorationColor, Display, DropShadowPreset, FeatureFlags, FieldSizing, FlexDirection, FlexWrap,
+    compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
+    format_selector_css, palette, parse_classes, AccentColor, AlignContent, AlignItems, AlignSelf,
+    AnPlusB, AnimationPreset, Appearance, AspectRatio, BackfaceVisibility, BgAttachment,
+    BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
+    BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse, BorderColorKeyword, BorderStyle,
+    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, CaptionSide, CaretColor,
+    ChildPosition, Clear, ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdFull,
+    ColdGrid, ColdInteractivity, ColdLayout, ColdMotionSvg, ColdStorage, ColdTextStrings,
+    ColdTransforms, ColdTypoStorage, ColdTypoWithStrings, ColdTypography, ColorScheme, Columns,
+    CompactGridTrack, CompactShadow, CompiledStyle, ContentValue, Cursor, DecorationColor, Display,
+    DropShadowPreset, ExtendedVariantEntry, FeatureFlags, FieldSizing, FlexDirection, FlexWrap,
     Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
     ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate,
     GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset, Isolation,
     IssColor, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
     LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
     MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode,
-    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
-    OverscrollBehavior, ParseError, PointerEvents, Position, Px, RadialExtent, RadialShape, Resize,
-    ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness,
-    ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, ShadowColor, ShadowPreset,
-    StateStyle, StaticCold, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint,
-    TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot, TextTransform,
-    TextUnderlineOffset, TextWrap, TouchAction, TransformStyle, TransitionBehavior,
-    TransitionProperty, TransitionTiming, TwStyle, TwUnit, UserSelect, VariantBuilder,
-    VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility, WhiteSpace, WillChange,
-    WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    NodeStateFlags, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
+    OverflowWrap, OverscrollBehavior, OwnedExtendedVariants, ParseError, PointerEvents, Position,
+    Px, RadialExtent, RadialShape, Resize, ResolvedStyle, ScrollBehavior, ScrollSnapAlign,
+    ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart, ScrollbarGutter,
+    ScrollbarWidth, SelectorAtom, SelectorChain, SelectorEvalContext, SelectorMarkers, ShadowColor,
+    ShadowPreset, SimpleState, StateStyle, StaticCold, StaticExtendedVariants, StaticTypo,
+    StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint, TableLayout, TextAlign,
+    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
+    TouchAction, TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle,
+    TwUnit, UserSelect, VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign,
+    Visibility, WhiteSpace, WillChange, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
+    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -118,9 +129,10 @@ pub mod typed;
 mod widgets;
 
 pub use widgets::{
-    box_tw, box_tw_force_iss_box, button_tw, col_tw, col_tw_force_iss_box, columns_tw, flex_tw,
-    flow_tw, grid_tw, image_tw, inline_box_tw, input_tw, list_item_tw, list_tw, row_tw,
-    row_tw_force_iss_box, stack_tw, text_tw, text_tw_force_extended,
+    box_tw, box_tw_force_iss_box, box_tw_state, button_tw, col_tw, col_tw_force_iss_box,
+    col_tw_state, columns_tw, flex_tw, flex_tw_state, flow_tw, grid_tw, grid_tw_state, image_tw,
+    inline_box_tw, input_tw, list_item_tw, list_tw, row_tw, row_tw_force_iss_box, row_tw_state,
+    stack_tw, text_tw, text_tw_force_extended, text_tw_state, TwExt,
 };
 pub(crate) use widgets::wrap_in_styled_container;
 
@@ -272,33 +284,6 @@ impl IssViewport {
     #[inline]
     pub const fn with_animation_time(self, secs: f32) -> IssContext {
         IssContext::from_viewport(self).with_animation_time(secs)
-    }
-}
-
-/// Extension trait adding `.tw(...)` styling to any Iced widget or [`Element`].
-pub trait TwExt<'a, Message, Theme, Renderer>: Sized
-where
-    Message: 'a,
-    Theme: container::Catalog + scrollable::Catalog + 'a,
-    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
-    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
-{
-    /// Wraps this widget in a styled Tailwind container.
-    fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer>;
-}
-
-impl<'a, T, Message, Theme, Renderer> TwExt<'a, Message, Theme, Renderer> for T
-where
-    T: Into<Element<'a, Message, Theme, Renderer>>,
-    Message: 'a,
-    Theme: container::Catalog + scrollable::Catalog + 'a,
-    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
-    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::image::Renderer<Handle = iced_widget_image::Handle> + 'static,
-{
-    fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
-        box_tw(self, classes)
     }
 }
 
