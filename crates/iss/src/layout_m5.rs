@@ -423,174 +423,14 @@ where
     }
 }
 
+use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
+use crate::iss_box::IssItemMeta;
+
 /// Tree metadata state attaching `float-*` and `clear-*` info for [`IssFloatFlow`].
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FloatMetaState {
     pub(crate) float: Option<Float>,
     pub(crate) clear: Option<Clear>,
-}
-
-/// Metadata wrapper propagating `float-*` / `clear-*` onto a child inside [`IssFloatFlow`].
-pub(crate) struct IssFloatMeta<'a, Message, Theme, Renderer> {
-    content: Element<'a, Message, Theme, Renderer>,
-    meta: FloatMetaState,
-}
-
-impl<'a, Message, Theme, Renderer> IssFloatMeta<'a, Message, Theme, Renderer> {
-    pub(crate) fn new(
-        content: Element<'a, Message, Theme, Renderer>,
-        float: Option<Float>,
-        clear: Option<Clear>,
-    ) -> Self {
-        Self {
-            content,
-            meta: FloatMetaState { float, clear },
-        }
-    }
-}
-
-impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for IssFloatMeta<'a, Message, Theme, Renderer>
-where
-    Renderer: iced::advanced::Renderer,
-{
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<FloatMetaState>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(self.meta)
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        *tree.state.downcast_mut::<FloatMetaState>() = self.meta;
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn layout(
-        &self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let child_node = self
-            .content
-            .as_widget()
-            .layout(&mut tree.children[0], renderer, limits);
-        let size = child_node.size();
-        layout::Node::with_children(size, vec![child_node])
-    }
-
-    fn operate(
-        &self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        self.content.as_widget().operate(
-            &mut tree.children[0],
-            layout.children().next().unwrap(),
-            renderer,
-            operation,
-        );
-    }
-
-    fn on_event(
-        &mut self,
-        tree: &mut Tree,
-        event: Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) -> event::Status {
-        self.content.as_widget_mut().on_event(
-            &mut tree.children[0],
-            event,
-            layout.children().next().unwrap(),
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        )
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout.children().next().unwrap(),
-            cursor,
-            viewport,
-        );
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout.children().next().unwrap(),
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout.children().next().unwrap(),
-            renderer,
-            translation,
-        )
-    }
-}
-
-impl<'a, Message, Theme, Renderer> From<IssFloatMeta<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
-{
-    fn from(meta: IssFloatMeta<'a, Message, Theme, Renderer>) -> Self {
-        Element::new(meta)
-    }
 }
 
 /// CSS Float/Clear Block Formatting Context container (`flow_tw`).
@@ -621,12 +461,20 @@ impl<'a, Message, Theme, Renderer> IssFloatFlow<'a, Message, Theme, Renderer> {
 }
 
 fn find_float_meta(tree: &Tree) -> FloatMetaState {
-    let float_tag = tree::Tag::of::<FloatMetaState>();
-    if tree.tag == float_tag {
-        return *tree.state.downcast_ref::<FloatMetaState>();
+    let item_tag = tree::Tag::of::<IssItemMeta>();
+    if tree.tag == item_tag {
+        let m = *tree.state.downcast_ref::<IssItemMeta>();
+        return FloatMetaState {
+            float: m.float,
+            clear: m.clear,
+        };
     }
-    if tree.children.len() == 1 && tree.children[0].tag == float_tag {
-        return *tree.children[0].state.downcast_ref::<FloatMetaState>();
+    if tree.children.len() == 1 && tree.children[0].tag == item_tag {
+        let m = *tree.children[0].state.downcast_ref::<IssItemMeta>();
+        return FloatMetaState {
+            float: m.float,
+            clear: m.clear,
+        };
     }
     FloatMetaState {
         float: None,
@@ -905,12 +753,18 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let clip_active = has_active_rounded_clip();
         for ((child, child_tree), child_layout) in self
             .children
             .iter()
             .zip(&tree.children)
             .zip(layout.children())
         {
+            let _r = if clip_active {
+                Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
+            } else {
+                None
+            };
             child.as_widget().draw(
                 child_tree,
                 renderer,

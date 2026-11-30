@@ -17,7 +17,8 @@ use iced::{
 
 use iss_core::{BoxDecorationBreak, BreakEdge, BreakInside, Columns, IssLength, TextAlign};
 
-use crate::decorators::corners_to_radius;
+use crate::decorators::{corners_to_radius, has_active_rounded_clip, ChildClampRadiusGuard};
+use crate::iss_box::IssItemMeta;
 
 /// Aspect-ratio layout constraint widget (`aspect-square`, `aspect-video`, `aspect-<w>/<h>`,
 /// `aspect-[<value>]`).
@@ -313,177 +314,6 @@ impl BreakMetaState {
     }
 }
 
-/// Zero-overhead metadata wrapper attaching `break-before-*`, `break-after-*`, `break-inside-*`,
-/// and `mb-*` info onto any child [`Element`] inside [`IssColumns`].
-pub(crate) struct IssBreakMeta<'a, Message, Theme, Renderer> {
-    content: Element<'a, Message, Theme, Renderer>,
-    meta: BreakMetaState,
-}
-
-impl<'a, Message, Theme, Renderer> IssBreakMeta<'a, Message, Theme, Renderer> {
-    pub(crate) fn new(
-        content: Element<'a, Message, Theme, Renderer>,
-        break_before: Option<BreakEdge>,
-        break_after: Option<BreakEdge>,
-        break_inside: Option<BreakInside>,
-        margin_bottom: f32,
-    ) -> Self {
-        Self {
-            content,
-            meta: BreakMetaState {
-                break_before,
-                break_after,
-                break_inside,
-                margin_bottom,
-            },
-        }
-    }
-}
-
-impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for IssBreakMeta<'a, Message, Theme, Renderer>
-where
-    Renderer: iced::advanced::Renderer,
-{
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<BreakMetaState>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(self.meta)
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        *tree.state.downcast_mut::<BreakMetaState>() = self.meta;
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn layout(
-        &self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let child_node = self
-            .content
-            .as_widget()
-            .layout(&mut tree.children[0], renderer, limits);
-        let size = child_node.size();
-        layout::Node::with_children(size, vec![child_node])
-    }
-
-    fn operate(
-        &self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        self.content.as_widget().operate(
-            &mut tree.children[0],
-            layout.children().next().unwrap(),
-            renderer,
-            operation,
-        );
-    }
-
-    fn on_event(
-        &mut self,
-        tree: &mut Tree,
-        event: Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) -> event::Status {
-        self.content.as_widget_mut().on_event(
-            &mut tree.children[0],
-            event,
-            layout.children().next().unwrap(),
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        )
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout.children().next().unwrap(),
-            cursor,
-            viewport,
-        );
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout.children().next().unwrap(),
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout.children().next().unwrap(),
-            renderer,
-            translation,
-        )
-    }
-}
-
-impl<'a, Message, Theme, Renderer> From<IssBreakMeta<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
-{
-    fn from(meta: IssBreakMeta<'a, Message, Theme, Renderer>) -> Self {
-        Element::new(meta)
-    }
-}
-
 /// CSS Multi-column Layout container widget (`columns-<N>`, `columns-3xs`..`columns-7xl`,
 /// `columns-auto`, `columns-[<value>]`) honoring `gap-*` / `gap-x-*` (default `16px`),
 /// `mb-*` vertical margins, and `break-before-*` / `break-after-*` / `break-inside-*` directives.
@@ -609,13 +439,19 @@ where
         let col_w = ((inner_w - total_gap) / (col_count as f32)).max(0.0);
         let child_limits = layout::Limits::new(Size::ZERO, Size::new(col_w, f32::INFINITY));
 
-        let break_tag = tree::Tag::of::<BreakMetaState>();
+        let item_tag = tree::Tag::of::<IssItemMeta>();
         let mut nodes: Vec<layout::Node> = Vec::with_capacity(self.children.len());
         let mut metas: Vec<BreakMetaState> = Vec::with_capacity(self.children.len());
 
         for (i, child) in self.children.iter().enumerate() {
-            let meta = if child.as_widget().tag() == break_tag {
-                *tree.children[i].state.downcast_ref::<BreakMetaState>()
+            let meta = if tree.children[i].tag == item_tag {
+                let m = *tree.children[i].state.downcast_ref::<IssItemMeta>();
+                BreakMetaState {
+                    break_before: m.break_before,
+                    break_after: m.break_after,
+                    break_inside: m.break_inside,
+                    margin_bottom: m.margin_bottom,
+                }
             } else {
                 BreakMetaState {
                     break_before: None,
@@ -793,12 +629,18 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let clip_active = has_active_rounded_clip();
         for ((child, child_tree), child_layout) in self
             .children
             .iter()
             .zip(&tree.children)
             .zip(layout.children())
         {
+            let _r = if clip_active {
+                Some(ChildClampRadiusGuard::set_for_bounds(child_layout.bounds()))
+            } else {
+                None
+            };
             child.as_widget().draw(
                 child_tree,
                 renderer,

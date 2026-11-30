@@ -22,7 +22,10 @@ use iss_core::{
     GridTemplate, GridTrack, GridTrackBound, IssLength, JustifyContent, JustifyItems, JustifySelf,
 };
 
-/// Child item metadata stored in [`IssFlexGridMeta`]'s tree state for [`IssFlex`] and [`IssGrid`].
+use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
+use crate::iss_box::IssItemMeta;
+
+/// Child item metadata stored inside [`IssItemMeta`] on [`crate::IssBox`] for [`IssFlex`] and [`IssGrid`].
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct FlexGridItemMeta {
     pub(crate) flex_basis: Option<IssLength>,
@@ -44,165 +47,6 @@ pub(crate) struct FlexGridItemMeta {
     pub(crate) baseline_hint: Option<f32>,
 }
 
-/// Zero-overhead metadata wrapper attaching Flex/Grid item properties onto any child [`Element`].
-pub(crate) struct IssFlexGridMeta<'a, Message, Theme, Renderer> {
-    content: Element<'a, Message, Theme, Renderer>,
-    meta: FlexGridItemMeta,
-}
-
-impl<'a, Message, Theme, Renderer> IssFlexGridMeta<'a, Message, Theme, Renderer> {
-    pub(crate) fn new(
-        content: Element<'a, Message, Theme, Renderer>,
-        meta: FlexGridItemMeta,
-    ) -> Self {
-        Self { content, meta }
-    }
-}
-
-impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for IssFlexGridMeta<'a, Message, Theme, Renderer>
-where
-    Renderer: iced::advanced::Renderer,
-{
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<FlexGridItemMeta>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(self.meta)
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        *tree.state.downcast_mut::<FlexGridItemMeta>() = self.meta;
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn layout(
-        &self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let child_node = self
-            .content
-            .as_widget()
-            .layout(&mut tree.children[0], renderer, limits);
-        let size = child_node.size();
-        layout::Node::with_children(size, vec![child_node])
-    }
-
-    fn operate(
-        &self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        self.content.as_widget().operate(
-            &mut tree.children[0],
-            layout.children().next().unwrap(),
-            renderer,
-            operation,
-        );
-    }
-
-    fn on_event(
-        &mut self,
-        tree: &mut Tree,
-        event: Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) -> event::Status {
-        self.content.as_widget_mut().on_event(
-            &mut tree.children[0],
-            event,
-            layout.children().next().unwrap(),
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        )
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout.children().next().unwrap(),
-            cursor,
-            viewport,
-        );
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout.children().next().unwrap(),
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout.children().next().unwrap(),
-            renderer,
-            translation,
-        )
-    }
-}
-
-impl<'a, Message, Theme, Renderer> From<IssFlexGridMeta<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
-{
-    fn from(meta: IssFlexGridMeta<'a, Message, Theme, Renderer>) -> Self {
-        Element::new(meta)
-    }
-}
-
 fn read_child_meta<Message, Theme, Renderer>(
     child: &Element<'_, Message, Theme, Renderer>,
     child_tree: &Tree,
@@ -210,15 +54,17 @@ fn read_child_meta<Message, Theme, Renderer>(
 where
     Renderer: iced::advanced::Renderer,
 {
-    if child.as_widget().tag() == tree::Tag::of::<FlexGridItemMeta>() {
-        *child_tree.state.downcast_ref::<FlexGridItemMeta>()
-    } else {
-        let hint = child.as_widget().size();
-        FlexGridItemMeta {
-            has_explicit_width: !matches!(hint.width, Length::Shrink),
-            has_explicit_height: !matches!(hint.height, Length::Shrink),
-            ..Default::default()
+    if child_tree.tag == tree::Tag::of::<IssItemMeta>() {
+        let meta = *child_tree.state.downcast_ref::<IssItemMeta>();
+        if meta.has_flex_grid {
+            return meta.flex_grid;
         }
+    }
+    let hint = child.as_widget().size();
+    FlexGridItemMeta {
+        has_explicit_width: !matches!(hint.width, Length::Shrink),
+        has_explicit_height: !matches!(hint.height, Length::Shrink),
+        ..Default::default()
     }
 }
 
@@ -1088,8 +934,14 @@ where
             .state
             .downcast_ref::<FlexPaintOrderState>()
             .ordered_indices;
+        let clip_active = has_active_rounded_clip();
         for &idx in order {
             if idx < self.children.len() && idx < layouts.len() {
+                let _r = if clip_active {
+                    Some(ChildClampRadiusGuard::set_for_bounds(layouts[idx].bounds()))
+                } else {
+                    None
+                };
                 self.children[idx].as_widget().draw(
                     &tree.children[idx],
                     renderer,
@@ -2207,8 +2059,14 @@ where
             .state
             .downcast_ref::<FlexPaintOrderState>()
             .ordered_indices;
+        let clip_active = has_active_rounded_clip();
         for &idx in order {
             if idx < self.children.len() && idx < layouts.len() {
+                let _r = if clip_active {
+                    Some(ChildClampRadiusGuard::set_for_bounds(layouts[idx].bounds()))
+                } else {
+                    None
+                };
                 self.children[idx].as_widget().draw(
                     &tree.children[idx],
                     renderer,

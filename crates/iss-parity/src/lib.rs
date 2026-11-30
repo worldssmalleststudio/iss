@@ -2873,6 +2873,108 @@ mod tests {
     }
 
     #[test]
+    fn differential_fast_path_container_is_bit_identical_to_forced_iss_box() {
+        use iced::widget::Space;
+        use iss::{
+            box_tw, box_tw_force_iss_box, col_tw, col_tw_force_iss_box, row_tw,
+            row_tw_force_iss_box, text_tw, tw, FeatureFlags, IntoIss,
+        };
+
+        // Verify all styles below qualify for the zero-overhead native Iced Container fast path.
+        let s_root = tw!("w-full h-full p-4 gap-3 bg-zinc-950");
+        let s_card = tw!("w-full p-3.5 gap-2.5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-md");
+        let s_header = tw!("w-full items-center justify-between gap-2");
+        let s_badge = tw!("px-2.5 py-1 bg-yellow-400/15 border border-yellow-400/40 rounded-full");
+        let s_pill_tl = tw!("w-20 h-10 p-2 bg-sky-500 rounded-tl-2xl rounded-br-lg border-2 border-sky-300");
+        let s_pill_mid = tw!("w-24 h-10 p-2 bg-emerald-600 rounded-xl border border-emerald-400 shadow-sm");
+        let s_pill_end = tw!("flex-1 h-10 p-2 bg-violet-600/80 rounded-lg border border-violet-400/60");
+        let s_footer = tw!("w-full p-3 gap-2 bg-[#141416] border border-[#27272A] rounded-xl");
+        let s_bar_bg = tw!("w-full h-3 bg-zinc-800 rounded-full");
+        let s_bar_fg = tw!("w-40 h-3 bg-[#F5E027] rounded-full");
+
+        for s in [
+            s_root, s_card, s_badge, s_pill_tl, s_pill_mid, s_footer, s_bar_bg, s_bar_fg,
+        ] {
+            assert_eq!(
+                s.into_iss().features(),
+                FeatureFlags::NONE,
+                "Expected fast-path FeatureFlags::NONE for differential test style"
+            );
+        }
+        assert_eq!(
+            s_header
+                .into_iss()
+                .features()
+                .without(FeatureFlags::HAS_ALIGN_SNAP),
+            FeatureFlags::NONE,
+            "Expected row_tw header style to take the fast path once flex alignment is consumed"
+        );
+
+        let build_scene = |force_iss_box: bool| -> crate::fixtures::ParityElement {
+            let mk_box = |c: crate::fixtures::ParityElement, s: iss::TwStyle| {
+                if force_iss_box {
+                    box_tw_force_iss_box(c, s)
+                } else {
+                    box_tw(c, s)
+                }
+            };
+            let mk_row = |cs: Vec<crate::fixtures::ParityElement>, s: iss::TwStyle| {
+                if force_iss_box {
+                    row_tw_force_iss_box(cs, s)
+                } else {
+                    row_tw(cs, s)
+                }
+            };
+            let mk_col = |cs: Vec<crate::fixtures::ParityElement>, s: iss::TwStyle| {
+                if force_iss_box {
+                    col_tw_force_iss_box(cs, s)
+                } else {
+                    col_tw(cs, s)
+                }
+            };
+
+            let header = mk_row(
+                vec![
+                    text_tw("Differential Check", tw!("text-base font-bold text-white")).into(),
+                    mk_box(
+                        text_tw("FAST PATH", tw!("text-xs font-semibold text-yellow-300")).into(),
+                        s_badge,
+                    ),
+                ],
+                s_header,
+            );
+            let pills = mk_row(
+                vec![
+                    mk_box(text_tw("A", tw!("text-xs font-bold text-white")).into(), s_pill_tl),
+                    mk_box(text_tw("B", tw!("text-xs font-bold text-white")).into(), s_pill_mid),
+                    mk_box(text_tw("C", tw!("text-xs font-bold text-white")).into(), s_pill_end),
+                ],
+                tw!("w-full gap-2.5 items-center"),
+            );
+            let card = mk_col(vec![header, pills], s_card);
+            let footer = mk_col(
+                vec![
+                    text_tw(
+                        "Native Container vs Unified IssBox",
+                        tw!("text-xs font-medium text-zinc-400"),
+                    )
+                    .into(),
+                    mk_box(mk_box(Space::new(0, 0).into(), s_bar_fg), s_bar_bg),
+                ],
+                s_footer,
+            );
+            mk_col(vec![card, footer], s_root)
+        };
+
+        let fast_img = crate::harness::render_iced_element(build_scene(false));
+        let full_img = crate::harness::render_iced_element(build_scene(true));
+        assert_eq!(
+            fast_img.data, full_img.data,
+            "Native Iced Container fast path and forced IssBox full path MUST render 100.00% bit-for-bit identical RGBA output"
+        );
+    }
+
+    #[test]
     fn generate_parity_summary_when_requested() {
         if std::env::var("ISS_WRITE_PARITY_MD").ok().as_deref() != Some("1") {
             return;

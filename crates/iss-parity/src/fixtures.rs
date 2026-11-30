@@ -305,30 +305,30 @@ impl ParityNode {
                     "display: flex; align-items: flex-start; justify-content: flex-start;",
                 );
                 let abs_stretch_x = matches!(
-                    style.position,
+                    style.position(),
                     Some(iss_core::Position::Absolute | iss_core::Position::Fixed)
                 ) && style
-                    .pos_left
+                    .pos_left()
                     .is_some_and(iss_core::IssOffset::is_definite)
                     && style
-                        .pos_right
+                        .pos_right()
                         .is_some_and(iss_core::IssOffset::is_definite);
                 let abs_stretch_y = matches!(
-                    style.position,
+                    style.position(),
                     Some(iss_core::Position::Absolute | iss_core::Position::Fixed)
                 ) && style
-                    .pos_top
+                    .pos_top()
                     .is_some_and(iss_core::IssOffset::is_definite)
                     && style
-                        .pos_bottom
+                        .pos_bottom()
                         .is_some_and(iss_core::IssOffset::is_definite);
                 let has_ratio = matches!(
-                    style.aspect_ratio,
+                    style.get_aspect_ratio(),
                     Some(iss_core::AspectRatio::Ratio(_, _))
                 );
-                let is_block_fill = style.display == Some(iss_core::Display::Block)
+                let is_block_fill = style.display() == Some(iss_core::Display::Block)
                     && !matches!(
-                        style.float,
+                        style.hot.flags.float(),
                         Some(
                             iss_core::Float::Left
                                 | iss_core::Float::Right
@@ -336,20 +336,20 @@ impl ParityNode {
                                 | iss_core::Float::End
                         )
                     );
-                let self_stretch_x = style.justify_self == Some(iss_core::JustifySelf::Stretch)
+                let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
                     || (parent_stretch_x
-                        && matches!(style.justify_self, None | Some(iss_core::JustifySelf::Auto)));
-                let self_stretch_y = style.align_self == Some(iss_core::AlignSelf::Stretch)
+                        && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
+                let self_stretch_y = style.hot.flags.align_self() == Some(iss_core::AlignSelf::Stretch)
                     || (parent_stretch_y
-                        && matches!(style.align_self, None | Some(iss_core::AlignSelf::Auto)));
+                        && matches!(style.hot.flags.align_self(), None | Some(iss_core::AlignSelf::Auto)));
                 let flex_1_like = style.is_flex_grow()
-                    && style.flex_basis == Some(iss_core::IssLength::Percent(0.0));
-                let has_definite_w = style.width.is_some()
+                    && style.flex_basis() == Some(iss_core::IssLength::Percent(0.0));
+                let has_definite_w = style.width().is_some()
                     || flex_1_like
                     || abs_stretch_x
                     || is_block_fill
                     || self_stretch_x;
-                let has_definite_h = style.height.is_some() || abs_stretch_y || self_stretch_y;
+                let has_definite_h = style.height().is_some() || abs_stretch_y || self_stretch_y;
                 if !has_definite_w && !(has_ratio && has_definite_h) {
                     css.push_str(" width: fit-content;");
                 }
@@ -373,13 +373,13 @@ impl ParityNode {
                     .resolve(viewport_width, is_dark);
                 let mut css =
                     String::from("display: flex; flex-direction: row; align-items: flex-start;");
-                let abs_stretch_x = style.position == Some(iss_core::Position::Absolute)
-                    && style.pos_left.is_some()
-                    && style.pos_right.is_some();
-                let self_stretch_x = style.justify_self == Some(iss_core::JustifySelf::Stretch)
+                let abs_stretch_x = style.position() == Some(iss_core::Position::Absolute)
+                    && style.pos_left().is_some()
+                    && style.pos_right().is_some();
+                let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
                     || (parent_stretch_x
-                        && matches!(style.justify_self, None | Some(iss_core::JustifySelf::Auto)));
-                if style.width.is_none()
+                        && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
+                if style.width().is_none()
                     && !style.is_flex_grow()
                     && !abs_stretch_x
                     && !self_stretch_x
@@ -392,7 +392,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                let f_stretch_y = style.align_items == Some(iss_core::AlignItems::Stretch);
+                let f_stretch_y = style.align_items() == Some(iss_core::AlignItems::Stretch);
                 let inner = render_children_with_dividers_ctx(
                     children,
                     &style,
@@ -410,13 +410,13 @@ impl ParityNode {
                     .resolve(viewport_width, is_dark);
                 let mut css =
                     String::from("display: flex; flex-direction: column; align-items: flex-start;");
-                let abs_stretch_x = style.position == Some(iss_core::Position::Absolute)
-                    && style.pos_left.is_some()
-                    && style.pos_right.is_some();
-                let self_stretch_x = style.justify_self == Some(iss_core::JustifySelf::Stretch)
+                let abs_stretch_x = style.position() == Some(iss_core::Position::Absolute)
+                    && style.pos_left().is_some()
+                    && style.pos_right().is_some();
+                let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
                     || (parent_stretch_x
-                        && matches!(style.justify_self, None | Some(iss_core::JustifySelf::Auto)));
-                if style.width.is_none()
+                        && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
+                if style.width().is_none()
                     && !style.is_flex_grow()
                     && !abs_stretch_x
                     && !self_stretch_x
@@ -429,7 +429,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                let f_stretch_x = style.align_items == Some(iss_core::AlignItems::Stretch);
+                let f_stretch_x = style.align_items() == Some(iss_core::AlignItems::Stretch);
                 let inner = render_children_with_dividers_ctx(
                     children,
                     &style,
@@ -446,7 +446,7 @@ impl ParityNode {
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
                 let is_row = matches!(
-                    style.flex_direction,
+                    style.flex_direction(),
                     Some(iss_core::FlexDirection::Row | iss_core::FlexDirection::RowReverse)
                 );
                 let mut css = if is_row {
@@ -454,13 +454,13 @@ impl ParityNode {
                 } else {
                     String::from("display: flex; flex-direction: column; align-items: flex-start;")
                 };
-                let abs_stretch_x = style.position == Some(iss_core::Position::Absolute)
-                    && style.pos_left.is_some()
-                    && style.pos_right.is_some();
-                let self_stretch_x = style.justify_self == Some(iss_core::JustifySelf::Stretch)
+                let abs_stretch_x = style.position() == Some(iss_core::Position::Absolute)
+                    && style.pos_left().is_some()
+                    && style.pos_right().is_some();
+                let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
                     || (parent_stretch_x
-                        && matches!(style.justify_self, None | Some(iss_core::JustifySelf::Auto)));
-                if style.width.is_none()
+                        && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
+                if style.width().is_none()
                     && !style.is_flex_grow()
                     && !abs_stretch_x
                     && !self_stretch_x
@@ -473,7 +473,7 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                let stretch_cross = style.align_items == Some(iss_core::AlignItems::Stretch);
+                let stretch_cross = style.align_items() == Some(iss_core::AlignItems::Stretch);
                 let inner = render_children_with_dividers_ctx(
                     children,
                     &style,
@@ -497,10 +497,10 @@ impl ParityNode {
                     css.push(';');
                 }
                 let g_stretch_x = matches!(
-                    style.justify_items,
+                    style.hot.flags.justify_items(),
                     None | Some(iss_core::JustifyItems::Stretch | iss_core::JustifyItems::Normal)
                 );
-                let g_stretch_y = style.align_items == Some(iss_core::AlignItems::Stretch);
+                let g_stretch_y = style.align_items() == Some(iss_core::AlignItems::Stretch);
                 let inner: String = children
                     .iter()
                     .map(|c| c.to_html_ctx(viewport_width, is_dark, g_stretch_x, g_stretch_y))
@@ -528,7 +528,7 @@ impl ParityNode {
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
-                let font_sz = style.font_size.unwrap_or(16.0);
+                let font_sz = style.font_size().unwrap_or(16.0);
                 let line_h = match style.resolved_line_height() {
                     Some(iss_core::LineHeight::Absolute(px)) => px,
                     Some(iss_core::LineHeight::Relative(r)) => (font_sz * r).round(),
@@ -537,14 +537,14 @@ impl ParityNode {
                 let mut wrap_css = format!(
                     "display: block; font-size: {font_sz}px; line-height: {line_h}px;"
                 );
-                if let Some(ta) = style.text_align {
+                if let Some(ta) = style.text_align() {
                     wrap_css.push_str(match ta {
                         iss_core::TextAlign::Left => " text-align: left;",
                         iss_core::TextAlign::Center => " text-align: center;",
                         iss_core::TextAlign::Right => " text-align: right;",
                     });
                 }
-                if let Some(w) = style.width {
+                if let Some(w) = style.width() {
                     match w {
                         iss_core::IssLength::Full => wrap_css.push_str(" width: 100%;"),
                         iss_core::IssLength::Px(px) => {
@@ -554,12 +554,9 @@ impl ParityNode {
                     }
                 }
                 let mut span_style = style;
-                span_style.width = None;
-                span_style.height = None;
-                span_style.margin_top = None;
-                span_style.margin_right = None;
-                span_style.margin_bottom = None;
-                span_style.margin_left = None;
+                span_style.hot.width = None;
+                span_style.hot.height = None;
+                span_style.hot.margin = [iss_core::OptF32::NONE; 4];
                 let span_inline = span_style.to_inline_css();
                 let span_css = format!("display: inline; white-space: nowrap; {span_inline};");
                 let html_lines = content.replace('\n', "<br>");
@@ -570,10 +567,10 @@ impl ParityNode {
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
                 let mut css = String::from("position: relative;");
-                if style.width.is_none() && !style.is_flex_grow() {
+                if style.width().is_none() && !style.is_flex_grow() {
                     css.push_str(" width: fit-content;");
                 }
-                if style.height.is_none() {
+                if style.height().is_none() {
                     css.push_str(" height: fit-content;");
                 }
                 let inline = style.to_inline_css();

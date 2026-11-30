@@ -1,4 +1,4 @@
-//! Strict Tailwind CSS v4 utility class parser.
+//! Strict Tailwind CSS v4 utility class parser over the single [`StyleOp`] schema.
 //!
 //! Also supports strictly opt-in **ISS Desktop Extensions** (`glass-sheet-dark/light`,
 //! `glass-sidebar`, `glass-pane-dark/light`, `glass-card-dark/light`, `glass-input-dark/light`)
@@ -8,12 +8,13 @@ use std::fmt;
 
 use crate::color::{parse_color_token, IssColor};
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
-    BreakInside, Clear, Columns, Display, FlexDirection, FlexWrap, Float, FontFamily, FontWeight,
-    GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Isolation, IssLength,
-    IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LineHeight, ObjectFit,
-    ObjectPosition, Overflow, OverscrollBehavior, Position, ShadowPreset, StateStyle, StylePatch,
-    TextAlign, Visibility, ZIndex, MAX_GRID_TRACKS,
+    encode_paired_line_height, AlignContent, AlignItems, AlignSelf, AspectRatio,
+    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns, CompactGridTrack,
+    Display, FlexDirection, FlexWrap, Float, FontFamily, FontWeight, GridAutoFlow, GridLine,
+    GridTemplate, GridTrack, GridTrackBound, Isolation, IssLength, IssOffset, IssStyle,
+    JustifyContent, JustifyItems, JustifySelf, LineHeight, ObjectFit, ObjectPosition, Overflow,
+    OverscrollBehavior, Position, ShadowPreset, StyleOp, TextAlign, VariantEntry, VariantKey,
+    Visibility, ZIndex, MAX_GRID_TRACKS,
 };
 
 /// Error returned when parsing a Tailwind utility class list fails.
@@ -47,226 +48,173 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StateVariant {
-    Hover,
-    Active,
-    Focus,
-    Disabled,
-}
+/// Single-schema sink receiving [`StyleOp`]s for base styles or sparse conditional variants.
+pub(crate) trait StyleSink {
+    fn push_op(&mut self, op: StyleOp);
+    fn push_variant_op(&mut self, key: VariantKey, op: StyleOp);
 
-/// Unified mutation interface implemented for both [`IssStyle`] and [`StylePatch`] so base,
-/// responsive (`sm:`/`md:`/`lg:`/`xl:`), and dark (`dark:`) prefixes share one exact parser.
-trait StyleTarget {
-    fn set_pad(&mut self, top: Option<f32>, right: Option<f32>, bottom: Option<f32>, left: Option<f32>);
-    fn set_margin(&mut self, top: Option<f32>, right: Option<f32>, bottom: Option<f32>, left: Option<f32>, clear_x_auto: bool);
-    fn set_margin_x_auto(&mut self);
-    fn set_gap(&mut self, x: Option<f32>, y: Option<f32>);
-    fn set_width(&mut self, len: IssLength);
-    fn set_height(&mut self, len: IssLength);
-    fn set_min_width(&mut self, len: IssLength);
-    fn set_max_width(&mut self, len: IssLength);
-    fn set_min_height(&mut self, len: IssLength);
-    fn set_max_height(&mut self, len: IssLength);
-    fn set_aspect_ratio(&mut self, ar: AspectRatio);
-    fn set_columns(&mut self, cols: Columns);
-    fn set_break_before(&mut self, b: BreakEdge);
-    fn set_break_after(&mut self, b: BreakEdge);
-    fn set_break_inside(&mut self, b: BreakInside);
-    fn set_box_decoration_break(&mut self, b: BoxDecorationBreak);
-    fn set_box_sizing(&mut self, b: BoxSizing);
-    fn set_display(&mut self, d: Display);
-    fn set_visibility(&mut self, v: Visibility);
-    fn set_float(&mut self, f: Float);
-    fn set_clear(&mut self, c: Clear);
-    fn set_isolation(&mut self, i: Isolation);
-    fn set_object_fit(&mut self, f: ObjectFit);
-    fn set_object_position(&mut self, p: ObjectPosition);
-    fn set_flex_direction(&mut self, dir: FlexDirection);
-    fn set_flex_wrap(&mut self, wrap: FlexWrap);
-    fn set_flex_basis(&mut self, basis: IssLength);
-    fn set_flex_grow(&mut self, grow: f32);
-    fn set_flex_shrink(&mut self, shrink: f32);
-    fn set_flex_shorthand(&mut self, grow: f32, shrink: f32, basis: IssLength);
-    fn set_order(&mut self, order: i32);
-    fn set_grid_template_columns(&mut self, tpl: GridTemplate);
-    fn set_grid_template_rows(&mut self, tpl: GridTemplate);
-    fn set_grid_col(&mut self, start: Option<GridLine>, end: Option<GridLine>);
-    fn set_grid_row(&mut self, start: Option<GridLine>, end: Option<GridLine>);
-    fn set_grid_auto_flow(&mut self, flow: GridAutoFlow);
-    fn set_grid_auto_columns(&mut self, track: GridTrack);
-    fn set_grid_auto_rows(&mut self, track: GridTrack);
-    fn set_justify_content(&mut self, j: JustifyContent);
-    fn set_justify_items(&mut self, ji: JustifyItems);
-    fn set_justify_self(&mut self, js: JustifySelf);
-    fn set_align_content(&mut self, ac: AlignContent);
-    fn set_align_items(&mut self, a: AlignItems);
-    fn set_align_self(&mut self, aself: AlignSelf);
-    fn set_overflow(&mut self, x: Option<Overflow>, y: Option<Overflow>);
-    fn set_overscroll(&mut self, x: Option<OverscrollBehavior>, y: Option<OverscrollBehavior>);
-    fn set_position(&mut self, p: Position);
-    fn set_pos(
-        &mut self,
-        top: Option<IssOffset>,
-        right: Option<IssOffset>,
-        bottom: Option<IssOffset>,
-        left: Option<IssOffset>,
-    );
-    fn set_z_index(&mut self, z: ZIndex);
-    fn set_bg(&mut self, c: IssColor);
-    fn set_opacity(&mut self, op: f32);
-    fn set_border_widths(&mut self, top: Option<f32>, right: Option<f32>, bottom: Option<f32>, left: Option<f32>);
-    fn set_border_color(&mut self, c: IssColor);
-    fn set_border_radius_corners(&mut self, corners: [Option<f32>; 4]);
-    fn set_ring_width(&mut self, w: f32);
-    fn set_ring_color(&mut self, c: IssColor);
-    fn set_divide_x(&mut self, w: f32);
-    fn set_divide_y(&mut self, w: f32);
-    fn set_divide_color(&mut self, c: IssColor);
-    fn set_font_size(&mut self, sz: f32, paired_lh: Option<f32>);
-    fn set_line_height(&mut self, lh: LineHeight);
-    fn set_font_weight(&mut self, fw: FontWeight);
-    fn set_font_family(&mut self, ff: FontFamily);
-    fn set_text_color(&mut self, c: IssColor);
-    fn set_text_align(&mut self, ta: TextAlign);
-    fn set_whitespace_nowrap(&mut self);
-    fn set_truncate(&mut self);
-    fn set_shadow(&mut self, sh: ShadowPreset);
-    fn apply_glass(&mut self, preset: &str) -> bool;
-}
-
-impl StyleTarget for IssStyle {
+    #[inline]
     fn set_pad(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
-        if let Some(v) = t { self.pad_top = Some(v); }
-        if let Some(v) = r { self.pad_right = Some(v); }
-        if let Some(v) = b { self.pad_bottom = Some(v); }
-        if let Some(v) = l { self.pad_left = Some(v); }
+        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
+            if tv == rv && rv == bv && bv == lv {
+                self.push_op(StyleOp::Pad { mask: 0b1111, px: tv });
+                return;
+            }
+        }
+        if let (Some(tv), None, Some(bv), None) = (t, r, b, l) {
+            if tv == bv {
+                self.push_op(StyleOp::Pad { mask: 0b0101, px: tv });
+                return;
+            }
+        }
+        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l) {
+            if rv == lv {
+                self.push_op(StyleOp::Pad { mask: 0b1010, px: rv });
+                return;
+            }
+        }
+        if let Some(v) = t { self.push_op(StyleOp::Pad { mask: 0b0001, px: v }); }
+        if let Some(v) = r { self.push_op(StyleOp::Pad { mask: 0b0010, px: v }); }
+        if let Some(v) = b { self.push_op(StyleOp::Pad { mask: 0b0100, px: v }); }
+        if let Some(v) = l { self.push_op(StyleOp::Pad { mask: 0b1000, px: v }); }
     }
-    fn set_margin(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>, clear_x_auto: bool) {
-        if let Some(v) = t { self.margin_top = Some(v); }
-        if let Some(v) = r { self.margin_right = Some(v); }
-        if let Some(v) = b { self.margin_bottom = Some(v); }
-        if let Some(v) = l { self.margin_left = Some(v); }
-        if clear_x_auto { self.margin_x_auto = false; }
+
+    #[inline]
+    fn set_margin(
+        &mut self,
+        t: Option<f32>,
+        r: Option<f32>,
+        b: Option<f32>,
+        l: Option<f32>,
+        clear_x_auto: bool,
+    ) {
+        let clr = if clear_x_auto { 0b10000 } else { 0 };
+        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
+            if tv == rv && rv == bv && bv == lv {
+                self.push_op(StyleOp::Margin { mask: 0b01111 | clr, px: tv });
+                return;
+            }
+        }
+        if let (Some(tv), None, Some(bv), None) = (t, r, b, l) {
+            if tv == bv {
+                self.push_op(StyleOp::Margin { mask: 0b00101 | clr, px: tv });
+                return;
+            }
+        }
+        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l) {
+            if rv == lv {
+                self.push_op(StyleOp::Margin { mask: 0b01010 | clr, px: rv });
+                return;
+            }
+        }
+        if let Some(v) = t { self.push_op(StyleOp::Margin { mask: 0b00001, px: v }); }
+        if let Some(v) = r { self.push_op(StyleOp::Margin { mask: 0b00010 | clr, px: v }); }
+        if let Some(v) = b { self.push_op(StyleOp::Margin { mask: 0b00100, px: v }); }
+        if let Some(v) = l { self.push_op(StyleOp::Margin { mask: 0b01000 | clr, px: v }); }
     }
-    fn set_margin_x_auto(&mut self) {
-        self.margin_x_auto = true;
-        self.margin_left = None;
-        self.margin_right = None;
-    }
+
+    #[inline] fn set_margin_x_auto(&mut self) { self.push_op(StyleOp::MarginXAuto); }
+    #[inline]
     fn set_gap(&mut self, x: Option<f32>, y: Option<f32>) {
-        if let Some(v) = x { self.gap_x = Some(v); }
-        if let Some(v) = y { self.gap_y = Some(v); }
+        match (x, y) {
+            (Some(xv), Some(yv)) if xv == yv => self.push_op(StyleOp::Gap { mask: 0b11, px: xv }),
+            (gx, gy) => {
+                if let Some(v) = gx { self.push_op(StyleOp::Gap { mask: 0b01, px: v }); }
+                if let Some(v) = gy { self.push_op(StyleOp::Gap { mask: 0b10, px: v }); }
+            }
+        }
     }
-    fn set_width(&mut self, len: IssLength) { self.width = Some(len); }
-    fn set_height(&mut self, len: IssLength) { self.height = Some(len); }
-    fn set_min_width(&mut self, len: IssLength) { self.min_width = Some(len); }
-    fn set_max_width(&mut self, len: IssLength) { self.max_width = Some(len); }
-    fn set_min_height(&mut self, len: IssLength) { self.min_height = Some(len); }
-    fn set_max_height(&mut self, len: IssLength) { self.max_height = Some(len); }
-    fn set_aspect_ratio(&mut self, ar: AspectRatio) { self.aspect_ratio = Some(ar); }
-    fn set_columns(&mut self, cols: Columns) { self.columns = Some(cols); }
-    fn set_break_before(&mut self, b: BreakEdge) { self.break_before = Some(b); }
-    fn set_break_after(&mut self, b: BreakEdge) { self.break_after = Some(b); }
-    fn set_break_inside(&mut self, b: BreakInside) { self.break_inside = Some(b); }
-    fn set_box_decoration_break(&mut self, b: BoxDecorationBreak) { self.box_decoration_break = Some(b); }
-    fn set_box_sizing(&mut self, b: BoxSizing) { self.box_sizing = Some(b); }
-    fn set_display(&mut self, d: Display) {
-        self.display = Some(d);
-        self.display_flex = matches!(d, Display::Flex | Display::InlineFlex);
-        self.display_grid = matches!(d, Display::Grid | Display::InlineGrid);
-    }
-    fn set_visibility(&mut self, v: Visibility) { self.visibility = Some(v); }
-    fn set_float(&mut self, f: Float) { self.float = Some(f); }
-    fn set_clear(&mut self, c: Clear) { self.clear = Some(c); }
-    fn set_isolation(&mut self, i: Isolation) { self.isolation = Some(i); }
-    fn set_object_fit(&mut self, f: ObjectFit) { self.object_fit = Some(f); }
-    fn set_object_position(&mut self, p: ObjectPosition) { self.object_position = Some(p); }
-    fn set_flex_direction(&mut self, dir: FlexDirection) {
-        self.display_flex = true;
-        self.flex_direction = Some(dir);
-    }
-    fn set_flex_wrap(&mut self, wrap: FlexWrap) {
-        self.display_flex = true;
-        self.flex_wrap = Some(wrap);
-    }
-    fn set_flex_basis(&mut self, basis: IssLength) {
-        self.flex_basis = Some(basis);
-    }
-    fn set_flex_grow(&mut self, grow: f32) {
-        self.flex_grow = Some(grow);
-    }
-    fn set_flex_shrink(&mut self, shrink: f32) {
-        self.flex_shrink = Some(shrink);
-    }
+    #[inline] fn set_width(&mut self, len: IssLength) { self.push_op(StyleOp::Width(len)); }
+    #[inline] fn set_height(&mut self, len: IssLength) { self.push_op(StyleOp::Height(len)); }
+    #[inline] fn set_min_width(&mut self, len: IssLength) { self.push_op(StyleOp::MinWidth(len)); }
+    #[inline] fn set_max_width(&mut self, len: IssLength) { self.push_op(StyleOp::MaxWidth(len)); }
+    #[inline] fn set_min_height(&mut self, len: IssLength) { self.push_op(StyleOp::MinHeight(len)); }
+    #[inline] fn set_max_height(&mut self, len: IssLength) { self.push_op(StyleOp::MaxHeight(len)); }
+    #[inline] fn set_aspect_ratio(&mut self, ar: AspectRatio) { self.push_op(StyleOp::AspectRatio(ar)); }
+    #[inline] fn set_columns(&mut self, cols: Columns) { self.push_op(StyleOp::Columns(cols)); }
+    #[inline] fn set_break_before(&mut self, b: BreakEdge) { self.push_op(StyleOp::BreakBefore(b)); }
+    #[inline] fn set_break_after(&mut self, b: BreakEdge) { self.push_op(StyleOp::BreakAfter(b)); }
+    #[inline] fn set_break_inside(&mut self, b: BreakInside) { self.push_op(StyleOp::BreakInside(b)); }
+    #[inline] fn set_box_decoration_break(&mut self, b: BoxDecorationBreak) { self.push_op(StyleOp::BoxDecorationBreak(b)); }
+    #[inline] fn set_box_sizing(&mut self, b: BoxSizing) { self.push_op(StyleOp::BoxSizing(b)); }
+    #[inline] fn set_display(&mut self, d: Display) { self.push_op(StyleOp::Display(d)); }
+    #[inline] fn set_visibility(&mut self, v: Visibility) { self.push_op(StyleOp::Visibility(v)); }
+    #[inline] fn set_float(&mut self, f: Float) { self.push_op(StyleOp::Float(f)); }
+    #[inline] fn set_clear(&mut self, c: Clear) { self.push_op(StyleOp::Clear(c)); }
+    #[inline] fn set_isolation(&mut self, i: Isolation) { self.push_op(StyleOp::Isolation(i)); }
+    #[inline] fn set_object_fit(&mut self, f: ObjectFit) { self.push_op(StyleOp::ObjectFit(f)); }
+    #[inline] fn set_object_position(&mut self, p: ObjectPosition) { self.push_op(StyleOp::ObjectPosition(p)); }
+    #[inline] fn set_flex_direction(&mut self, dir: FlexDirection) { self.push_op(StyleOp::FlexDirection(dir)); }
+    #[inline] fn set_flex_wrap(&mut self, wrap: FlexWrap) { self.push_op(StyleOp::FlexWrap(wrap)); }
+    #[inline] fn set_flex_basis(&mut self, basis: IssLength) { self.push_op(StyleOp::FlexBasis(basis)); }
+    #[inline] fn set_flex_grow(&mut self, grow: f32) { self.push_op(StyleOp::FlexGrow(grow)); }
+    #[inline] fn set_flex_shrink(&mut self, shrink: f32) { self.push_op(StyleOp::FlexShrink(shrink)); }
+    #[inline]
     fn set_flex_shorthand(&mut self, grow: f32, shrink: f32, basis: IssLength) {
-        self.flex_grow = Some(grow);
-        self.flex_shrink = Some(shrink);
-        self.flex_basis = Some(basis);
+        self.push_op(StyleOp::FlexGrow(grow));
+        self.push_op(StyleOp::FlexShrink(shrink));
+        self.push_op(StyleOp::FlexBasis(basis));
     }
-    fn set_order(&mut self, order: i32) {
-        self.order = Some(order);
-    }
+    #[inline] fn set_order(&mut self, order: i32) { self.push_op(StyleOp::Order(order)); }
+    #[inline]
     fn set_grid_template_columns(&mut self, tpl: GridTemplate) {
-        self.display_grid = true;
-        self.grid_template_columns = Some(tpl);
+        match tpl {
+            GridTemplate::None => self.push_op(StyleOp::GridColsNone),
+            GridTemplate::Subgrid => self.push_op(StyleOp::GridColsSubgrid),
+            GridTemplate::RepeatEqual(n) => self.push_op(StyleOp::GridColsRepeat(n)),
+            GridTemplate::Tracks { tracks, len } => {
+                self.push_op(StyleOp::GridColsResetTracks);
+                for &tr in tracks.iter().take(len as usize) {
+                    self.push_op(StyleOp::GridColsPushTrack(tr));
+                }
+            }
+        }
     }
+    #[inline]
     fn set_grid_template_rows(&mut self, tpl: GridTemplate) {
-        self.display_grid = true;
-        self.grid_template_rows = Some(tpl);
+        match tpl {
+            GridTemplate::None => self.push_op(StyleOp::GridRowsNone),
+            GridTemplate::Subgrid => self.push_op(StyleOp::GridRowsSubgrid),
+            GridTemplate::RepeatEqual(n) => self.push_op(StyleOp::GridRowsRepeat(n)),
+            GridTemplate::Tracks { tracks, len } => {
+                self.push_op(StyleOp::GridRowsResetTracks);
+                for &tr in tracks.iter().take(len as usize) {
+                    self.push_op(StyleOp::GridRowsPushTrack(tr));
+                }
+            }
+        }
     }
+    #[inline]
     fn set_grid_col(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
-        if let Some(s) = start {
-            self.grid_col_start = Some(s);
-        }
-        if let Some(e) = end {
-            self.grid_col_end = Some(e);
-        }
+        if let Some(s) = start { self.push_op(StyleOp::GridColStart(s)); }
+        if let Some(e) = end { self.push_op(StyleOp::GridColEnd(e)); }
     }
+    #[inline]
     fn set_grid_row(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
-        if let Some(s) = start {
-            self.grid_row_start = Some(s);
-        }
-        if let Some(e) = end {
-            self.grid_row_end = Some(e);
-        }
+        if let Some(s) = start { self.push_op(StyleOp::GridRowStart(s)); }
+        if let Some(e) = end { self.push_op(StyleOp::GridRowEnd(e)); }
     }
-    fn set_grid_auto_flow(&mut self, flow: GridAutoFlow) {
-        self.grid_auto_flow = Some(flow);
-    }
-    fn set_grid_auto_columns(&mut self, track: GridTrack) {
-        self.grid_auto_columns = Some(track);
-    }
-    fn set_grid_auto_rows(&mut self, track: GridTrack) {
-        self.grid_auto_rows = Some(track);
-    }
-    fn set_justify_content(&mut self, j: JustifyContent) {
-        self.justify_content = Some(j);
-    }
-    fn set_justify_items(&mut self, ji: JustifyItems) {
-        self.justify_items = Some(ji);
-    }
-    fn set_justify_self(&mut self, js: JustifySelf) {
-        self.justify_self = Some(js);
-    }
-    fn set_align_content(&mut self, ac: AlignContent) {
-        self.align_content = Some(ac);
-    }
-    fn set_align_items(&mut self, a: AlignItems) {
-        self.align_items = Some(a);
-    }
-    fn set_align_self(&mut self, aself: AlignSelf) {
-        self.align_self = Some(aself);
-    }
+    #[inline] fn set_grid_auto_flow(&mut self, flow: GridAutoFlow) { self.push_op(StyleOp::GridAutoFlow(flow)); }
+    #[inline] fn set_grid_auto_columns(&mut self, track: GridTrack) { self.push_op(StyleOp::GridAutoColumns(CompactGridTrack::from_track(track))); }
+    #[inline] fn set_grid_auto_rows(&mut self, track: GridTrack) { self.push_op(StyleOp::GridAutoRows(CompactGridTrack::from_track(track))); }
+    #[inline] fn set_justify_content(&mut self, j: JustifyContent) { self.push_op(StyleOp::JustifyContent(j)); }
+    #[inline] fn set_justify_items(&mut self, ji: JustifyItems) { self.push_op(StyleOp::JustifyItems(ji)); }
+    #[inline] fn set_justify_self(&mut self, js: JustifySelf) { self.push_op(StyleOp::JustifySelf(js)); }
+    #[inline] fn set_align_content(&mut self, ac: AlignContent) { self.push_op(StyleOp::AlignContent(ac)); }
+    #[inline] fn set_align_items(&mut self, a: AlignItems) { self.push_op(StyleOp::AlignItems(a)); }
+    #[inline] fn set_align_self(&mut self, aself: AlignSelf) { self.push_op(StyleOp::AlignSelf(aself)); }
+    #[inline]
     fn set_overflow(&mut self, x: Option<Overflow>, y: Option<Overflow>) {
-        if let Some(v) = x { self.overflow_x = Some(v); }
-        if let Some(v) = y { self.overflow_y = Some(v); }
+        if let Some(v) = x { self.push_op(StyleOp::OverflowX(v)); }
+        if let Some(v) = y { self.push_op(StyleOp::OverflowY(v)); }
     }
+    #[inline]
     fn set_overscroll(&mut self, x: Option<OverscrollBehavior>, y: Option<OverscrollBehavior>) {
-        if let Some(v) = x { self.overscroll_x = Some(v); }
-        if let Some(v) = y { self.overscroll_y = Some(v); }
+        if let Some(v) = x { self.push_op(StyleOp::OverscrollX(v)); }
+        if let Some(v) = y { self.push_op(StyleOp::OverscrollY(v)); }
     }
-    fn set_position(&mut self, p: Position) { self.position = Some(p); }
+    #[inline] fn set_position(&mut self, p: Position) { self.push_op(StyleOp::Position(p)); }
+    #[inline]
     fn set_pos(
         &mut self,
         t: Option<IssOffset>,
@@ -274,238 +222,113 @@ impl StyleTarget for IssStyle {
         b: Option<IssOffset>,
         l: Option<IssOffset>,
     ) {
-        if let Some(v) = t { self.pos_top = Some(v); }
-        if let Some(v) = r { self.pos_right = Some(v); }
-        if let Some(v) = b { self.pos_bottom = Some(v); }
-        if let Some(v) = l { self.pos_left = Some(v); }
+        if let Some(v) = t { self.push_op(StyleOp::PosTop(v)); }
+        if let Some(v) = r { self.push_op(StyleOp::PosRight(v)); }
+        if let Some(v) = b { self.push_op(StyleOp::PosBottom(v)); }
+        if let Some(v) = l { self.push_op(StyleOp::PosLeft(v)); }
     }
-    fn set_z_index(&mut self, z: ZIndex) { self.z_index = Some(z); }
-    fn set_bg(&mut self, c: IssColor) { self.bg = Some(c); }
-    fn set_opacity(&mut self, op: f32) { self.opacity = Some(op); }
+    #[inline] fn set_z_index(&mut self, z: ZIndex) { self.push_op(StyleOp::ZIndex(z)); }
+    #[inline] fn set_bg(&mut self, c: IssColor) { self.push_op(StyleOp::Bg(c)); }
+    #[inline] fn set_opacity(&mut self, op: f32) { self.push_op(StyleOp::Opacity(op)); }
+    #[inline]
     fn set_border_widths(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
-        if let Some(v) = t { self.border_top = Some(v); }
-        if let Some(v) = r { self.border_right = Some(v); }
-        if let Some(v) = b { self.border_bottom = Some(v); }
-        if let Some(v) = l { self.border_left = Some(v); }
-    }
-    fn set_border_color(&mut self, c: IssColor) { self.border_color = Some(c); }
-    fn set_border_radius_corners(&mut self, corners: [Option<f32>; 4]) {
-        let mut cur = self.border_radius.unwrap_or([0.0; 4]);
-        for (i, opt) in corners.iter().enumerate() {
-            if let Some(r) = opt {
-                cur[i] = *r;
+        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
+            if tv == rv && rv == bv && bv == lv {
+                self.push_op(StyleOp::BorderWidth { mask: 0b1111, px: tv });
+                return;
             }
         }
-        self.border_radius = Some(cur);
+        if let Some(v) = t { self.push_op(StyleOp::BorderWidth { mask: 0b0001, px: v }); }
+        if let Some(v) = r { self.push_op(StyleOp::BorderWidth { mask: 0b0010, px: v }); }
+        if let Some(v) = b { self.push_op(StyleOp::BorderWidth { mask: 0b0100, px: v }); }
+        if let Some(v) = l { self.push_op(StyleOp::BorderWidth { mask: 0b1000, px: v }); }
     }
-    fn set_ring_width(&mut self, w: f32) { self.ring_width = Some(w); }
-    fn set_ring_color(&mut self, c: IssColor) { self.ring_color = Some(c); }
-    fn set_divide_x(&mut self, w: f32) { self.divide_x = Some(w); }
-    fn set_divide_y(&mut self, w: f32) { self.divide_y = Some(w); }
-    fn set_divide_color(&mut self, c: IssColor) { self.divide_color = Some(c); }
+    #[inline] fn set_border_color(&mut self, c: IssColor) { self.push_op(StyleOp::BorderColor(c)); }
+    #[inline]
+    fn set_border_radius_corners(&mut self, corners: [Option<f32>; 4]) {
+        let mut mask = 0u8;
+        let mut first_val: Option<f32> = None;
+        let mut same = true;
+        for (i, &opt) in corners.iter().enumerate() {
+            if let Some(v) = opt {
+                mask |= 1u8 << i;
+                match first_val {
+                    None => first_val = Some(v),
+                    Some(fv) if (fv - v).abs() > 1e-5 => same = false,
+                    _ => {}
+                }
+            }
+        }
+        if mask == 0 {
+            return;
+        }
+        if same {
+            if let Some(px) = first_val {
+                self.push_op(StyleOp::BorderRadius { mask, px });
+                return;
+            }
+        }
+        for (i, &opt) in corners.iter().enumerate() {
+            if let Some(px) = opt {
+                self.push_op(StyleOp::BorderRadius { mask: 1u8 << i, px });
+            }
+        }
+    }
+    #[inline] fn set_ring_width(&mut self, w: f32) { self.push_op(StyleOp::RingWidth(w)); }
+    #[inline] fn set_ring_color(&mut self, c: IssColor) { self.push_op(StyleOp::RingColor(c)); }
+    #[inline] fn set_divide_x(&mut self, w: f32) { self.push_op(StyleOp::DivideX(w)); }
+    #[inline] fn set_divide_y(&mut self, w: f32) { self.push_op(StyleOp::DivideY(w)); }
+    #[inline] fn set_divide_color(&mut self, c: IssColor) { self.push_op(StyleOp::DivideColor(c)); }
+    #[inline]
     fn set_font_size(&mut self, sz: f32, paired_lh: Option<f32>) {
-        self.font_size = Some(sz);
-        self.paired_line_height = paired_lh;
+        self.push_op(StyleOp::FontSize {
+            px: sz,
+            paired_lh_idx: encode_paired_line_height(paired_lh),
+        });
     }
-    fn set_line_height(&mut self, lh: LineHeight) { self.line_height = Some(lh); }
-    fn set_font_weight(&mut self, fw: FontWeight) { self.font_weight = Some(fw); }
-    fn set_font_family(&mut self, ff: FontFamily) { self.font_family = Some(ff); }
-    fn set_text_color(&mut self, c: IssColor) { self.text_color = Some(c); }
-    fn set_text_align(&mut self, ta: TextAlign) { self.text_align = Some(ta); }
-    fn set_whitespace_nowrap(&mut self) { self.whitespace_nowrap = true; }
-    fn set_truncate(&mut self) {
-        self.truncate = true;
-        self.whitespace_nowrap = true;
-    }
-    fn set_shadow(&mut self, sh: ShadowPreset) { self.shadow = Some(sh); }
+    #[inline] fn set_line_height(&mut self, lh: LineHeight) { self.push_op(StyleOp::LineHeight(lh)); }
+    #[inline] fn set_font_weight(&mut self, fw: FontWeight) { self.push_op(StyleOp::FontWeight(fw)); }
+    #[inline] fn set_font_family(&mut self, ff: FontFamily) { self.push_op(StyleOp::FontFamily(ff)); }
+    #[inline] fn set_text_color(&mut self, c: IssColor) { self.push_op(StyleOp::TextColor(c)); }
+    #[inline] fn set_text_align(&mut self, ta: TextAlign) { self.push_op(StyleOp::TextAlign(ta)); }
+    #[inline] fn set_whitespace_nowrap(&mut self) { self.push_op(StyleOp::WhitespaceNowrap); }
+    #[inline] fn set_truncate(&mut self) { self.push_op(StyleOp::Truncate); }
+    #[inline] fn set_shadow(&mut self, sh: ShadowPreset) { self.push_op(StyleOp::Shadow(sh)); }
+    #[inline]
     fn apply_glass(&mut self, preset: &str) -> bool {
-        apply_glass_preset(self, preset)
+        apply_glass_preset_sink(self, preset)
     }
 }
 
-impl StyleTarget for StylePatch {
-    fn set_pad(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
-        if let Some(v) = t { self.pad_top = Some(v); }
-        if let Some(v) = r { self.pad_right = Some(v); }
-        if let Some(v) = b { self.pad_bottom = Some(v); }
-        if let Some(v) = l { self.pad_left = Some(v); }
+impl StyleSink for IssStyle {
+    #[inline]
+    fn push_op(&mut self, op: StyleOp) {
+        self.apply_op(op);
     }
-    fn set_margin(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>, clear_x_auto: bool) {
-        if let Some(v) = t { self.margin_top = Some(v); }
-        if let Some(v) = r { self.margin_right = Some(v); }
-        if let Some(v) = b { self.margin_bottom = Some(v); }
-        if let Some(v) = l { self.margin_left = Some(v); }
-        if clear_x_auto { self.margin_x_auto = Some(false); }
+
+    #[inline]
+    fn push_variant_op(&mut self, key: VariantKey, op: StyleOp) {
+        self.variants.push(VariantEntry { key, op });
     }
-    fn set_margin_x_auto(&mut self) {
-        self.margin_x_auto = Some(true);
-        self.margin_left = None;
-        self.margin_right = None;
+}
+
+struct VariantSink<'a> {
+    key: VariantKey,
+    style: &'a mut IssStyle,
+}
+
+impl<'a> StyleSink for VariantSink<'a> {
+    #[inline]
+    fn push_op(&mut self, op: StyleOp) {
+        self.style.variants.push(VariantEntry { key: self.key, op });
     }
-    fn set_gap(&mut self, x: Option<f32>, y: Option<f32>) {
-        if let Some(v) = x { self.gap_x = Some(v); }
-        if let Some(v) = y { self.gap_y = Some(v); }
-    }
-    fn set_width(&mut self, len: IssLength) { self.width = Some(len); }
-    fn set_height(&mut self, len: IssLength) { self.height = Some(len); }
-    fn set_min_width(&mut self, len: IssLength) { self.min_width = Some(len); }
-    fn set_max_width(&mut self, len: IssLength) { self.max_width = Some(len); }
-    fn set_min_height(&mut self, len: IssLength) { self.min_height = Some(len); }
-    fn set_max_height(&mut self, len: IssLength) { self.max_height = Some(len); }
-    fn set_aspect_ratio(&mut self, ar: AspectRatio) { self.aspect_ratio = Some(ar); }
-    fn set_columns(&mut self, cols: Columns) { self.columns = Some(cols); }
-    fn set_break_before(&mut self, b: BreakEdge) { self.break_before = Some(b); }
-    fn set_break_after(&mut self, b: BreakEdge) { self.break_after = Some(b); }
-    fn set_break_inside(&mut self, b: BreakInside) { self.break_inside = Some(b); }
-    fn set_box_decoration_break(&mut self, b: BoxDecorationBreak) { self.box_decoration_break = Some(b); }
-    fn set_box_sizing(&mut self, b: BoxSizing) { self.box_sizing = Some(b); }
-    fn set_display(&mut self, d: Display) {
-        self.display = Some(d);
-        self.display_flex = Some(matches!(d, Display::Flex | Display::InlineFlex));
-        self.display_grid = Some(matches!(d, Display::Grid | Display::InlineGrid));
-    }
-    fn set_visibility(&mut self, v: Visibility) { self.visibility = Some(v); }
-    fn set_float(&mut self, f: Float) { self.float = Some(f); }
-    fn set_clear(&mut self, c: Clear) { self.clear = Some(c); }
-    fn set_isolation(&mut self, i: Isolation) { self.isolation = Some(i); }
-    fn set_object_fit(&mut self, f: ObjectFit) { self.object_fit = Some(f); }
-    fn set_object_position(&mut self, p: ObjectPosition) { self.object_position = Some(p); }
-    fn set_flex_direction(&mut self, dir: FlexDirection) {
-        self.display_flex = Some(true);
-        self.flex_direction = Some(dir);
-    }
-    fn set_flex_wrap(&mut self, wrap: FlexWrap) {
-        self.display_flex = Some(true);
-        self.flex_wrap = Some(wrap);
-    }
-    fn set_flex_basis(&mut self, basis: IssLength) {
-        self.flex_basis = Some(basis);
-    }
-    fn set_flex_grow(&mut self, grow: f32) {
-        self.flex_grow = Some(grow);
-    }
-    fn set_flex_shrink(&mut self, shrink: f32) {
-        self.flex_shrink = Some(shrink);
-    }
-    fn set_flex_shorthand(&mut self, grow: f32, shrink: f32, basis: IssLength) {
-        self.flex_grow = Some(grow);
-        self.flex_shrink = Some(shrink);
-        self.flex_basis = Some(basis);
-    }
-    fn set_order(&mut self, order: i32) {
-        self.order = Some(order);
-    }
-    fn set_grid_template_columns(&mut self, tpl: GridTemplate) {
-        self.display_grid = Some(true);
-        self.grid_template_columns = Some(tpl);
-    }
-    fn set_grid_template_rows(&mut self, tpl: GridTemplate) {
-        self.display_grid = Some(true);
-        self.grid_template_rows = Some(tpl);
-    }
-    fn set_grid_col(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
-        if let Some(s) = start {
-            self.grid_col_start = Some(s);
-        }
-        if let Some(e) = end {
-            self.grid_col_end = Some(e);
-        }
-    }
-    fn set_grid_row(&mut self, start: Option<GridLine>, end: Option<GridLine>) {
-        if let Some(s) = start {
-            self.grid_row_start = Some(s);
-        }
-        if let Some(e) = end {
-            self.grid_row_end = Some(e);
-        }
-    }
-    fn set_grid_auto_flow(&mut self, flow: GridAutoFlow) {
-        self.grid_auto_flow = Some(flow);
-    }
-    fn set_grid_auto_columns(&mut self, track: GridTrack) {
-        self.grid_auto_columns = Some(track);
-    }
-    fn set_grid_auto_rows(&mut self, track: GridTrack) {
-        self.grid_auto_rows = Some(track);
-    }
-    fn set_justify_content(&mut self, j: JustifyContent) {
-        self.justify_content = Some(j);
-    }
-    fn set_justify_items(&mut self, ji: JustifyItems) {
-        self.justify_items = Some(ji);
-    }
-    fn set_justify_self(&mut self, js: JustifySelf) {
-        self.justify_self = Some(js);
-    }
-    fn set_align_content(&mut self, ac: AlignContent) {
-        self.align_content = Some(ac);
-    }
-    fn set_align_items(&mut self, a: AlignItems) {
-        self.align_items = Some(a);
-    }
-    fn set_align_self(&mut self, aself: AlignSelf) {
-        self.align_self = Some(aself);
-    }
-    fn set_overflow(&mut self, x: Option<Overflow>, y: Option<Overflow>) {
-        if let Some(v) = x { self.overflow_x = Some(v); }
-        if let Some(v) = y { self.overflow_y = Some(v); }
-    }
-    fn set_overscroll(&mut self, x: Option<OverscrollBehavior>, y: Option<OverscrollBehavior>) {
-        if let Some(v) = x { self.overscroll_x = Some(v); }
-        if let Some(v) = y { self.overscroll_y = Some(v); }
-    }
-    fn set_position(&mut self, p: Position) { self.position = Some(p); }
-    fn set_pos(
-        &mut self,
-        t: Option<IssOffset>,
-        r: Option<IssOffset>,
-        b: Option<IssOffset>,
-        l: Option<IssOffset>,
-    ) {
-        if let Some(v) = t { self.pos_top = Some(v); }
-        if let Some(v) = r { self.pos_right = Some(v); }
-        if let Some(v) = b { self.pos_bottom = Some(v); }
-        if let Some(v) = l { self.pos_left = Some(v); }
-    }
-    fn set_z_index(&mut self, z: ZIndex) { self.z_index = Some(z); }
-    fn set_bg(&mut self, c: IssColor) { self.bg = Some(c); }
-    fn set_opacity(&mut self, op: f32) { self.opacity = Some(op); }
-    fn set_border_widths(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
-        if let Some(v) = t { self.border_top = Some(v); }
-        if let Some(v) = r { self.border_right = Some(v); }
-        if let Some(v) = b { self.border_bottom = Some(v); }
-        if let Some(v) = l { self.border_left = Some(v); }
-    }
-    fn set_border_color(&mut self, c: IssColor) { self.border_color = Some(c); }
-    fn set_border_radius_corners(&mut self, corners: [Option<f32>; 4]) {
-        for (i, opt) in corners.iter().enumerate() {
-            if let Some(r) = opt {
-                self.border_radius[i] = Some(*r);
-            }
-        }
-    }
-    fn set_ring_width(&mut self, w: f32) { self.ring_width = Some(w); }
-    fn set_ring_color(&mut self, c: IssColor) { self.ring_color = Some(c); }
-    fn set_divide_x(&mut self, w: f32) { self.divide_x = Some(w); }
-    fn set_divide_y(&mut self, w: f32) { self.divide_y = Some(w); }
-    fn set_divide_color(&mut self, c: IssColor) { self.divide_color = Some(c); }
-    fn set_font_size(&mut self, sz: f32, paired_lh: Option<f32>) {
-        self.font_size = Some(sz);
-        self.paired_line_height = paired_lh;
-    }
-    fn set_line_height(&mut self, lh: LineHeight) { self.line_height = Some(lh); }
-    fn set_font_weight(&mut self, fw: FontWeight) { self.font_weight = Some(fw); }
-    fn set_font_family(&mut self, ff: FontFamily) { self.font_family = Some(ff); }
-    fn set_text_color(&mut self, c: IssColor) { self.text_color = Some(c); }
-    fn set_text_align(&mut self, ta: TextAlign) { self.text_align = Some(ta); }
-    fn set_whitespace_nowrap(&mut self) { self.whitespace_nowrap = Some(true); }
-    fn set_truncate(&mut self) {
-        self.truncate = Some(true);
-        self.whitespace_nowrap = Some(true);
-    }
-    fn set_shadow(&mut self, sh: ShadowPreset) { self.shadow = Some(sh); }
-    fn apply_glass(&mut self, preset: &str) -> bool {
-        apply_glass_preset_patch(self, preset)
+
+    #[inline]
+    fn push_variant_op(&mut self, sub_key: VariantKey, op: StyleOp) {
+        self.style.variants.push(VariantEntry {
+            key: self.key.union(sub_key),
+            op,
+        });
     }
 }
 
@@ -520,151 +343,110 @@ pub fn parse_classes(input: &str) -> Result<IssStyle, ParseError> {
     Ok(style)
 }
 
-fn apply_token(style: &mut IssStyle, raw_token: &str) -> Result<(), ParseError> {
-    if let Some((prefix, rest)) = raw_token.split_once(':') {
-        if rest.is_empty() {
-            return Err(ParseError::unknown(raw_token));
-        }
-
-        // Responsive breakpoints: sm:, md:, lg:, xl:
-        match prefix {
-            "sm" => {
-                if rest.contains(':') {
-                    return Err(ParseError::unknown(raw_token));
-                }
-                let patch = style.sm.get_or_insert(StylePatch::EMPTY);
-                return apply_base_token(patch, rest, raw_token);
-            }
-            "md" => {
-                if rest.contains(':') {
-                    return Err(ParseError::unknown(raw_token));
-                }
-                let patch = style.md.get_or_insert(StylePatch::EMPTY);
-                return apply_base_token(patch, rest, raw_token);
-            }
-            "lg" => {
-                if rest.contains(':') {
-                    return Err(ParseError::unknown(raw_token));
-                }
-                let patch = style.lg.get_or_insert(StylePatch::EMPTY);
-                return apply_base_token(patch, rest, raw_token);
-            }
-            "xl" => {
-                if rest.contains(':') {
-                    return Err(ParseError::unknown(raw_token));
-                }
-                let patch = style.xl.get_or_insert(StylePatch::EMPTY);
-                return apply_base_token(patch, rest, raw_token);
-            }
-            "dark" => {
-                // Support `dark:hover:*`, `dark:active:*`, `dark:focus:*`, `dark:disabled:*`
-                if let Some((sub_prefix, sub_rest)) = rest.split_once(':') {
-                    if sub_rest.is_empty() || sub_rest.contains(':') {
-                        return Err(ParseError::unknown(raw_token));
-                    }
-                    let target = match sub_prefix {
-                        "hover" => &mut style.dark_hover,
-                        "active" => &mut style.dark_active,
-                        "focus" => &mut style.dark_focus,
-                        "disabled" => &mut style.dark_disabled,
-                        _ => return Err(ParseError::unknown(raw_token)),
-                    };
-                    return apply_state_token(target, sub_rest, raw_token);
-                }
-                let patch = style.dark.get_or_insert(StylePatch::EMPTY);
-                return apply_base_token(patch, rest, raw_token);
-            }
-            _ => {}
-        }
-
-        // Interactive state prefixes: hover:, active:, focus:, disabled:
-        let variant = match prefix {
-            "hover" => StateVariant::Hover,
-            "active" => StateVariant::Active,
-            "focus" => StateVariant::Focus,
-            "disabled" => StateVariant::Disabled,
-            _ => return Err(ParseError::unknown(raw_token)),
-        };
-        if rest.contains(':') {
-            return Err(ParseError::unknown(raw_token));
-        }
-        let target = match variant {
-            StateVariant::Hover => &mut style.hover,
-            StateVariant::Active => &mut style.active,
-            StateVariant::Focus => &mut style.focus,
-            StateVariant::Disabled => &mut style.disabled,
-        };
-        return apply_state_token(target, rest, raw_token);
+fn parse_variant_prefix(prefix: &str) -> Option<VariantKey> {
+    match prefix {
+        "sm" => Some(VariantKey::SM),
+        "md" => Some(VariantKey::MD),
+        "lg" => Some(VariantKey::LG),
+        "xl" => Some(VariantKey::XL),
+        "dark" => Some(VariantKey::DARK),
+        "hover" => Some(VariantKey::HOVER),
+        "active" => Some(VariantKey::ACTIVE),
+        "focus" => Some(VariantKey::FOCUS),
+        "disabled" => Some(VariantKey::DISABLED),
+        _ => None,
     }
-
-    apply_base_token(style, raw_token, raw_token)
 }
 
-fn apply_state_token(
-    state: &mut StateStyle,
+fn apply_token(style: &mut IssStyle, raw_token: &str) -> Result<(), ParseError> {
+    let mut key = VariantKey::BASE;
+    let mut rest = raw_token;
+
+    while let Some((prefix, next)) = rest.split_once(':') {
+        if next.is_empty() {
+            return Err(ParseError::unknown(raw_token));
+        }
+        let Some(flag) = parse_variant_prefix(prefix) else {
+            return Err(ParseError::unknown(raw_token));
+        };
+        if key.contains(flag) {
+            return Err(ParseError::unknown(raw_token));
+        }
+        key = key.union(flag);
+        rest = next;
+    }
+
+    if key == VariantKey::BASE {
+        return apply_base_token(style, rest, raw_token);
+    }
+
+    let mut sink = VariantSink { key, style };
+    if key.has_states() {
+        apply_state_token(&mut sink, rest, raw_token)
+    } else {
+        apply_base_token(&mut sink, rest, raw_token)
+    }
+}
+
+fn apply_state_token<T: StyleSink>(
+    sink: &mut T,
     token: &str,
     raw_token: &str,
 ) -> Result<(), ParseError> {
     if let Some(rest) = token.strip_prefix("bg-") {
         let color = parse_color_token(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        state.bg = Some(color);
+        sink.set_bg(color);
         return Ok(());
     }
     if let Some(rest) = token.strip_prefix("text-") {
         if let Some(color) = parse_color_token(rest) {
-            state.text_color = Some(color);
+            sink.set_text_color(color);
             return Ok(());
         }
         return Err(ParseError::unknown(raw_token));
     }
     if token == "border" {
-        state.border_width = Some(1.0);
+        sink.set_border_widths(Some(1.0), Some(1.0), Some(1.0), Some(1.0));
         return Ok(());
     }
     if let Some(rest) = token.strip_prefix("border-") {
         if let Some(w) = parse_border_width(rest) {
-            state.border_width = Some(w);
+            sink.set_border_widths(Some(w), Some(w), Some(w), Some(w));
             return Ok(());
         }
         if let Some(color) = parse_color_token(rest) {
-            state.border_color = Some(color);
+            sink.set_border_color(color);
             return Ok(());
         }
         return Err(ParseError::unknown(raw_token));
     }
     if token == "ring" {
-        state.ring_width = Some(1.0);
+        sink.set_ring_width(1.0);
         return Ok(());
     }
     if let Some(rest) = token.strip_prefix("ring-") {
         if let Some(w) = parse_ring_width(rest) {
-            state.ring_width = Some(w);
+            sink.set_ring_width(w);
             return Ok(());
         }
         if let Some(color) = parse_color_token(rest) {
-            state.ring_color = Some(color);
+            sink.set_ring_color(color);
             return Ok(());
         }
         return Err(ParseError::unknown(raw_token));
     }
     if let Some(corners) = parse_rounded_token(token) {
-        let mut cur = state.border_radius.unwrap_or([0.0; 4]);
-        for (i, opt) in corners.iter().enumerate() {
-            if let Some(r) = opt {
-                cur[i] = *r;
-            }
-        }
-        state.border_radius = Some(cur);
+        sink.set_border_radius_corners(corners);
         return Ok(());
     }
     if let Some(rest) = token.strip_prefix("shadow-") {
         let sh = parse_shadow(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        state.shadow = Some(sh);
+        sink.set_shadow(sh);
         return Ok(());
     }
     if let Some(rest) = token.strip_prefix("opacity-") {
         let op = parse_opacity(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        state.opacity = Some(op);
+        sink.set_opacity(op);
         return Ok(());
     }
 
@@ -672,162 +454,79 @@ fn apply_state_token(
 }
 
 /// Applies ISS Desktop Extension glass presets (calibrated for `wgpu` linear-sRGB compositing).
-pub(crate) fn apply_glass_preset(style: &mut IssStyle, preset: &str) -> bool {
+pub(crate) fn apply_glass_preset_sink<T: StyleSink + ?Sized>(sink: &mut T, preset: &str) -> bool {
     match preset {
         "glass-sheet-dark" => {
-            style.bg = Some(IssColor::rgba(8, 10, 18, 143)); // 0.56 linear
+            sink.push_op(StyleOp::Bg(IssColor::rgba(8, 10, 18, 143)));
             true
         }
         "glass-sheet-light" => {
-            style.bg = Some(IssColor::rgba(255, 255, 255, 6)); // 0.025 linear
+            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 6)));
             true
         }
         "glass-sidebar" => {
-            style.bg = Some(IssColor::rgba(4, 6, 14, 87)); // 0.34 linear
-            style.border_radius = Some([16.0; 4]);
+            sink.push_op(StyleOp::Bg(IssColor::rgba(4, 6, 14, 87)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 16.0 });
             true
         }
         "glass-pane-dark" => {
-            style.bg = Some(IssColor::rgba(220, 228, 255, 8)); // 0.032 linear
-            style.border_radius = Some([16.0; 4]);
+            sink.push_op(StyleOp::Bg(IssColor::rgba(220, 228, 255, 8)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 16.0 });
             true
         }
         "glass-pane-light" => {
-            style.bg = Some(IssColor::rgba(255, 255, 255, 29)); // 0.115 linear
-            style.border_radius = Some([16.0; 4]);
+            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 29)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 16.0 });
             true
         }
         "glass-card-dark" => {
-            style.bg = Some(IssColor::rgba(220, 228, 255, 10)); // 0.038 linear
-            style.border_top = Some(1.0);
-            style.border_right = Some(1.0);
-            style.border_bottom = Some(1.0);
-            style.border_left = Some(1.0);
-            style.border_color = Some(IssColor::rgba(255, 255, 255, 26)); // 0.10 hairline
-            style.border_radius = Some([12.0; 4]);
+            sink.push_op(StyleOp::Bg(IssColor::rgba(220, 228, 255, 10)));
+            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
+            sink.push_op(StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 26)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 12.0 });
             true
         }
         "glass-card-light" => {
-            style.bg = Some(IssColor::rgba(255, 255, 255, 36)); // 0.14 linear
-            style.border_top = Some(1.0);
-            style.border_right = Some(1.0);
-            style.border_bottom = Some(1.0);
-            style.border_left = Some(1.0);
-            style.border_color = Some(IssColor::rgba(20, 20, 26, 23)); // 0.09 hairline
-            style.border_radius = Some([12.0; 4]);
+            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 36)));
+            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
+            sink.push_op(StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 23)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 12.0 });
             true
         }
         "glass-input-dark" => {
-            style.bg = Some(IssColor::rgba(6, 8, 14, 87)); // 0.34 linear
-            style.border_top = Some(1.0);
-            style.border_right = Some(1.0);
-            style.border_bottom = Some(1.0);
-            style.border_left = Some(1.0);
-            style.border_color = Some(IssColor::rgba(255, 255, 255, 36)); // 0.14
-            style.border_radius = Some([10.0; 4]);
-            style.text_color = Some(IssColor::rgba(245, 245, 248, 255));
-            style.hover.bg = Some(IssColor::rgba(6, 8, 14, 107)); // 0.42
-            style.hover.border_color = Some(IssColor::rgba(255, 255, 255, 56)); // 0.22
-            style.focus.bg = Some(IssColor::rgba(6, 8, 14, 122)); // 0.48
-            style.focus.border_width = Some(1.25);
-            style.focus.border_color = Some(IssColor::rgba(245, 224, 39, 166)); // 0.65
-            style.disabled.bg = Some(IssColor::rgba(6, 8, 14, 56)); // 0.22
-            style.disabled.border_color = Some(IssColor::rgba(255, 255, 255, 20)); // 0.08
+            sink.push_op(StyleOp::Bg(IssColor::rgba(6, 8, 14, 87)));
+            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
+            sink.push_op(StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 36)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 10.0 });
+            sink.push_op(StyleOp::TextColor(IssColor::rgba(245, 245, 248, 255)));
+            sink.push_variant_op(VariantKey::HOVER, StyleOp::Bg(IssColor::rgba(6, 8, 14, 107)));
+            sink.push_variant_op(VariantKey::HOVER, StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 56)));
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::Bg(IssColor::rgba(6, 8, 14, 122)));
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::BorderWidth { mask: 0b1111, px: 1.25 });
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::BorderColor(IssColor::rgba(245, 224, 39, 166)));
+            sink.push_variant_op(VariantKey::DISABLED, StyleOp::Bg(IssColor::rgba(6, 8, 14, 56)));
+            sink.push_variant_op(VariantKey::DISABLED, StyleOp::BorderColor(IssColor::rgba(255, 255, 255, 20)));
             true
         }
         "glass-input-light" => {
-            style.bg = Some(IssColor::rgba(255, 255, 255, 46)); // 0.18 linear
-            style.border_top = Some(1.0);
-            style.border_right = Some(1.0);
-            style.border_bottom = Some(1.0);
-            style.border_left = Some(1.0);
-            style.border_color = Some(IssColor::rgba(20, 20, 26, 31)); // 0.12
-            style.border_radius = Some([10.0; 4]);
-            style.text_color = Some(IssColor::rgba(20, 20, 26, 255));
-            style.hover.bg = Some(IssColor::rgba(255, 255, 255, 71)); // 0.28
-            style.hover.border_color = Some(IssColor::rgba(20, 20, 26, 46)); // 0.18
-            style.focus.bg = Some(IssColor::rgba(255, 255, 255, 92)); // 0.36
-            style.focus.border_color = Some(IssColor::rgba(20, 20, 26, 66)); // 0.26
-            style.disabled.bg = Some(IssColor::rgba(255, 255, 255, 31)); // 0.12
-            style.disabled.border_color = Some(IssColor::rgba(20, 20, 26, 20)); // 0.08
+            sink.push_op(StyleOp::Bg(IssColor::rgba(255, 255, 255, 46)));
+            sink.push_op(StyleOp::BorderWidth { mask: 0b1111, px: 1.0 });
+            sink.push_op(StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 31)));
+            sink.push_op(StyleOp::BorderRadius { mask: 0b1111, px: 10.0 });
+            sink.push_op(StyleOp::TextColor(IssColor::rgba(20, 20, 26, 255)));
+            sink.push_variant_op(VariantKey::HOVER, StyleOp::Bg(IssColor::rgba(255, 255, 255, 71)));
+            sink.push_variant_op(VariantKey::HOVER, StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 46)));
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::Bg(IssColor::rgba(255, 255, 255, 92)));
+            sink.push_variant_op(VariantKey::FOCUS, StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 66)));
+            sink.push_variant_op(VariantKey::DISABLED, StyleOp::Bg(IssColor::rgba(255, 255, 255, 31)));
+            sink.push_variant_op(VariantKey::DISABLED, StyleOp::BorderColor(IssColor::rgba(20, 20, 26, 20)));
             true
         }
         _ => false,
     }
 }
 
-pub(crate) fn apply_glass_preset_patch(patch: &mut StylePatch, preset: &str) -> bool {
-    match preset {
-        "glass-sheet-dark" => {
-            patch.bg = Some(IssColor::rgba(8, 10, 18, 143));
-            true
-        }
-        "glass-sheet-light" => {
-            patch.bg = Some(IssColor::rgba(255, 255, 255, 6));
-            true
-        }
-        "glass-sidebar" => {
-            patch.bg = Some(IssColor::rgba(4, 6, 14, 87));
-            patch.border_radius = [Some(16.0); 4];
-            true
-        }
-        "glass-pane-dark" => {
-            patch.bg = Some(IssColor::rgba(220, 228, 255, 8));
-            patch.border_radius = [Some(16.0); 4];
-            true
-        }
-        "glass-pane-light" => {
-            patch.bg = Some(IssColor::rgba(255, 255, 255, 29));
-            patch.border_radius = [Some(16.0); 4];
-            true
-        }
-        "glass-card-dark" => {
-            patch.bg = Some(IssColor::rgba(220, 228, 255, 10));
-            patch.border_top = Some(1.0);
-            patch.border_right = Some(1.0);
-            patch.border_bottom = Some(1.0);
-            patch.border_left = Some(1.0);
-            patch.border_color = Some(IssColor::rgba(255, 255, 255, 26));
-            patch.border_radius = [Some(12.0); 4];
-            true
-        }
-        "glass-card-light" => {
-            patch.bg = Some(IssColor::rgba(255, 255, 255, 36));
-            patch.border_top = Some(1.0);
-            patch.border_right = Some(1.0);
-            patch.border_bottom = Some(1.0);
-            patch.border_left = Some(1.0);
-            patch.border_color = Some(IssColor::rgba(20, 20, 26, 23));
-            patch.border_radius = [Some(12.0); 4];
-            true
-        }
-        "glass-input-dark" => {
-            patch.bg = Some(IssColor::rgba(6, 8, 14, 87));
-            patch.border_top = Some(1.0);
-            patch.border_right = Some(1.0);
-            patch.border_bottom = Some(1.0);
-            patch.border_left = Some(1.0);
-            patch.border_color = Some(IssColor::rgba(255, 255, 255, 36));
-            patch.border_radius = [Some(10.0); 4];
-            patch.text_color = Some(IssColor::rgba(245, 245, 248, 255));
-            true
-        }
-        "glass-input-light" => {
-            patch.bg = Some(IssColor::rgba(255, 255, 255, 46));
-            patch.border_top = Some(1.0);
-            patch.border_right = Some(1.0);
-            patch.border_bottom = Some(1.0);
-            patch.border_left = Some(1.0);
-            patch.border_color = Some(IssColor::rgba(20, 20, 26, 31));
-            patch.border_radius = [Some(10.0); 4];
-            patch.text_color = Some(IssColor::rgba(20, 20, 26, 255));
-            true
-        }
-        _ => false,
-    }
-}
-
-fn apply_base_token<T: StyleTarget>(
+fn apply_base_token<T: StyleSink>(
     style: &mut T,
     token: &str,
     raw_token: &str,

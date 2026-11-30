@@ -1,0 +1,1369 @@
+//! Unified single-allocation [`IssBox`] widget consolidating all custom ISS layout, surface,
+//! clipping, ring, sizing, aspect-ratio, margin, visibility, isolation, positioning, and
+//! container-item metadata features into ONE `Box<dyn Widget>` allocation (instead of 4 to 8
+//! nested wrapper widgets).
+
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::overlay;
+use iced::advanced::renderer;
+use iced::advanced::widget::tree::{self, Tree};
+use iced::advanced::widget::Operation;
+use iced::advanced::{Clipboard, Shell, Widget};
+use iced::alignment;
+use iced::border::Border;
+use iced::{
+    event, mouse, Background, Color, Element, Event, Length, Padding, Point, Rectangle, Shadow,
+    Size, Vector,
+};
+
+use iss_core::{
+    BreakEdge, BreakInside, Clear, Float, IssLength, IssOffset, OverscrollBehavior, Visibility,
+};
+
+use crate::decorators::{
+    clamp_radii_to_clip_stack, corners_to_radius, current_z_pass, has_active_rounded_clip,
+    subtree_has_escaping_z, ChildClampRadiusGuard, RoundedClipGuard, RoundedClipRect, ZPassGuard,
+};
+use crate::flex_grid::FlexGridItemMeta;
+
+/// Unified tree state stored on [`IssBox`] and read directly by [`crate::IssFlex`],
+/// [`crate::IssGrid`], [`crate::IssColumns`], [`crate::IssFloatFlow`], and
+/// [`crate::decorators::IssStack`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct IssItemMeta {
+    pub(crate) has_position: bool,
+    pub(crate) is_relative: bool,
+    pub(crate) z_index: i16,
+    pub(crate) z_explicit: bool,
+    pub(crate) isolated: bool,
+    pub(crate) float: Option<Float>,
+    pub(crate) clear: Option<Clear>,
+    pub(crate) break_before: Option<BreakEdge>,
+    pub(crate) break_after: Option<BreakEdge>,
+    pub(crate) break_inside: Option<BreakInside>,
+    pub(crate) margin_bottom: f32,
+    pub(crate) has_flex_grid: bool,
+    pub(crate) flex_grid: FlexGridItemMeta,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PosMode {
+    None,
+    Relative,
+    Absolute,
+}
+
+/// Complete configuration for one unified [`IssBox`] widget.
+pub(crate) struct IssBoxConfig {
+    // Surface box
+    pub(crate) width: Length,
+    pub(crate) height: Length,
+    pub(crate) max_width: f32,
+    pub(crate) max_height: f32,
+    pub(crate) border_pad: Padding,
+    pub(crate) user_pad: Padding,
+    pub(crate) align_x: Option<alignment::Horizontal>,
+    pub(crate) align_y: Option<alignment::Vertical>,
+    pub(crate) background: Option<Color>,
+    pub(crate) border_widths: [f32; 4],
+    pub(crate) border_color: Color,
+    pub(crate) border_radius: [f32; 4],
+    pub(crate) shadow: Shadow,
+    pub(crate) text_color: Option<Color>,
+
+    // Clipping / Overflow / Scroll
+    pub(crate) is_scrollable: bool,
+    pub(crate) is_clipped: bool,
+    pub(crate) clip_x: bool,
+    pub(crate) clip_y: bool,
+    pub(crate) clip_rounded: bool,
+    pub(crate) allow_overflow_x: bool,
+    pub(crate) allow_overflow_y: bool,
+    pub(crate) overscroll_x: Option<OverscrollBehavior>,
+    pub(crate) overscroll_y: Option<OverscrollBehavior>,
+
+    // Sizing / Aspect ratio constraints
+    pub(crate) aspect_ratio: Option<f32>,
+    pub(crate) needs_sized: bool,
+    pub(crate) style_width: Option<IssLength>,
+    pub(crate) style_height: Option<IssLength>,
+    pub(crate) min_width: Option<IssLength>,
+    pub(crate) max_width_len: Option<IssLength>,
+    pub(crate) min_height: Option<IssLength>,
+    pub(crate) max_height_len: Option<IssLength>,
+    pub(crate) content_extra: Size,
+    pub(crate) flex_grow: bool,
+    pub(crate) is_flex_1: bool,
+    pub(crate) abs_stretch_x: bool,
+    pub(crate) abs_stretch_y: bool,
+
+    // Ring & Visibility
+    pub(crate) ring_width: f32,
+    pub(crate) ring_color: Color,
+    pub(crate) visibility: Visibility,
+
+    // Outer Margin
+    pub(crate) margin: [f32; 4],
+    pub(crate) has_margin: bool,
+    pub(crate) margin_x_auto: bool,
+
+    // Positioning
+    pub(crate) pos_mode: PosMode,
+    pub(crate) pos_top: Option<IssOffset>,
+    pub(crate) pos_right: Option<IssOffset>,
+    pub(crate) pos_bottom: Option<IssOffset>,
+    pub(crate) pos_left: Option<IssOffset>,
+
+    // Unified child metadata for parent containers
+    pub(crate) meta: IssItemMeta,
+}
+
+/// Unified single-allocation ISS container widget.
+pub struct IssBox<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+    cfg: IssBoxConfig,
+}
+
+impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
+    pub(crate) fn new(content: Element<'a, Message, Theme, Renderer>, cfg: IssBoxConfig) -> Self {
+        Self { content, cfg }
+    }
+
+    #[inline]
+    fn resolve_axis(len: Option<IssLength>, parent_max: f32, extra: f32) -> Option<f32> {
+        match len? {
+            IssLength::Px(px) => Some(px + extra),
+            IssLength::Full if parent_max.is_finite() => Some(parent_max + extra),
+            IssLength::Fraction(n, d) if parent_max.is_finite() && d > 0 => {
+                Some(parent_max * (f32::from(n) / f32::from(d)) + extra)
+            }
+            IssLength::Percent(p) if parent_max.is_finite() => {
+                Some(parent_max * (p / 100.0) + extra)
+            }
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn blocks_overscroll(behavior: Option<OverscrollBehavior>) -> bool {
+        matches!(
+            behavior,
+            Some(OverscrollBehavior::Contain | OverscrollBehavior::None)
+        )
+    }
+
+    #[inline]
+    fn surface_size_hint(&self) -> Size<Length> {
+        let mut s = Size::new(self.cfg.width, self.cfg.height);
+        if self.cfg.aspect_ratio.is_some() || self.cfg.needs_sized {
+            if matches!(self.cfg.style_width, Some(IssLength::Fraction(_, _)))
+                && !self.cfg.flex_grow
+            {
+                s.width = Length::Shrink;
+            }
+            if matches!(self.cfg.style_height, Some(IssLength::Fraction(_, _)))
+                && !self.cfg.flex_grow
+            {
+                s.height = Length::Shrink;
+            }
+        }
+        s
+    }
+
+    #[inline]
+    fn box_size_hint(&self) -> Size<Length> {
+        let inner = self.surface_size_hint();
+        if self.cfg.margin_x_auto {
+            Size::new(
+                Length::Fill,
+                if inner.height.is_fill() {
+                    Length::Fill
+                } else {
+                    Length::Shrink
+                },
+            )
+        } else if self.cfg.has_margin {
+            let outer_w = if inner.width.is_fill() || self.cfg.is_flex_1 {
+                Length::Fill
+            } else {
+                Length::Shrink
+            };
+            let outer_h = if inner.height.is_fill() {
+                Length::Fill
+            } else {
+                Length::Shrink
+            };
+            Size::new(outer_w, outer_h)
+        } else {
+            inner
+        }
+    }
+
+    fn axis_clip_bounds(&self, bounds: Rectangle, viewport: &Rectangle) -> Option<Rectangle> {
+        let clip_rect = Rectangle {
+            x: if self.cfg.clip_x { bounds.x } else { viewport.x },
+            y: if self.cfg.clip_y { bounds.y } else { viewport.y },
+            width: if self.cfg.clip_x {
+                bounds.width
+            } else {
+                viewport.width
+            },
+            height: if self.cfg.clip_y {
+                bounds.height
+            } else {
+                viewport.height
+            },
+        };
+        clip_rect.intersection(viewport)
+    }
+
+    fn uniform_border_width(&self) -> Option<f32> {
+        let [t, r, b, l] = self.cfg.border_widths;
+        if (t - r).abs() < 1e-4 && (r - b).abs() < 1e-4 && (b - l).abs() < 1e-4 {
+            Some(t)
+        } else {
+            None
+        }
+    }
+
+    fn layout_surface(
+        &self,
+        child_tree: &mut Tree,
+        renderer: &Renderer,
+        box_limits: &layout::Limits,
+    ) -> layout::Node
+    where
+        Renderer: iced::advanced::Renderer,
+    {
+        // Step A: Aspect ratio or fractional/min/max sizing constraints
+        let sized_limits = if let Some(ratio) = self.cfg.aspect_ratio {
+            let parent_max = box_limits.max();
+            let mut min_w = box_limits.min().width;
+            let mut max_w = parent_max.width;
+            let mut min_h = box_limits.min().height;
+            let mut max_h = parent_max.height;
+
+            if let Some(mw) =
+                Self::resolve_axis(self.cfg.min_width, parent_max.width, self.cfg.content_extra.width)
+            {
+                min_w = min_w.max(mw).min(max_w);
+            }
+            if let Some(mw) = Self::resolve_axis(
+                self.cfg.max_width_len,
+                parent_max.width,
+                self.cfg.content_extra.width,
+            ) {
+                max_w = max_w.min(mw);
+                min_w = min_w.min(max_w);
+            }
+            if let Some(mh) = Self::resolve_axis(
+                self.cfg.min_height,
+                parent_max.height,
+                self.cfg.content_extra.height,
+            ) {
+                min_h = min_h.max(mh).min(max_h);
+            }
+            if let Some(mh) = Self::resolve_axis(
+                self.cfg.max_height_len,
+                parent_max.height,
+                self.cfg.content_extra.height,
+            ) {
+                max_h = max_h.min(mh);
+                min_h = min_h.min(max_h);
+            }
+
+            let tight_w = max_w.is_finite() && (max_w - min_w).abs() < 1e-3 && max_w > 0.0;
+            let tight_h = max_h.is_finite() && (max_h - min_h).abs() < 1e-3 && max_h > 0.0;
+
+            let definite_w = Self::resolve_axis(
+                self.cfg.style_width,
+                parent_max.width,
+                self.cfg.content_extra.width,
+            )
+            .or_else(|| {
+                if ((self.cfg.flex_grow && self.cfg.style_height.is_none())
+                    || self.cfg.abs_stretch_x
+                    || tight_w)
+                    && max_w.is_finite()
+                {
+                    Some(max_w)
+                } else {
+                    None
+                }
+            });
+
+            let definite_h = Self::resolve_axis(
+                self.cfg.style_height,
+                parent_max.height,
+                self.cfg.content_extra.height,
+            )
+            .or_else(|| {
+                if ((self.cfg.flex_grow && self.cfg.style_width.is_some())
+                    || self.cfg.abs_stretch_y
+                    || tight_h)
+                    && max_h.is_finite()
+                {
+                    Some(max_h)
+                } else {
+                    None
+                }
+            });
+
+            match (definite_w, definite_h) {
+                (Some(w), Some(h)) => {
+                    let rw = w.clamp(min_w, max_w);
+                    let rh = h.clamp(min_h, max_h);
+                    layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
+                }
+                (Some(w), None) => {
+                    let rw = w.clamp(min_w, max_w);
+                    let rh = (rw / ratio).clamp(min_h, max_h);
+                    layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
+                }
+                (None, Some(h)) => {
+                    let rh = h.clamp(min_h, max_h);
+                    let rw = (rh * ratio).clamp(min_w, max_w);
+                    layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
+                }
+                (None, None) => {
+                    let probe_limits =
+                        layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h));
+                    let probe = self.layout_surface_inner(child_tree, renderer, &probe_limits);
+                    let psize = probe.size();
+                    if psize.width > 0.0 {
+                        let rw = psize.width.clamp(min_w, max_w);
+                        let rh = (rw / ratio).max(psize.height).clamp(min_h, max_h);
+                        layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
+                    } else if psize.height > 0.0 {
+                        let rh = psize.height.clamp(min_h, max_h);
+                        let rw = (rh * ratio).clamp(min_w, max_w);
+                        layout::Limits::new(Size::new(rw, rh), Size::new(rw, rh))
+                    } else {
+                        probe_limits
+                    }
+                }
+            }
+        } else if self.cfg.needs_sized {
+            let parent_max = box_limits.max();
+            let mut min_w = box_limits.min().width;
+            let mut max_w = parent_max.width;
+            let mut min_h = box_limits.min().height;
+            let mut max_h = parent_max.height;
+
+            if let Some(w) = Self::resolve_axis(
+                self.cfg.style_width,
+                parent_max.width,
+                self.cfg.content_extra.width,
+            ) {
+                min_w = w.clamp(min_w, max_w);
+                max_w = min_w;
+            }
+            if let Some(h) = Self::resolve_axis(
+                self.cfg.style_height,
+                parent_max.height,
+                self.cfg.content_extra.height,
+            ) {
+                min_h = h.clamp(min_h, max_h);
+                max_h = min_h;
+            }
+            if let Some(mw) =
+                Self::resolve_axis(self.cfg.min_width, parent_max.width, self.cfg.content_extra.width)
+            {
+                min_w = min_w.max(mw).min(max_w);
+            }
+            if let Some(mw) = Self::resolve_axis(
+                self.cfg.max_width_len,
+                parent_max.width,
+                self.cfg.content_extra.width,
+            ) {
+                max_w = max_w.min(mw);
+                min_w = min_w.min(max_w);
+            }
+            if let Some(mh) = Self::resolve_axis(
+                self.cfg.min_height,
+                parent_max.height,
+                self.cfg.content_extra.height,
+            ) {
+                min_h = min_h.max(mh).min(max_h);
+            }
+            if let Some(mh) = Self::resolve_axis(
+                self.cfg.max_height_len,
+                parent_max.height,
+                self.cfg.content_extra.height,
+            ) {
+                max_h = max_h.min(mh);
+                min_h = min_h.min(max_h);
+            }
+            layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h))
+        } else {
+            *box_limits
+        };
+
+        self.layout_surface_inner(child_tree, renderer, &sized_limits)
+    }
+
+    fn layout_surface_inner(
+        &self,
+        child_tree: &mut Tree,
+        renderer: &Renderer,
+        sized_limits: &layout::Limits,
+    ) -> layout::Node
+    where
+        Renderer: iced::advanced::Renderer,
+    {
+        let limits = sized_limits
+            .max_width(self.cfg.max_width)
+            .max_height(self.cfg.max_height)
+            .width(self.cfg.width)
+            .height(self.cfg.height);
+
+        let b_pad = self.cfg.border_pad;
+        let u_pad = self.cfg.user_pad;
+
+        if self.cfg.is_scrollable {
+            let pad_h = b_pad.left + b_pad.right;
+            let pad_v = b_pad.top + b_pad.bottom;
+            let inner_limits = limits.shrink(Size::new(pad_h, pad_v));
+            let content_node = self
+                .content
+                .as_widget()
+                .layout(child_tree, renderer, &inner_limits)
+                .move_to(Point::new(b_pad.left, b_pad.top));
+            let intrinsic = Size::new(
+                content_node.size().width + pad_h,
+                content_node.size().height + pad_v,
+            );
+            let size = limits.resolve(self.cfg.width, self.cfg.height, intrinsic);
+            return layout::Node::with_children(size, vec![content_node]);
+        }
+
+        if self.cfg.is_clipped {
+            let b_h = b_pad.left + b_pad.right;
+            let b_v = b_pad.top + b_pad.bottom;
+            let clip_limits = limits.shrink(Size::new(b_h, b_v));
+            let hint = self.content.as_widget().size_hint();
+            let inner_w = if hint.width.is_fill() || self.cfg.align_x.is_some() {
+                Length::Fill
+            } else {
+                Length::Shrink
+            };
+            let inner_h = if hint.height.is_fill() || self.cfg.align_y.is_some() {
+                Length::Fill
+            } else {
+                Length::Shrink
+            };
+
+            let c_max_w = if self.cfg.clip_x && !inner_w.is_fill() {
+                f32::INFINITY
+            } else {
+                clip_limits.max().width
+            };
+            let c_max_h = if self.cfg.clip_y && !inner_h.is_fill() {
+                f32::INFINITY
+            } else {
+                clip_limits.max().height
+            };
+            let c_min_w = if self.cfg.clip_x && !inner_w.is_fill() {
+                0.0
+            } else {
+                clip_limits.min().width
+            };
+            let c_min_h = if self.cfg.clip_y && !inner_h.is_fill() {
+                0.0
+            } else {
+                clip_limits.min().height
+            };
+
+            let ctr_limits = layout::Limits::new(
+                Size::new(c_min_w, c_min_h),
+                Size::new(c_max_w, c_max_h),
+            )
+            .width(inner_w)
+            .height(inner_h);
+
+            let u_h = u_pad.left + u_pad.right;
+            let u_v = u_pad.top + u_pad.bottom;
+            let content_limits = ctr_limits.loose().shrink(Size::new(u_h, u_v));
+            let mut content_node =
+                self.content
+                    .as_widget()
+                    .layout(child_tree, renderer, &content_limits);
+            let csize = content_node.size();
+            let padded_size = ctr_limits.resolve(
+                inner_w,
+                inner_h,
+                Size::new(csize.width + u_h, csize.height + u_v),
+            );
+            let avail_w = (padded_size.width - u_h).max(0.0);
+            let avail_h = (padded_size.height - u_v).max(0.0);
+            let ax_off = match self.cfg.align_x {
+                Some(alignment::Horizontal::Center) => ((avail_w - csize.width) * 0.5).max(0.0),
+                Some(alignment::Horizontal::Right) => (avail_w - csize.width).max(0.0),
+                _ => 0.0,
+            };
+            let ay_off = match self.cfg.align_y {
+                Some(alignment::Vertical::Center) => ((avail_h - csize.height) * 0.5).max(0.0),
+                Some(alignment::Vertical::Bottom) => (avail_h - csize.height).max(0.0),
+                _ => 0.0,
+            };
+            content_node = content_node.move_to(Point::new(
+                b_pad.left + u_pad.left + ax_off,
+                b_pad.top + u_pad.top + ay_off,
+            ));
+
+            let clamped_w = padded_size
+                .width
+                .clamp(clip_limits.min().width, clip_limits.max().width);
+            let clamped_h = padded_size
+                .height
+                .clamp(clip_limits.min().height, clip_limits.max().height);
+            let size = limits.resolve(
+                self.cfg.width,
+                self.cfg.height,
+                Size::new(clamped_w + b_h, clamped_h + b_v),
+            );
+            return layout::Node::with_children(size, vec![content_node]);
+        }
+
+        // Unclipped surface (with optional allow_overflow_x/y and integer-snapped align)
+        let total_pad = Padding {
+            top: b_pad.top + u_pad.top,
+            right: b_pad.right + u_pad.right,
+            bottom: b_pad.bottom + u_pad.bottom,
+            left: b_pad.left + u_pad.left,
+        };
+        let pad_h = total_pad.left + total_pad.right;
+        let pad_v = total_pad.top + total_pad.bottom;
+        let base_inner = limits.shrink(Size::new(pad_h, pad_v));
+
+        if self.cfg.align_x.is_some() || self.cfg.align_y.is_some() {
+            let align_child_fill_w = self.cfg.align_x.is_some();
+            let align_child_fill_h = self.cfg.align_y.is_some();
+            let child_hint = self.content.as_widget().size();
+            let inner_min_w = if self.cfg.allow_overflow_x && !align_child_fill_w && !child_hint.width.is_fill() {
+                0.0
+            } else {
+                base_inner.min().width
+            };
+            let inner_min_h = if self.cfg.allow_overflow_y && !align_child_fill_h && !child_hint.height.is_fill() {
+                0.0
+            } else {
+                base_inner.min().height
+            };
+            let inner_max_w = if self.cfg.allow_overflow_x && !align_child_fill_w && !child_hint.width.is_fill() {
+                f32::INFINITY
+            } else {
+                base_inner.max().width
+            };
+            let inner_max_h = if self.cfg.allow_overflow_y && !align_child_fill_h && !child_hint.height.is_fill() {
+                f32::INFINITY
+            } else {
+                base_inner.max().height
+            };
+            let align_limits = layout::Limits::new(
+                Size::new(inner_min_w, inner_min_h),
+                Size::new(inner_max_w, inner_max_h),
+            );
+            let loose = align_limits.loose();
+            let mut content_node = self.content.as_widget().layout(child_tree, renderer, &loose);
+            let csize = content_node.size();
+            let aligned_w = if self.cfg.align_x.is_some() && align_limits.max().width.is_finite() {
+                align_limits.max().width.max(csize.width)
+            } else {
+                csize.width.clamp(align_limits.min().width, align_limits.max().width)
+            };
+            let aligned_h = if self.cfg.align_y.is_some() && align_limits.max().height.is_finite() {
+                align_limits.max().height.max(csize.height)
+            } else {
+                csize.height.clamp(align_limits.min().height, align_limits.max().height)
+            };
+            let dx = match self.cfg.align_x {
+                Some(alignment::Horizontal::Center) => ((aligned_w - csize.width) * 0.5).round(),
+                Some(alignment::Horizontal::Right) => (aligned_w - csize.width).round(),
+                _ => 0.0,
+            };
+            let dy = match self.cfg.align_y {
+                Some(alignment::Vertical::Center) => ((aligned_h - csize.height) * 0.5).round(),
+                Some(alignment::Vertical::Bottom) => (aligned_h - csize.height).round(),
+                _ => 0.0,
+            };
+            content_node = content_node.move_to(Point::new(
+                total_pad.left + dx.max(0.0),
+                total_pad.top + dy.max(0.0),
+            ));
+            let size = limits.resolve(
+                self.cfg.width,
+                self.cfg.height,
+                Size::new(aligned_w + pad_h, aligned_h + pad_v),
+            );
+            return layout::Node::with_children(size, vec![content_node]);
+        }
+
+        let child_hint = self.content.as_widget().size();
+        let inner_min_w = if self.cfg.allow_overflow_x && !child_hint.width.is_fill() {
+            0.0
+        } else {
+            base_inner.min().width
+        };
+        let inner_min_h = if self.cfg.allow_overflow_y && !child_hint.height.is_fill() {
+            0.0
+        } else {
+            base_inner.min().height
+        };
+        let inner_max_w = if self.cfg.allow_overflow_x && !child_hint.width.is_fill() {
+            f32::INFINITY
+        } else {
+            base_inner.max().width
+        };
+        let inner_max_h = if self.cfg.allow_overflow_y && !child_hint.height.is_fill() {
+            f32::INFINITY
+        } else {
+            base_inner.max().height
+        };
+        let inner_limits = layout::Limits::new(
+            Size::new(inner_min_w, inner_min_h),
+            Size::new(inner_max_w, inner_max_h),
+        );
+        let content_node = self
+            .content
+            .as_widget()
+            .layout(child_tree, renderer, &inner_limits)
+            .move_to(Point::new(total_pad.left, total_pad.top));
+        let intrinsic = Size::new(
+            content_node.size().width + pad_h,
+            content_node.size().height + pad_v,
+        );
+        let size = limits.resolve(self.cfg.width, self.cfg.height, intrinsic);
+        layout::Node::with_children(size, vec![content_node])
+    }
+
+    fn layout_with_margin(
+        &self,
+        child_tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> (layout::Node, Size)
+    where
+        Renderer: iced::advanced::Renderer,
+    {
+        if !self.cfg.has_margin && !self.cfg.margin_x_auto {
+            let snode = self.layout_surface(child_tree, renderer, limits);
+            let sz = snode.size();
+            return (snode, sz);
+        }
+
+        let [mt, mr, mb, ml] = self.cfg.margin;
+        let inner_hint = self.surface_size_hint();
+
+        if self.cfg.margin_x_auto {
+            let outer_h = if inner_hint.height.is_fill() {
+                Length::Fill
+            } else {
+                Length::Shrink
+            };
+            let outer_limits = limits.width(Length::Fill).height(outer_h);
+            let avail_inner = outer_limits.shrink(Size::new(0.0, mt + mb));
+            let loose = avail_inner.loose();
+            let snode = self.layout_surface(child_tree, renderer, &loose);
+            let ssz = snode.size();
+            let aligned_w = if avail_inner.max().width.is_finite() {
+                avail_inner.max().width.max(ssz.width)
+            } else {
+                ssz.width
+                    .clamp(avail_inner.min().width, avail_inner.max().width)
+            };
+            let dx = ((aligned_w - ssz.width) * 0.5).round().max(0.0);
+            let outer_size = outer_limits.resolve(
+                Length::Fill,
+                outer_h,
+                Size::new(aligned_w, ssz.height + mt + mb),
+            );
+            (snode.move_to(Point::new(dx, mt)), outer_size)
+        } else {
+            let outer_w = if inner_hint.width.is_fill() || self.cfg.is_flex_1 {
+                Length::Fill
+            } else {
+                Length::Shrink
+            };
+            let outer_h = if inner_hint.height.is_fill() {
+                Length::Fill
+            } else {
+                Length::Shrink
+            };
+            let outer_limits = limits.width(outer_w).height(outer_h);
+            let inner_limits = outer_limits.shrink(Size::new(ml + mr, mt + mb));
+            let snode = self.layout_surface(child_tree, renderer, &inner_limits);
+            let ssz = snode.size();
+            let outer_size = outer_limits.resolve(
+                outer_w,
+                outer_h,
+                Size::new(ssz.width + ml + mr, ssz.height + mt + mb),
+            );
+            (snode.move_to(Point::new(ml, mt)), outer_size)
+        }
+    }
+
+    fn draw_per_side_borders(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        eff_radius: [f32; 4],
+        viewport: &Rectangle,
+    ) where
+        Renderer: iced::advanced::Renderer,
+    {
+        if self.cfg.border_color.a <= 0.0 {
+            return;
+        }
+        let [bt, br, bb, bl] = self.cfg.border_widths;
+        let [tl, tr, br_r, bl_r] = eff_radius;
+
+        let draw_edge = |renderer: &mut Renderer, rect: Rectangle, is_rounded: bool, bw: f32| {
+            if rect.width <= 0.0 || rect.height <= 0.0 {
+                return;
+            }
+            if is_rounded {
+                if let Some(clip) = rect.intersection(viewport) {
+                    renderer.with_layer(clip, |renderer| {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds,
+                                border: Border {
+                                    color: self.cfg.border_color,
+                                    width: bw,
+                                    radius: corners_to_radius(eff_radius),
+                                },
+                                shadow: Shadow::default(),
+                            },
+                            Background::Color(Color::TRANSPARENT),
+                        );
+                    });
+                }
+            } else {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: rect,
+                        border: Border::default(),
+                        shadow: Shadow::default(),
+                    },
+                    Background::Color(self.cfg.border_color),
+                );
+            }
+        };
+
+        if bt > 0.0 {
+            draw_edge(
+                renderer,
+                Rectangle { x: bounds.x, y: bounds.y, width: bounds.width, height: bt },
+                tl > 0.0 || tr > 0.0,
+                bt,
+            );
+        }
+        if bb > 0.0 {
+            draw_edge(
+                renderer,
+                Rectangle { x: bounds.x, y: bounds.y + bounds.height - bb, width: bounds.width, height: bb },
+                bl_r > 0.0 || br_r > 0.0,
+                bb,
+            );
+        }
+        if bl > 0.0 {
+            let y = if tl > 0.0 { bounds.y } else { bounds.y + bt };
+            let h = if tl > 0.0 || bl_r > 0.0 {
+                bounds.height
+            } else {
+                (bounds.height - bt - bb).max(0.0)
+            };
+            draw_edge(
+                renderer,
+                Rectangle { x: bounds.x, y, width: bl, height: h },
+                tl > 0.0 || bl_r > 0.0,
+                bl,
+            );
+        }
+        if br > 0.0 {
+            let y = if tr > 0.0 { bounds.y } else { bounds.y + bt };
+            let h = if tr > 0.0 || br_r > 0.0 {
+                bounds.height
+            } else {
+                (bounds.height - bt - bb).max(0.0)
+            };
+            draw_edge(
+                renderer,
+                Rectangle { x: bounds.x + bounds.width - br, y, width: br, height: h },
+                tr > 0.0 || br_r > 0.0,
+                br,
+            );
+        }
+    }
+
+    fn draw_surface_and_ring(
+        &self,
+        child_tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        surface_layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) where
+        Renderer: iced::advanced::Renderer,
+    {
+        let bounds = surface_layout.bounds();
+        if !bounds.width.is_finite()
+            || !bounds.height.is_finite()
+            || bounds.width <= 0.0
+            || bounds.height <= 0.0
+        {
+            return;
+        }
+        let child_style = renderer::Style {
+            text_color: self.cfg.text_color.unwrap_or(style.text_color),
+        };
+        let content_layout = surface_layout.children().next().unwrap();
+        let eff_radius = clamp_radii_to_clip_stack(bounds, self.cfg.border_radius);
+        let uniform_bw = self.uniform_border_width();
+        let has_shadow = self.cfg.shadow.color.a > 0.0;
+        let [bt, br, bb, bl] = self.cfg.border_widths;
+        let inner_bounds = Rectangle {
+            x: bounds.x + bl,
+            y: bounds.y + bt,
+            width: (bounds.width - bl - br).max(0.0),
+            height: (bounds.height - bt - bb).max(0.0),
+        };
+
+        let draw_content = |renderer: &mut Renderer, vp: &Rectangle| {
+            let _child_r = if has_active_rounded_clip() {
+                Some(ChildClampRadiusGuard::set_for_bounds(content_layout.bounds()))
+            } else {
+                None
+            };
+            self.content.as_widget().draw(
+                child_tree,
+                renderer,
+                theme,
+                &child_style,
+                content_layout,
+                cursor,
+                vp,
+            );
+        };
+
+        if !self.cfg.clip_rounded && !(self.cfg.clip_x || self.cfg.clip_y) {
+            if let Some(bw) = uniform_bw {
+                if self.cfg.background.is_some()
+                    || (bw > 0.0 && self.cfg.border_color.a > 0.0)
+                    || has_shadow
+                {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: Border {
+                                color: self.cfg.border_color,
+                                width: bw,
+                                radius: corners_to_radius(eff_radius),
+                            },
+                            shadow: self.cfg.shadow,
+                        },
+                        self.cfg
+                            .background
+                            .map(Background::Color)
+                            .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                    );
+                }
+                draw_content(renderer, viewport);
+            } else {
+                if self.cfg.background.is_some() || has_shadow {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: Border {
+                                color: Color::TRANSPARENT,
+                                width: 0.0,
+                                radius: corners_to_radius(eff_radius),
+                            },
+                            shadow: self.cfg.shadow,
+                        },
+                        self.cfg
+                            .background
+                            .map(Background::Color)
+                            .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                    );
+                }
+                draw_content(renderer, viewport);
+                self.draw_per_side_borders(renderer, bounds, eff_radius, viewport);
+            }
+        } else {
+            // Clipped / rounded-clipped / scrollable path:
+            if self.cfg.background.is_some() || has_shadow {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        border: Border {
+                            color: Color::TRANSPARENT,
+                            width: 0.0,
+                            radius: corners_to_radius(eff_radius),
+                        },
+                        shadow: self.cfg.shadow,
+                    },
+                    self.cfg
+                        .background
+                        .map(Background::Color)
+                        .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                );
+            }
+
+            if self.cfg.clip_rounded {
+                let inner_radius = [
+                    (eff_radius[0] - bt.max(bl)).max(0.0),
+                    (eff_radius[1] - bt.max(br)).max(0.0),
+                    (eff_radius[2] - bb.max(br)).max(0.0),
+                    (eff_radius[3] - bb.max(bl)).max(0.0),
+                ];
+                if let Some(clip_bounds) = inner_bounds.intersection(viewport) {
+                    let _guard = RoundedClipGuard::push(RoundedClipRect {
+                        bounds: inner_bounds,
+                        radius: inner_radius,
+                    });
+                    renderer.with_layer(clip_bounds, |renderer| {
+                        draw_content(renderer, &clip_bounds);
+                    });
+                }
+            } else if self.cfg.clip_x || self.cfg.clip_y {
+                if let Some(clip_bounds) = self.axis_clip_bounds(inner_bounds, viewport) {
+                    renderer.with_layer(clip_bounds, |renderer| {
+                        draw_content(renderer, &clip_bounds);
+                    });
+                }
+            } else {
+                draw_content(renderer, viewport);
+            }
+
+            if let Some(bw) = uniform_bw {
+                if bw > 0.0 && self.cfg.border_color.a > 0.0 {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: Border {
+                                color: self.cfg.border_color,
+                                width: bw,
+                                radius: corners_to_radius(eff_radius),
+                            },
+                            shadow: Shadow::default(),
+                        },
+                        Background::Color(Color::TRANSPARENT),
+                    );
+                }
+            } else {
+                self.draw_per_side_borders(renderer, bounds, eff_radius, viewport);
+            }
+        }
+
+        // Outer ring (`ring-*`) drawn outside border box with zero layout shift
+        if self.cfg.ring_width > 0.0 && self.cfg.ring_color.a > 0.0 {
+            let expanded = bounds.expand(self.cfg.ring_width);
+            let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
+            let outer_r = self.cfg.border_radius.map(|r| {
+                let eff = r.min(max_r);
+                if eff > 0.0 {
+                    eff + self.cfg.ring_width
+                } else {
+                    0.0
+                }
+            });
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: expanded,
+                    border: Border {
+                        color: self.cfg.ring_color,
+                        width: self.cfg.ring_width,
+                        radius: corners_to_radius(outer_r),
+                    },
+                    shadow: Shadow::default(),
+                },
+                Background::Color(Color::TRANSPARENT),
+            );
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssBox<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<IssItemMeta>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(self.cfg.meta)
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        *tree.state.downcast_mut::<IssItemMeta>() = self.cfg.meta;
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        if self.cfg.visibility == Visibility::Collapse {
+            return Size::new(Length::Fixed(0.0), Length::Fixed(0.0));
+        }
+        if self.cfg.pos_mode == PosMode::Absolute {
+            return Size::new(Length::Fill, Length::Fill);
+        }
+        self.box_size_hint()
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        if self.cfg.visibility == Visibility::Collapse {
+            return layout::Node::new(Size::ZERO);
+        }
+
+        let child_tree = &mut tree.children[0];
+
+        match self.cfg.pos_mode {
+            PosMode::None => {
+                let (snode, outer_size) = self.layout_with_margin(child_tree, renderer, limits);
+                layout::Node::with_children(outer_size, vec![snode])
+            }
+            PosMode::Relative => {
+                let ref_size = limits.max();
+                let (snode, outer_size) = self.layout_with_margin(child_tree, renderer, limits);
+                let dx = match (
+                    self.cfg.pos_left.and_then(|o| o.resolve(ref_size.width)),
+                    self.cfg.pos_right.and_then(|o| o.resolve(ref_size.width)),
+                ) {
+                    (Some(l), _) => l,
+                    (None, Some(r)) => -r,
+                    (None, None) => 0.0,
+                };
+                let dy = match (
+                    self.cfg.pos_top.and_then(|o| o.resolve(ref_size.height)),
+                    self.cfg.pos_bottom.and_then(|o| o.resolve(ref_size.height)),
+                ) {
+                    (Some(t), _) => t,
+                    (None, Some(b)) => -b,
+                    (None, None) => 0.0,
+                };
+                let pos = snode.bounds().position();
+                let shifted = snode.move_to(Point::new(pos.x + dx.round(), pos.y + dy.round()));
+                layout::Node::with_children(outer_size, vec![shifted])
+            }
+            PosMode::Absolute => {
+                let stack_size = limits.max();
+                let child_hint = self.box_size_hint();
+                let left_px = self.cfg.pos_left.and_then(|o| o.resolve(stack_size.width));
+                let right_px = self.cfg.pos_right.and_then(|o| o.resolve(stack_size.width));
+                let top_px = self.cfg.pos_top.and_then(|o| o.resolve(stack_size.height));
+                let bottom_px = self.cfg.pos_bottom.and_then(|o| o.resolve(stack_size.height));
+
+                let (min_w, max_w) = match (left_px, right_px) {
+                    (Some(l), Some(r)) => {
+                        let avail = (stack_size.width - l - r).max(0.0);
+                        if matches!(child_hint.width, Length::Fixed(_)) {
+                            (0.0, avail)
+                        } else {
+                            (avail, avail)
+                        }
+                    }
+                    _ => (0.0, stack_size.width.max(0.0)),
+                };
+                let (min_h, max_h) = match (top_px, bottom_px) {
+                    (Some(t), Some(b)) => {
+                        let avail = (stack_size.height - t - b).max(0.0);
+                        if matches!(child_hint.height, Length::Fixed(_)) {
+                            (0.0, avail)
+                        } else {
+                            (avail, avail)
+                        }
+                    }
+                    _ => (0.0, stack_size.height.max(0.0)),
+                };
+
+                let child_limits =
+                    layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h));
+                let (snode, box_size) =
+                    self.layout_with_margin(child_tree, renderer, &child_limits);
+
+                let x = match (left_px, right_px) {
+                    (Some(l), _) => l,
+                    (None, Some(r)) => stack_size.width - r - box_size.width,
+                    (None, None) => 0.0,
+                };
+                let y = match (top_px, bottom_px) {
+                    (Some(t), _) => t,
+                    (None, Some(b)) => stack_size.height - b - box_size.height,
+                    (None, None) => 0.0,
+                };
+                let pos = snode.bounds().position();
+                let shifted = snode.move_to(Point::new(pos.x + x.round(), pos.y + y.round()));
+                layout::Node::with_children(stack_size, vec![shifted])
+            }
+        }
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        if self.cfg.visibility != Visibility::Visible {
+            return;
+        }
+        if let Some(surface_layout) = layout.children().next() {
+            if let Some(content_layout) = surface_layout.children().next() {
+                self.content.as_widget().operate(
+                    &mut tree.children[0],
+                    content_layout,
+                    renderer,
+                    operation,
+                );
+            }
+        }
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        if self.cfg.visibility != Visibility::Visible {
+            return event::Status::Ignored;
+        }
+        let Some(surface_layout) = layout.children().next() else {
+            return event::Status::Ignored;
+        };
+        let Some(content_layout) = surface_layout.children().next() else {
+            return event::Status::Ignored;
+        };
+        let wheel_delta = if self.cfg.is_scrollable {
+            match &event {
+                Event::Mouse(mouse::Event::WheelScrolled { delta }) => Some(*delta),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let child_viewport = if self.cfg.clip_x || self.cfg.clip_y {
+            self.axis_clip_bounds(surface_layout.bounds(), viewport)
+                .unwrap_or_else(|| Rectangle::with_size(Size::ZERO))
+        } else {
+            *viewport
+        };
+        let status = self.content.as_widget_mut().on_event(
+            &mut tree.children[0],
+            event,
+            content_layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            &child_viewport,
+        );
+        if status == event::Status::Captured {
+            return status;
+        }
+        if let Some(delta) = wheel_delta {
+            if cursor.is_over(surface_layout.bounds()) {
+                let (dx, dy) = match delta {
+                    mouse::ScrollDelta::Lines { x, y } | mouse::ScrollDelta::Pixels { x, y } => {
+                        (x, y)
+                    }
+                };
+                if (dx.abs() > 0.0 && Self::blocks_overscroll(self.cfg.overscroll_x))
+                    || (dy.abs() > 0.0 && Self::blocks_overscroll(self.cfg.overscroll_y))
+                {
+                    return event::Status::Captured;
+                }
+            }
+        }
+        event::Status::Ignored
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        if self.cfg.visibility != Visibility::Visible {
+            return;
+        }
+        let Some(surface_layout) = layout.children().next() else {
+            return;
+        };
+        let child_tree = &tree.children[0];
+
+        if let Some(target_z) = current_z_pass() {
+            if self.cfg.meta.has_position && self.cfg.meta.z_explicit {
+                if self.cfg.meta.z_index != target_z {
+                    return;
+                }
+                let _guard = ZPassGuard::set(None);
+                self.draw_surface_and_ring(
+                    child_tree,
+                    renderer,
+                    theme,
+                    style,
+                    surface_layout,
+                    cursor,
+                    viewport,
+                );
+                return;
+            }
+            if self.cfg.meta.isolated {
+                if target_z != 0 {
+                    return;
+                }
+                let _guard = ZPassGuard::set(None);
+                self.draw_surface_and_ring(
+                    child_tree,
+                    renderer,
+                    theme,
+                    style,
+                    surface_layout,
+                    cursor,
+                    viewport,
+                );
+                return;
+            }
+            if target_z != 0 {
+                if subtree_has_escaping_z(child_tree, target_z) {
+                    let child_style = renderer::Style {
+                        text_color: self.cfg.text_color.unwrap_or(style.text_color),
+                    };
+                    let content_layout = surface_layout.children().next().unwrap();
+                    if self.cfg.clip_x || self.cfg.clip_y {
+                        if let Some(clip_bounds) =
+                            self.axis_clip_bounds(surface_layout.bounds(), viewport)
+                        {
+                            renderer.with_layer(clip_bounds, |renderer| {
+                                self.content.as_widget().draw(
+                                    child_tree,
+                                    renderer,
+                                    theme,
+                                    &child_style,
+                                    content_layout,
+                                    cursor,
+                                    &clip_bounds,
+                                );
+                            });
+                        }
+                    } else {
+                        self.content.as_widget().draw(
+                            child_tree,
+                            renderer,
+                            theme,
+                            &child_style,
+                            content_layout,
+                            cursor,
+                            viewport,
+                        );
+                    }
+                }
+                return;
+            }
+        }
+
+        let _iso_guard = if self.cfg.meta.isolated {
+            Some(ZPassGuard::set(None))
+        } else {
+            None
+        };
+        self.draw_surface_and_ring(
+            child_tree,
+            renderer,
+            theme,
+            style,
+            surface_layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        if self.cfg.visibility != Visibility::Visible {
+            return mouse::Interaction::None;
+        }
+        let Some(surface_layout) = layout.children().next() else {
+            return mouse::Interaction::None;
+        };
+        let Some(content_layout) = surface_layout.children().next() else {
+            return mouse::Interaction::None;
+        };
+        let child_viewport = if self.cfg.clip_x || self.cfg.clip_y {
+            self.axis_clip_bounds(surface_layout.bounds(), viewport)
+                .unwrap_or_else(|| Rectangle::with_size(Size::ZERO))
+        } else {
+            *viewport
+        };
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            content_layout,
+            cursor,
+            &child_viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        if self.cfg.visibility != Visibility::Visible {
+            return None;
+        }
+        let surface_layout = layout.children().next()?;
+        let content_layout = surface_layout.children().next()?;
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            content_layout,
+            renderer,
+            translation,
+        )
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssBox<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(b: IssBox<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(b)
+    }
+}

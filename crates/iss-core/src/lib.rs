@@ -1,5 +1,5 @@
 //! `iss-core`: Zero-dependency Tailwind CSS v4 utility parser, typed Rust builders,
-//! official color palette, and CSS emitter over ONE unified [`IssStyle`] IR.
+//! official color palette, and CSS emitter over ONE compact unified [`IssStyle`] IR.
 
 pub mod builder;
 pub mod color;
@@ -8,16 +8,18 @@ pub mod palette;
 pub mod parser;
 pub mod style;
 
-pub use builder::{Px, TwUnit};
+pub use builder::{Px, TwUnit, VariantBuilder};
 pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
-    BreakInside, Breakpoint, Clear, Columns, Display, FlexDirection, FlexWrap, Float, FontFamily,
-    FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Isolation,
-    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
-    LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, Position, ResolvedStyle,
-    ShadowPreset, StateStyle, StylePatch, TextAlign, Visibility, ZIndex, DEFAULT_BORDER_COLOR,
+    compute_features, AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak,
+    BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdLayout, ColdStorage, Columns,
+    CompactGridTrack, CompiledStyle, Display, FeatureFlags, FlexDirection, FlexWrap, Float,
+    FontFamily, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound,
+    HotStyle, Isolation, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems,
+    JustifySelf, LineHeight, ObjectFit, ObjectPosition, OptF32, Overflow, OverscrollBehavior,
+    Position, ResolvedStyle, ShadowPreset, StateStyle, StyleFlags, StyleOp, StyleRef, TextAlign,
+    TwStyle, VariantEntry, VariantKey, VariantStorage, Visibility, ZIndex, DEFAULT_BORDER_COLOR,
     DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
@@ -26,29 +28,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn memory_budgets_and_opt_f32_invariants() {
+        assert_eq!(core::mem::size_of::<TwStyle>(), 8);
+        assert_eq!(core::mem::size_of::<OptF32>(), 4);
+        assert_eq!(core::mem::size_of::<StyleFlags>(), 12);
+        assert_eq!(core::mem::size_of::<FeatureFlags>(), 4);
+        assert!(core::mem::size_of::<StyleOp>() <= 16);
+        assert!(core::mem::size_of::<HotStyle>() <= 128);
+        assert!(core::mem::size_of::<IssStyle>() <= 192);
+
+        assert!(OptF32::NONE.is_none());
+        assert!(!OptF32::NONE.is_some());
+        assert_eq!(OptF32::NONE.get(), None);
+        assert_eq!(OptF32::NONE.unwrap_or(42.0), 42.0);
+        assert_eq!(OptF32::some(0.0), OptF32::some(-0.0));
+        assert_eq!(OptF32::some(16.5).get(), Some(16.5));
+        assert_eq!(OptF32::some(-6.0).get(), Some(-6.0));
+    }
+
+    #[test]
     fn parses_spacing_scale_and_arbitrary() {
         let s = parse_classes("p-4 px-6 pt-2 pb-[18px] gap-4 gap-x-[6px]").unwrap();
-        assert_eq!(s.pad_top, Some(8.0));
-        assert_eq!(s.pad_right, Some(24.0));
-        assert_eq!(s.pad_bottom, Some(18.0));
-        assert_eq!(s.pad_left, Some(24.0));
-        assert_eq!(s.gap_x, Some(6.0));
-        assert_eq!(s.gap_y, Some(16.0));
+        assert_eq!(s.pad_top(), Some(8.0));
+        assert_eq!(s.pad_right(), Some(24.0));
+        assert_eq!(s.pad_bottom(), Some(18.0));
+        assert_eq!(s.pad_left(), Some(24.0));
+        assert_eq!(s.get_gap_x(), Some(6.0));
+        assert_eq!(s.get_gap_y(), Some(16.0));
     }
 
     #[test]
     fn parses_margins_and_mx_auto() {
         let s = parse_classes("m-4 mx-6 mt-2 mb-[12px]").unwrap();
-        assert_eq!(s.margin_top, Some(8.0));
-        assert_eq!(s.margin_right, Some(24.0));
-        assert_eq!(s.margin_bottom, Some(12.0));
-        assert_eq!(s.margin_left, Some(24.0));
-        assert!(!s.margin_x_auto);
+        assert_eq!(s.margin_top(), Some(8.0));
+        assert_eq!(s.margin_right(), Some(24.0));
+        assert_eq!(s.margin_bottom(), Some(12.0));
+        assert_eq!(s.margin_left(), Some(24.0));
+        assert!(!s.margin_x_auto());
 
         let auto = parse_classes("my-3 mx-auto").unwrap();
-        assert_eq!(auto.margin_top, Some(12.0));
-        assert_eq!(auto.margin_bottom, Some(12.0));
-        assert!(auto.margin_x_auto);
+        assert_eq!(auto.margin_top(), Some(12.0));
+        assert_eq!(auto.margin_bottom(), Some(12.0));
+        assert!(auto.margin_x_auto());
         let css = auto.to_inline_css();
         assert!(css.contains("margin-left: auto"));
         assert!(css.contains("margin-right: auto"));
@@ -58,28 +79,28 @@ mod tests {
     #[test]
     fn parses_sizing_fractions_and_minmax() {
         let s = parse_classes("w-1/2 h-[44px] min-w-16 max-w-md min-h-8 max-h-full").unwrap();
-        assert_eq!(s.width, Some(IssLength::Fraction(1, 2)));
-        assert_eq!(s.height, Some(IssLength::Px(44.0)));
-        assert_eq!(s.min_width, Some(IssLength::Px(64.0)));
-        assert_eq!(s.max_width, Some(IssLength::Px(448.0)));
-        assert_eq!(s.min_height, Some(IssLength::Px(32.0)));
-        assert_eq!(s.max_height, Some(IssLength::Full));
+        assert_eq!(s.width(), Some(IssLength::Fraction(1, 2)));
+        assert_eq!(s.height(), Some(IssLength::Px(44.0)));
+        assert_eq!(s.min_width(), Some(IssLength::Px(64.0)));
+        assert_eq!(s.max_width(), Some(IssLength::Px(448.0)));
+        assert_eq!(s.min_height(), Some(IssLength::Px(32.0)));
+        assert_eq!(s.max_height(), Some(IssLength::Full));
 
         let sq = parse_classes("size-20").unwrap();
-        assert_eq!(sq.width, Some(IssLength::Px(80.0)));
-        assert_eq!(sq.height, Some(IssLength::Px(80.0)));
+        assert_eq!(sq.width(), Some(IssLength::Px(80.0)));
+        assert_eq!(sq.height(), Some(IssLength::Px(80.0)));
     }
 
     #[test]
     fn parses_flexbox_and_alignment() {
         let s = parse_classes("flex flex-row items-center justify-between flex-1 shrink-0").unwrap();
-        assert!(s.display_flex);
-        assert_eq!(s.flex_direction, Some(FlexDirection::Row));
-        assert_eq!(s.align_items, Some(AlignItems::Center));
-        assert_eq!(s.justify_content, Some(JustifyContent::Between));
-        assert_eq!(s.flex_grow, Some(1.0));
-        assert_eq!(s.flex_shrink, Some(0.0));
-        assert_eq!(s.flex_basis, Some(IssLength::Percent(0.0)));
+        assert!(s.display_flex());
+        assert_eq!(s.flex_direction(), Some(FlexDirection::Row));
+        assert_eq!(s.align_items(), Some(AlignItems::Center));
+        assert_eq!(s.justify_content(), Some(JustifyContent::Between));
+        assert_eq!(s.flex_grow(), Some(1.0));
+        assert_eq!(s.flex_shrink(), Some(0.0));
+        assert_eq!(s.flex_basis(), Some(IssLength::Percent(0.0)));
     }
 
     #[test]
@@ -95,12 +116,13 @@ mod tests {
         ];
         for (cls, sz, lh) in cases {
             let s = parse_classes(cls).unwrap();
-            assert_eq!(s.font_size, Some(sz), "{cls}");
+            assert_eq!(s.font_size(), Some(sz), "{cls}");
             assert_eq!(
                 s.resolved_line_height(),
                 Some(LineHeight::Absolute(lh)),
                 "{cls}"
             );
+            assert!(matches!(s.cold, ColdStorage::None), "{cls} must not allocate ColdLayout");
         }
 
         let a = parse_classes("text-sm leading-tight").unwrap();
@@ -116,15 +138,15 @@ mod tests {
         assert_eq!(arb.resolved_line_height(), Some(LineHeight::Absolute(20.0)));
 
         let mono = parse_classes("font-mono whitespace-nowrap truncate").unwrap();
-        assert_eq!(mono.font_family, Some(FontFamily::Mono));
-        assert!(mono.whitespace_nowrap);
-        assert!(mono.truncate);
+        assert_eq!(mono.font_family(), Some(FontFamily::Mono));
+        assert!(mono.is_whitespace_nowrap());
+        assert!(mono.is_truncate());
     }
 
     #[test]
     fn parses_per_corner_radii_and_per_side_borders() {
         let r = parse_classes("rounded-t-2xl rounded-br-lg rounded-bl-[10px]").unwrap();
-        assert_eq!(r.border_radius, Some([16.0, 16.0, 8.0, 10.0]));
+        assert_eq!(r.border_radius(), Some([16.0, 16.0, 8.0, 10.0]));
         let css = r.to_inline_css();
         assert!(css.contains("border-top-left-radius: 16px"));
         assert!(css.contains("border-top-right-radius: 16px"));
@@ -140,6 +162,7 @@ mod tests {
         let b = parse_classes("border border-b-0 border-l-2 border-amber-400").unwrap();
         assert_eq!(b.resolved_border_widths(), [1.0, 1.0, 0.0, 2.0]);
         assert_eq!(b.uniform_border_width(), None);
+        assert!(b.hot.features.contains(FeatureFlags::HAS_PER_SIDE_BORDER));
         let bcss = b.to_inline_css();
         assert!(bcss.contains("border-top-width: 1px"));
         assert!(bcss.contains("border-right-width: 1px"));
@@ -183,47 +206,53 @@ mod tests {
         assert_eq!(s, typed);
 
         let narrow = s.resolve_for_width(360.0);
-        assert_eq!(narrow.width, Some(IssLength::Full));
-        assert_eq!(narrow.pad_top, Some(12.0));
-        assert_eq!(narrow.flex_direction, Some(FlexDirection::Col));
+        assert_eq!(narrow.width(), Some(IssLength::Full));
+        assert_eq!(narrow.pad_top(), Some(12.0));
+        assert_eq!(narrow.flex_direction(), Some(FlexDirection::Col));
 
         let sm = s.resolve_for_width(640.0);
-        assert_eq!(sm.width, Some(IssLength::Full));
-        assert_eq!(sm.pad_top, Some(16.0));
-        assert_eq!(sm.flex_direction, Some(FlexDirection::Row));
+        assert_eq!(sm.width(), Some(IssLength::Full));
+        assert_eq!(sm.pad_top(), Some(16.0));
+        assert_eq!(sm.flex_direction(), Some(FlexDirection::Row));
 
         let md = s.resolve_for_width(768.0);
-        assert_eq!(md.width, Some(IssLength::Px(280.0)));
-        assert_eq!(md.pad_top, Some(20.0));
-        assert_eq!(md.flex_direction, Some(FlexDirection::Row));
+        assert_eq!(md.width(), Some(IssLength::Px(280.0)));
+        assert_eq!(md.pad_top(), Some(20.0));
+        assert_eq!(md.flex_direction(), Some(FlexDirection::Row));
 
         let lg = s.resolve_for_width(1024.0);
-        assert_eq!(lg.width, Some(IssLength::Px(320.0)));
-        assert_eq!(lg.pad_top, Some(20.0));
+        assert_eq!(lg.width(), Some(IssLength::Px(320.0)));
+        assert_eq!(lg.pad_top(), Some(20.0));
 
         let xl_dark = s.resolve(1280.0, true);
-        assert_eq!(xl_dark.width, Some(IssLength::Px(320.0)));
-        assert_eq!(xl_dark.pad_top, Some(24.0));
-        assert_eq!(xl_dark.bg, Some(palette::ZINC_900));
-        assert_eq!(xl_dark.text_color, Some(palette::ZINC_100));
-        assert_eq!(xl_dark.border_color, Some(palette::ZINC_800));
-        assert_eq!(xl_dark.hover.bg, Some(palette::ZINC_800));
+        assert_eq!(xl_dark.width(), Some(IssLength::Px(320.0)));
+        assert_eq!(xl_dark.pad_top(), Some(24.0));
+        assert_eq!(xl_dark.get_bg(), Some(palette::ZINC_900));
+        assert_eq!(xl_dark.get_text_color(), Some(palette::ZINC_100));
+        assert_eq!(xl_dark.get_border_color(), Some(palette::ZINC_800));
+        assert_eq!(xl_dark.hover_state().bg, Some(palette::ZINC_800));
 
-        let light = IssTheme::LIGHT.resolve(s);
-        assert_eq!(light.bg, Some(palette::WHITE));
-        let dark = IssTheme::DARK.resolve(s);
-        assert_eq!(dark.bg, Some(palette::ZINC_900));
+        let light = IssTheme::LIGHT.resolve(&s);
+        assert_eq!(light.bg(), Some(palette::WHITE));
+        let dark = IssTheme::DARK.resolve(&s);
+        assert_eq!(dark.bg(), Some(palette::ZINC_900));
+
+        // Combined sm:dark:* variant support
+        let combo = parse_classes("bg-white sm:dark:bg-zinc-900").unwrap();
+        assert_eq!(combo.resolve(360.0, true).get_bg(), Some(palette::WHITE));
+        assert_eq!(combo.resolve(700.0, false).get_bg(), Some(palette::WHITE));
+        assert_eq!(combo.resolve(700.0, true).get_bg(), Some(palette::ZINC_900));
     }
 
     #[test]
     fn parses_positioning_offsets_and_z_index() {
         let s = parse_classes("absolute -top-1.5 -right-1 bottom-4 left-[6px] z-20").unwrap();
-        assert_eq!(s.position, Some(Position::Absolute));
-        assert_eq!(s.pos_top, Some(IssOffset::Px(-6.0)));
-        assert_eq!(s.pos_right, Some(IssOffset::Px(-4.0)));
-        assert_eq!(s.pos_bottom, Some(IssOffset::Px(16.0)));
-        assert_eq!(s.pos_left, Some(IssOffset::Px(6.0)));
-        assert_eq!(s.z_index, Some(ZIndex::Value(20)));
+        assert_eq!(s.position(), Some(Position::Absolute));
+        assert_eq!(s.pos_top(), Some(IssOffset::Px(-6.0)));
+        assert_eq!(s.pos_right(), Some(IssOffset::Px(-4.0)));
+        assert_eq!(s.pos_bottom(), Some(IssOffset::Px(16.0)));
+        assert_eq!(s.pos_left(), Some(IssOffset::Px(6.0)));
+        assert_eq!(s.z_index(), Some(ZIndex::Value(20)));
 
         let typed = IssStyle::new()
             .absolute()
@@ -235,30 +264,30 @@ mod tests {
         assert_eq!(s, typed);
 
         let inset = parse_classes("relative inset-0 z-[15]").unwrap();
-        assert_eq!(inset.position, Some(Position::Relative));
-        assert_eq!(inset.pos_top, Some(IssOffset::Px(0.0)));
-        assert_eq!(inset.pos_right, Some(IssOffset::Px(0.0)));
-        assert_eq!(inset.pos_bottom, Some(IssOffset::Px(0.0)));
-        assert_eq!(inset.pos_left, Some(IssOffset::Px(0.0)));
-        assert_eq!(inset.z_index, Some(ZIndex::Value(15)));
+        assert_eq!(inset.position(), Some(Position::Relative));
+        assert_eq!(inset.pos_top(), Some(IssOffset::Px(0.0)));
+        assert_eq!(inset.pos_right(), Some(IssOffset::Px(0.0)));
+        assert_eq!(inset.pos_bottom(), Some(IssOffset::Px(0.0)));
+        assert_eq!(inset.pos_left(), Some(IssOffset::Px(0.0)));
+        assert_eq!(inset.z_index(), Some(ZIndex::Value(15)));
         assert_eq!(inset, IssStyle::new().relative().inset_0().z(15));
     }
 
     #[test]
     fn parses_overflow_grid_ring_and_divide() {
         let ov = parse_classes("overflow-hidden").unwrap();
-        assert_eq!(ov.overflow_x, Some(Overflow::Hidden));
-        assert_eq!(ov.overflow_y, Some(Overflow::Hidden));
+        assert_eq!(ov.overflow_x(), Some(Overflow::Hidden));
+        assert_eq!(ov.overflow_y(), Some(Overflow::Hidden));
         assert!(ov.is_clipped());
         assert!(!ov.is_scrollable());
 
         let sc = parse_classes("overflow-y-auto").unwrap();
-        assert_eq!(sc.overflow_y, Some(Overflow::Auto));
+        assert_eq!(sc.overflow_y(), Some(Overflow::Auto));
         assert!(sc.is_scrollable());
 
         let gr = parse_classes("grid grid-cols-3 gap-x-4 gap-y-2").unwrap();
-        assert!(gr.display_grid);
-        assert_eq!(gr.grid_template_columns, Some(GridTemplate::RepeatEqual(3)));
+        assert!(gr.display_grid());
+        assert_eq!(gr.grid_template_columns(), Some(GridTemplate::RepeatEqual(3)));
         assert!(gr
             .to_inline_css()
             .contains("grid-template-columns: repeat(3, minmax(0, 1fr))"));
@@ -267,12 +296,12 @@ mod tests {
             "ring-2 ring-amber-400 divide-y divide-zinc-800 focus:ring-2 focus:ring-[#F5E027]",
         )
         .unwrap();
-        assert_eq!(rd.ring_width, Some(2.0));
-        assert_eq!(rd.ring_color, Some(palette::AMBER_400));
-        assert_eq!(rd.divide_y, Some(1.0));
-        assert_eq!(rd.divide_color, Some(palette::ZINC_800));
-        assert_eq!(rd.focus.ring_width, Some(2.0));
-        assert_eq!(rd.focus.ring_color, Some(IssColor::hex(0xF5E027)));
+        assert_eq!(rd.ring_width(), Some(2.0));
+        assert_eq!(rd.get_ring_color(), Some(palette::AMBER_400));
+        assert_eq!(rd.get_divide_y(), Some(1.0));
+        assert_eq!(rd.get_divide_color(), Some(palette::ZINC_800));
+        assert_eq!(rd.focus_state().ring_width, Some(2.0));
+        assert_eq!(rd.focus_state().ring_color, Some(IssColor::hex(0xF5E027)));
     }
 
     #[test]
@@ -301,10 +330,10 @@ mod tests {
     #[test]
     fn parses_full_palette_opacity_and_arbitrary_hex() {
         let s = parse_classes("bg-zinc-900/50 text-[#141416] border-[#27272A] opacity-75").unwrap();
-        assert_eq!(s.bg, Some(palette::ZINC_900.alpha(50)));
-        assert_eq!(s.text_color, Some(IssColor::hex(0x141416)));
-        assert_eq!(s.border_color, Some(IssColor::hex(0x27272a)));
-        assert_eq!(s.opacity, Some(0.75));
+        assert_eq!(s.get_bg(), Some(palette::ZINC_900.alpha(50)));
+        assert_eq!(s.get_text_color(), Some(IssColor::hex(0x141416)));
+        assert_eq!(s.get_border_color(), Some(IssColor::hex(0x27272a)));
+        assert_eq!(s.get_opacity(), Some(0.75));
 
         let families = [
             "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber", "yellow",
@@ -331,16 +360,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.uniform_border_width(), Some(1.5));
-        assert_eq!(s.border_radius, Some([10.0; 4]));
-        assert_eq!(s.font_size, Some(13.5));
-        assert_eq!(s.font_weight, Some(FontWeight::Semibold));
-        assert_eq!(s.text_align, Some(TextAlign::Center));
-        assert_eq!(s.shadow, Some(ShadowPreset::Lg));
-        assert_eq!(s.hover.bg, Some(palette::ZINC_800));
-        assert_eq!(s.hover.border_color, Some(palette::YELLOW_400));
-        assert_eq!(s.active.bg, Some(palette::ZINC_700));
-        assert_eq!(s.focus.border_color, Some(IssColor::hex(0xf5e027)));
-        assert_eq!(s.disabled.opacity, Some(0.5));
+        assert_eq!(s.border_radius(), Some([10.0; 4]));
+        assert_eq!(s.font_size(), Some(13.5));
+        assert_eq!(s.font_weight(), Some(FontWeight::Semibold));
+        assert_eq!(s.text_align(), Some(TextAlign::Center));
+        assert_eq!(s.shadow(), Some(ShadowPreset::Lg));
+        assert_eq!(s.hover_state().bg, Some(palette::ZINC_800));
+        assert_eq!(s.hover_state().border_color, Some(palette::YELLOW_400));
+        assert_eq!(s.active_state().bg, Some(palette::ZINC_700));
+        assert_eq!(s.focus_state().border_color, Some(IssColor::hex(0xf5e027)));
+        assert_eq!(s.disabled_state().opacity, Some(0.5));
     }
 
     #[test]
@@ -441,56 +470,21 @@ mod tests {
 
     #[test]
     fn parses_milestone4_layout_utilities_and_matches_typed_builders() {
-        // 1. aspect-ratio
-        assert_eq!(
-            parse_classes("aspect-square").unwrap(),
-            IssStyle::new().aspect_square()
-        );
-        assert_eq!(
-            parse_classes("aspect-video").unwrap(),
-            IssStyle::new().aspect_video()
-        );
-        assert_eq!(
-            parse_classes("aspect-auto").unwrap(),
-            IssStyle::new().aspect_auto()
-        );
-        assert_eq!(
-            parse_classes("aspect-4/3").unwrap(),
-            IssStyle::new().aspect_ratio(4, 3)
-        );
-        assert_eq!(
-            parse_classes("aspect-[4/3]").unwrap(),
-            IssStyle::new().aspect_ratio(4, 3)
-        );
-        assert_eq!(
-            parse_classes("aspect-[1.5]").unwrap(),
-            IssStyle::new().aspect_ratio(1.5, 1)
-        );
-        assert_eq!(
-            parse_classes("aspect-21/9").unwrap().to_inline_css(),
-            "aspect-ratio: 21 / 9"
-        );
+        assert_eq!(parse_classes("aspect-square").unwrap(), IssStyle::new().aspect_square());
+        assert_eq!(parse_classes("aspect-video").unwrap(), IssStyle::new().aspect_video());
+        assert_eq!(parse_classes("aspect-auto").unwrap(), IssStyle::new().aspect_auto());
+        assert_eq!(parse_classes("aspect-4/3").unwrap(), IssStyle::new().aspect_ratio(4, 3));
+        assert_eq!(parse_classes("aspect-[4/3]").unwrap(), IssStyle::new().aspect_ratio(4, 3));
+        assert_eq!(parse_classes("aspect-[1.5]").unwrap(), IssStyle::new().aspect_ratio(1.5, 1));
+        assert_eq!(parse_classes("aspect-21/9").unwrap().to_inline_css(), "aspect-ratio: 21 / 9");
         assert!(parse_classes("aspect-0/1").is_err());
         assert!(parse_classes("aspect-1/0").is_err());
         assert!(parse_classes("aspect-banana").is_err());
 
-        // 2. columns
-        assert_eq!(
-            parse_classes("columns-3").unwrap(),
-            IssStyle::new().columns(3)
-        );
-        assert_eq!(
-            parse_classes("columns-[4]").unwrap(),
-            IssStyle::new().columns(4)
-        );
-        assert_eq!(
-            parse_classes("columns-[140px]").unwrap(),
-            IssStyle::new().columns_width(140)
-        );
-        assert_eq!(
-            parse_classes("columns-auto").unwrap(),
-            IssStyle::new().columns_auto()
-        );
+        assert_eq!(parse_classes("columns-3").unwrap(), IssStyle::new().columns(3));
+        assert_eq!(parse_classes("columns-[4]").unwrap(), IssStyle::new().columns(4));
+        assert_eq!(parse_classes("columns-[140px]").unwrap(), IssStyle::new().columns_width(140));
+        assert_eq!(parse_classes("columns-auto").unwrap(), IssStyle::new().columns_auto());
         let col_stops = [
             ("columns-3xs", IssStyle::new().columns_3xs(), 256.0),
             ("columns-2xs", IssStyle::new().columns_2xs(), 288.0),
@@ -509,12 +503,11 @@ mod tests {
         for (cls, typed, px) in col_stops {
             let parsed = parse_classes(cls).unwrap();
             assert_eq!(parsed, typed, "{cls}");
-            assert_eq!(parsed.columns, Some(Columns::Width(px)), "{cls}");
+            assert_eq!(parsed.get_columns(), Some(Columns::Width(px)), "{cls}");
         }
         assert!(parse_classes("columns-0").is_err());
         assert!(parse_classes("columns-[0px]").is_err());
 
-        // 3. break-after / break-before / break-inside
         let breaks = parse_classes("break-before-column break-after-avoid break-inside-avoid-column").unwrap();
         let typed_breaks = IssStyle::new()
             .break_before_column()
@@ -534,28 +527,23 @@ mod tests {
             assert!(parse_classes(&format!("break-inside-{inside}")).is_ok());
         }
 
-        // 4. box-decoration-break
         let bdc = parse_classes("box-decoration-clone").unwrap();
         assert_eq!(bdc, IssStyle::new().box_decoration_clone());
         assert!(bdc.to_inline_css().contains("box-decoration-break: clone"));
-        assert!(bdc
-            .to_inline_css()
-            .contains("-webkit-box-decoration-break: clone"));
+        assert!(bdc.to_inline_css().contains("-webkit-box-decoration-break: clone"));
 
         let bds = parse_classes("box-decoration-slice").unwrap();
         assert_eq!(bds, IssStyle::new().box_decoration_slice());
         assert!(bds.to_inline_css().contains("box-decoration-break: slice"));
 
-        // 5. Responsive resolution works for all Milestone 4 fields
         let resp = parse_classes("columns-1 sm:columns-3 md:aspect-video").unwrap();
         let resolved = resp.resolve_for_width(800.0);
-        assert_eq!(resolved.columns, Some(Columns::Count(3)));
-        assert_eq!(resolved.aspect_ratio, Some(AspectRatio::Ratio(16.0, 9.0)));
+        assert_eq!(resolved.get_columns(), Some(Columns::Count(3)));
+        assert_eq!(resolved.get_aspect_ratio(), Some(AspectRatio::Ratio(16.0, 9.0)));
     }
 
     #[test]
     fn parses_milestone5_layout_complete_utilities_and_matches_typed_builders() {
-        // 1. box-sizing, display, visibility
         assert_eq!(parse_classes("box-border").unwrap(), IssStyle::new().box_border());
         assert_eq!(parse_classes("box-content").unwrap(), IssStyle::new().box_content());
         assert_eq!(parse_classes("box-content").unwrap().to_inline_css(), "box-sizing: content-box");
@@ -577,7 +565,6 @@ mod tests {
         assert_eq!(parse_classes("collapse").unwrap(), IssStyle::new().collapse());
         assert_eq!(parse_classes("invisible").unwrap().to_inline_css(), "visibility: hidden");
 
-        // 2. float, clear, isolation
         assert_eq!(parse_classes("float-left").unwrap(), IssStyle::new().float_left());
         assert_eq!(parse_classes("float-right").unwrap(), IssStyle::new().float_right());
         assert_eq!(parse_classes("float-start").unwrap(), IssStyle::new().float_start());
@@ -594,7 +581,6 @@ mod tests {
         assert_eq!(parse_classes("isolate").unwrap(), IssStyle::new().isolate());
         assert_eq!(parse_classes("isolation-auto").unwrap(), IssStyle::new().isolation_auto());
 
-        // 3. object-fit & object-position (including legacy aliases)
         assert_eq!(parse_classes("object-contain").unwrap(), IssStyle::new().object_contain());
         assert_eq!(parse_classes("object-cover").unwrap(), IssStyle::new().object_cover());
         assert_eq!(parse_classes("object-fill").unwrap(), IssStyle::new().object_fill());
@@ -615,7 +601,6 @@ mod tests {
         assert_eq!(parse_classes("object-bottom-right").unwrap(), IssStyle::new().object_bottom_right());
         assert_eq!(parse_classes("object-right-bottom").unwrap(), IssStyle::new().object_bottom_right());
 
-        // 4. overflow, overscroll-behavior, position, fractional offsets, negative z-index
         assert_eq!(parse_classes("overflow-clip").unwrap(), IssStyle::new().overflow_clip());
         assert_eq!(parse_classes("overflow-scroll").unwrap(), IssStyle::new().overflow_scroll());
         assert_eq!(
@@ -658,13 +643,12 @@ mod tests {
         assert_eq!(parse_classes("inset-1/2 z-[99]").unwrap(), IssStyle::new().inset_half().z(99));
         assert_eq!(parse_classes("start-4 end-2").unwrap(), IssStyle::new().start(4).end(2));
 
-        // 5. Responsive & dark resolution preserves all Milestone 5 fields
         let resp = parse_classes("hidden sm:block md:box-content lg:isolate dark:invisible").unwrap();
         let r = resp.resolve(1024.0, true);
-        assert_eq!(r.display, Some(Display::Block));
-        assert_eq!(r.box_sizing, Some(BoxSizing::Content));
-        assert_eq!(r.isolation, Some(Isolation::Isolate));
-        assert_eq!(r.visibility, Some(Visibility::Hidden));
+        assert_eq!(r.display(), Some(Display::Block));
+        assert_eq!(r.box_sizing(), Some(BoxSizing::Content));
+        assert_eq!(r.isolation(), Some(Isolation::Isolate));
+        assert_eq!(r.visibility(), Some(Visibility::Hidden));
     }
 
     #[inline(never)]
@@ -676,7 +660,6 @@ mod tests {
 
     #[test]
     fn parses_milestone6_flexbox_and_grid_complete_and_matches_typed_builders() {
-        // 1. Flexbox core, wrapping, basis, flex shorthands, grow, shrink, order (#20..#26)
         assert_tw_eq(
             "flex-row-reverse flex-wrap-reverse basis-1/3 flex-auto grow-2 shrink-0 order-first",
             IssStyle::new()
@@ -718,7 +701,6 @@ mod tests {
         assert_tw_eq("order-none", IssStyle::new().order_none());
         assert_tw_eq("order-[42]", IssStyle::new().order(42));
 
-        // 2. CSS Grid 2D templates, placement, auto-flow, auto-tracks (#27..#33)
         assert_tw_eq("grid-cols-12", IssStyle::new().grid_cols(12));
         assert_tw_eq("grid-cols-none", IssStyle::new().grid_cols_none());
         assert_tw_eq("grid-rows-4", IssStyle::new().grid_rows(4));
@@ -771,7 +753,6 @@ mod tests {
         assert_tw_eq("auto-rows-fr", IssStyle::new().auto_rows_fr());
         assert_tw_eq("auto-rows-[48px]", IssStyle::new().auto_rows_px(48));
 
-        // 3. Full 2D alignment (#34..#43)
         assert_tw_eq("justify-normal", IssStyle::new().justify_normal());
         assert_tw_eq("justify-start", IssStyle::new().justify_start());
         assert_tw_eq("justify-end", IssStyle::new().justify_end());
@@ -818,12 +799,23 @@ mod tests {
         assert_tw_eq("place-self-center", IssStyle::new().place_self_center());
         assert_tw_eq("place-self-stretch", IssStyle::new().place_self_stretch());
 
-        // 4. Responsive resolution preserves M6 fields
         let resp = parse_classes("grid-cols-1 sm:grid-cols-4 md:grid-flow-dense lg:place-items-center").unwrap();
         let resolved = resp.resolve_for_width(1024.0);
-        assert_eq!(resolved.grid_template_columns, Some(GridTemplate::RepeatEqual(4)));
-        assert_eq!(resolved.grid_auto_flow, Some(GridAutoFlow::Dense));
-        assert_eq!(resolved.align_items, Some(AlignItems::Center));
-        assert_eq!(resolved.justify_items, Some(JustifyItems::Center));
+        assert_eq!(resolved.grid_template_columns(), Some(GridTemplate::RepeatEqual(4)));
+        assert_eq!(resolved.as_style_ref().grid_auto_flow(), Some(GridAutoFlow::Dense));
+        assert_eq!(resolved.align_items(), Some(AlignItems::Center));
+        assert_eq!(resolved.as_style_ref().justify_items(), Some(JustifyItems::Center));
+    }
+
+    #[test]
+    fn mix_and_merge_compose_styles_cleanly() {
+        let base = parse_classes("p-4 bg-zinc-900 rounded-xl").unwrap();
+        let overlay = IssStyle::new().bg(palette::AMBER_400).border().border_color(palette::ZINC_700);
+        let merged = base.mix(&overlay);
+        assert_eq!(merged.pad_top(), Some(16.0));
+        assert_eq!(merged.get_bg(), Some(palette::AMBER_400));
+        assert_eq!(merged.uniform_border_width(), Some(1.0));
+        assert_eq!(merged.get_border_color(), Some(palette::ZINC_700));
+        assert_eq!(merged.border_radius(), Some([12.0; 4]));
     }
 }

@@ -5,8 +5,8 @@ use crate::style::{
     BreakInside, Clear, Columns, Display, FlexDirection, FlexWrap, Float, FontFamily, FontWeight,
     GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Isolation, IssLength,
     IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LineHeight, ObjectFit,
-    ObjectPosition, Overflow, OverscrollBehavior, Position, ShadowPreset, TextAlign, Visibility,
-    ZIndex, DEFAULT_BORDER_COLOR,
+    ObjectPosition, Overflow, OverscrollBehavior, Position, ShadowPreset, StyleRef, TextAlign,
+    Visibility, ZIndex, DEFAULT_BORDER_COLOR,
 };
 
 fn fmt_num(v: f32) -> String {
@@ -147,26 +147,26 @@ fn fmt_break_inside(b: BreakInside) -> &'static str {
     }
 }
 
-impl IssStyle {
+impl<'a> StyleRef<'a> {
     /// Emits exact standard CSS declarations matching Tailwind CSS v4 specifications.
     pub fn to_inline_css(&self) -> String {
         let mut decls: Vec<String> = Vec::new();
 
         // Box Sizing, Visibility, Float, Clear, Isolation, Object Fit & Object Position
-        if let Some(bs) = self.box_sizing {
+        if let Some(bs) = self.box_sizing() {
             decls.push(match bs {
                 BoxSizing::Border => String::from("box-sizing: border-box"),
                 BoxSizing::Content => String::from("box-sizing: content-box"),
             });
         }
-        if let Some(vis) = self.visibility {
+        if let Some(vis) = self.visibility() {
             decls.push(match vis {
                 Visibility::Visible => String::from("visibility: visible"),
                 Visibility::Hidden => String::from("visibility: hidden"),
                 Visibility::Collapse => String::from("visibility: collapse"),
             });
         }
-        if let Some(fl) = self.float {
+        if let Some(fl) = self.float() {
             decls.push(match fl {
                 Float::None => String::from("float: none"),
                 Float::Left => String::from("float: left"),
@@ -175,7 +175,7 @@ impl IssStyle {
                 Float::End => String::from("float: inline-end"),
             });
         }
-        if let Some(cl) = self.clear {
+        if let Some(cl) = self.clear() {
             decls.push(match cl {
                 Clear::None => String::from("clear: none"),
                 Clear::Left => String::from("clear: left"),
@@ -185,13 +185,13 @@ impl IssStyle {
                 Clear::End => String::from("clear: inline-end"),
             });
         }
-        if let Some(iso) = self.isolation {
+        if let Some(iso) = self.isolation() {
             decls.push(match iso {
                 Isolation::Auto => String::from("isolation: auto"),
                 Isolation::Isolate => String::from("isolation: isolate"),
             });
         }
-        if let Some(of) = self.object_fit {
+        if let Some(of) = self.object_fit() {
             decls.push(match of {
                 ObjectFit::Contain => String::from("object-fit: contain"),
                 ObjectFit::Cover => String::from("object-fit: cover"),
@@ -200,7 +200,7 @@ impl IssStyle {
                 ObjectFit::ScaleDown => String::from("object-fit: scale-down"),
             });
         }
-        if let Some(op) = self.object_position {
+        if let Some(op) = self.object_position() {
             decls.push(match op {
                 ObjectPosition::Center => String::from("object-position: center"),
                 ObjectPosition::Top => String::from("object-position: top"),
@@ -215,7 +215,7 @@ impl IssStyle {
         }
 
         // Positioning & Stacking
-        if let Some(pos) = self.position {
+        if let Some(pos) = self.position() {
             decls.push(match pos {
                 Position::Static => String::from("position: static"),
                 Position::Relative => String::from("position: relative"),
@@ -224,19 +224,19 @@ impl IssStyle {
                 Position::Sticky => String::from("position: sticky"),
             });
         }
-        if let Some(t) = self.pos_top {
+        if let Some(t) = self.pos_top() {
             decls.push(format!("top: {}", fmt_offset(t)));
         }
-        if let Some(r) = self.pos_right {
+        if let Some(r) = self.pos_right() {
             decls.push(format!("right: {}", fmt_offset(r)));
         }
-        if let Some(b) = self.pos_bottom {
+        if let Some(b) = self.pos_bottom() {
             decls.push(format!("bottom: {}", fmt_offset(b)));
         }
-        if let Some(l) = self.pos_left {
+        if let Some(l) = self.pos_left() {
             decls.push(format!("left: {}", fmt_offset(l)));
         }
-        if let Some(z) = self.z_index {
+        if let Some(z) = self.z_index() {
             match z {
                 ZIndex::Auto => decls.push(String::from("z-index: auto")),
                 ZIndex::Value(v) => decls.push(format!("z-index: {v}")),
@@ -244,7 +244,7 @@ impl IssStyle {
         }
 
         // Display: explicit display utility, Grid, or Flexbox
-        if let Some(disp) = self.display {
+        if let Some(disp) = self.display() {
             decls.push(match disp {
                 Display::Block => String::from("display: block"),
                 Display::InlineBlock => String::from("display: inline-block"),
@@ -257,29 +257,32 @@ impl IssStyle {
                 Display::None => String::from("display: none"),
             });
             if disp != Display::None {
-                if let Some(cols) = self.grid_template_columns {
+                if let Some(cols) = self.grid_template_columns() {
                     decls.push(format!("grid-template-columns: {}", fmt_grid_template(cols)));
                 }
-                if let Some(rows) = self.grid_template_rows {
+                if let Some(rows) = self.grid_template_rows() {
                     decls.push(format!("grid-template-rows: {}", fmt_grid_template(rows)));
                 }
             }
-        } else if self.display_grid
-            || self.grid_template_columns.is_some()
-            || self.grid_template_rows.is_some()
+        } else if self.display_grid()
+            || self.grid_template_columns().is_some()
+            || self.grid_template_rows().is_some()
         {
             decls.push(String::from("display: grid"));
-            if let Some(cols) = self.grid_template_columns {
+            if let Some(cols) = self.grid_template_columns() {
                 decls.push(format!("grid-template-columns: {}", fmt_grid_template(cols)));
             }
-            if let Some(rows) = self.grid_template_rows {
+            if let Some(rows) = self.grid_template_rows() {
                 decls.push(format!("grid-template-rows: {}", fmt_grid_template(rows)));
             }
-        } else if self.display_flex || self.flex_direction.is_some() || self.flex_wrap.is_some() {
+        } else if self.display_flex()
+            || self.flex_direction().is_some()
+            || self.flex_wrap().is_some()
+        {
             decls.push(String::from("display: flex"));
         }
 
-        if let Some(dir) = self.flex_direction {
+        if let Some(dir) = self.flex_direction() {
             decls.push(match dir {
                 FlexDirection::Row => String::from("flex-direction: row"),
                 FlexDirection::RowReverse => String::from("flex-direction: row-reverse"),
@@ -287,28 +290,28 @@ impl IssStyle {
                 FlexDirection::ColReverse => String::from("flex-direction: column-reverse"),
             });
         }
-        if let Some(wrap) = self.flex_wrap {
+        if let Some(wrap) = self.flex_wrap() {
             decls.push(match wrap {
                 FlexWrap::Nowrap => String::from("flex-wrap: nowrap"),
                 FlexWrap::Wrap => String::from("flex-wrap: wrap"),
                 FlexWrap::WrapReverse => String::from("flex-wrap: wrap-reverse"),
             });
         }
-        if let Some(grow) = self.flex_grow {
+        if let Some(grow) = self.flex_grow() {
             decls.push(format!("flex-grow: {}", fmt_num(grow)));
         }
-        if let Some(shrink) = self.flex_shrink {
+        if let Some(shrink) = self.flex_shrink() {
             decls.push(format!("flex-shrink: {}", fmt_num(shrink)));
         }
-        if let Some(basis) = self.flex_basis {
+        if let Some(basis) = self.flex_basis() {
             decls.push(format!("flex-basis: {}", fmt_length(basis)));
         }
-        if let Some(order) = self.order {
+        if let Some(order) = self.order() {
             decls.push(format!("order: {order}"));
         }
 
         // Grid item placement & auto-flow/auto-tracks
-        match (self.grid_col_start, self.grid_col_end) {
+        match (self.grid_col_start(), self.grid_col_end()) {
             (Some(s), Some(e)) => {
                 if s == GridLine::Auto && e == GridLine::Auto {
                     decls.push(String::from("grid-column: auto"));
@@ -324,7 +327,7 @@ impl IssStyle {
             (None, Some(e)) => decls.push(format!("grid-column-end: {}", fmt_grid_line(e))),
             (None, None) => {}
         }
-        match (self.grid_row_start, self.grid_row_end) {
+        match (self.grid_row_start(), self.grid_row_end()) {
             (Some(s), Some(e)) => {
                 if s == GridLine::Auto && e == GridLine::Auto {
                     decls.push(String::from("grid-row: auto"));
@@ -340,7 +343,7 @@ impl IssStyle {
             (None, Some(e)) => decls.push(format!("grid-row-end: {}", fmt_grid_line(e))),
             (None, None) => {}
         }
-        if let Some(flow) = self.grid_auto_flow {
+        if let Some(flow) = self.grid_auto_flow() {
             decls.push(match flow {
                 GridAutoFlow::Row => String::from("grid-auto-flow: row"),
                 GridAutoFlow::Col => String::from("grid-auto-flow: column"),
@@ -349,15 +352,15 @@ impl IssStyle {
                 GridAutoFlow::ColDense => String::from("grid-auto-flow: column dense"),
             });
         }
-        if let Some(ac) = self.grid_auto_columns {
+        if let Some(ac) = self.grid_auto_columns() {
             decls.push(format!("grid-auto-columns: {}", fmt_grid_track(ac)));
         }
-        if let Some(ar) = self.grid_auto_rows {
+        if let Some(ar) = self.grid_auto_rows() {
             decls.push(format!("grid-auto-rows: {}", fmt_grid_track(ar)));
         }
 
         // 2D Alignment
-        if let Some(justify) = self.justify_content {
+        if let Some(justify) = self.justify_content() {
             decls.push(match justify {
                 JustifyContent::Normal => String::from("justify-content: normal"),
                 JustifyContent::Start => String::from("justify-content: flex-start"),
@@ -369,7 +372,7 @@ impl IssStyle {
                 JustifyContent::Stretch => String::from("justify-content: stretch"),
             });
         }
-        if let Some(ji) = self.justify_items {
+        if let Some(ji) = self.justify_items() {
             decls.push(match ji {
                 JustifyItems::Start => String::from("justify-items: start"),
                 JustifyItems::End => String::from("justify-items: end"),
@@ -378,7 +381,7 @@ impl IssStyle {
                 JustifyItems::Normal => String::from("justify-items: normal"),
             });
         }
-        if let Some(js) = self.justify_self {
+        if let Some(js) = self.justify_self() {
             decls.push(match js {
                 JustifySelf::Auto => String::from("justify-self: auto"),
                 JustifySelf::Start => String::from("justify-self: start"),
@@ -387,7 +390,7 @@ impl IssStyle {
                 JustifySelf::Stretch => String::from("justify-self: stretch"),
             });
         }
-        if let Some(ac) = self.align_content {
+        if let Some(ac) = self.align_content() {
             decls.push(match ac {
                 AlignContent::Normal => String::from("align-content: normal"),
                 AlignContent::Center => String::from("align-content: center"),
@@ -400,7 +403,7 @@ impl IssStyle {
                 AlignContent::Baseline => String::from("align-content: baseline"),
             });
         }
-        if let Some(align) = self.align_items {
+        if let Some(align) = self.align_items() {
             decls.push(match align {
                 AlignItems::Start => String::from("align-items: flex-start"),
                 AlignItems::End => String::from("align-items: flex-end"),
@@ -409,7 +412,7 @@ impl IssStyle {
                 AlignItems::Stretch => String::from("align-items: stretch"),
             });
         }
-        if let Some(aself) = self.align_self {
+        if let Some(aself) = self.align_self() {
             decls.push(match aself {
                 AlignSelf::Auto => String::from("align-self: auto"),
                 AlignSelf::Start => String::from("align-self: flex-start"),
@@ -439,11 +442,11 @@ impl IssStyle {
         }
 
         // Spacing: Margin
-        if self.margin_x_auto {
-            if let Some(t) = self.margin_top {
+        if self.margin_x_auto() {
+            if let Some(t) = self.margin_top() {
                 decls.push(format!("margin-top: {}", fmt_px(t)));
             }
-            if let Some(b) = self.margin_bottom {
+            if let Some(b) = self.margin_bottom() {
                 decls.push(format!("margin-bottom: {}", fmt_px(b)));
             }
             decls.push(String::from("margin-left: auto"));
@@ -466,7 +469,7 @@ impl IssStyle {
         }
 
         // Spacing: Gap
-        match (self.gap_x, self.gap_y) {
+        match (self.gap_x(), self.gap_y()) {
             (Some(gx), Some(gy)) if (gx - gy).abs() < 1e-4 => {
                 decls.push(format!("gap: {}", fmt_px(gx)));
             }
@@ -481,16 +484,16 @@ impl IssStyle {
         }
 
         // Sizing
-        if let Some(w) = self.width {
+        if let Some(w) = self.width() {
             decls.push(format!("width: {}", fmt_length(w)));
         }
-        if let Some(h) = self.height {
+        if let Some(h) = self.height() {
             decls.push(format!("height: {}", fmt_length(h)));
         }
-        if let Some(min_w) = self.min_width {
+        if let Some(min_w) = self.min_width() {
             decls.push(format!("min-width: {}", fmt_length(min_w)));
         }
-        if let Some(max_w) = self.max_width {
+        if let Some(max_w) = self.max_width() {
             decls.push(format!(
                 "max-width: {}",
                 if matches!(max_w, IssLength::Auto) {
@@ -500,10 +503,10 @@ impl IssStyle {
                 }
             ));
         }
-        if let Some(min_h) = self.min_height {
+        if let Some(min_h) = self.min_height() {
             decls.push(format!("min-height: {}", fmt_length(min_h)));
         }
-        if let Some(max_h) = self.max_height {
+        if let Some(max_h) = self.max_height() {
             decls.push(format!(
                 "max-height: {}",
                 if matches!(max_h, IssLength::Auto) {
@@ -515,7 +518,7 @@ impl IssStyle {
         }
 
         // Aspect Ratio
-        if let Some(ar) = self.aspect_ratio {
+        if let Some(ar) = self.aspect_ratio() {
             match ar {
                 AspectRatio::Auto => decls.push(String::from("aspect-ratio: auto")),
                 AspectRatio::Ratio(w, h) => {
@@ -525,25 +528,25 @@ impl IssStyle {
         }
 
         // Multi-Column Layout & Column/Page Breaks
-        if let Some(cols) = self.columns {
+        if let Some(cols) = self.columns() {
             match cols {
                 Columns::Auto => decls.push(String::from("columns: auto")),
                 Columns::Count(n) => decls.push(format!("columns: {n}")),
                 Columns::Width(px) => decls.push(format!("columns: {}", fmt_px(px))),
             }
         }
-        if let Some(bb) = self.break_before {
+        if let Some(bb) = self.break_before() {
             decls.push(format!("break-before: {}", fmt_break_edge(bb)));
         }
-        if let Some(ba) = self.break_after {
+        if let Some(ba) = self.break_after() {
             decls.push(format!("break-after: {}", fmt_break_edge(ba)));
         }
-        if let Some(bi) = self.break_inside {
+        if let Some(bi) = self.break_inside() {
             decls.push(format!("break-inside: {}", fmt_break_inside(bi)));
         }
 
         // Box Decoration Break
-        if let Some(bdb) = self.box_decoration_break {
+        if let Some(bdb) = self.box_decoration_break() {
             match bdb {
                 BoxDecorationBreak::Clone => {
                     decls.push(String::from("-webkit-box-decoration-break: clone"));
@@ -557,7 +560,7 @@ impl IssStyle {
         }
 
         // Overflow
-        match (self.overflow_x, self.overflow_y) {
+        match (self.overflow_x(), self.overflow_y()) {
             (Some(ox), Some(oy)) if ox == oy => {
                 decls.push(format!("overflow: {}", fmt_overflow(ox)));
             }
@@ -572,7 +575,7 @@ impl IssStyle {
         }
 
         // Overscroll Behavior
-        match (self.overscroll_x, self.overscroll_y) {
+        match (self.overscroll_x(), self.overscroll_y()) {
             (Some(ox), Some(oy)) if ox == oy => {
                 decls.push(format!("overscroll-behavior: {}", fmt_overscroll(ox)));
             }
@@ -587,10 +590,10 @@ impl IssStyle {
         }
 
         // Background & Opacity
-        if let Some(bg) = self.bg {
+        if let Some(bg) = self.bg() {
             decls.push(format!("background-color: {}", bg.to_css()));
         }
-        if let Some(op) = self.opacity {
+        if let Some(op) = self.opacity() {
             decls.push(format!("opacity: {}", fmt_num(op)));
         }
 
@@ -606,14 +609,14 @@ impl IssStyle {
                 decls.push(format!("border-left-width: {}", fmt_px(bl)));
             }
             decls.push(String::from("border-style: solid"));
-            let bc = self.border_color.unwrap_or(DEFAULT_BORDER_COLOR);
+            let bc = self.border_color().unwrap_or(DEFAULT_BORDER_COLOR);
             decls.push(format!("border-color: {}", bc.to_css()));
-        } else if let Some(bc) = self.border_color {
+        } else if let Some(bc) = self.border_color() {
             decls.push(format!("border-color: {}", bc.to_css()));
         }
 
         // Per-Corner Border Radius
-        if let Some([tl, tr, br, bl]) = self.border_radius {
+        if let Some([tl, tr, br, bl]) = self.border_radius() {
             if (tl - tr).abs() < 1e-4 && (tr - br).abs() < 1e-4 && (br - bl).abs() < 1e-4 {
                 decls.push(format!("border-radius: {}", fmt_px(tl)));
             } else {
@@ -625,7 +628,7 @@ impl IssStyle {
         }
 
         // Typography
-        if let Some(sz) = self.font_size {
+        if let Some(sz) = self.font_size() {
             decls.push(format!("font-size: {}", fmt_px(sz)));
         }
         if let Some(lh) = self.resolved_line_height() {
@@ -634,7 +637,7 @@ impl IssStyle {
                 LineHeight::Absolute(px) => decls.push(format!("line-height: {}", fmt_px(px))),
             }
         }
-        if let Some(fw) = self.font_weight {
+        if let Some(fw) = self.font_weight() {
             decls.push(match fw {
                 FontWeight::Normal => String::from("font-weight: 400"),
                 FontWeight::Medium => String::from("font-weight: 500"),
@@ -642,39 +645,39 @@ impl IssStyle {
                 FontWeight::Bold => String::from("font-weight: 700"),
             });
         }
-        if let Some(ff) = self.font_family {
+        if let Some(ff) = self.font_family() {
             decls.push(match ff {
                 FontFamily::Sans => String::from("font-family: 'Inter', sans-serif"),
                 FontFamily::Mono => String::from("font-family: 'Liberation Mono', monospace"),
             });
         }
-        if let Some(tc) = self.text_color {
+        if let Some(tc) = self.text_color() {
             decls.push(format!("color: {}", tc.to_css()));
         }
-        if let Some(ta) = self.text_align {
+        if let Some(ta) = self.text_align() {
             decls.push(match ta {
                 TextAlign::Left => String::from("text-align: left"),
                 TextAlign::Center => String::from("text-align: center"),
                 TextAlign::Right => String::from("text-align: right"),
             });
         }
-        if self.truncate {
+        if self.truncate() {
             decls.push(String::from("overflow: hidden"));
             decls.push(String::from("text-overflow: ellipsis"));
             decls.push(String::from("white-space: nowrap"));
-        } else if self.whitespace_nowrap {
+        } else if self.whitespace_nowrap() {
             decls.push(String::from("white-space: nowrap"));
         }
 
         // Ring + Shadow combined into CSS `box-shadow`
         let mut shadows: Vec<String> = Vec::new();
-        if let Some(rw) = self.ring_width {
+        if let Some(rw) = self.ring_width() {
             if rw > 0.0 {
                 let rc = self.resolved_ring_color(None);
                 shadows.push(format!("0 0 0 {} {}", fmt_px(rw), rc.to_css()));
             }
         }
-        if let Some(sh) = self.shadow {
+        if let Some(sh) = self.shadow() {
             if sh != ShadowPreset::None {
                 shadows.push(sh.to_css().to_owned());
             } else if shadows.is_empty() {
@@ -691,9 +694,9 @@ impl IssStyle {
     /// Returns inline CSS border rule applied between children for `divide-y` or `divide-x`.
     pub fn divide_separator_css(&self, vertical_stack: bool) -> Option<(f32, String)> {
         let w = if vertical_stack {
-            self.divide_y?
+            self.divide_y()?
         } else {
-            self.divide_x?
+            self.divide_x()?
         };
         if w <= 0.0 {
             return None;
@@ -716,5 +719,19 @@ impl IssStyle {
                 ),
             ))
         }
+    }
+}
+
+impl IssStyle {
+    /// Emits exact standard CSS declarations matching Tailwind CSS v4 specifications.
+    #[inline]
+    pub fn to_inline_css(&self) -> String {
+        self.as_style_ref().to_inline_css()
+    }
+
+    /// Returns inline CSS border rule applied between children for `divide-y` or `divide-x`.
+    #[inline]
+    pub fn divide_separator_css(&self, vertical_stack: bool) -> Option<(f32, String)> {
+        self.as_style_ref().divide_separator_css(vertical_stack)
     }
 }
