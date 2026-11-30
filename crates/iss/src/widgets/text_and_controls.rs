@@ -1,0 +1,478 @@
+//! Styled text, list, button, and text-input constructors plus [`InteractiveSnapshot`].
+
+use iced::alignment;
+use iced::border::Border;
+use iced::font::Font;
+use iced::widget::{button, container, image as iced_widget_image, scrollable, text, text_input, Button, TextInput};
+use iced::{Background, Color, Element, Length};
+
+use iss_core::*;
+
+use crate::decorators::{corners_to_radius, IssAlignSnap};
+use crate::layout_m5::{is_hidden_element, IssHidden};
+use crate::typography::{resolve_iced_font, IssList, IssText};
+use crate::{
+    to_iced_color, to_iced_line_height, to_iced_shadow, IntoIss,
+};
+use super::container::{effective_padding, resolve_box_lengths, wrap_in_styled_container};
+
+
+/// Creates a Tailwind-styled [`IssText`] widget (takes the zero-overhead native Iced `Text`
+/// fast path when no extended typography features are active).
+pub fn text_tw<'a, 's, Theme, Renderer>(
+    content: impl text::IntoFragment<'a>,
+    classes: impl IntoIss<'s>,
+) -> IssText<'a, Theme, Renderer>
+where
+    Theme: text::Catalog + 'a,
+    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'static,
+{
+    let style = classes.into_iss();
+    IssText::from_style(content, &style)
+}
+
+/// Differential-testing helper forcing the `ExtendedText` path even for plain styles.
+#[doc(hidden)]
+pub fn text_tw_force_extended<'a, 's, Theme, Renderer>(
+    content: impl text::IntoFragment<'a>,
+    classes: impl IntoIss<'s>,
+) -> IssText<'a, Theme, Renderer>
+where
+    Theme: text::Catalog + 'a,
+    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'static,
+{
+    let style = classes.into_iss();
+    IssText::from_style_forced_extended(content, &style)
+}
+
+/// Creates a Tailwind-styled list container (`ul` / `ol`) supporting `list-disc`, `list-decimal`,
+/// `list-none`, `list-[...]`, `list-inside`, and `list-outside` markers matching Chromium.
+pub fn list_tw<'a, 's, Message, Theme, Renderer>(
+    items: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    let style = classes.into_iss();
+    if style.is_hidden() || style.is_sr_only() {
+        return IssHidden::new().into();
+    }
+    let items_vec: Vec<Element<'a, Message, Theme, Renderer>> = items
+        .into_iter()
+        .filter(|c| !is_hidden_element(c))
+        .collect();
+    let list_type = style.list_style_type().unwrap_or(ListStyleType::Disc);
+    let custom_marker = style.list_style_type_custom().unwrap_or("").to_owned();
+    let position = style
+        .list_style_position()
+        .unwrap_or(ListStylePosition::Outside);
+    let font = resolve_iced_font(&style).unwrap_or(Font::DEFAULT);
+    let font_size = style.font_size().unwrap_or(14.0);
+    let line_height = match style.resolved_line_height() {
+        Some(LineHeight::Absolute(px)) => px,
+        Some(LineHeight::Relative(r)) => (font_size * r).round(),
+        None => (font_size * 1.4).round(),
+    };
+    let marker_color = style.resolved_text_color(None).map(to_iced_color);
+    let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
+    let (box_w, box_h, _) = resolve_box_lengths(&style);
+    let inner_w = if !matches!(box_w, Length::Shrink) {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+    let inner_h = if !matches!(box_h, Length::Shrink) {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+    let list = IssList::new(
+        items_vec,
+        list_type,
+        custom_marker,
+        position,
+        font,
+        font_size,
+        line_height,
+        marker_color,
+        gap_y,
+        inner_w,
+        inner_h,
+    );
+    wrap_in_styled_container(list.into(), &style, None, None, false, false)
+}
+
+/// Creates a Tailwind-styled list item (`li`) for use inside [`list_tw`].
+pub fn list_item_tw<'a, 's, Message, Theme, Renderer>(
+    content: impl text::IntoFragment<'a>,
+    classes: impl IntoIss<'s>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + text::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    <Theme as text::Catalog>::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    let style = classes.into_iss();
+    if style.is_hidden() || style.is_sr_only() {
+        return IssHidden::new().into();
+    }
+    let txt: Element<'a, Message, Theme, Renderer> =
+        IssText::from_style_list_item(content, &style).into();
+    let needs_box = style.has_padding()
+        || style.has_margin()
+        || style.bg().is_some()
+        || style.has_border()
+        || style.has_border_radius();
+    if needs_box {
+        wrap_in_styled_container(txt, &style, None, None, false, false)
+    } else {
+        txt
+    }
+}
+
+/// Compact `'static` `Copy` interactive snapshot captured by `button_tw` and `input_tw` closures.
+#[derive(Clone, Copy)]
+pub(crate) struct InteractiveSnapshot {
+    bg: Option<IssColor>,
+    text_color: Option<IssColor>,
+    border_color: Option<IssColor>,
+    base_bw: f32,
+    border_radius: Option<[f32; 4]>,
+    ring_color: Option<IssColor>,
+    shadow: Option<ShadowPreset>,
+    opacity: Option<f32>,
+    caret_selection: Color,
+    is_appearance_none: bool,
+    hover: StateStyle,
+    active: StateStyle,
+    focus: StateStyle,
+    disabled: StateStyle,
+}
+
+impl InteractiveSnapshot {
+    pub(crate) fn from_style(style: &StyleRef<'_>) -> Self {
+        let base_bw = style.uniform_border_width().unwrap_or_else(|| {
+            let [t, r, b, l] = style.resolved_border_widths();
+            t.max(r).max(b).max(l)
+        });
+        let has_variants = !style.variants().is_empty();
+        let (hover, active, focus, disabled) = if has_variants {
+            (
+                style.hover_state(),
+                style.active_state(),
+                style.focus_state().merge(&style.focus_visible_state()),
+                style.disabled_state(),
+            )
+        } else {
+            (
+                StateStyle::EMPTY,
+                StateStyle::EMPTY,
+                StateStyle::EMPTY,
+                StateStyle::EMPTY,
+            )
+        };
+        Self {
+            bg: style.bg(),
+            text_color: style.text_color(),
+            border_color: style.border_color(),
+            base_bw,
+            border_radius: style.border_radius(),
+            ring_color: style.ring_color(),
+            shadow: style.shadow(),
+            opacity: style.opacity(),
+            caret_selection: crate::interactivity::resolve_caret_selection_tint(style),
+            is_appearance_none: style.appearance() == Some(Appearance::None),
+            hover,
+            active,
+            focus,
+            disabled,
+        }
+    }
+
+    fn resolved_bg(&self, st: Option<&StateStyle>) -> Option<IssColor> {
+        let base = st.and_then(|s| s.bg).or(self.bg)?;
+        let op = st.and_then(|s| s.opacity).or(self.opacity);
+        Some(match op {
+            Some(o) => base.with_opacity(o),
+            None => base,
+        })
+    }
+
+    fn resolved_text_color(&self, st: Option<&StateStyle>) -> Option<IssColor> {
+        let base = st.and_then(|s| s.text_color).or(self.text_color)?;
+        let op = st.and_then(|s| s.opacity).or(self.opacity);
+        Some(match op {
+            Some(o) => base.with_opacity(o),
+            None => base,
+        })
+    }
+
+    fn resolved_border_color(&self, st: Option<&StateStyle>) -> Option<IssColor> {
+        let base = st.and_then(|s| s.border_color).or(self.border_color)?;
+        let op = st.and_then(|s| s.opacity).or(self.opacity);
+        Some(match op {
+            Some(o) => base.with_opacity(o),
+            None => base,
+        })
+    }
+
+    fn resolved_ring_color(&self, st: Option<&StateStyle>) -> IssColor {
+        let base = st
+            .and_then(|s| s.ring_color)
+            .or(self.ring_color)
+            .unwrap_or(DEFAULT_RING_COLOR);
+        let op = st.and_then(|s| s.opacity).or(self.opacity);
+        match op {
+            Some(o) => base.with_opacity(o),
+            None => base,
+        }
+    }
+
+    pub(crate) fn button_style(&self, status: button::Status) -> button::Style {
+        let active_overlay = self.hover.merge(&self.active);
+        let state_opt: Option<&StateStyle> = match status {
+            button::Status::Active => None,
+            button::Status::Hovered => Some(&self.hover),
+            button::Status::Pressed => Some(&active_overlay),
+            button::Status::Disabled => Some(&self.disabled),
+        };
+        let opacity = state_opt.and_then(|s| s.opacity).or(self.opacity);
+        let background = self
+            .resolved_bg(state_opt)
+            .map(|c| Background::Color(to_iced_color(c)));
+
+        let text_color = self
+            .resolved_text_color(state_opt)
+            .map(to_iced_color)
+            .unwrap_or_else(|| {
+                let mut c = Color::WHITE;
+                if let Some(op) = opacity {
+                    c.a *= op.clamp(0.0, 1.0);
+                }
+                c
+            });
+
+        let bw = state_opt.and_then(|s| s.border_width).unwrap_or(self.base_bw);
+        let border_color = if bw > 0.0 {
+            let c = self.resolved_border_color(state_opt).unwrap_or_else(|| {
+                match opacity {
+                    Some(op) => DEFAULT_BORDER_COLOR.with_opacity(op),
+                    None => DEFAULT_BORDER_COLOR,
+                }
+            });
+            to_iced_color(c)
+        } else {
+            Color::TRANSPARENT
+        };
+
+        let radius = state_opt
+            .and_then(|s| s.border_radius)
+            .or(self.border_radius)
+            .unwrap_or([0.0; 4]);
+
+        let shadow = state_opt
+            .and_then(|s| s.shadow)
+            .or(self.shadow)
+            .map(|sh| to_iced_shadow(sh, opacity))
+            .unwrap_or_default();
+
+        button::Style {
+            background,
+            text_color,
+            border: Border {
+                color: border_color,
+                width: bw,
+                radius: corners_to_radius(radius),
+            },
+            shadow,
+        }
+    }
+
+    pub(crate) fn input_style(&self, status: text_input::Status) -> text_input::Style {
+        let state_opt: Option<&StateStyle> = match status {
+            text_input::Status::Active => None,
+            text_input::Status::Hovered => Some(&self.hover),
+            text_input::Status::Focused => Some(&self.focus),
+            text_input::Status::Disabled => Some(&self.disabled),
+        };
+        let opacity = state_opt.and_then(|s| s.opacity).or(self.opacity);
+        let background = self
+            .resolved_bg(state_opt)
+            .map(|c| Background::Color(to_iced_color(c)))
+            .unwrap_or(Background::Color(Color::TRANSPARENT));
+
+        let value = self
+            .resolved_text_color(state_opt)
+            .map(to_iced_color)
+            .unwrap_or_else(|| {
+                let mut c = Color::WHITE;
+                if let Some(op) = opacity {
+                    c.a *= op.clamp(0.0, 1.0);
+                }
+                c
+            });
+
+        let placeholder = Color {
+            a: value.a * 0.5,
+            ..value
+        };
+
+        let mut bw = state_opt.and_then(|s| s.border_width).unwrap_or(self.base_bw);
+        let mut border_color = if bw > 0.0 {
+            let c = self.resolved_border_color(state_opt).unwrap_or_else(|| {
+                match opacity {
+                    Some(op) => DEFAULT_BORDER_COLOR.with_opacity(op),
+                    None => DEFAULT_BORDER_COLOR,
+                }
+            });
+            to_iced_color(c)
+        } else {
+            Color::TRANSPARENT
+        };
+
+        if let Some(rw) = state_opt.and_then(|s| s.ring_width).filter(|&w| w > 0.0) {
+            if state_opt.and_then(|s| s.border_width).is_none()
+                && state_opt.and_then(|s| s.border_color).is_none()
+            {
+                bw = rw;
+                border_color = to_iced_color(self.resolved_ring_color(state_opt));
+            }
+        }
+
+        let radius = state_opt
+            .and_then(|s| s.border_radius)
+            .or(self.border_radius)
+            .unwrap_or([0.0; 4]);
+
+        let selection = match state_opt.and_then(|s| s.caret_color) {
+            Some(CaretColor::Color(c)) => {
+                let mut col = to_iced_color(c);
+                col.a = (col.a * 0.35).clamp(0.15, 0.65);
+                col
+            }
+            _ => self.caret_selection,
+        };
+        if self.is_appearance_none && bw == 0.0 {
+            border_color = Color::TRANSPARENT;
+        }
+
+        text_input::Style {
+            background,
+            border: Border {
+                color: border_color,
+                width: bw,
+                radius: corners_to_radius(radius),
+            },
+            icon: placeholder,
+            placeholder,
+            value,
+            selection,
+        }
+    }
+}
+
+/// Creates a Tailwind-styled [`Button`] with full `hover:*`, `active:*`, and `disabled:*` states.
+pub fn button_tw<'a, 's, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+) -> Button<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: button::Catalog + 'a,
+    Theme::Class<'a>: From<button::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let style = classes.into_iss();
+    let (width, height, _) = resolve_box_lengths(&style);
+    let align_x = match style.justify_content() {
+        Some(JustifyContent::Center) => Some(alignment::Horizontal::Center),
+        Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
+        _ => None,
+    };
+    let align_y = match style.align_items() {
+        Some(AlignItems::Center) => Some(alignment::Vertical::Center),
+        Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
+        _ => None,
+    };
+    let inner: Element<'a, Message, Theme, Renderer> = if align_x.is_some() || align_y.is_some() {
+        IssAlignSnap::new(content.into(), align_x, align_y).into()
+    } else {
+        content.into()
+    };
+
+    let snap = InteractiveSnapshot::from_style(&style);
+    Button::new(inner)
+        .padding(effective_padding(&style))
+        .width(width)
+        .height(height)
+        .style(move |_theme: &Theme, status| snap.button_style(status))
+}
+
+/// Creates a Tailwind-styled [`TextInput`] with full `hover:*`, `focus:*`, and `disabled:*` states.
+pub fn input_tw<'a, 's, Message, Theme, Renderer>(
+    placeholder: &str,
+    value: &str,
+    classes: impl IntoIss<'s>,
+) -> TextInput<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: text_input::Catalog + 'a,
+    Theme::Class<'a>: From<text_input::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+{
+    let style = classes.into_iss();
+    let (mut width, _, _) = resolve_box_lengths(&style);
+    if style.effective_width().is_none() && style.field_sizing() == Some(FieldSizing::Content) {
+        width = Length::Shrink;
+    }
+
+    let mut pad = effective_padding(&style);
+    if let Some(IssLength::Px(target_h)) = style.height() {
+        if style.pad_top().is_none() && style.pad_bottom().is_none() {
+            let font_sz = style.font_size().unwrap_or(16.0);
+            let line_h = match style.resolved_line_height() {
+                Some(LineHeight::Absolute(px)) => px,
+                Some(LineHeight::Relative(r)) => font_sz * r,
+                None => font_sz * 1.3,
+            };
+            let extra = ((target_h - line_h) / 2.0).max(0.0);
+            pad.top = extra;
+            pad.bottom = extra;
+        }
+    }
+
+    let snap = InteractiveSnapshot::from_style(&style);
+    let mut input = TextInput::new(placeholder, value)
+        .width(width)
+        .padding(pad)
+        .style(move |_theme: &Theme, status| snap.input_style(status));
+
+    if let Some(sz) = style.font_size() {
+        input = input.size(sz);
+    }
+    if let Some(lh) = style.resolved_line_height() {
+        input = input.line_height(to_iced_line_height(lh));
+    }
+    if let Some(font) = resolve_iced_font(&style) {
+        input = input.font(font);
+    }
+    if let Some(align) = style.text_align() {
+        input = input.align_x(crate::typography::resolve_horizontal_align(Some(align)));
+    }
+
+    input
+}

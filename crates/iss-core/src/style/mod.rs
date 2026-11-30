@@ -1,0 +1,59 @@
+//! Compact single-schema style IR for ISS:
+//! - 4-byte NaN-sentinel [`OptF32`]
+//! - 12-byte bitpacked [`StyleFlags`] + 4-byte [`FeatureFlags`]
+//! - Stylo-style [`HotStyle`] (`<= 128 B`) / out-of-line cold slab split
+//! - Single-schema [`StyleOp`] (`<= 16 B`) + sparse [`VariantEntry`] storage
+//! - 8-byte `Copy` [`TwStyle`] handle backed by `.rodata` [`CompiledStyle`] and zero-copy [`StyleRef`]
+
+mod accessors;
+mod apply;
+mod apply_cold;
+mod cold_effects;
+mod cold_filters;
+mod cold_interactivity;
+mod cold_layout;
+mod cold_motion;
+mod cold_storage;
+mod cold_text;
+mod cold_transforms;
+mod cold_visual;
+mod hot;
+mod ops;
+mod resolve;
+mod types;
+
+pub use cold_effects::*;
+pub use cold_filters::*;
+pub use cold_interactivity::*;
+pub use cold_layout::*;
+pub use cold_motion::*;
+pub use cold_storage::*;
+pub use cold_text::*;
+pub use cold_transforms::*;
+pub use cold_visual::*;
+pub use hot::*;
+pub use ops::*;
+pub use types::*;
+
+// Ladybird-style hard compile-time memory-budget assertions.
+const _: () = assert!(core::mem::size_of::<TwStyle>() == 8);
+const _: () = assert!(core::mem::size_of::<OptF32>() == 4);
+const _: () = assert!(core::mem::size_of::<StyleFlags>() == 12);
+const _: () = assert!(StyleFlags::FREE_BITS >= 20);
+const _: () = assert!(core::mem::size_of::<FeatureFlags>() == 4);
+const _: () = assert!(core::mem::size_of::<IssLength>() == 8);
+const _: () = assert!(core::mem::size_of::<Option<IssLength>>() == 8);
+const _: () = assert!(core::mem::size_of::<StyleOp>() <= 16);
+const _: () = assert!(core::mem::size_of::<HotStyle>() <= 128);
+const _: () = assert!(core::mem::size_of::<ColdStorage>() == 16);
+const _: () = assert!(core::mem::size_of::<ColdLayout>() <= 256);
+const _: () = assert!(core::mem::size_of::<ColdGrid>() <= 208);
+const _: () = assert!(core::mem::size_of::<ColdBackground>() <= 72);
+const _: () = assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
+const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);
+const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 64);
+const _: () = assert!(core::mem::size_of::<ColdTransforms>() <= 64);
+const _: () = assert!(core::mem::size_of::<ColdMotionSvg>() <= 40);
+const _: () = assert!(core::mem::size_of::<ColdInteractivity>() <= 40);
+const _: () = assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
+const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

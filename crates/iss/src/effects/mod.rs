@@ -1,0 +1,29 @@
+//! Section 8 Effects rendering for ISS (`#106..#119`):
+//! - Outer box shadows, inset box shadows, and inset rings
+//! - Paragraph text shadows
+//! - W3C Compositing & Blending Level 1 blend modes (`bg-blend-*`, `mix-blend-*`)
+//! - CSS Masks (`mask-*` linear, radial, conic, edge gradients, clip/origin/size/position/repeat/composite/mode)
+//! - Offscreen opacity, mask, and backdrop compositing (`tiny-skia` software compositor + safe `wgpu` fallback)
+
+mod blend;
+mod compositor;
+mod masks;
+mod shadows;
+mod text_shadow;
+
+pub(crate) use blend::{bg_to_mix_blend, blend_rgba};
+#[cfg(feature = "tiny-skia")]
+pub(crate) use compositor::{
+    downcast_skia_mut, eval_mask_field_into, flush_active_backdrop, with_active_backdrop,
+};
+pub(crate) use compositor::{
+    draw_subtree_with_opacity_and_mask, draw_with_mix_blend, has_active_backdrop,
+    run_backdrop_group_clipped,
+};
+#[cfg(feature = "tiny-skia")]
+pub(crate) use shadows::{gaussian_blur_alpha, rounded_rect_sdf};
+pub(crate) use shadows::{
+    draw_inset_ring, draw_inset_shadows, draw_outer_shadows, needs_custom_outer_shadow,
+    resolve_inset_shadow_layers, resolve_outer_shadow_layers,
+};
+pub(crate) use text_shadow::{draw_paragraph_text_shadow, resolve_text_shadow_layers};

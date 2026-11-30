@@ -1,0 +1,180 @@
+//! Full CSS Flexbox ([`IssFlex`]) and 2D CSS Grid ([`IssGrid`]) layout containers.
+
+mod flex;
+mod grid;
+
+pub use flex::IssFlex;
+pub use grid::IssGrid;
+
+use iced::advanced::widget::tree::{self, Tree};
+use iced::{Element, Length};
+
+use iss_core::{
+    AlignContent, AlignItems, AlignSelf, GridLine, IssLength, JustifyContent, JustifyItems,
+    JustifySelf, VerticalAlign,
+};
+
+use crate::iss_box::IssItemMeta;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FlexGridItemMeta {
+    pub(crate) flex_basis: Option<IssLength>,
+    pub(crate) flex_grow: Option<f32>,
+    pub(crate) flex_shrink: Option<f32>,
+    pub(crate) order: i32,
+    pub(crate) grid_col_start: Option<GridLine>,
+    pub(crate) grid_col_end: Option<GridLine>,
+    pub(crate) grid_row_start: Option<GridLine>,
+    pub(crate) grid_row_end: Option<GridLine>,
+    pub(crate) align_self: Option<AlignSelf>,
+    pub(crate) justify_self: Option<JustifySelf>,
+    pub(crate) has_explicit_width: bool,
+    pub(crate) has_explicit_height: bool,
+    pub(crate) min_width: Option<IssLength>,
+    pub(crate) max_width: Option<IssLength>,
+    pub(crate) min_height: Option<IssLength>,
+    pub(crate) max_height: Option<IssLength>,
+    pub(crate) baseline_hint: Option<f32>,
+    pub(crate) vertical_align: Option<VerticalAlign>,
+    pub(crate) font_size: f32,
+    pub(crate) min_box_x: f32,
+    pub(crate) min_box_y: f32,
+}
+
+pub(super) fn read_child_meta<Message, Theme, Renderer>(
+    child: &Element<'_, Message, Theme, Renderer>,
+    child_tree: &Tree,
+) -> FlexGridItemMeta
+where
+    Renderer: iced::advanced::Renderer,
+{
+    if child_tree.tag == tree::Tag::of::<IssItemMeta>() {
+        let meta = *child_tree.state.downcast_ref::<IssItemMeta>();
+        if meta.has_flex_grid {
+            return meta.flex_grid;
+        }
+    }
+    let hint = child.as_widget().size();
+    FlexGridItemMeta {
+        has_explicit_width: !matches!(hint.width, Length::Shrink),
+        has_explicit_height: !matches!(hint.height, Length::Shrink),
+        ..Default::default()
+    }
+}
+
+pub(super) fn resolve_iss_length(len: Option<IssLength>, container_axis: f32) -> Option<f32> {
+    match len? {
+        IssLength::Px(px) => Some(px),
+        IssLength::Full
+        | IssLength::Screen
+        | IssLength::Svw
+        | IssLength::Lvw
+        | IssLength::Dvw
+        | IssLength::Svh
+        | IssLength::Lvh
+        | IssLength::Dvh
+            if container_axis.is_finite() =>
+        {
+            Some(container_axis)
+        }
+        IssLength::Percent(p) if container_axis.is_finite() => Some(container_axis * (p / 100.0)),
+        IssLength::Percent(0.0) => Some(0.0),
+        IssLength::Fraction(n, d) if container_axis.is_finite() && d > 0 => {
+            Some(container_axis * (f32::from(n) / f32::from(d)))
+        }
+        IssLength::Ch(c) => Some(c * 8.0),
+        _ => None,
+    }
+}
+
+pub(super) fn compute_distribution(
+    free_space: f32,
+    count: usize,
+    mode_kind: DistributionMode,
+) -> (f32, f32) {
+    let free = free_space.max(0.0);
+    if count == 0 || free <= 0.0 {
+        return (0.0, 0.0);
+    }
+    match mode_kind {
+        DistributionMode::Start => (0.0, 0.0),
+        DistributionMode::End => (free, 0.0),
+        DistributionMode::Center => (free * 0.5, 0.0),
+        DistributionMode::Between => {
+            if count > 1 {
+                (0.0, free / ((count - 1) as f32))
+            } else {
+                (0.0, 0.0)
+            }
+        }
+        DistributionMode::Around => {
+            // Match Chromium Blink `LayoutUnit` (1/64 px fixed-point): `FromFloatRound` on
+            // `free / count` followed by integer `/ 2` for the leading half-slot.
+            let between_lu = ((free / (count as f32)) * 64.0).round() as i64;
+            let lead_lu = between_lu / 2;
+            ((lead_lu as f32) / 64.0, (between_lu as f32) / 64.0)
+        }
+        DistributionMode::Evenly => {
+            let slot = free / ((count + 1) as f32);
+            (slot, slot)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum DistributionMode {
+    Start,
+    End,
+    Center,
+    Between,
+    Around,
+    Evenly,
+}
+
+pub(super) fn justify_to_distribution(j: JustifyContent) -> DistributionMode {
+    match j {
+        JustifyContent::Normal | JustifyContent::Start | JustifyContent::Stretch => {
+            DistributionMode::Start
+        }
+        JustifyContent::End => DistributionMode::End,
+        JustifyContent::Center => DistributionMode::Center,
+        JustifyContent::Between => DistributionMode::Between,
+        JustifyContent::Around => DistributionMode::Around,
+        JustifyContent::Evenly => DistributionMode::Evenly,
+    }
+}
+
+pub(super) fn align_content_to_distribution(a: AlignContent) -> DistributionMode {
+    match a {
+        AlignContent::Normal
+        | AlignContent::Start
+        | AlignContent::Stretch
+        | AlignContent::Baseline => DistributionMode::Start,
+        AlignContent::End => DistributionMode::End,
+        AlignContent::Center => DistributionMode::Center,
+        AlignContent::Between => DistributionMode::Between,
+        AlignContent::Around => DistributionMode::Around,
+        AlignContent::Evenly => DistributionMode::Evenly,
+    }
+}
+
+pub(super) fn effective_align_items(container: AlignItems, item_self: Option<AlignSelf>) -> AlignItems {
+    match item_self {
+        None | Some(AlignSelf::Auto) => container,
+        Some(AlignSelf::Start) => AlignItems::Start,
+        Some(AlignSelf::End) => AlignItems::End,
+        Some(AlignSelf::Center) => AlignItems::Center,
+        Some(AlignSelf::Stretch) => AlignItems::Stretch,
+        Some(AlignSelf::Baseline) => AlignItems::Baseline,
+    }
+}
+
+pub(super) fn effective_justify_items(container: JustifyItems, item_self: Option<JustifySelf>) -> JustifyItems {
+    match item_self {
+        None | Some(JustifySelf::Auto) => container,
+        Some(JustifySelf::Start) => JustifyItems::Start,
+        Some(JustifySelf::End) => JustifyItems::End,
+        Some(JustifySelf::Center) => JustifyItems::Center,
+        Some(JustifySelf::Stretch) => JustifyItems::Stretch,
+    }
+}

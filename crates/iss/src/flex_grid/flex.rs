@@ -1,0 +1,929 @@
+//! Multi-line CSS Flexbox layout widget ([`IssFlex`]).
+
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::overlay;
+use iced::advanced::renderer;
+use iced::advanced::widget::tree::{self, Tree};
+use iced::advanced::widget::Operation;
+use iced::advanced::{Clipboard, Shell, Widget};
+use iced::{event, mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
+
+use iss_core::{
+    AlignContent, AlignItems, FlexDirection, FlexWrap, IssLength, JustifyContent, VerticalAlign,
+};
+
+use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
+use super::{
+    align_content_to_distribution, compute_distribution, effective_align_items,
+    justify_to_distribution, read_child_meta, resolve_iss_length, FlexGridItemMeta,
+};
+
+/// `gap-x/y`, all 8 `justify-*`, all 9 `content-*`, all 5 `items-*`, and all 6 `self-*`.
+pub struct IssFlex<'a, Message, Theme, Renderer> {
+    children: Vec<Element<'a, Message, Theme, Renderer>>,
+    direction: FlexDirection,
+    wrap: FlexWrap,
+    gap_x: f32,
+    gap_y: f32,
+    justify_content: JustifyContent,
+    align_content: AlignContent,
+    align_items: AlignItems,
+    width: Length,
+    height: Length,
+}
+
+impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        children: Vec<Element<'a, Message, Theme, Renderer>>,
+        direction: FlexDirection,
+        wrap: FlexWrap,
+        gap_x: f32,
+        gap_y: f32,
+        justify_content: JustifyContent,
+        align_content: AlignContent,
+        align_items: AlignItems,
+        width: Length,
+        height: Length,
+    ) -> Self {
+        Self {
+            children,
+            direction,
+            wrap,
+            gap_x,
+            gap_y,
+            justify_content,
+            align_content,
+            align_items,
+            width,
+            height,
+        }
+    }
+
+    #[inline]
+    fn is_row(&self) -> bool {
+        matches!(self.direction, FlexDirection::Row | FlexDirection::RowReverse)
+    }
+
+    #[inline]
+    fn is_main_reverse(&self) -> bool {
+        matches!(
+            self.direction,
+            FlexDirection::RowReverse | FlexDirection::ColReverse
+        )
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct FlexPaintOrderState {
+    pub(super) ordered_indices: Vec<usize>,
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssFlex<'a, Message, Theme, Renderer>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<FlexPaintOrderState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(FlexPaintOrderState::default())
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        self.children.iter().map(Tree::new).collect()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&self.children);
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(self.width, self.height)
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let is_row = self.is_row();
+        let main_reverse = self.is_main_reverse();
+        let n = self.children.len();
+
+        let (min_main, max_main, min_cross, max_cross, main_len_spec, cross_len_spec) = if is_row {
+            (
+                limits.min().width,
+                limits.max().width,
+                limits.min().height,
+                limits.max().height,
+                self.width,
+                self.height,
+            )
+        } else {
+            (
+                limits.min().height,
+                limits.max().height,
+                limits.min().width,
+                limits.max().width,
+                self.height,
+                self.width,
+            )
+        };
+
+        if n == 0 {
+            tree.state
+                .downcast_mut::<FlexPaintOrderState>()
+                .ordered_indices
+                .clear();
+            let resolved = limits.resolve(self.width, self.height, Size::ZERO);
+            return layout::Node::new(resolved);
+        }
+
+        let gap_main = if is_row { self.gap_x } else { self.gap_y };
+        let gap_cross = if is_row { self.gap_y } else { self.gap_x };
+
+        let tight_main = max_main.is_finite() && (max_main - min_main).abs() < 1e-3 && max_main > 0.0;
+        let tight_cross =
+            max_cross.is_finite() && (max_cross - min_cross).abs() < 1e-3 && max_cross > 0.0;
+        let definite_main = max_main.is_finite() && (!matches!(main_len_spec, Length::Shrink) || tight_main);
+        let definite_cross =
+            max_cross.is_finite() && (!matches!(cross_len_spec, Length::Shrink) || tight_cross);
+        let avail_main = if max_main.is_finite() {
+            max_main
+        } else {
+            f32::INFINITY
+        };
+        let avail_cross = if max_cross.is_finite() {
+            max_cross
+        } else {
+            f32::INFINITY
+        };
+
+        // 1. Read child metadata and compute stable visual order (`order-*`).
+        let metas: Vec<FlexGridItemMeta> = self
+            .children
+            .iter()
+            .enumerate()
+            .map(|(i, c)| read_child_meta(c, &tree.children[i]))
+            .collect();
+
+        let mut ordered: Vec<usize> = (0..n).collect();
+        ordered.sort_by_key(|&i| metas[i].order);
+        tree.state
+            .downcast_mut::<FlexPaintOrderState>()
+            .ordered_indices = ordered.clone();
+
+        // 2. Compute each item's flex base size and hypothetical main size.
+        let mut base_main = vec![0.0_f32; n];
+        let mut hypo_main = vec![0.0_f32; n];
+        let mut item_min_main = vec![0.0_f32; n];
+        let mut item_max_main = vec![f32::INFINITY; n];
+
+        for &i in &ordered {
+            let m = metas[i];
+            let child_size = self.children[i].as_widget().size();
+            let (min_m_opt, max_m_opt, explicit_m, fixed_m) = if is_row {
+                (
+                    m.min_width,
+                    m.max_width,
+                    m.has_explicit_width,
+                    match child_size.width {
+                        Length::Fixed(px) => Some(px),
+                        _ => None,
+                    },
+                )
+            } else {
+                (
+                    m.min_height,
+                    m.max_height,
+                    m.has_explicit_height,
+                    match child_size.height {
+                        Length::Fixed(px) => Some(px),
+                        _ => None,
+                    },
+                )
+            };
+
+            let imin = resolve_iss_length(min_m_opt, avail_main).unwrap_or(0.0);
+            let imax = resolve_iss_length(max_m_opt, avail_main).unwrap_or(f32::INFINITY);
+            item_min_main[i] = imin;
+            item_max_main[i] = imax.max(imin);
+
+            let min_box_m = if is_row { m.min_box_x } else { m.min_box_y };
+            let base = if let Some(basis_len) = m.flex_basis {
+                if let Some(resolved) = resolve_iss_length(Some(basis_len), avail_main) {
+                    resolved.max(min_box_m)
+                } else if let Some(fx) = fixed_m {
+                    fx
+                } else {
+                    // `basis-auto`
+                    let probe_limits = if is_row {
+                        let pw = if explicit_m && avail_main.is_finite() {
+                            avail_main
+                        } else {
+                            f32::INFINITY
+                        };
+                        layout::Limits::new(Size::ZERO, Size::new(pw, avail_cross))
+                    } else {
+                        let ph = if explicit_m && avail_main.is_finite() {
+                            avail_main
+                        } else {
+                            f32::INFINITY
+                        };
+                        layout::Limits::new(Size::ZERO, Size::new(avail_cross, ph))
+                    };
+                    let probe = self.children[i].as_widget().layout(
+                        &mut tree.children[i],
+                        renderer,
+                        &probe_limits,
+                    );
+                    if is_row {
+                        probe.size().width
+                    } else {
+                        probe.size().height
+                    }
+                }
+            } else if let Some(fx) = fixed_m {
+                fx
+            } else {
+                let probe_limits = if is_row {
+                    let pw = if explicit_m && avail_main.is_finite() {
+                        avail_main
+                    } else {
+                        f32::INFINITY
+                    };
+                    layout::Limits::new(Size::ZERO, Size::new(pw, avail_cross))
+                } else {
+                    let ph = if explicit_m && avail_main.is_finite() {
+                        avail_main
+                    } else {
+                        f32::INFINITY
+                    };
+                    layout::Limits::new(Size::ZERO, Size::new(avail_cross, ph))
+                };
+                let probe = self.children[i].as_widget().layout(
+                    &mut tree.children[i],
+                    renderer,
+                    &probe_limits,
+                );
+                if is_row {
+                    probe.size().width
+                } else {
+                    probe.size().height
+                }
+            };
+
+            base_main[i] = base.max(0.0);
+            hypo_main[i] = base_main[i].clamp(item_min_main[i], item_max_main[i]);
+        }
+
+        // 3. Collect items into flex lines (`nowrap` vs `wrap` / `wrap-reverse`).
+        let mut lines: Vec<Vec<usize>> = Vec::new();
+        if self.wrap == FlexWrap::Nowrap || !avail_main.is_finite() {
+            lines.push(ordered.clone());
+        } else {
+            let mut cur_line: Vec<usize> = Vec::new();
+            let mut cur_main: f32 = 0.0;
+            for &i in &ordered {
+                let add = if cur_line.is_empty() {
+                    hypo_main[i]
+                } else {
+                    gap_main + hypo_main[i]
+                };
+                if !cur_line.is_empty() && cur_main + add > avail_main + 0.05 {
+                    lines.push(cur_line);
+                    cur_line = vec![i];
+                    cur_main = hypo_main[i];
+                } else {
+                    cur_line.push(i);
+                    cur_main += add;
+                }
+            }
+            if !cur_line.is_empty() {
+                lines.push(cur_line);
+            }
+        }
+
+        // Determine container main size.
+        let max_line_hypo: f32 = lines
+            .iter()
+            .map(|line| {
+                let sum: f32 = line.iter().map(|&i| hypo_main[i]).sum();
+                sum + gap_main * (line.len().saturating_sub(1) as f32)
+            })
+            .fold(0.0_f32, f32::max);
+
+        let container_main = if definite_main {
+            avail_main
+        } else {
+            max_line_hypo.clamp(min_main, max_main)
+        };
+
+        // 4. Resolve flexible lengths per line (W3C CSS Flexbox Section 9.7).
+        let mut final_main = hypo_main.clone();
+        let mut shrunk_below_probe = vec![false; n];
+        for line in &lines {
+            let k = line.len();
+            if k == 0 {
+                continue;
+            }
+            let line_gaps = gap_main * ((k - 1) as f32);
+            let sum_hypo: f32 = line.iter().map(|&i| hypo_main[i]).sum();
+            let growing = container_main - line_gaps - sum_hypo > 0.0;
+
+            let mut frozen = vec![false; k];
+            let mut target = vec![0.0_f32; k];
+
+            for (pos, &i) in line.iter().enumerate() {
+                let g = metas[i].flex_grow.unwrap_or(0.0);
+                let s = metas[i].flex_shrink.unwrap_or(1.0);
+                let freeze_now = if growing {
+                    g <= 0.0 || base_main[i] > hypo_main[i]
+                } else {
+                    !definite_main || s <= 0.0 || base_main[i] < hypo_main[i]
+                };
+                if freeze_now {
+                    frozen[pos] = true;
+                    target[pos] = hypo_main[i];
+                } else {
+                    target[pos] = base_main[i];
+                }
+            }
+
+            for _ in 0..k {
+                if frozen.iter().all(|&f| f) {
+                    break;
+                }
+                let used: f32 = line
+                    .iter()
+                    .enumerate()
+                    .map(|(pos, &i)| if frozen[pos] { target[pos] } else { base_main[i] })
+                    .sum();
+                let mut free = container_main - line_gaps - used;
+
+                if growing {
+                    let sum_grow: f32 = line
+                        .iter()
+                        .enumerate()
+                        .filter(|&(pos, _)| !frozen[pos])
+                        .map(|(_, &i)| metas[i].flex_grow.unwrap_or(0.0))
+                        .sum();
+                    if sum_grow <= 0.0 || free <= 0.0 {
+                        for (pos, &i) in line.iter().enumerate() {
+                            if !frozen[pos] {
+                                target[pos] = hypo_main[i];
+                                frozen[pos] = true;
+                            }
+                        }
+                        break;
+                    }
+                    if sum_grow < 1.0 {
+                        let initial_free = container_main - line_gaps - sum_hypo;
+                        free = free.min(initial_free * sum_grow);
+                    }
+                    for (pos, &i) in line.iter().enumerate() {
+                        if !frozen[pos] {
+                            let g = metas[i].flex_grow.unwrap_or(0.0);
+                            target[pos] = base_main[i] + free * (g / sum_grow);
+                        }
+                    }
+                } else {
+                    let sum_scaled: f32 = line
+                        .iter()
+                        .enumerate()
+                        .filter(|&(pos, _)| !frozen[pos])
+                        .map(|(_, &i)| {
+                            let s = metas[i].flex_shrink.unwrap_or(1.0);
+                            s * base_main[i]
+                        })
+                        .sum();
+                    if sum_scaled <= 0.0 || free >= 0.0 {
+                        for (pos, &i) in line.iter().enumerate() {
+                            if !frozen[pos] {
+                                target[pos] = hypo_main[i];
+                                frozen[pos] = true;
+                            }
+                        }
+                        break;
+                    }
+                    let sum_shrink: f32 = line
+                        .iter()
+                        .enumerate()
+                        .filter(|&(pos, _)| !frozen[pos])
+                        .map(|(_, &i)| metas[i].flex_shrink.unwrap_or(1.0))
+                        .sum();
+                    if sum_shrink < 1.0 {
+                        let initial_free = container_main - line_gaps - sum_hypo;
+                        free = free.max(initial_free * sum_shrink);
+                    }
+                    for (pos, &i) in line.iter().enumerate() {
+                        if !frozen[pos] {
+                            let s = metas[i].flex_shrink.unwrap_or(1.0);
+                            let scaled = s * base_main[i];
+                            target[pos] = (base_main[i] + free * (scaled / sum_scaled)).max(0.0);
+                        }
+                    }
+                }
+
+                // Clamp violations
+                let mut total_violation: f32 = 0.0;
+                let mut clamped = vec![0.0_f32; k];
+                for (pos, &i) in line.iter().enumerate() {
+                    if !frozen[pos] {
+                        let c = target[pos].clamp(item_min_main[i], item_max_main[i]);
+                        clamped[pos] = c;
+                        total_violation += c - target[pos];
+                    }
+                }
+                if total_violation.abs() < 1e-4 {
+                    for pos in 0..k {
+                        if !frozen[pos] {
+                            target[pos] = clamped[pos];
+                            frozen[pos] = true;
+                        }
+                    }
+                    break;
+                } else if total_violation > 0.0 {
+                    for pos in 0..k {
+                        if !frozen[pos] && clamped[pos] > target[pos] + 1e-4 {
+                            target[pos] = clamped[pos];
+                            frozen[pos] = true;
+                        }
+                    }
+                } else {
+                    for pos in 0..k {
+                        if !frozen[pos] && clamped[pos] < target[pos] - 1e-4 {
+                            target[pos] = clamped[pos];
+                            frozen[pos] = true;
+                        }
+                    }
+                }
+            }
+
+            for (pos, &i) in line.iter().enumerate() {
+                final_main[i] = target[pos].max(0.0);
+                if final_main[i] + 1e-3 < base_main[i] {
+                    shrunk_below_probe[i] = true;
+                }
+            }
+        }
+
+        // 5. Measure each item's natural cross size at its resolved `final_main`.
+        let mut nodes: Vec<Option<layout::Node>> = (0..n).map(|_| None).collect();
+        let mut item_cross = vec![0.0_f32; n];
+        let mut item_baseline = vec![0.0_f32; n];
+
+        for line in &lines {
+            for &i in line {
+                let m = metas[i];
+                // Give a tiny 0.25px upper slack on unshrunk auto-sized items so f32 padding
+                // subtraction inside buttons/boxes never falsely wraps single-line text labels.
+                let has_explicit_basis = m
+                    .flex_basis
+                    .is_some_and(|b| !matches!(b, IssLength::Auto));
+                let slack = if !shrunk_below_probe[i]
+                    && !has_explicit_basis
+                    && (final_main[i] - base_main[i]).abs() < 1e-3
+                {
+                    0.25
+                } else {
+                    0.0
+                };
+                let c_limits = if is_row {
+                    layout::Limits::new(
+                        Size::new(final_main[i], 0.0),
+                        Size::new(final_main[i] + slack, avail_cross),
+                    )
+                } else {
+                    layout::Limits::new(
+                        Size::new(0.0, final_main[i]),
+                        Size::new(avail_cross, final_main[i] + slack),
+                    )
+                };
+                let node =
+                    self.children[i]
+                        .as_widget()
+                        .layout(&mut tree.children[i], renderer, &c_limits);
+                let sz = node.size();
+                let cr = if is_row { sz.height } else { sz.width };
+                item_cross[i] = cr;
+                item_baseline[i] = m.baseline_hint.unwrap_or(cr);
+                nodes[i] = Some(node);
+            }
+        }
+
+        // 6. Compute line cross sizes and `align-content` line positions.
+        let mut line_cross: Vec<f32> = lines
+            .iter()
+            .map(|line| {
+                let mut max_c: f32 = 0.0;
+                let mut max_asc: f32 = 0.0;
+                let mut max_desc: f32 = 0.0;
+                let mut has_baseline = false;
+                for &i in line {
+                    let eff_align = effective_align_items(self.align_items, metas[i].align_self);
+                    if eff_align == AlignItems::Baseline && is_row {
+                        has_baseline = true;
+                        let asc = item_baseline[i];
+                        let desc = (item_cross[i] - asc).max(0.0);
+                        max_asc = max_asc.max(asc);
+                        max_desc = max_desc.max(desc);
+                    } else {
+                        max_c = max_c.max(item_cross[i]);
+                    }
+                }
+                if has_baseline {
+                    max_c.max(max_asc + max_desc)
+                } else {
+                    max_c
+                }
+            })
+            .collect();
+
+        let num_lines = lines.len();
+        let total_lines_cross: f32 =
+            line_cross.iter().sum::<f32>() + gap_cross * (num_lines.saturating_sub(1) as f32);
+
+        let container_cross = if definite_cross {
+            avail_cross
+        } else {
+            total_lines_cross.clamp(min_cross, max_cross)
+        };
+
+        // Single-line `nowrap` expands line cross to container cross; multi-line or `wrap` applies `align-content`.
+        let mut line_cross_pos = vec![0.0_f32; num_lines];
+        if self.wrap == FlexWrap::Nowrap && num_lines == 1 && definite_cross {
+            line_cross[0] = container_cross;
+            line_cross_pos[0] = 0.0;
+        } else if definite_cross {
+            let free_cross = (container_cross - total_lines_cross).max(0.0);
+            if matches!(self.align_content, AlignContent::Normal | AlignContent::Stretch)
+                && free_cross > 0.0
+                && num_lines > 0
+            {
+                let add = free_cross / (num_lines as f32);
+                for lc in &mut line_cross {
+                    *lc += add;
+                }
+                let mut cur = 0.0;
+                for l in 0..num_lines {
+                    line_cross_pos[l] = cur;
+                    cur += line_cross[l] + gap_cross;
+                }
+            } else {
+                let (lead, between) = compute_distribution(
+                    free_cross,
+                    num_lines,
+                    align_content_to_distribution(self.align_content),
+                );
+                let mut cur = lead;
+                for l in 0..num_lines {
+                    line_cross_pos[l] = cur;
+                    cur += line_cross[l] + gap_cross + between;
+                }
+            }
+        } else {
+            let mut cur = 0.0;
+            for l in 0..num_lines {
+                line_cross_pos[l] = cur;
+                cur += line_cross[l] + gap_cross;
+            }
+        }
+
+        if self.wrap == FlexWrap::WrapReverse {
+            for l in 0..num_lines {
+                line_cross_pos[l] = (container_cross - line_cross_pos[l] - line_cross[l]).max(0.0);
+            }
+        }
+
+        // 7. Re-layout stretched items and place every child at its exact (x, y).
+        let mut placed: Vec<Option<layout::Node>> = (0..n).map(|_| None).collect();
+
+        for (l_idx, line) in lines.iter().enumerate() {
+            let k = line.len();
+            let lc = line_cross[l_idx];
+            let lpos = line_cross_pos[l_idx];
+
+            // Compute line baseline for `items-baseline` / `self-baseline` / `vertical-align` in row flex.
+            let line_max_baseline: f32 = if is_row {
+                line.iter()
+                    .filter(|&&i| {
+                        effective_align_items(self.align_items, metas[i].align_self)
+                            == AlignItems::Baseline
+                            || matches!(metas[i].vertical_align, Some(VerticalAlign::Baseline))
+                    })
+                    .map(|&i| item_baseline[i])
+                    .fold(0.0_f32, f32::max)
+            } else {
+                0.0
+            };
+
+            let used_main: f32 =
+                line.iter().map(|&i| final_main[i]).sum::<f32>() + gap_main * (k.saturating_sub(1) as f32);
+            let free_main = (container_main - used_main).max(0.0);
+            let (lead_main, between_main) =
+                compute_distribution(free_main, k, justify_to_distribution(self.justify_content));
+
+            // Precompute effective CSS line-box bottom when vertical-align items (e.g. `align-sub`)
+            // extend below the nominal line cross size `lc`.
+            let mut effective_lc = lc;
+            if is_row {
+                let base_y = if line_max_baseline > 0.0 {
+                    line_max_baseline
+                } else {
+                    lc * 0.72
+                };
+                for &idx in line {
+                    let m = metas[idx];
+                    if let Some(va) = m.vertical_align {
+                        if let Some(ref nd) = nodes[idx] {
+                            let h = nd.size().height;
+                            let off = match va {
+                                VerticalAlign::Sub => (base_y - item_baseline[idx] + 4.0).round(),
+                                VerticalAlign::Baseline => (base_y - item_baseline[idx]).round().max(0.0),
+                                VerticalAlign::Px(px) => (base_y - item_baseline[idx] - px).round(),
+                                _ => 0.0,
+                            };
+                            effective_lc = effective_lc.max(off + h);
+                        }
+                    }
+                }
+            }
+
+            let mut cur_main = lead_main;
+            for &i in line {
+                let m = metas[i];
+                let eff_align = effective_align_items(self.align_items, m.align_self);
+                let explicit_cross = if is_row {
+                    m.has_explicit_height
+                        || matches!(self.children[i].as_widget().size().height, Length::Fixed(_))
+                } else {
+                    m.has_explicit_width
+                        || matches!(self.children[i].as_widget().size().width, Length::Fixed(_))
+                };
+
+                let node = if eff_align == AlignItems::Stretch && !explicit_cross {
+                    let stretch_limits = if is_row {
+                        layout::Limits::new(
+                            Size::new(final_main[i], lc),
+                            Size::new(final_main[i], lc),
+                        )
+                    } else {
+                        layout::Limits::new(
+                            Size::new(lc, final_main[i]),
+                            Size::new(lc, final_main[i]),
+                        )
+                    };
+                    self.children[i].as_widget().layout(
+                        &mut tree.children[i],
+                        renderer,
+                        &stretch_limits,
+                    )
+                } else {
+                    nodes[i].take().unwrap()
+                };
+
+                let actual_cross = if is_row {
+                    node.size().height
+                } else {
+                    node.size().width
+                };
+
+                let cross_off = if let (true, Some(va)) = (is_row, m.vertical_align) {
+                    let ref_fs = if m.font_size > 0.0 { m.font_size } else { 16.0 };
+                    let base_y = if line_max_baseline > 0.0 {
+                        line_max_baseline
+                    } else {
+                        effective_lc * 0.72
+                    };
+                    match va {
+                        VerticalAlign::Top | VerticalAlign::TextTop => 0.0,
+                        VerticalAlign::Middle => {
+                            if line_max_baseline > 0.0 {
+                                (base_y - ref_fs * 0.25 - actual_cross * 0.5).round().max(0.0)
+                            } else {
+                                ((effective_lc - actual_cross) * 0.5).round()
+                            }
+                        }
+                        VerticalAlign::Bottom | VerticalAlign::TextBottom => (effective_lc - actual_cross).max(0.0),
+                        VerticalAlign::Baseline => (base_y - item_baseline[i]).round().max(0.0),
+                        VerticalAlign::Sub => (base_y - item_baseline[i] + 4.0).round(),
+                        VerticalAlign::Super => (base_y - item_baseline[i] - 6.0).round(),
+                        VerticalAlign::Px(px) => (base_y - item_baseline[i] - px).round(),
+                    }
+                } else {
+                    match eff_align {
+                        AlignItems::Start | AlignItems::Stretch => {
+                            if self.wrap == FlexWrap::WrapReverse {
+                                (lc - actual_cross).max(0.0)
+                            } else {
+                                0.0
+                            }
+                        }
+                        AlignItems::End => {
+                            if self.wrap == FlexWrap::WrapReverse {
+                                0.0
+                            } else {
+                                (lc - actual_cross).max(0.0)
+                            }
+                        }
+                        AlignItems::Center => {
+                            let off = ((lc - actual_cross) * 0.5).max(0.0);
+                            if is_row { off.round() } else { off }
+                        }
+                        AlignItems::Baseline => {
+                            if is_row {
+                                (line_max_baseline - item_baseline[i]).max(0.0)
+                            } else {
+                                0.0
+                            }
+                        }
+                    }
+                };
+
+                let raw_main_coord = if main_reverse {
+                    container_main - cur_main - final_main[i]
+                } else {
+                    cur_main
+                };
+                let main_coord = if matches!(
+                    self.justify_content,
+                    JustifyContent::Center
+                        | JustifyContent::End
+                        | JustifyContent::Around
+                        | JustifyContent::Evenly
+                ) {
+                    raw_main_coord.round()
+                } else {
+                    raw_main_coord
+                };
+                let cross_coord = lpos + cross_off;
+
+                let pt = if is_row {
+                    Point::new(main_coord, cross_coord)
+                } else {
+                    Point::new(cross_coord, main_coord)
+                };
+                placed[i] = Some(node.move_to(pt));
+                cur_main += final_main[i] + gap_main + between_main;
+            }
+        }
+
+        let final_nodes: Vec<layout::Node> = placed.into_iter().map(Option::unwrap).collect();
+        let final_size = if is_row {
+            Size::new(container_main, container_cross)
+        } else {
+            Size::new(container_cross, container_main)
+        };
+        let resolved = limits.resolve(self.width, self.height, final_size);
+        layout::Node::with_children(resolved, final_nodes)
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        for ((child, child_tree), child_layout) in self
+            .children
+            .iter()
+            .zip(&mut tree.children)
+            .zip(layout.children())
+        {
+            child
+                .as_widget()
+                .operate(child_tree, child_layout, renderer, operation);
+        }
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let order = tree
+            .state
+            .downcast_ref::<FlexPaintOrderState>()
+            .ordered_indices
+            .clone();
+        for &idx in order.iter().rev() {
+            if idx < self.children.len() && idx < layouts.len() {
+                let status = self.children[idx].as_widget_mut().on_event(
+                    &mut tree.children[idx],
+                    event.clone(),
+                    layouts[idx],
+                    cursor,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+                if status == event::Status::Captured {
+                    return status;
+                }
+            }
+        }
+        event::Status::Ignored
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let order = &tree
+            .state
+            .downcast_ref::<FlexPaintOrderState>()
+            .ordered_indices;
+        let clip_active = has_active_rounded_clip();
+        for &idx in order {
+            if idx < self.children.len() && idx < layouts.len() {
+                let _r = if clip_active {
+                    Some(ChildClampRadiusGuard::set_for_bounds(layouts[idx].bounds()))
+                } else {
+                    None
+                };
+                self.children[idx].as_widget().draw(
+                    &tree.children[idx],
+                    renderer,
+                    theme,
+                    style,
+                    layouts[idx],
+                    cursor,
+                    viewport,
+                );
+            }
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        let order = &tree
+            .state
+            .downcast_ref::<FlexPaintOrderState>()
+            .ordered_indices;
+        for &idx in order.iter().rev() {
+            if idx < self.children.len() && idx < layouts.len() {
+                let inter = self.children[idx].as_widget().mouse_interaction(
+                    &tree.children[idx],
+                    layouts[idx],
+                    cursor,
+                    viewport,
+                    renderer,
+                );
+                if inter != mouse::Interaction::None {
+                    return inter;
+                }
+            }
+        }
+        mouse::Interaction::None
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        overlay::from_children(&mut self.children, tree, layout, renderer, translation)
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssFlex<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(flex: IssFlex<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(flex)
+    }
+}

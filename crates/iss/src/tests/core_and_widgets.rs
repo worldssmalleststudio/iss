@@ -1,0 +1,600 @@
+//! Core macro/typed parity, fast-path, typography, backgrounds, effects, and wgpu fallback tests.
+
+use iced::widget::{button, text_input, Space};
+use iced::Background;
+use crate::widgets::InteractiveSnapshot;
+use crate::*;
+
+    const COMPILE_TIME_CARD: TwStyle = tw!(
+        "p-4 bg-zinc-900 border border-zinc-700 rounded-xl shadow-md \
+         hover:bg-zinc-800 active:bg-zinc-700 focus:border-[#F5E027] disabled:opacity-50"
+    );
+
+    const COMPILE_TIME_M2: TwStyle = tw!(
+        "m-2 mx-auto grid grid-cols-3 gap-3 overflow-hidden ring-2 ring-amber-400 \
+         divide-y divide-zinc-800 text-sm leading-tight font-mono truncate"
+    );
+
+    const COMPILE_TIME_M3: TwStyle = tw!(
+        "relative w-full p-3 border-b border-l-2 border-zinc-200 rounded-t-2xl rounded-br-lg \
+         bg-white text-zinc-900 sm:p-4 md:w-[280px] lg:w-[320px] \
+         dark:bg-zinc-900 dark:text-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-800"
+    );
+
+    const COMPILE_TIME_M4: TwStyle = tw!(
+        "w-40 aspect-video columns-3 break-before-column break-after-avoid \
+         break-inside-avoid-column box-decoration-clone"
+    );
+
+    const COMPILE_TIME_M5: TwStyle = tw!(
+        "box-content inline-block invisible float-left clear-both isolate \
+         object-cover object-top-left overflow-x-clip overscroll-contain \
+         fixed top-1/2 left-1/2 -z-10"
+    );
+
+    const COMPILE_TIME_M6: TwStyle = tw!(
+        "flex-row-reverse flex-wrap-reverse basis-1/3 flex-auto grow-2 shrink-0 -order-1 \
+         grid-cols-4 grid-rows-3 col-span-2 row-start-1 row-end-3 grid-flow-dense \
+         auto-cols-fr auto-rows-[48px] justify-evenly justify-items-center justify-self-end \
+         content-between items-stretch self-center place-items-center place-self-stretch"
+    );
+
+
+    #[test]
+    fn compile_time_tw_matches_runtime_parser_and_typed_builder() {
+        assert_eq!(core::mem::size_of::<TwStyle>(), 8);
+        assert_eq!(COMPILE_TIME_CARD.features(), FeatureFlags::NONE);
+
+        let runtime = parse_classes(
+            "p-4 bg-zinc-900 border border-zinc-700 rounded-xl shadow-md \
+             hover:bg-zinc-800 active:bg-zinc-700 focus:border-[#F5E027] disabled:opacity-50",
+        )
+        .unwrap();
+        let typed = IssStyle::new()
+            .p(4)
+            .bg(palette::ZINC_900)
+            .border()
+            .border_color(palette::ZINC_700)
+            .rounded_xl()
+            .shadow_md()
+            .hover(|s| s.bg(palette::ZINC_800))
+            .active(|s| s.bg(palette::ZINC_700))
+            .focus(|s| s.border_color(IssColor::hex(0xF5E027)))
+            .disabled(|s| s.opacity(50));
+
+        assert_eq!(COMPILE_TIME_CARD, runtime);
+        assert_eq!(COMPILE_TIME_CARD, typed);
+        assert!(matches!(COMPILE_TIME_CARD.resolve(800.0, true), StyleRef::Static(_)));
+
+        let typed_m2 = IssStyle::new()
+            .m(2)
+            .mx_auto()
+            .grid()
+            .grid_cols(3)
+            .gap(3)
+            .overflow_hidden()
+            .ring_2()
+            .ring_color(palette::AMBER_400)
+            .divide_y()
+            .divide_color(palette::ZINC_800)
+            .text_sm()
+            .leading_tight()
+            .font_mono()
+            .truncate();
+        assert_eq!(COMPILE_TIME_M2, typed_m2);
+
+        let typed_m3 = IssStyle::new()
+            .relative()
+            .w_full()
+            .p(3)
+            .border_b()
+            .border_l_2()
+            .border_color(palette::ZINC_200)
+            .rounded_t_2xl()
+            .rounded_br_lg()
+            .bg(palette::WHITE)
+            .text_color(palette::ZINC_900)
+            .sm(|p| p.p(4))
+            .md(|p| p.w_px(280))
+            .lg(|p| p.w_px(320))
+            .dark(|p| {
+                p.bg(palette::ZINC_900)
+                    .text_color(palette::ZINC_100)
+                    .border_color(palette::ZINC_800)
+            })
+            .dark_hover(|h| h.bg(palette::ZINC_800));
+        assert_eq!(COMPILE_TIME_M3, typed_m3);
+
+        let typed_m4 = IssStyle::new()
+            .w(40)
+            .aspect_video()
+            .columns(3)
+            .break_before_column()
+            .break_after_avoid()
+            .break_inside_avoid_column()
+            .box_decoration_clone();
+        assert_eq!(COMPILE_TIME_M4, typed_m4);
+
+        let typed_m5 = IssStyle::new()
+            .box_content()
+            .inline_block()
+            .invisible()
+            .float_left()
+            .clear_both()
+            .isolate()
+            .object_cover()
+            .object_top_left()
+            .overflow_x_clip()
+            .overscroll_contain()
+            .fixed()
+            .top_half()
+            .left_half()
+            .neg_z_10();
+        assert_eq!(COMPILE_TIME_M5, typed_m5);
+
+        let typed_m6 = IssStyle::new()
+            .flex_row_reverse()
+            .flex_wrap_reverse()
+            .basis_third()
+            .flex_auto()
+            .grow_n(2)
+            .shrink_0()
+            .order(-1)
+            .grid_cols(4)
+            .grid_rows(3)
+            .col_span(2)
+            .row_start(1)
+            .row_end(3)
+            .grid_flow_dense()
+            .auto_cols_fr()
+            .auto_rows_px(48)
+            .justify_evenly()
+            .justify_items_center()
+            .justify_self_end()
+            .content_between()
+            .items_stretch()
+            .self_center()
+            .place_items_center()
+            .place_self_stretch();
+        assert_eq!(COMPILE_TIME_M6, typed_m6);
+
+        let vp = IssViewport::dark(800.0);
+        assert_eq!(vp.breakpoint(), Breakpoint::Md);
+        let resolved = vp.resolve(COMPILE_TIME_M3);
+        assert_eq!(resolved.width(), Some(IssLength::Px(280.0)));
+        assert_eq!(resolved.bg(), Some(palette::ZINC_900));
+        assert_eq!(resolved.hover_state().bg, Some(palette::ZINC_800));
+        assert_eq!(
+            tw_responsive(COMPILE_TIME_M3, 1024.0).width(),
+            Some(IssLength::Px(320.0))
+        );
+
+        let mixed = COMPILE_TIME_CARD.mix(tw!("bg-amber-400"));
+        assert_eq!(mixed.get_bg(), Some(palette::AMBER_400));
+        assert_eq!(mixed.pad_top(), Some(16.0));
+    }
+
+    #[test]
+    fn typed_and_short_preludes_pass_into_tw_ergonomically() {
+        let typed_card: Element<'_, (), iced::Theme, iced::Renderer> = {
+            use crate::typed::*;
+            let s = style()
+                .p(4)
+                .bg(palette::ZINC_900)
+                .rounded_t_2xl()
+                .hover(|h| h.bg(palette::ZINC_800));
+            iced::widget::text("Typed surface").tw(&s)
+        };
+        let _short_box: Element<'_, (), iced::Theme, iced::Renderer> = {
+            use crate::short::*;
+            typed_card.tw(s()
+                .p(2)
+                .bg(hex(0x141416))
+                .border_b()
+                .border_color(palette::ZINC_800))
+        };
+    }
+
+    #[test]
+    fn button_and_input_state_transitions_apply_overrides() {
+        let snap = InteractiveSnapshot::from_style(&COMPILE_TIME_CARD.as_style_ref());
+        let idle = snap.button_style(button::Status::Active);
+        let hovered = snap.button_style(button::Status::Hovered);
+        let pressed = snap.button_style(button::Status::Pressed);
+        let disabled = snap.button_style(button::Status::Disabled);
+
+        assert_eq!(
+            idle.background,
+            Some(Background::Color(to_iced_color(IssColor::from_hex_u32(
+                0x18181b
+            ))))
+        );
+        assert_eq!(
+            hovered.background,
+            Some(Background::Color(to_iced_color(IssColor::from_hex_u32(
+                0x27272a
+            ))))
+        );
+        assert_eq!(
+            pressed.background,
+            Some(Background::Color(to_iced_color(IssColor::from_hex_u32(
+                0x3f3f46
+            ))))
+        );
+        assert_eq!(
+            disabled.background,
+            Some(Background::Color(to_iced_color(
+                IssColor::from_hex_u32(0x18181b).with_opacity(0.5)
+            )))
+        );
+
+        let focused = snap.input_style(text_input::Status::Focused);
+        assert_eq!(
+            focused.border.color,
+            to_iced_color(IssColor::from_hex_u32(0xf5e027))
+        );
+
+        let glass_in = tw!("glass-input-dark");
+        let glass_snap = InteractiveSnapshot::from_style(&glass_in.as_style_ref());
+        let glass_focused = glass_snap.input_style(text_input::Status::Focused);
+        assert_eq!(glass_focused.border.width, 1.25);
+        assert_eq!(
+            glass_focused.border.color,
+            to_iced_color(IssColor::rgba(245, 224, 39, 166))
+        );
+    }
+
+    #[test]
+    fn widget_constructors_compile_with_default_iced_renderer() {
+        let label = text_tw::<iced::Theme, iced::Renderer>(
+            "ISS Ready",
+            tw!("text-sm leading-tight font-bold font-mono truncate text-white"),
+        );
+        let btn: Element<'_, (), iced::Theme, iced::Renderer> = button_tw(
+            label,
+            tw!("px-4 py-2 bg-[#F5E027] hover:bg-yellow-300 text-[#141416] rounded-lg"),
+        )
+        .on_press(())
+        .into();
+        let inp: Element<'_, (), iced::Theme, iced::Renderer> =
+            input_tw("Placeholder", "", tw!("w-full px-3 py-2 glass-input-dark")).into();
+        let grid: Element<'_, (), iced::Theme, iced::Renderer> = grid_tw(
+            [
+                box_tw(Space::new(0, 0), tw!("w-full h-8 bg-zinc-800 rounded-lg")),
+                box_tw(Space::new(0, 0), tw!("w-full h-8 bg-zinc-800 rounded-lg")),
+            ],
+            tw!("w-full grid-cols-2 gap-3"),
+        );
+        let overlay: Element<'_, (), iced::Theme, iced::Renderer> = stack_tw(
+            [
+                box_tw(Space::new(0, 0), tw!("size-12 bg-zinc-800 rounded-xl")),
+                box_tw(
+                    text_tw("3", tw!("text-xs font-bold text-white")),
+                    tw!("absolute -top-1 -right-1 px-1.5 bg-rose-500 rounded-full z-10"),
+                ),
+            ],
+            tw!("relative"),
+        );
+        let _tree: Element<'_, (), iced::Theme, iced::Renderer> = col_tw(
+            [
+                flex_tw([btn, overlay], tw!("w-full flex-row items-center justify-between gap-3")),
+                grid,
+                inp,
+            ],
+            tw!("w-full p-4 gap-3 bg-zinc-950 divide-y divide-zinc-800 overflow-y-auto"),
+        );
+        let _ext: Element<'_, (), iced::Theme, iced::Renderer> =
+            iced::widget::text("Dynamic")
+                .tw("p-2 m-2 bg-zinc-800 rounded-md ring-2 ring-amber-400");
+    }
+
+    const COMPILE_TIME_M8: TwStyle = tw!(
+        "inline-48 block-16 ps-4 pe-3 -mt-2 font-serif italic tracking-wide underline decoration-wavy decoration-amber-400 underline-offset-4 uppercase tabular-nums line-clamp-2"
+    );
+
+    #[test]
+    fn milestone8_compile_time_macro_and_text_fast_path() {
+        let s = COMPILE_TIME_M8.as_style_ref();
+        assert_eq!(s.inline_size(), Some(IssLength::Px(192.0)));
+        assert_eq!(s.block_size(), Some(IssLength::Px(64.0)));
+        assert_eq!(s.pad_left(), Some(16.0));
+        assert_eq!(s.pad_right(), Some(12.0));
+        assert_eq!(s.margin_top(), Some(-8.0));
+
+        let plain = text_tw::<iced::Theme, iced::Renderer>(
+            "Plain fast-path text",
+            tw!("text-sm font-bold font-mono text-white leading-6"),
+        );
+        assert!(plain.is_fast_path(), "Plain text_tw must stay on native Iced Text fast path");
+
+        let styled = text_tw::<iced::Theme, iced::Renderer>(
+            "Extended decorated text",
+            tw!("text-sm underline decoration-wavy tracking-wide"),
+        );
+        assert!(
+            !styled.is_fast_path(),
+            "Decorated/tracked text_tw must dispatch to ExtendedText"
+        );
+
+        let _list: Element<'_, (), iced::Theme, iced::Renderer> = list_tw(
+            [
+                list_item_tw("First item", tw!("text-xs text-zinc-200")),
+                list_item_tw("Second item", tw!("text-xs text-zinc-200")),
+            ],
+            tw!("list-disc list-outside pl-5 text-zinc-200"),
+        );
+    }
+
+    const COMPILE_TIME_M9_BG: TwStyle = tw!(
+        "bg-linear-to-br/oklab from-indigo-500 from-10% via-sky-500 via-50% to-emerald-500 to-90% \
+         bg-clip-padding bg-origin-content bg-center bg-no-repeat bg-cover bg-fixed"
+    );
+
+    const COMPILE_TIME_M9_BORDERS: TwStyle = tw!(
+        "rounded-4xl rounded-ss-lg border-4 border-dashed border-t-rose-500 border-r-sky-500 \
+         border-b-emerald-500 border-l-amber-400 outline-2 outline-dotted outline-cyan-400 \
+         outline-offset-4 divide-y-2 divide-dashed divide-zinc-700"
+    );
+
+    #[test]
+    fn milestone9_compile_time_macro_and_typed_builder_parity() {
+        let typed_bg = IssStyle::new()
+            .bg_linear_to_br()
+            .bg_interp(GradientInterp::Oklab)
+            .from_color(palette::INDIGO_500)
+            .from_pct(10.0)
+            .via_color(palette::SKY_500)
+            .via_pct(50.0)
+            .to_color(palette::EMERALD_500)
+            .to_pct(90.0)
+            .bg_clip_padding()
+            .bg_origin_content()
+            .bg_center()
+            .bg_no_repeat()
+            .bg_cover()
+            .bg_fixed();
+        assert_eq!(COMPILE_TIME_M9_BG, typed_bg);
+        assert!((COMPILE_TIME_M9_BG.features().0 & FeatureFlags::HAS_BG_EFFECTS.0) != 0);
+        assert!((COMPILE_TIME_M9_BG.features().0 & FeatureFlags::HAS_BORDER_OUTLINE.0) == 0);
+
+        let typed_borders = IssStyle::new()
+            .rounded_4xl()
+            .rounded_ss_lg()
+            .border_4()
+            .border_dashed()
+            .border_t_color(palette::ROSE_500)
+            .border_r_color(palette::SKY_500)
+            .border_b_color(palette::EMERALD_500)
+            .border_l_color(palette::AMBER_400)
+            .outline_2()
+            .outline_dotted()
+            .outline_color(palette::CYAN_400)
+            .outline_offset_4()
+            .divide_y_2()
+            .divide_dashed()
+            .divide_color(palette::ZINC_700);
+        assert_eq!(COMPILE_TIME_M9_BORDERS, typed_borders);
+        assert!((COMPILE_TIME_M9_BORDERS.features().0 & FeatureFlags::HAS_BORDER_OUTLINE.0) != 0);
+        assert!((COMPILE_TIME_M9_BORDERS.features().0 & FeatureFlags::HAS_BG_EFFECTS.0) == 0);
+
+        // Fast-path preservation: plain border + solid bg keeps FeatureFlags::NONE
+        let plain = tw!("p-4 bg-zinc-900 border border-zinc-700 rounded-xl");
+        assert_eq!(plain.features(), FeatureFlags::NONE);
+
+        // Widgets build cleanly with default iced::Renderer
+        let _grad_card: Element<'_, (), iced::Theme, iced::Renderer> =
+            box_tw(Space::new(80, 40), COMPILE_TIME_M9_BG);
+        let _border_card: Element<'_, (), iced::Theme, iced::Renderer> =
+            box_tw(Space::new(80, 40), COMPILE_TIME_M9_BORDERS);
+
+        // Milestone 9.opt: `bg-clip-text` dispatches to ExtendedText while plain text stays fast-path
+        let plain_label: IssText<'_, iced::Theme, iced::Renderer> =
+            text_tw("Plain", tw!("text-sm font-semibold text-white"));
+        assert!(plain_label.is_fast_path());
+        let clip_label: IssText<'_, iced::Theme, iced::Renderer> = text_tw(
+            "Gradient Heading",
+            tw!("text-xl font-bold bg-linear-to-r from-pink-500 to-violet-500 bg-clip-text text-transparent"),
+        );
+        assert!(!clip_label.is_fast_path());
+        let _clip_el: Element<'_, (), iced::Theme, iced::Renderer> = clip_label.into();
+
+        // Milestone 9.opt: tw!() vs typed builder parity for /increasing, /decreasing, bg-[position:...], outline-hidden
+        let m9_opt_macro = tw!(
+            "bg-conic/decreasing from-violet-700 via-lime-300 to-violet-700 bg-[position:10px_20px] outline-hidden outline-offset-4"
+        );
+        let m9_opt_typed = IssStyle::new()
+            .bg_conic()
+            .bg_interp_decreasing()
+            .from_color(palette::VIOLET_700)
+            .via_color(palette::LIME_300)
+            .to_color(palette::VIOLET_700)
+            .bg_position(BgCoord::Px(10.0), BgCoord::Px(20.0))
+            .outline_hidden()
+            .outline_offset_4();
+        assert_eq!(m9_opt_macro, m9_opt_typed);
+    }
+
+    const COMPILE_TIME_M10_SHADOWS: TwStyle = tw!(
+        "shadow-lg shadow-sky-500/50 inset-shadow-sm inset-shadow-indigo-500/40 \
+         inset-ring-2 inset-ring-amber-400 text-shadow-md text-shadow-rose-500/50"
+    );
+
+    const COMPILE_TIME_M10_BLEND_MASK: TwStyle = tw!(
+        "bg-zinc-900 bg-linear-to-r from-sky-500 to-rose-500 bg-blend-multiply \
+         mix-blend-screen opacity-75 mask-x-from-70% mask-clip-padding mask-luminance \
+         mask-no-repeat mask-center mask-size-[48px_48px]"
+    );
+
+    #[test]
+    fn milestone10_compile_time_macro_and_typed_builder_parity() {
+        assert!(core::mem::size_of::<ColdEffects>() <= 128);
+        assert_eq!(core::mem::size_of::<TwStyle>(), 8);
+
+        let typed_shadows = IssStyle::new()
+            .shadow_lg()
+            .shadow_color(palette::SKY_500.with_opacity(0.5))
+            .inset_shadow_sm()
+            .inset_shadow_color(palette::INDIGO_500.with_opacity(0.4))
+            .inset_ring_2()
+            .inset_ring_color(palette::AMBER_400)
+            .text_shadow_md()
+            .text_shadow_color(palette::ROSE_500.with_opacity(0.5));
+        assert_eq!(COMPILE_TIME_M10_SHADOWS, typed_shadows);
+        assert!(COMPILE_TIME_M10_SHADOWS.features().contains(FeatureFlags::HAS_EFFECTS));
+        assert!(COMPILE_TIME_M10_SHADOWS
+            .features()
+            .contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY));
+
+        let typed_blend_mask = IssStyle::new()
+            .bg(palette::ZINC_900)
+            .bg_linear_to_r()
+            .from_color(palette::SKY_500)
+            .to_color(palette::ROSE_500)
+            .bg_blend_multiply()
+            .mix_blend_screen()
+            .opacity(75)
+            .mask_x_from_pct(70.0)
+            .mask_clip_padding()
+            .mask_luminance()
+            .mask_no_repeat()
+            .mask_center()
+            .mask_size_px(48, 48);
+        assert_eq!(COMPILE_TIME_M10_BLEND_MASK, typed_blend_mask);
+
+        // Plain black shadow stays on FeatureFlags::NONE native fast path
+        let plain_shadow = tw!("p-4 bg-zinc-900 rounded-xl shadow-md");
+        assert_eq!(plain_shadow.features(), FeatureFlags::NONE);
+
+        // Text shadow dispatches to ExtendedText; plain text remains fast-path
+        let plain_txt: IssText<'_, iced::Theme, iced::Renderer> =
+            text_tw("Plain", tw!("text-sm text-white"));
+        assert!(plain_txt.is_fast_path());
+        let shadowed_txt: IssText<'_, iced::Theme, iced::Renderer> =
+            text_tw("Shadowed", tw!("text-sm text-white text-shadow-md"));
+        assert!(!shadowed_txt.is_fast_path());
+
+        let _fx_card: Element<'_, (), iced::Theme, iced::Renderer> =
+            box_tw(shadowed_txt, COMPILE_TIME_M10_SHADOWS);
+        let _mask_card: Element<'_, (), iced::Theme, iced::Renderer> =
+            box_tw(Space::new(64, 40), COMPILE_TIME_M10_BLEND_MASK);
+    }
+
+    #[test]
+    fn milestone10_opt_non_tiny_skia_wgpu_fallback_safety() {
+        use iced::advanced::image as adv_image;
+        use iced::advanced::layout;
+        use iced::advanced::renderer as adv_renderer;
+        use iced::advanced::widget::Tree;
+        use iced::{mouse, Background, Point, Rectangle, Size, Transformation};
+
+        #[derive(Default)]
+        struct MockWgpuLikeRenderer {
+            quads: usize,
+            images: usize,
+        }
+
+        impl adv_renderer::Renderer for MockWgpuLikeRenderer {
+            fn start_layer(&mut self, _bounds: Rectangle) {}
+            fn end_layer(&mut self) {}
+            fn start_transformation(&mut self, _transformation: Transformation) {}
+            fn end_transformation(&mut self) {}
+            fn fill_quad(&mut self, _quad: adv_renderer::Quad, _background: impl Into<Background>) {
+                self.quads += 1;
+            }
+            fn clear(&mut self) {}
+        }
+
+        impl adv_image::Renderer for MockWgpuLikeRenderer {
+            type Handle = iced_widget_image::Handle;
+            fn measure_image(&self, _handle: &Self::Handle) -> Size<u32> {
+                Size::new(16, 16)
+            }
+            fn draw_image(&mut self, _image: adv_image::Image<Self::Handle>, _bounds: Rectangle) {
+                self.images += 1;
+            }
+        }
+
+        let draw_box = |tw_style: TwStyle| -> (usize, usize) {
+            let elem: Element<'_, (), iced::Theme, MockWgpuLikeRenderer> =
+                box_tw(Space::new(40, 24), tw_style);
+            let mut tree = Tree::new(&elem);
+            let mut renderer = MockWgpuLikeRenderer::default();
+            let limits = layout::Limits::new(Size::ZERO, Size::new(200.0, 200.0));
+            let node = elem.as_widget().layout(&mut tree, &renderer, &limits);
+            let vp = Rectangle::new(Point::ORIGIN, Size::new(200.0, 200.0));
+            elem.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &iced::Theme::Dark,
+                &adv_renderer::Style {
+                    text_color: Color::from_rgb(0.2, 0.6, 1.0),
+                },
+                layout::Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &vp,
+            );
+            (renderer.quads, renderer.images)
+        };
+
+        // 1. `opacity-0` hides the entire subtree cleanly on wgpu/non-tiny-skia too (0 draws)
+        assert_eq!(draw_box(tw!("w-16 h-10 bg-sky-500 rounded-lg opacity-0")), (0, 0));
+
+        // 2. `opacity-50`, colored outer shadow, inset shadow, inset-ring (inheriting currentColor),
+        //    mix-blend-mode, and mask-* all degrade gracefully with 0 panics and visible draws!
+        let (q_op, i_op) = draw_box(tw!("w-16 h-10 bg-sky-500 rounded-lg opacity-50"));
+        assert!(q_op + i_op > 0, "opacity-50 fallback must still render visible content");
+
+        let (q_sh, i_sh) = draw_box(tw!(
+            "w-16 h-10 bg-white rounded-lg shadow-lg shadow-sky-500/50 inset-shadow-sm inset-ring-2"
+        ));
+        assert!(q_sh >= 2 && i_sh >= 2, "shadows & inset-ring must render on non-tiny-skia");
+
+        let (q_bm, i_bm) = draw_box(tw!(
+            "w-16 h-10 bg-sky-500 rounded-lg mix-blend-multiply mask-b-from-50%"
+        ));
+        assert!(q_bm + i_bm > 0, "mix-blend/mask fallback must remain visible without panicking");
+
+        // 3. M11 element filters & frosted-glass backdrop filters degrade gracefully on non-tiny-skia (`wgpu`)
+        let (q_fi, i_fi) = draw_box(tw!(
+            "w-16 h-10 bg-sky-500 rounded-lg blur-sm brightness-125 drop-shadow-lg drop-shadow-sky-500/60"
+        ));
+        assert!(q_fi + i_fi > 0, "element filter fallback must remain visible without panicking");
+
+        let (q_bd, i_bd) = draw_box(tw!(
+            "w-16 h-10 bg-white/20 border border-white/30 rounded-xl backdrop-blur-md backdrop-saturate-150"
+        ));
+        assert!(q_bd + i_bd > 0, "backdrop-filter fallback must remain visible without panicking");
+
+        // 4. Compile-time `tw!()` stores arbitrary >96B filter string losslessly in 16B `ColdTextStrings::Static`
+        const LONG_FILTER: TwStyle = tw!(
+            "filter-[url(#compile-time-rodata-svg-filter-name-exceeding-the-legacy-96-byte-inline-buffer-cap-for-m11-opt)]"
+        );
+        assert_eq!(
+            LONG_FILTER.as_style_ref().filter_arbitrary(),
+            Some("url(#compile-time-rodata-svg-filter-name-exceeding-the-legacy-96-byte-inline-buffer-cap-for-m11-opt)")
+        );
+
+        // 5. M12 transforms & zoom on non-tiny-skia (`wgpu`):
+        //    - `rotate-y-180 backface-hidden` culls cleanly to (0, 0) on ALL backends
+        //    - `-scale-x-100 backface-hidden` stays visible (Chromium/W3C 2D mirror behavior!)
+        //    - 2D/3D transforms + `zoom-125` degrade gracefully with 0 panics and visible content
+        assert_eq!(
+            draw_box(tw!("w-16 h-10 bg-sky-500 rounded-lg rotate-y-180 backface-hidden")),
+            (0, 0),
+            "rotate-y-180 backface-hidden must cull even on wgpu"
+        );
+        let (q_flip, i_flip) = draw_box(tw!(
+            "w-16 h-10 bg-sky-500 rounded-lg -scale-x-100 backface-hidden"
+        ));
+        assert!(
+            q_flip + i_flip > 0,
+            "-scale-x-100 backface-hidden must remain visible on wgpu"
+        );
+        let (q_tr, i_tr) = draw_box(tw!(
+            "w-16 h-10 bg-sky-500 rounded-lg rotate-12 scale-110 zoom-125"
+        ));
+        assert!(
+            q_tr + i_tr > 0,
+            "transforms + zoom fallback must remain visible on wgpu without panicking"
+        );
+    }

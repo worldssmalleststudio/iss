@@ -1,0 +1,753 @@
+//! Section 14 SVG styling (`fill-*`, `stroke-*`, `stroke-<width>`) and [`IssSvg`] widget.
+
+#[cfg(feature = "tiny-skia")]
+mod path;
+#[cfg(feature = "tiny-skia")]
+mod raster;
+
+#[cfg(feature = "tiny-skia")]
+use std::cell::RefCell;
+
+use iced::advanced::image as adv_image;
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::svg as adv_svg;
+use iced::advanced::widget::tree::Tree;
+use iced::advanced::Widget;
+use iced::widget::{container, image as widget_image, scrollable, svg as widget_svg};
+use iced::{Color, ContentFit, Element, Length, Rectangle, Size};
+#[cfg(not(feature = "tiny-skia"))]
+use iced::{border::Border, Background, Shadow};
+
+use iss_core::{IssLength, SvgPaint};
+
+use crate::layout_m5::IssHidden;
+use crate::{to_iced_color, wrap_in_styled_container, IntoIss};
+#[cfg(feature = "tiny-skia")]
+use raster::rasterize_svg_scene_cached;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SvgLineCap {
+    #[default]
+    Butt,
+    Round,
+    Square,
+}
+
+/// SVG stroke line join style (`stroke-linejoin`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SvgLineJoin {
+    #[default]
+    Miter,
+    Round,
+    Bevel,
+}
+
+/// SVG fill winding rule (`fill-rule`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SvgFillRule {
+    #[default]
+    NonZero,
+    EvenOdd,
+}
+
+/// A single geometric primitive or path command inside an [`SvgScene`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum SvgShape {
+    /// SVG `<path d="...">` command string supporting `M/m/L/l/H/h/V/v/C/c/S/s/Q/q/T/t/Z/z`.
+    Path(String),
+    /// SVG `<rect x y width height rx ry />`.
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        rx: f32,
+        ry: f32,
+    },
+    /// SVG `<circle cx cy r />`.
+    Circle { cx: f32, cy: f32, r: f32 },
+    /// SVG `<ellipse cx cy rx ry />`.
+    Ellipse { cx: f32, cy: f32, rx: f32, ry: f32 },
+    /// SVG `<line x1 y1 x2 y2 />`.
+    Line { x1: f32, y1: f32, x2: f32, y2: f32 },
+    /// SVG `<polyline points="..." />` (open path).
+    Polyline(Vec<(f32, f32)>),
+    /// SVG `<polygon points="..." />` (closed path).
+    Polygon(Vec<(f32, f32)>),
+}
+
+/// Vector SVG scene styled via Tailwind `fill-*`, `stroke-*`, and `stroke-<n>` utilities.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SvgScene {
+    pub view_box: (f32, f32, f32, f32),
+    pub shapes: Vec<SvgShape>,
+    pub line_cap: SvgLineCap,
+    pub line_join: SvgLineJoin,
+    pub fill_rule: SvgFillRule,
+}
+
+impl SvgScene {
+    /// Creates a new SVG scene with `viewBox="0 0 width height"`.
+    pub fn new(width: f32, height: f32) -> Self {
+        Self {
+            view_box: (0.0, 0.0, width.max(1e-3), height.max(1e-3)),
+            shapes: Vec::new(),
+            line_cap: SvgLineCap::Butt,
+            line_join: SvgLineJoin::Miter,
+            fill_rule: SvgFillRule::NonZero,
+        }
+    }
+
+    /// Creates a new SVG scene with an explicit `viewBox="min_x min_y width height"`.
+    pub fn with_view_box(min_x: f32, min_y: f32, width: f32, height: f32) -> Self {
+        Self {
+            view_box: (min_x, min_y, width.max(1e-3), height.max(1e-3)),
+            shapes: Vec::new(),
+            line_cap: SvgLineCap::Butt,
+            line_join: SvgLineJoin::Miter,
+            fill_rule: SvgFillRule::NonZero,
+        }
+    }
+
+    pub fn path(mut self, d: impl Into<String>) -> Self {
+        self.shapes.push(SvgShape::Path(d.into()));
+        self
+    }
+
+    pub fn rect(mut self, x: f32, y: f32, w: f32, h: f32) -> Self {
+        self.shapes.push(SvgShape::Rect {
+            x,
+            y,
+            w,
+            h,
+            rx: 0.0,
+            ry: 0.0,
+        });
+        self
+    }
+
+    pub fn rounded_rect(mut self, x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32) -> Self {
+        self.shapes.push(SvgShape::Rect { x, y, w, h, rx, ry });
+        self
+    }
+
+    pub fn circle(mut self, cx: f32, cy: f32, r: f32) -> Self {
+        self.shapes.push(SvgShape::Circle { cx, cy, r });
+        self
+    }
+
+    pub fn ellipse(mut self, cx: f32, cy: f32, rx: f32, ry: f32) -> Self {
+        self.shapes.push(SvgShape::Ellipse { cx, cy, rx, ry });
+        self
+    }
+
+    pub fn line(mut self, x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
+        self.shapes.push(SvgShape::Line { x1, y1, x2, y2 });
+        self
+    }
+
+    pub fn polyline(mut self, points: impl Into<Vec<(f32, f32)>>) -> Self {
+        self.shapes.push(SvgShape::Polyline(points.into()));
+        self
+    }
+
+    pub fn polygon(mut self, points: impl Into<Vec<(f32, f32)>>) -> Self {
+        self.shapes.push(SvgShape::Polygon(points.into()));
+        self
+    }
+
+    pub fn line_cap(mut self, cap: SvgLineCap) -> Self {
+        self.line_cap = cap;
+        self
+    }
+
+    pub fn line_join(mut self, join: SvgLineJoin) -> Self {
+        self.line_join = join;
+        self
+    }
+
+    pub fn fill_rule(mut self, rule: SvgFillRule) -> Self {
+        self.fill_rule = rule;
+        self
+    }
+
+    /// Emits standard `<svg ...>...</svg>` inner shape markup for HTML parity or export.
+    pub fn shapes_html(&self) -> String {
+        let mut out = String::new();
+        for shape in &self.shapes {
+            match shape {
+                SvgShape::Path(d) => out.push_str(&format!(r#"<path d="{d}" />"#)),
+                SvgShape::Rect { x, y, w, h, rx, ry } => {
+                    if *rx > 0.0 || *ry > 0.0 {
+                        out.push_str(&format!(
+                            r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" ry="{ry}" />"#
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" />"#
+                        ));
+                    }
+                }
+                SvgShape::Circle { cx, cy, r } => {
+                    out.push_str(&format!(r#"<circle cx="{cx}" cy="{cy}" r="{r}" />"#));
+                }
+                SvgShape::Ellipse { cx, cy, rx, ry } => {
+                    out.push_str(&format!(
+                        r#"<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" />"#
+                    ));
+                }
+                SvgShape::Line { x1, y1, x2, y2 } => {
+                    out.push_str(&format!(
+                        r#"<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" />"#
+                    ));
+                }
+                SvgShape::Polyline(pts) => {
+                    let s: Vec<String> = pts.iter().map(|(x, y)| format!("{x},{y}")).collect();
+                    out.push_str(&format!(r#"<polyline points="{}" />"#, s.join(" ")));
+                }
+                SvgShape::Polygon(pts) => {
+                    let s: Vec<String> = pts.iter().map(|(x, y)| format!("{x},{y}")).collect();
+                    out.push_str(&format!(r#"<polygon points="{}" />"#, s.join(" ")));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Resolved SVG paint mode stored inside [`IssSvg`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum ResolvedPaint {
+    None,
+    Current,
+    Color(Color),
+}
+
+impl ResolvedPaint {
+    fn from_style(paint: Option<SvgPaint>, default_black: bool, text_color: Option<Color>) -> Self {
+        match paint {
+            None => {
+                if default_black {
+                    Self::Color(Color::BLACK)
+                } else {
+                    Self::None
+                }
+            }
+            Some(SvgPaint::None) => Self::None,
+            Some(SvgPaint::Current) => match text_color {
+                Some(c) => Self::Color(c),
+                None => Self::Current,
+            },
+            Some(SvgPaint::Inherit) => match text_color {
+                Some(c) => Self::Color(c),
+                None if default_black => Self::Color(Color::BLACK),
+                None => Self::None,
+            },
+            Some(SvgPaint::Color(c)) => Self::Color(to_iced_color(c)),
+        }
+    }
+
+    #[inline]
+    fn resolve(self, inherited_text: Color) -> Option<Color> {
+        match self {
+            Self::None => None,
+            Self::Current => (inherited_text.a > 0.0).then_some(inherited_text),
+            Self::Color(c) => (c.a > 0.0).then_some(c),
+        }
+    }
+}
+
+/// Custom vector SVG widget rendering [`SvgScene`] with full simultaneous `fill`, `stroke`,
+/// and `stroke-width` support.
+pub struct IssSvg {
+    pub(super) scene: SvgScene,
+    #[cfg(feature = "tiny-skia")]
+    pub(super) scene_hash: u64,
+    pub(super) width: Length,
+    pub(super) height: Length,
+    pub(super) fill: ResolvedPaint,
+    pub(super) stroke: ResolvedPaint,
+    pub(super) stroke_width: f32,
+}
+
+impl IssSvg {
+    fn new(
+        scene: SvgScene,
+        width: Length,
+        height: Length,
+        fill: ResolvedPaint,
+        stroke: ResolvedPaint,
+        stroke_width: f32,
+    ) -> Self {
+        #[cfg(feature = "tiny-skia")]
+        let scene_hash = hash_svg_scene(&scene);
+        Self {
+            scene,
+            #[cfg(feature = "tiny-skia")]
+            scene_hash,
+            width,
+            height,
+            fill,
+            stroke,
+            stroke_width,
+        }
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+pub(super) const MAX_SVG_CACHE_ENTRIES: usize = 64;
+
+#[cfg(feature = "tiny-skia")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct SvgCacheKey {
+    pub(super) w_px: u32,
+    pub(super) h_px: u32,
+    pub(super) fill_rgba: Option<[u8; 4]>,
+    pub(super) stroke_rgba: Option<[u8; 4]>,
+    pub(super) stroke_width_bits: u32,
+    pub(super) scene_hash: u64,
+}
+
+#[cfg(feature = "tiny-skia")]
+pub(super) struct CachedSvgEntry {
+    pub(super) key: SvgCacheKey,
+    pub(super) handle: widget_image::Handle,
+}
+
+#[cfg(feature = "tiny-skia")]
+thread_local! {
+    pub(super) static SVG_RASTER_CACHE: RefCell<Vec<CachedSvgEntry>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn fnv1a_bytes(hash: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *hash ^= u64::from(b);
+        *hash = hash.wrapping_mul(0x1000_0000_01b3);
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn fnv1a_f32(hash: &mut u64, v: f32) {
+    // Normalize -0.0 to +0.0 for deterministic cache keys.
+    let bits = if v == 0.0 { 0u32 } else { v.to_bits() };
+    fnv1a_bytes(hash, &bits.to_le_bytes());
+}
+
+#[cfg(feature = "tiny-skia")]
+pub(super) fn hash_svg_scene(scene: &SvgScene) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    fnv1a_f32(&mut h, scene.view_box.0);
+    fnv1a_f32(&mut h, scene.view_box.1);
+    fnv1a_f32(&mut h, scene.view_box.2);
+    fnv1a_f32(&mut h, scene.view_box.3);
+    let flags_byte = ((scene.line_cap as u8) & 0x3)
+        | (((scene.line_join as u8) & 0x3) << 2)
+        | (((scene.fill_rule as u8) & 0x3) << 4);
+    fnv1a_bytes(&mut h, &[flags_byte]);
+    fnv1a_bytes(&mut h, &(scene.shapes.len() as u32).to_le_bytes());
+    for shape in &scene.shapes {
+        match shape {
+            SvgShape::Path(d) => {
+                fnv1a_bytes(&mut h, &[1]);
+                fnv1a_bytes(&mut h, &(d.len() as u32).to_le_bytes());
+                fnv1a_bytes(&mut h, d.as_bytes());
+            }
+            SvgShape::Rect { x, y, w, h: rh, rx, ry } => {
+                fnv1a_bytes(&mut h, &[2]);
+                fnv1a_f32(&mut h, *x);
+                fnv1a_f32(&mut h, *y);
+                fnv1a_f32(&mut h, *w);
+                fnv1a_f32(&mut h, *rh);
+                fnv1a_f32(&mut h, *rx);
+                fnv1a_f32(&mut h, *ry);
+            }
+            SvgShape::Circle { cx, cy, r } => {
+                fnv1a_bytes(&mut h, &[3]);
+                fnv1a_f32(&mut h, *cx);
+                fnv1a_f32(&mut h, *cy);
+                fnv1a_f32(&mut h, *r);
+            }
+            SvgShape::Ellipse { cx, cy, rx, ry } => {
+                fnv1a_bytes(&mut h, &[4]);
+                fnv1a_f32(&mut h, *cx);
+                fnv1a_f32(&mut h, *cy);
+                fnv1a_f32(&mut h, *rx);
+                fnv1a_f32(&mut h, *ry);
+            }
+            SvgShape::Line { x1, y1, x2, y2 } => {
+                fnv1a_bytes(&mut h, &[5]);
+                fnv1a_f32(&mut h, *x1);
+                fnv1a_f32(&mut h, *y1);
+                fnv1a_f32(&mut h, *x2);
+                fnv1a_f32(&mut h, *y2);
+            }
+            SvgShape::Polyline(pts) => {
+                fnv1a_bytes(&mut h, &[6]);
+                fnv1a_bytes(&mut h, &(pts.len() as u32).to_le_bytes());
+                for &(x, y) in pts {
+                    fnv1a_f32(&mut h, x);
+                    fnv1a_f32(&mut h, y);
+                }
+            }
+            SvgShape::Polygon(pts) => {
+                fnv1a_bytes(&mut h, &[7]);
+                fnv1a_bytes(&mut h, &(pts.len() as u32).to_le_bytes());
+                for &(x, y) in pts {
+                    fnv1a_f32(&mut h, x);
+                    fnv1a_f32(&mut h, y);
+                }
+            }
+        }
+    }
+    h
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+pub(super) fn color_to_rgba8(c: Color) -> [u8; 4] {
+    [
+        (c.r * 255.0).round().clamp(0.0, 255.0) as u8,
+        (c.g * 255.0).round().clamp(0.0, 255.0) as u8,
+        (c.b * 255.0).round().clamp(0.0, 255.0) as u8,
+        (c.a * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
+
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for IssSvg
+where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    fn size(&self) -> Size<Length> {
+        Size::new(self.width, self.height)
+    }
+
+    fn layout(
+        &self,
+        _tree: &mut Tree,
+        _renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let intrinsic = Size::new(self.scene.view_box.2, self.scene.view_box.3);
+        let size = limits.resolve(self.width, self.height, intrinsic);
+        layout::Node::new(size)
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: iced::mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        if bounds.width < 0.5 || bounds.height < 0.5 {
+            return;
+        }
+        let fill = self.fill.resolve(style.text_color);
+        let stroke = self.stroke.resolve(style.text_color);
+
+        #[cfg(feature = "tiny-skia")]
+        {
+            let w_px = bounds.width.round().max(1.0) as u32;
+            let h_px = bounds.height.round().max(1.0) as u32;
+            if let Some(handle) = rasterize_svg_scene_cached(
+                &self.scene,
+                self.scene_hash,
+                w_px,
+                h_px,
+                fill,
+                stroke,
+                self.stroke_width,
+            ) {
+                let draw_bounds = Rectangle {
+                    x: bounds.x.round(),
+                    y: bounds.y.round(),
+                    width: w_px as f32,
+                    height: h_px as f32,
+                };
+                renderer.draw_image(
+                    adv_image::Image {
+                        handle,
+                        filter_method: adv_image::FilterMethod::Nearest,
+                        rotation: iced::Radians(0.0),
+                        opacity: 1.0,
+                        snap: true,
+                    },
+                    draw_bounds,
+                );
+            }
+        }
+
+        #[cfg(not(feature = "tiny-skia"))]
+        {
+            // Graceful zero-warning wgpu-only vector fallback: draw bounding silhouette quad.
+            if fill.is_some() || (stroke.is_some() && self.stroke_width > 0.0) {
+                let (vx, vy, vw, vh) = self.scene.view_box;
+                let scale = (bounds.width / vw.max(1e-3)).min(bounds.height / vh.max(1e-3));
+                let _ = (vx, vy);
+                let bw = if stroke.is_some() {
+                    (self.stroke_width * scale).max(0.0)
+                } else {
+                    0.0
+                };
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        border: Border {
+                            color: stroke.unwrap_or(Color::TRANSPARENT),
+                            width: bw,
+                            radius: 0.0.into(),
+                        },
+                        shadow: Shadow::default(),
+                    },
+                    Background::Color(fill.unwrap_or(Color::TRANSPARENT)),
+                );
+            }
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssSvg> for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    fn from(svg: IssSvg) -> Self {
+        Element::new(svg)
+    }
+}
+
+/// Renders a vector [`SvgScene`] styled with Tailwind CSS v4 `fill-*`, `stroke-*`, `stroke-<n>`,
+/// sizing, spacing, transforms, effects, and accessibility (`sr-only` / `hidden`) classes.
+pub fn svg_tw<'a, 's, Message, Theme, Renderer>(
+    scene: SvgScene,
+    classes: impl IntoIss<'s>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    let style = classes.into_iss();
+    if style.is_hidden() || style.is_sr_only() {
+        return IssHidden::new().into();
+    }
+
+    let text_col = style.resolved_text_color(None).map(to_iced_color);
+    let fill = ResolvedPaint::from_style(style.svg_fill(), true, text_col);
+    let stroke = ResolvedPaint::from_style(style.svg_stroke(), false, text_col);
+    let stroke_width = style.svg_stroke_width().unwrap_or(1.0);
+
+    let needs_box = style.has_padding()
+        || style.has_margin()
+        || style.bg().is_some()
+        || style.has_border()
+        || style.has_border_radius()
+        || style.shadow().is_some()
+        || style.opacity().is_some_and(|o| o < 0.999)
+        || style.cold_transforms().is_some()
+        || style.cold_filters().is_some()
+        || style.cold_effects().is_some()
+        || style.position().is_some()
+        || style.has_flex_grid_item_meta();
+
+    let w = if needs_box && style.effective_width().is_some() {
+        Length::Fill
+    } else {
+        match style.effective_width() {
+            Some(IssLength::Px(px)) => Length::Fixed(px),
+            Some(IssLength::Full) => Length::Fill,
+            _ => Length::Fixed(scene.view_box.2),
+        }
+    };
+    let h = if needs_box && style.effective_height().is_some() {
+        Length::Fill
+    } else {
+        match style.effective_height() {
+            Some(IssLength::Px(px)) => Length::Fixed(px),
+            Some(IssLength::Full) => Length::Fill,
+            _ => Length::Fixed(scene.view_box.3),
+        }
+    };
+
+    let svg_elem: Element<'a, Message, Theme, Renderer> =
+        IssSvg::new(scene, w, h, fill, stroke, stroke_width).into();
+
+    if needs_box {
+        wrap_in_styled_container(svg_elem, &style, None, None, false, false)
+    } else {
+        svg_elem
+    }
+}
+
+/// Wraps an Iced [`iced::widget::svg::Handle`] with Tailwind CSS v4 sizing, `fill-*` color
+/// tinting, opacity, and container utilities.
+pub fn svg_handle_tw<'a, 's, Message, Theme, Renderer>(
+    handle: widget_svg::Handle,
+    classes: impl IntoIss<'s>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: widget_svg::Catalog + container::Catalog + scrollable::Catalog + 'a,
+    <Theme as widget_svg::Catalog>::Class<'a>: From<widget_svg::StyleFn<'a, Theme>>,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: adv_svg::Renderer + adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    let style = classes.into_iss();
+    if style.is_hidden() || style.is_sr_only() {
+        return IssHidden::new().into();
+    }
+
+    let text_col = style.resolved_text_color(None).map(to_iced_color);
+    let fill_tint = match style.svg_fill() {
+        Some(SvgPaint::Color(c)) => Some(to_iced_color(c)),
+        Some(SvgPaint::Current | SvgPaint::Inherit) => text_col,
+        Some(SvgPaint::None) => Some(Color::TRANSPARENT),
+        None => None,
+    };
+
+    let w = match style.effective_width() {
+        Some(IssLength::Px(px)) => Length::Fixed(px),
+        Some(IssLength::Full) => Length::Fill,
+        _ => Length::Shrink,
+    };
+    let h = match style.effective_height() {
+        Some(IssLength::Px(px)) => Length::Fixed(px),
+        Some(IssLength::Full) => Length::Fill,
+        _ => Length::Shrink,
+    };
+    let opacity = style.opacity().unwrap_or(1.0);
+
+    let mut widget = widget_svg::Svg::new(handle)
+        .width(w)
+        .height(h)
+        .content_fit(ContentFit::Contain)
+        .opacity(opacity);
+    if let Some(color) = fill_tint {
+        widget = widget.style(move |_theme: &Theme, _status| widget_svg::Style {
+            color: Some(color),
+        });
+    }
+
+    let svg_elem: Element<'a, Message, Theme, Renderer> = widget.into();
+    let needs_box = style.has_padding()
+        || style.has_margin()
+        || style.bg().is_some()
+        || style.has_border()
+        || style.has_border_radius()
+        || style.shadow().is_some()
+        || style.cold_transforms().is_some()
+        || style.cold_filters().is_some()
+        || style.cold_effects().is_some()
+        || style.position().is_some()
+        || style.has_flex_grid_item_meta();
+
+    if needs_box {
+        wrap_in_styled_container(svg_elem, &style, None, None, false, false)
+    } else {
+        svg_elem
+    }
+}
+
+#[cfg(all(test, feature = "tiny-skia"))]
+mod tests {
+    use super::path::{parse_svg_path_verbs, PathVerb};
+    use super::raster::rasterize_svg_scene;
+    use super::*;
+
+    #[test]
+    fn svg2_elliptical_arc_parsing_compact_flags_and_geometry() {
+        // Compact Lucide/Heroicons flag grammar: `a1 1 0 011 1` -> large_arc=0, sweep=1, dx=1, dy=1
+        let verbs = parse_svg_path_verbs("M10 10 a4 4 0 014 4 a4 4 0 0 1-4 4");
+        assert!(matches!(verbs.first(), Some(PathVerb::MoveTo(10.0, 10.0))));
+        let cubics: Vec<_> = verbs
+            .iter()
+            .filter(|v| matches!(v, PathVerb::CubicTo(..)))
+            .collect();
+        assert_eq!(cubics.len(), 2, "two 90-degree arcs should yield 2 cubics");
+        assert!(matches!(
+            cubics[0],
+            PathVerb::CubicTo(_, _, _, _, x, y) if (x - 14.0).abs() < 1e-4 && (y - 14.0).abs() < 1e-4
+        ));
+        assert!(matches!(
+            cubics[1],
+            PathVerb::CubicTo(_, _, _, _, x, y) if (x - 10.0).abs() < 1e-4 && (y - 18.0).abs() < 1e-4
+        ));
+
+        // Large-arc semicircle (>180 deg) with rotation and out-of-range small radii auto-scaling
+        let verbs_rot = parse_svg_path_verbs("M2 12 A5 3 30 1022 12");
+        let rot_cubics: Vec<_> = verbs_rot
+            .iter()
+            .filter(|v| matches!(v, PathVerb::CubicTo(..)))
+            .collect();
+        assert!(rot_cubics.len() >= 2, "large-arc must split into >=2 cubic segments");
+        assert!(matches!(
+            rot_cubics.last(),
+            Some(PathVerb::CubicTo(_, _, _, _, x, y)) if (x - 22.0).abs() < 1e-4 && (y - 12.0).abs() < 1e-4
+        ));
+
+        // Zero radius falls back to LineTo per W3C SVG 2 Appendix B.2.5
+        let verbs_zero = parse_svg_path_verbs("M0 0 A0 5 0 0 1 10 10");
+        assert!(matches!(verbs_zero.as_slice(), [PathVerb::MoveTo(0.0, 0.0), PathVerb::LineTo(10.0, 10.0)]));
+
+        // Full Heroicons-style rounded checkmark/circle arc path rasterizes cleanly
+        let scene = SvgScene::new(24.0, 24.0)
+            .line_cap(SvgLineCap::Round)
+            .line_join(SvgLineJoin::Round)
+            .path("M21 12a9 9 0 11-18 0 9 9 0 0118 0z");
+        let h = rasterize_svg_scene(&scene, 48, 48, None, Some(Color::WHITE), 2.0);
+        assert!(h.is_some());
+    }
+
+    #[test]
+    fn svg_lru_raster_cache_reuses_handle_zero_reparse() {
+        let scene = SvgScene::new(24.0, 24.0)
+            .path("M12 2a10 10 0 1010 10A10 10 0 0012 2z");
+        let hash = hash_svg_scene(&scene);
+        let h1 = rasterize_svg_scene_cached(
+            &scene,
+            hash,
+            48,
+            48,
+            Some(Color::from_rgb(0.2, 0.6, 1.0)),
+            Some(Color::WHITE),
+            2.0,
+        )
+        .expect("rasterize 1");
+        let h2 = rasterize_svg_scene_cached(
+            &scene,
+            hash,
+            48,
+            48,
+            Some(Color::from_rgb(0.2, 0.6, 1.0)),
+            Some(Color::WHITE),
+            2.0,
+        )
+        .expect("rasterize 2");
+        assert_eq!(h1.id(), h2.id(), "identical SVG key must hit bounded LRU cache");
+
+        let h3 = rasterize_svg_scene_cached(
+            &scene,
+            hash,
+            48,
+            48,
+            Some(Color::from_rgb(1.0, 0.2, 0.2)),
+            Some(Color::WHITE),
+            2.0,
+        )
+        .expect("rasterize 3");
+        assert_ne!(h1.id(), h3.id(), "different fill color must produce distinct cached handle");
+    }
+}
