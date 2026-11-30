@@ -451,6 +451,7 @@ struct ExtendedConfig<'a> {
     fast_wrapping: text::Wrapping,
     bg_clip_gradient: Option<ColdBackground>,
     text_shadow_effects: Option<Box<ColdEffects>>,
+    has_text_shadow_prop: bool,
     opacity: f32,
 }
 
@@ -503,6 +504,10 @@ fn quick_hash(s: &str, cfg: &ExtendedConfig<'_>) -> u64 {
     }
     if let Some(sz) = cfg.font_size {
         h ^= u64::from(sz.to_bits());
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    if let Some(f) = cfg.font {
+        h ^= (f.weight as u64) ^ ((f.style as u64) << 8);
         h = h.wrapping_mul(0x100000001b3);
     }
     h ^= u64::from(cfg.text_indent.to_bits());
@@ -1039,7 +1044,7 @@ where
             && matches!(self.cfg.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
             && !self.cfg.clip_overflow
             && self.cfg.bg_clip_gradient.is_none()
-            && (self.cfg.text_shadow_effects.is_none()
+            && (!self.cfg.has_text_shadow_prop
                 || self.cfg.font_size.is_some_and(|s| s >= 15.5))
     }
 
@@ -1445,7 +1450,7 @@ impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for ExtendedText<'a, Theme, Renderer>
 where
     Theme: text::Catalog,
-    Renderer: adv_text::Renderer<Font = Font>,
+    Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<ExtendedState<Renderer::Paragraph>>()
@@ -1500,6 +1505,12 @@ where
             .map(|ef| crate::effects::resolve_text_shadow_layers(ef, color, self.cfg.opacity))
             .unwrap_or_default();
 
+        let base_text_hash = if !text_shadows.is_empty() {
+            quick_hash(&self.cfg.content, &self.cfg)
+        } else {
+            0
+        };
+
         // Native single-paragraph fast mode (100.00% bit-identical to `iced::widget::Text::draw`).
         if let Some(ref para) = state.native_para {
             let x = match para.horizontal_alignment() {
@@ -1518,6 +1529,7 @@ where
                     para,
                     Point::new(x, y),
                     *viewport,
+                    base_text_hash,
                     &text_shadows,
                 );
             }
@@ -1551,7 +1563,7 @@ where
                 let lx = bounds.x + line.indent + align_x;
                 let ly = bounds.y + (idx as f32) * state.line_h_px;
                 let ty = ly + text_y_cal;
-                for span in &line.spans {
+                for (span_idx, span) in line.spans.iter().enumerate() {
                     let span_color = if let Some(ref cb) = self.cfg.bg_clip_gradient {
                         if color.a < 0.999 {
                             let sx = lx + span.x_offset + span.para.min_width() * 0.5;
@@ -1586,11 +1598,15 @@ where
                         color
                     };
                     if !text_shadows.is_empty() {
+                        let span_hash = base_text_hash
+                            ^ ((idx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+                            ^ ((span_idx as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
                         crate::effects::draw_paragraph_text_shadow(
                             renderer,
                             &span.para,
                             Point::new(lx + span.x_offset, ty),
                             clip,
+                            span_hash,
                             &text_shadows,
                         );
                     }
@@ -1821,6 +1837,7 @@ where
                 .filter(|e| e.has_active_text_shadow())
                 .copied()
                 .map(Box::new),
+            has_text_shadow_prop: style.text_shadow().is_some(),
             opacity: style.opacity().unwrap_or(1.0),
         };
 
@@ -1865,7 +1882,7 @@ impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssText<'a, Theme, Renderer>
 where
     Theme: text::Catalog,
-    Renderer: adv_text::Renderer<Font = Font>,
+    Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
     fn tag(&self) -> tree::Tag {
         match &self.inner {
@@ -1938,7 +1955,7 @@ impl<'a, Message, Theme, Renderer> From<IssText<'a, Theme, Renderer>>
 where
     Message: 'a,
     Theme: text::Catalog + 'a,
-    Renderer: adv_text::Renderer<Font = Font> + 'a,
+    Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
     fn from(t: IssText<'a, Theme, Renderer>) -> Self {
         Element::new(t)

@@ -1268,7 +1268,7 @@ mod tests {
             assert!(core::mem::size_of::<StyleOp>() <= 16);
             assert!(core::mem::size_of::<HotStyle>() <= 128);
             assert!(core::mem::size_of::<IssStyle>() <= 192);
-            assert!(core::mem::size_of::<ColdEffects>() <= 192);
+            assert!(core::mem::size_of::<ColdEffects>() <= 128);
         }
 
         // 1. Plain black shadow stays hot-only (zero ColdEffects allocation)
@@ -1323,11 +1323,11 @@ mod tests {
         assert_eq!(disambig.as_style_ref().opacity(), Some(0.75));
         let dref = disambig.as_style_ref();
         let ce = dref.cold_effects().expect("ColdEffects expected");
-        assert_eq!(ce.inset_shadow, Some(InsetShadowPreset::Xs));
-        assert_eq!(ce.inset_ring_width.get(), Some(2.0));
-        assert_eq!(ce.text_shadow, Some(TextShadowPreset::Md));
-        assert_eq!(ce.bg_blend_mode, Some(BgBlendMode::Multiply));
-        assert_eq!(ce.mix_blend_mode, Some(MixBlendMode::Difference));
+        assert_eq!(ce.inset_shadow(), Some(InsetShadowPreset::Xs));
+        assert_eq!(ce.inset_ring_width(), Some(2.0));
+        assert_eq!(ce.text_shadow(), Some(TextShadowPreset::Md));
+        assert_eq!(ce.bg_blend_mode(), Some(BgBlendMode::Multiply));
+        assert_eq!(ce.mix_blend_mode(), Some(MixBlendMode::Difference));
         assert!(disambig.as_style_ref().features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY));
         let d_css = disambig.to_inline_css();
         assert!(d_css.contains("text-shadow:"));
@@ -1396,18 +1396,116 @@ mod tests {
         .unwrap();
         let base = vars.resolve(400.0, false);
         assert_eq!(base.as_style_ref().shadow(), Some(ShadowPreset::Sm));
-        assert_eq!(base.as_style_ref().cold_effects().unwrap().mix_blend_mode, Some(MixBlendMode::Multiply));
-        assert_eq!(base.as_style_ref().cold_effects().unwrap().bg_blend_mode, Some(BgBlendMode::Overlay));
+        assert_eq!(base.as_style_ref().cold_effects().unwrap().mix_blend_mode(), Some(MixBlendMode::Multiply));
+        assert_eq!(base.as_style_ref().cold_effects().unwrap().bg_blend_mode(), Some(BgBlendMode::Overlay));
         assert!((base.as_style_ref().opacity().unwrap() - 0.67).abs() < 1e-4);
 
         let md_dark = vars.resolve(800.0, true);
         assert_eq!(md_dark.as_style_ref().shadow(), Some(ShadowPreset::Lg));
         let md_ref = md_dark.as_style_ref();
         let md_ce = md_ref.cold_effects().unwrap();
-        assert_eq!(md_ce.text_shadow, Some(TextShadowPreset::None));
-        assert_eq!(md_ce.mix_blend_mode, Some(MixBlendMode::Screen));
-        assert_eq!(md_ce.bg_blend_mode, Some(BgBlendMode::Difference));
+        assert_eq!(md_ce.text_shadow(), Some(TextShadowPreset::None));
+        assert_eq!(md_ce.mix_blend_mode(), Some(MixBlendMode::Screen));
+        assert_eq!(md_ce.bg_blend_mode(), Some(BgBlendMode::Difference));
         assert_ne!(md_ce.mask_flags & ColdEffects::MASK_NONE, 0);
         assert!((md_dark.as_style_ref().opacity().unwrap() - 0.9).abs() < 1e-4);
+    }
+
+    #[test]
+    fn milestone10_opt_variants_resets_mix_and_compaction() {
+        // 1. Hard compacted ColdEffects size budget (<= 128 B, down from 184 B)
+        const {
+            assert!(core::mem::size_of::<ColdEffects>() <= 128);
+            assert!(core::mem::size_of::<ColdStorage>() == 16);
+            assert!(core::mem::size_of::<IssStyle>() <= 192);
+        }
+
+        // 2. ColdTextStrings stays unallocated for non-string M10 effects
+        let non_str_fx = parse_classes(
+            "shadow-xl shadow-sky-500/50 inset-shadow-sm inset-ring-2 text-shadow-md \
+             opacity-80 mix-blend-multiply bg-blend-overlay mask-b-from-40%",
+        )
+        .unwrap();
+        assert!(non_str_fx.as_style_ref().text_strings().is_none());
+
+        // 3. New Tailwind v4.1 mask utilities: bare mask-linear/mask-conic, mask-radial-[...],
+        //    arbitrary mask-linear-[...]/mask-conic-[...], and mask-radial-from-0
+        let bare_lin = parse_classes("mask-linear mask-linear-from-50%").unwrap();
+        assert_eq!(bare_lin, IssStyle::new().mask_linear().mask_linear_from_pct(50.0));
+        assert!(bare_lin.to_inline_css().contains("linear-gradient(0deg"));
+
+        let bare_conic = parse_classes("mask-conic mask-conic-from-25%").unwrap();
+        assert_eq!(bare_conic, IssStyle::new().mask_conic().mask_conic_from_pct(25.0));
+        assert!(bare_conic.to_inline_css().contains("conic-gradient(from 0deg"));
+
+        let rad_arb = parse_classes("mask-radial-[circle_closest-side_at_30%_40%] mask-radial-from-0 mask-radial-to-80%").unwrap();
+        let rad_arb_css = rad_arb.to_inline_css();
+        assert!(
+            rad_arb_css.contains("radial-gradient(circle closest-side at 30% 40%,")
+                && rad_arb_css.contains(" 0px,")
+                && rad_arb_css.contains(" 80%)"),
+            "unexpected rad_arb CSS: {rad_arb_css}"
+        );
+
+        let rad_sz = parse_classes("mask-radial-[100%_100%] mask-radial-from-50%").unwrap();
+        assert_eq!(
+            rad_sz.as_style_ref().mask_size(),
+            Some(BgSize::Custom(BgSizeDim::Percent(100.0), BgSizeDim::Percent(100.0)))
+        );
+
+        let lin_arb_grad = parse_classes("mask-linear-[70deg,transparent_10%,black,transparent_80%]").unwrap();
+        assert_eq!(
+            lin_arb_grad.as_style_ref().mask_arbitrary_image(),
+            Some("linear-gradient(70deg,transparent 10%,black,transparent 80%)")
+        );
+        assert!(lin_arb_grad.to_inline_css().contains("mask-image: linear-gradient(70deg,transparent 10%,black,transparent 80%)"));
+
+        // 4. All Section 8 resets across dark:/sm:/md:/md:dark: variants
+        let resets = parse_classes(
+            "shadow-xl shadow-sky-500/50 dark:shadow-none \
+             inset-shadow-sm inset-shadow-indigo-500/40 dark:inset-shadow-none \
+             inset-ring-2 inset-ring-amber-400 dark:inset-ring-0 \
+             text-shadow-lg text-shadow-rose-500/60 dark:text-shadow-none \
+             opacity-50 dark:opacity-100 \
+             mix-blend-multiply dark:mix-blend-normal \
+             bg-blend-overlay dark:bg-blend-normal \
+             mask-[linear-gradient(to_bottom,black,transparent)] sm:mask-b-from-50% md:dark:mask-none",
+        )
+        .unwrap();
+        let light_base = resets.resolve(400.0, false);
+        assert_eq!(light_base.as_style_ref().shadow(), Some(ShadowPreset::Xl));
+        assert_eq!(light_base.as_style_ref().inset_shadow(), Some(InsetShadowPreset::Sm));
+        assert_eq!(light_base.as_style_ref().inset_ring_width(), Some(2.0));
+        assert_eq!(light_base.as_style_ref().text_shadow(), Some(TextShadowPreset::Lg));
+        assert_eq!(light_base.as_style_ref().opacity(), Some(0.5));
+        assert_eq!(light_base.as_style_ref().mix_blend_mode(), Some(MixBlendMode::Multiply));
+        assert_eq!(light_base.as_style_ref().bg_blend_mode(), Some(BgBlendMode::Overlay));
+        assert!(light_base.as_style_ref().mask_arbitrary_image().is_some());
+
+        let light_sm = resets.resolve(700.0, false);
+        // Switching to gradient mask clears custom arbitrary mask string
+        assert_eq!(light_sm.as_style_ref().mask_arbitrary_image(), None);
+        assert!(light_sm.as_style_ref().cold_effects().unwrap().has_active_mask());
+
+        let md_dark = resets.resolve(900.0, true);
+        assert_eq!(md_dark.as_style_ref().shadow(), Some(ShadowPreset::None));
+        assert_eq!(md_dark.as_style_ref().inset_shadow(), Some(InsetShadowPreset::None));
+        assert_eq!(md_dark.as_style_ref().inset_ring_width(), Some(0.0));
+        assert_eq!(md_dark.as_style_ref().text_shadow(), Some(TextShadowPreset::None));
+        assert_eq!(md_dark.as_style_ref().opacity(), Some(1.0));
+        assert_eq!(md_dark.as_style_ref().mix_blend_mode(), Some(MixBlendMode::Normal));
+        assert_eq!(md_dark.as_style_ref().bg_blend_mode(), Some(BgBlendMode::Normal));
+        assert!(!md_dark.as_style_ref().cold_effects().unwrap().has_active_mask());
+        assert_eq!(md_dark.as_style_ref().mask_arbitrary_image(), None);
+        assert!(md_dark.to_inline_css().contains("mask-image: none"));
+
+        // 5. IssStyle::mix() overrides clear arbitrary mask strings on mask-none and gradient switch
+        let arb_masked = parse_classes("mask-[linear-gradient(to_right,black,transparent)]").unwrap();
+        let cleared_mix = arb_masked.clone().mix(IssStyle::new().mask_none());
+        assert_eq!(cleared_mix.as_style_ref().mask_arbitrary_image(), None);
+        assert!(!cleared_mix.as_style_ref().cold_effects().unwrap().has_active_mask());
+        let switched_mix = arb_masked.mix(IssStyle::new().mask_b_from_pct(50.0));
+        assert_eq!(switched_mix.as_style_ref().mask_arbitrary_image(), None);
+        assert!(switched_mix.as_style_ref().cold_effects().unwrap().has_active_mask());
     }
 }

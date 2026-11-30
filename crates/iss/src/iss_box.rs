@@ -114,7 +114,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) ring_color: Color,
     pub(crate) ring_inset: bool,
     pub(crate) inset_ring_width: f32,
-    pub(crate) inset_ring_color: Color,
+    pub(crate) inset_ring_color: Option<Color>,
     pub(crate) visibility: Visibility,
 
     // Outer Margin
@@ -920,7 +920,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             .cfg
             .cold_effects
             .as_ref()
-            .and_then(|e| e.mix_blend_mode)
+            .and_then(ColdEffects::mix_blend_mode)
             .filter(|&m| m != MixBlendMode::Normal);
 
         if let Some(mode) = mix_blend {
@@ -966,6 +966,11 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     ) where
         Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
     {
+        // CSS `opacity: 0` hides the entire subtree on ALL backends (both `tiny-skia` and `wgpu`)
+        // without allocating an offscreen surface.
+        if self.cfg.opacity <= 1e-4 {
+            return;
+        }
         let has_mask = self
             .cfg
             .cold_effects
@@ -978,6 +983,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 renderer,
                 bounds,
                 self.cfg.border_widths,
+                self.cfg.border_radius,
                 self.cfg.user_pad,
                 self.cfg.opacity,
                 self.cfg.cold_effects.as_ref(),
@@ -1135,7 +1141,11 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             .cfg
             .border_colors
             .map(|c| scale_color_alpha(c, fallback_opacity));
-        let bg_blend = self.cfg.cold_effects.as_ref().and_then(|e| e.bg_blend_mode);
+        let bg_blend = self
+            .cfg
+            .cold_effects
+            .as_ref()
+            .and_then(ColdEffects::bg_blend_mode);
 
         let inset_layers = self
             .cfg
@@ -1145,20 +1155,20 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 crate::effects::resolve_inset_shadow_layers(ef, resolved_text_color, fallback_opacity)
             })
             .unwrap_or_default();
+        let effective_inset_ring_color = self
+            .cfg
+            .inset_ring_color
+            .unwrap_or(resolved_text_color);
         let has_inset_ring_or_shadow = !inset_layers.is_empty()
-            || (self.cfg.inset_ring_width > 0.0 && self.cfg.inset_ring_color.a > 0.0)
+            || (self.cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0)
             || (self.cfg.ring_inset && self.cfg.ring_width > 0.0 && self.cfg.ring_color.a > 0.0);
 
         let draw_inset_effects = |renderer: &mut Renderer| {
             if !inset_layers.is_empty() {
                 crate::effects::draw_inset_shadows(renderer, inner_bounds, inner_radius, &inset_layers);
             }
-            if self.cfg.inset_ring_width > 0.0 {
-                let col = if self.cfg.inset_ring_color.a > 0.0 {
-                    scale_color_alpha(self.cfg.inset_ring_color, fallback_opacity)
-                } else {
-                    Color::TRANSPARENT
-                };
+            if self.cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0 {
+                let col = scale_color_alpha(effective_inset_ring_color, fallback_opacity);
                 crate::effects::draw_inset_ring(
                     renderer,
                     inner_bounds,

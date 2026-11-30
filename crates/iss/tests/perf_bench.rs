@@ -251,4 +251,26 @@ fn benchmark_core_style_and_view_construction() {
     }
     let m10_box_us = t9.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
     println!("1000-node M10 effects box_tw() = {:.2} us", m10_box_us);
+
+    // Benchmark 10: 1,000x Milestone 10 responsive + dark effects resolve()
+    let m10_resp_style = tw!(
+        "shadow-lg shadow-sky-500/40 dark:shadow-none \
+         inset-shadow-sm dark:inset-shadow-none inset-ring-2 dark:inset-ring-0 \
+         text-shadow-md md:text-shadow-none opacity-75 dark:opacity-100 \
+         mix-blend-multiply dark:mix-blend-normal mask-b-from-50% md:dark:mask-none"
+    );
+    let t10 = Instant::now();
+    for _ in 0..iterations {
+        for _ in 0..1000 {
+            let r = vp.resolve(black_box(m10_resp_style));
+            black_box(r);
+        }
+    }
+    let m10_resp_resolve_us = t10.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!(
+        "1000x M10 responsive+dark effects resolve() = {:.2} us",
+        m10_resp_resolve_us
+    );
+
+    assert!(size_of::<ColdEffects>() <= 128);
 }

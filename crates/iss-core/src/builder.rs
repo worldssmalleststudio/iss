@@ -962,7 +962,9 @@ macro_rules! impl_style_builders {
                 mask_type_alpha => StyleOp::MaskType(MaskType::Alpha);
                 mask_type_luminance => StyleOp::MaskType(MaskType::Luminance);
                 mask_none => StyleOp::MaskNone;
+                mask_linear => StyleOp::MaskLinearAngle(0.0);
                 mask_radial => StyleOp::MaskRadial;
+                mask_conic => StyleOp::MaskConicAngle(0.0);
                 mask_circle => StyleOp::MaskRadialShape(RadialShape::Circle);
                 mask_ellipse => StyleOp::MaskRadialShape(RadialShape::Ellipse);
                 mask_radial_circle => StyleOp::MaskRadialShape(RadialShape::Circle);

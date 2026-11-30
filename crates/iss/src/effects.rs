@@ -309,6 +309,97 @@ struct CachedShadowEntry {
 
 thread_local! {
     static SHADOW_CACHE: RefCell<Vec<CachedShadowEntry>> = const { RefCell::new(Vec::new()) };
+    static TEXT_SHADOW_CACHE: RefCell<Vec<CachedTextShadowEntry>> = const { RefCell::new(Vec::new()) };
+    static EFFECTS_SCRATCH: RefCell<EffectsScratch> = RefCell::new(EffectsScratch::default());
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TextShadowCacheKey {
+    text_hash: u64,
+    w_q: u32,
+    h_q: u32,
+    frac_x_q: u32,
+    frac_y_q: u32,
+    spec_hash: u64,
+}
+
+struct CachedTextShadowEntry {
+    key: TextShadowCacheKey,
+    handle: widget_image::Handle,
+    pad_left: f32,
+    pad_top: f32,
+    out_w: f32,
+    out_h: f32,
+}
+
+#[derive(Default)]
+struct EffectsScratch {
+    kernel: Vec<f32>,
+    blur_buf: Vec<f32>,
+    blur_tmp: Vec<f32>,
+    glyph_alpha: Vec<f32>,
+    accum: Vec<[f32; 4]>,
+    mask_field: Vec<f32>,
+    #[cfg(feature = "tiny-skia")]
+    pm_bytes: Vec<u8>,
+    #[cfg(feature = "tiny-skia")]
+    crop_bgra: Vec<u8>,
+    #[cfg(feature = "tiny-skia")]
+    backdrop_pool: Vec<Vec<u8>>,
+    #[cfg(feature = "tiny-skia")]
+    clip_mask_cache: Vec<tiny_skia::Mask>,
+}
+
+impl EffectsScratch {
+    #[cfg(feature = "tiny-skia")]
+    fn borrow_pixmap_bytes(&mut self, w: u32, h: u32) -> Option<&mut [u8]> {
+        let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+        if self.pm_bytes.len() < len {
+            self.pm_bytes.resize(len, 0);
+        }
+        let slice = &mut self.pm_bytes[..len];
+        slice.fill(0);
+        Some(slice)
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    fn take_clip_mask(&mut self, w: u32, h: u32) -> Option<tiny_skia::Mask> {
+        if let Some(pos) = self
+            .clip_mask_cache
+            .iter()
+            .position(|m| m.width() == w && m.height() == h)
+        {
+            let mut m = self.clip_mask_cache.remove(pos);
+            m.clear();
+            return Some(m);
+        }
+        tiny_skia::Mask::new(w, h)
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    fn recycle_clip_mask(&mut self, mask: tiny_skia::Mask) {
+        if self.clip_mask_cache.len() >= 4 {
+            self.clip_mask_cache.remove(0);
+        }
+        self.clip_mask_cache.push(mask);
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    fn acquire_backdrop_pixmap(&mut self, w: u32, h: u32) -> Option<tiny_skia::Pixmap> {
+        let size = tiny_skia::IntSize::from_wh(w, h)?;
+        let byte_len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+        let mut buf = self.backdrop_pool.pop().unwrap_or_default();
+        buf.clear();
+        buf.resize(byte_len, 0);
+        tiny_skia::Pixmap::from_vec(buf, size)
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    fn recycle_backdrop_pixmap(&mut self, pm: tiny_skia::Pixmap) {
+        if self.backdrop_pool.len() < 4 {
+            self.backdrop_pool.push(pm.take());
+        }
+    }
 }
 
 #[inline]
@@ -368,9 +459,17 @@ fn adjust_radius_for_spread(r: f32, spread: f32) -> f32 {
     }
 }
 
-/// Separable 2D Gaussian blur on a single-channel `f32` mask buffer.
+/// Separable 2D Gaussian blur on a single-channel `f32` mask buffer using reusable scratch vectors.
 /// `edge_fill` is the boundary value outside `[0..w) x [0..h)` (`0.0` for outer shadows, `1.0` for inset shadows).
-fn gaussian_blur_alpha(buf: &mut [f32], w: usize, h: usize, sigma: f32, edge_fill: f32) {
+fn gaussian_blur_alpha(
+    buf: &mut [f32],
+    tmp: &mut Vec<f32>,
+    kernel: &mut Vec<f32>,
+    w: usize,
+    h: usize,
+    sigma: f32,
+    edge_fill: f32,
+) {
     if sigma < 0.15 || w == 0 || h == 0 {
         return;
     }
@@ -378,7 +477,9 @@ fn gaussian_blur_alpha(buf: &mut [f32], w: usize, h: usize, sigma: f32, edge_fil
     if radius == 0 {
         return;
     }
-    let mut kernel = vec![0.0f32; radius * 2 + 1];
+    let klen = radius * 2 + 1;
+    kernel.clear();
+    kernel.resize(klen, 0.0);
     let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
     let mut sum = 0.0f32;
     for (i, slot) in kernel.iter_mut().enumerate() {
@@ -388,11 +489,15 @@ fn gaussian_blur_alpha(buf: &mut [f32], w: usize, h: usize, sigma: f32, edge_fil
         sum += v;
     }
     let inv_sum = 1.0 / sum;
-    for v in &mut kernel {
+    for v in kernel.iter_mut() {
         *v *= inv_sum;
     }
 
-    let mut tmp = vec![0.0f32; w * h];
+    let n = w * h;
+    if tmp.len() < n {
+        tmp.resize(n, 0.0);
+    }
+    let tmp_slice = &mut tmp[..n];
     let r_isize = radius as isize;
     let w_isize = w as isize;
     let h_isize = h as isize;
@@ -412,7 +517,7 @@ fn gaussian_blur_alpha(buf: &mut [f32], w: usize, h: usize, sigma: f32, edge_fil
                 };
                 acc += sample * kv;
             }
-            tmp[row + x] = acc;
+            tmp_slice[row + x] = acc;
         }
     }
 
@@ -425,7 +530,7 @@ fn gaussian_blur_alpha(buf: &mut [f32], w: usize, h: usize, sigma: f32, edge_fil
             for (ki, &kv) in kernel.iter().enumerate() {
                 let sy = yi + (ki as isize) - r_isize;
                 let sample = if sy >= 0 && sy < h_isize {
-                    tmp[(sy as usize) * w + x]
+                    tmp_slice[(sy as usize) * w + x]
                 } else {
                     edge_fill
                 };
@@ -474,7 +579,7 @@ fn resolve_shadow_layer_color(
     }
 }
 
-/// Returns `true` when outer box-shadow must be rendered via `effects.rs` (custom/colored/alpha/2xs/2xl)
+/// Returns `true` when outer box-shadow must be rendered via `effects.rs` (custom/colored/alpha/2xs/lg/xl/2xl)
 /// instead of native Iced `Quad.shadow`.
 #[inline]
 pub(crate) fn needs_custom_outer_shadow(
@@ -489,7 +594,11 @@ pub(crate) fn needs_custom_outer_shadow(
     }
     if matches!(
         sh,
-        ShadowPreset::TwoXs | ShadowPreset::TwoXl | ShadowPreset::Custom
+        ShadowPreset::TwoXs
+            | ShadowPreset::Lg
+            | ShadowPreset::Xl
+            | ShadowPreset::TwoXl
+            | ShadowPreset::Custom
     ) {
         return true;
     }
@@ -565,7 +674,7 @@ pub(crate) fn resolve_inset_shadow_layers(
     current_color: Color,
     opacity: f32,
 ) -> Vec<ResolvedShadowLayer> {
-    let Some(preset) = effects.inset_shadow else {
+    let Some(preset) = effects.inset_shadow() else {
         return Vec::new();
     };
     let sc = effects.inset_shadow_color();
@@ -686,78 +795,93 @@ pub(crate) fn draw_outer_shadows<Renderer>(
 
         let cw = (bw as f32 + pl + pr).ceil().max(1.0) as usize;
         let ch = (bh as f32 + pt + pb).ceil().max(1.0) as usize;
-        let mut accum = vec![[0.0f32; 4]; cw * ch];
+        let n = cw * ch;
 
-        // Composite layers back-to-front (CSS box-shadow lists front layer first).
-        let mut mask = vec![0.0f32; cw * ch];
-        for l in layers.iter().rev() {
-            let sw = (bw as f32 + 2.0 * l.spread).max(0.0);
-            let sh = (bh as f32 + 2.0 * l.spread).max(0.0);
-            if sw <= 0.0 || sh <= 0.0 {
-                continue;
+        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            sc.accum.clear();
+            sc.accum.resize(n, [0.0f32; 4]);
+            sc.blur_buf.clear();
+            sc.blur_buf.resize(n, 0.0);
+
+            // Composite layers back-to-front (CSS box-shadow lists front layer first).
+            for l in layers.iter().rev() {
+                let sw = (bw as f32 + 2.0 * l.spread).max(0.0);
+                let sh = (bh as f32 + 2.0 * l.spread).max(0.0);
+                if sw <= 0.0 || sh <= 0.0 {
+                    continue;
+                }
+                let sr = [
+                    adjust_radius_for_spread(radii[0], l.spread),
+                    adjust_radius_for_spread(radii[1], l.spread),
+                    adjust_radius_for_spread(radii[2], l.spread),
+                    adjust_radius_for_spread(radii[3], l.spread),
+                ];
+                let ox = pl + l.dx - l.spread;
+                let oy = pt + l.dy - l.spread;
+
+                for y in 0..ch {
+                    let py = (y as f32 + 0.5) - oy;
+                    let row = y * cw;
+                    for x in 0..cw {
+                        let px = (x as f32 + 0.5) - ox;
+                        let d = rounded_rect_sdf(px, py, sw, sh, sr);
+                        sc.blur_buf[row + x] = (0.5 - d).clamp(0.0, 1.0);
+                    }
+                }
+                let EffectsScratch {
+                    ref mut blur_buf,
+                    ref mut blur_tmp,
+                    ref mut kernel,
+                    ref mut accum,
+                    ..
+                } = *sc;
+                gaussian_blur_alpha(&mut blur_buf[..n], blur_tmp, kernel, cw, ch, l.blur * 0.5, 0.0);
+
+                for i in 0..n {
+                    let sa = (blur_buf[i] * l.color.a).clamp(0.0, 1.0);
+                    if sa <= 1e-6 {
+                        continue;
+                    }
+                    let dst = accum[i];
+                    let inv = 1.0 - sa;
+                    accum[i] = [
+                        l.color.r * sa + dst[0] * inv,
+                        l.color.g * sa + dst[1] * inv,
+                        l.color.b * sa + dst[2] * inv,
+                        sa + dst[3] * inv,
+                    ];
+                }
             }
-            let sr = [
-                adjust_radius_for_spread(radii[0], l.spread),
-                adjust_radius_for_spread(radii[1], l.spread),
-                adjust_radius_for_spread(radii[2], l.spread),
-                adjust_radius_for_spread(radii[3], l.spread),
-            ];
-            let ox = pl + l.dx - l.spread;
-            let oy = pt + l.dy - l.spread;
 
+            // Punch out element border-box interior so outer shadow never tints translucent backgrounds.
+            let mut rgba = vec![0u8; n * 4];
+            let bwf = bw as f32;
+            let bhf = bh as f32;
             for y in 0..ch {
-                let py = (y as f32 + 0.5) - oy;
+                let py = (y as f32 + 0.5) - pt;
                 let row = y * cw;
                 for x in 0..cw {
-                    let px = (x as f32 + 0.5) - ox;
-                    let d = rounded_rect_sdf(px, py, sw, sh, sr);
-                    mask[row + x] = (0.5 - d).clamp(0.0, 1.0);
+                    let px = (x as f32 + 0.5) - pl;
+                    let p = sc.accum[row + x];
+                    if p[3] <= 1e-5 {
+                        continue;
+                    }
+                    let box_d = rounded_rect_sdf(px, py, bwf, bhf, radii);
+                    let outside = (box_d + 0.5).clamp(0.0, 1.0);
+                    let out_a = (p[3] * outside).clamp(0.0, 1.0);
+                    if out_a <= 1e-5 {
+                        continue;
+                    }
+                    let idx = (row + x) * 4;
+                    rgba[idx] = ((p[0] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                    rgba[idx + 1] = ((p[1] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                    rgba[idx + 2] = ((p[2] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                    rgba[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }
-            gaussian_blur_alpha(&mut mask, cw, ch, l.blur * 0.5, 0.0);
-
-            for i in 0..(cw * ch) {
-                let sa = (mask[i] * l.color.a).clamp(0.0, 1.0);
-                if sa <= 1e-6 {
-                    continue;
-                }
-                let dst = accum[i];
-                let inv = 1.0 - sa;
-                accum[i] = [
-                    l.color.r * sa + dst[0] * inv,
-                    l.color.g * sa + dst[1] * inv,
-                    l.color.b * sa + dst[2] * inv,
-                    sa + dst[3] * inv,
-                ];
-            }
-        }
-
-        // Punch out element border-box interior so outer shadow never tints translucent backgrounds.
-        let mut rgba = vec![0u8; cw * ch * 4];
-        let bwf = bw as f32;
-        let bhf = bh as f32;
-        for y in 0..ch {
-            let py = (y as f32 + 0.5) - pt;
-            let row = y * cw;
-            for x in 0..cw {
-                let px = (x as f32 + 0.5) - pl;
-                let p = accum[row + x];
-                if p[3] <= 1e-5 {
-                    continue;
-                }
-                let box_d = rounded_rect_sdf(px, py, bwf, bhf, radii);
-                let outside = (box_d + 0.5).clamp(0.0, 1.0);
-                let out_a = (p[3] * outside).clamp(0.0, 1.0);
-                if out_a <= 1e-5 {
-                    continue;
-                }
-                let idx = (row + x) * 4;
-                rgba[idx] = ((p[0] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
-                rgba[idx + 1] = ((p[1] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
-                rgba[idx + 2] = ((p[2] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
-                rgba[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
-            }
-        }
+            rgba
+        });
 
         let handle = widget_image::Handle::from_rgba(cw as u32, ch as u32, rgba);
         let out_w = cw as f32;
@@ -830,88 +954,104 @@ pub(crate) fn draw_inset_shadows<Renderer>(
         let ch = bh as usize;
         let bwf = bw as f32;
         let bhf = bh as f32;
-        let mut accum = vec![[0.0f32; 4]; cw * ch];
+        let n = cw * ch;
 
-        for l in layers.iter().rev() {
-            let hw = (bwf - 2.0 * l.spread).max(0.0);
-            let hh = (bhf - 2.0 * l.spread).max(0.0);
-            let hr = [
-                adjust_radius_for_spread(inner_radii[0], -l.spread),
-                adjust_radius_for_spread(inner_radii[1], -l.spread),
-                adjust_radius_for_spread(inner_radii[2], -l.spread),
-                adjust_radius_for_spread(inner_radii[3], -l.spread),
-            ];
-            // Pad blur buffer so shifted inset holes (`dx`/`dy`) extending past the opposite edge
-            // stay `0.0` (hole) instead of erroneously picking up `edge_fill = 1.0`.
-            let pad = ((l.blur * 1.5).ceil() + l.dx.abs().ceil() + l.dy.abs().ceil() + 2.0)
-                .clamp(2.0, 96.0) as usize;
-            let pw = cw + pad * 2;
-            let ph = ch + pad * 2;
-            let pad_f = pad as f32;
-            let ox = l.dx + l.spread;
-            let oy = l.dy + l.spread;
+        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            sc.accum.clear();
+            sc.accum.resize(n, [0.0f32; 4]);
 
-            let mut mask = vec![0.0f32; pw * ph];
-            for y in 0..ph {
-                let py = (y as f32 - pad_f + 0.5) - oy;
-                let row = y * pw;
-                for x in 0..pw {
-                    let px = (x as f32 - pad_f + 0.5) - ox;
-                    let hole_cov = if hw > 0.0 && hh > 0.0 {
-                        let d = rounded_rect_sdf(px, py, hw, hh, hr);
-                        (0.5 - d).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    mask[row + x] = 1.0 - hole_cov;
+            for l in layers.iter().rev() {
+                let hw = (bwf - 2.0 * l.spread).max(0.0);
+                let hh = (bhf - 2.0 * l.spread).max(0.0);
+                let hr = [
+                    adjust_radius_for_spread(inner_radii[0], -l.spread),
+                    adjust_radius_for_spread(inner_radii[1], -l.spread),
+                    adjust_radius_for_spread(inner_radii[2], -l.spread),
+                    adjust_radius_for_spread(inner_radii[3], -l.spread),
+                ];
+                // Pad blur buffer so shifted inset holes (`dx`/`dy`) extending past the opposite edge
+                // stay `0.0` (hole) instead of erroneously picking up `edge_fill = 1.0`.
+                let pad = ((l.blur * 1.5).ceil() + l.dx.abs().ceil() + l.dy.abs().ceil() + 2.0)
+                    .clamp(2.0, 96.0) as usize;
+                let pw = cw + pad * 2;
+                let ph = ch + pad * 2;
+                let pn = pw * ph;
+                let pad_f = pad as f32;
+                let ox = l.dx + l.spread;
+                let oy = l.dy + l.spread;
+
+                sc.blur_buf.clear();
+                sc.blur_buf.resize(pn, 0.0);
+                for y in 0..ph {
+                    let py = (y as f32 - pad_f + 0.5) - oy;
+                    let row = y * pw;
+                    for x in 0..pw {
+                        let px = (x as f32 - pad_f + 0.5) - ox;
+                        let hole_cov = if hw > 0.0 && hh > 0.0 {
+                            let d = rounded_rect_sdf(px, py, hw, hh, hr);
+                            (0.5 - d).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        sc.blur_buf[row + x] = 1.0 - hole_cov;
+                    }
+                }
+                let EffectsScratch {
+                    ref mut blur_buf,
+                    ref mut blur_tmp,
+                    ref mut kernel,
+                    ref mut accum,
+                    ..
+                } = *sc;
+                // Boundary outside padded buffer is solid shadow (`1.0`).
+                gaussian_blur_alpha(&mut blur_buf[..pn], blur_tmp, kernel, pw, ph, l.blur * 0.5, 1.0);
+
+                for y in 0..ch {
+                    let dst_row = y * cw;
+                    let src_row = (y + pad) * pw + pad;
+                    for x in 0..cw {
+                        let sa = (blur_buf[src_row + x] * l.color.a).clamp(0.0, 1.0);
+                        if sa <= 1e-6 {
+                            continue;
+                        }
+                        let dst = accum[dst_row + x];
+                        let inv = 1.0 - sa;
+                        accum[dst_row + x] = [
+                            l.color.r * sa + dst[0] * inv,
+                            l.color.g * sa + dst[1] * inv,
+                            l.color.b * sa + dst[2] * inv,
+                            sa + dst[3] * inv,
+                        ];
+                    }
                 }
             }
-            // Boundary outside padded buffer is solid shadow (`1.0`).
-            gaussian_blur_alpha(&mut mask, pw, ph, l.blur * 0.5, 1.0);
 
+            let mut rgba = vec![0u8; n * 4];
             for y in 0..ch {
-                let dst_row = y * cw;
-                let src_row = (y + pad) * pw + pad;
+                let py = y as f32 + 0.5;
+                let row = y * cw;
                 for x in 0..cw {
-                    let sa = (mask[src_row + x] * l.color.a).clamp(0.0, 1.0);
-                    if sa <= 1e-6 {
+                    let px = x as f32 + 0.5;
+                    let p = sc.accum[row + x];
+                    if p[3] <= 1e-5 {
                         continue;
                     }
-                    let dst = accum[dst_row + x];
-                    let inv = 1.0 - sa;
-                    accum[dst_row + x] = [
-                        l.color.r * sa + dst[0] * inv,
-                        l.color.g * sa + dst[1] * inv,
-                        l.color.b * sa + dst[2] * inv,
-                        sa + dst[3] * inv,
-                    ];
+                    let clip_d = rounded_rect_sdf(px, py, bwf, bhf, inner_radii);
+                    let inside = (0.5 - clip_d).clamp(0.0, 1.0);
+                    let out_a = (p[3] * inside).clamp(0.0, 1.0);
+                    if out_a <= 1e-5 {
+                        continue;
+                    }
+                    let idx = (row + x) * 4;
+                    rgba[idx] = ((p[0] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                    rgba[idx + 1] = ((p[1] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                    rgba[idx + 2] = ((p[2] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                    rgba[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }
-        }
-
-        let mut rgba = vec![0u8; cw * ch * 4];
-        for y in 0..ch {
-            let py = y as f32 + 0.5;
-            let row = y * cw;
-            for x in 0..cw {
-                let px = x as f32 + 0.5;
-                let p = accum[row + x];
-                if p[3] <= 1e-5 {
-                    continue;
-                }
-                let clip_d = rounded_rect_sdf(px, py, bwf, bhf, inner_radii);
-                let inside = (0.5 - clip_d).clamp(0.0, 1.0);
-                let out_a = (p[3] * inside).clamp(0.0, 1.0);
-                if out_a <= 1e-5 {
-                    continue;
-                }
-                let idx = (row + x) * 4;
-                rgba[idx] = ((p[0] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
-                rgba[idx + 1] = ((p[1] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
-                rgba[idx + 2] = ((p[2] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
-                rgba[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
-            }
-        }
+            rgba
+        });
 
         let handle = widget_image::Handle::from_rgba(bw, bh, rgba);
         if cache.len() >= MAX_EFFECTS_CACHE_ENTRIES {
@@ -978,7 +1118,7 @@ pub(crate) fn resolve_text_shadow_layers(
     current_color: Color,
     opacity: f32,
 ) -> Vec<(f32, f32, f32, Color)> {
-    let Some(preset) = effects.text_shadow else {
+    let Some(preset) = effects.text_shadow() else {
         return Vec::new();
     };
     let sc = effects.text_shadow_color();
@@ -1014,17 +1154,282 @@ pub(crate) fn resolve_text_shadow_layers(
     out
 }
 
-/// Draws text-shadow layers behind a shaped `Paragraph` using exact alpha-calibrated Gaussian taps.
+#[cfg(feature = "tiny-skia")]
+fn hash_text_shadow_layers(layers: &[(f32, f32, f32, Color)]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &(dx, dy, blur, color) in layers {
+        fnv1a_u64(&mut h, &f32_q(dx).to_le_bytes());
+        fnv1a_u64(&mut h, &f32_q(dy).to_le_bytes());
+        fnv1a_u64(&mut h, &f32_q(blur).to_le_bytes());
+        fnv1a_u64(&mut h, &f32_q(color.r).to_le_bytes());
+        fnv1a_u64(&mut h, &f32_q(color.g).to_le_bytes());
+        fnv1a_u64(&mut h, &f32_q(color.b).to_le_bytes());
+        fnv1a_u64(&mut h, &f32_q(color.a).to_le_bytes());
+    }
+    h
+}
+
+/// Draws text-shadow layers behind a shaped `Paragraph`.
+/// On `tiny-skia`, renders the paragraph ONCE into a reused scratch pixmap and runs exact separable
+/// 2D Gaussian blur (`sigma = blur * 0.5`) per layer with a 64-entry LRU cache (0 allocs on cache hit).
+/// On non-`tiny-skia` renderers (`wgpu`), degrades gracefully to a 5x5 alpha-calibrated Gaussian tap grid.
 pub(crate) fn draw_paragraph_text_shadow<Renderer>(
     renderer: &mut Renderer,
     para: &Renderer::Paragraph,
     pos: Point,
     clip: Rectangle,
+    text_hash: u64,
     layers: &[(f32, f32, f32, Color)],
 ) where
-    Renderer: adv_text::Renderer,
+    Renderer: adv_text::Renderer + 'static,
+    Renderer::Paragraph: 'static,
 {
-    // Draw back-to-front (CSS lists topmost layer first).
+    if layers.is_empty() {
+        return;
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    {
+        use iced::advanced::text::Paragraph as _;
+        use iced::advanced::text::Renderer as TextRenderer;
+
+        let any_blurred = layers.iter().any(|&(_, _, blur, c)| c.a > 1e-4 && blur > 0.35);
+        if any_blurred {
+            if let (Some(skia), Some(skia_para)) = (
+                downcast_skia_mut(renderer),
+                (para as &dyn Any).downcast_ref::<iced_graphics::text::Paragraph>(),
+            ) {
+                let min_b = skia_para.min_bounds();
+                if min_b.width > 0.0 && min_b.height > 0.0 {
+                    let tl_x = match skia_para.horizontal_alignment() {
+                        iced::alignment::Horizontal::Left => pos.x,
+                        iced::alignment::Horizontal::Center => pos.x - min_b.width * 0.5,
+                        iced::alignment::Horizontal::Right => pos.x - min_b.width,
+                    };
+                    let tl_y = match skia_para.vertical_alignment() {
+                        iced::alignment::Vertical::Top => pos.y,
+                        iced::alignment::Vertical::Center => pos.y - min_b.height * 0.5,
+                        iced::alignment::Vertical::Bottom => pos.y - min_b.height,
+                    };
+
+                    let mut pad_l = 2.0f32;
+                    let mut pad_r = 2.0f32;
+                    let mut pad_t = 2.0f32;
+                    let mut pad_b = 2.0f32;
+                    for &(dx, dy, blur, c) in layers {
+                        if c.a <= 1e-4 {
+                            continue;
+                        }
+                        let bp = (blur * 1.5).ceil() + 2.0;
+                        pad_l = pad_l.max(bp - dx);
+                        pad_r = pad_r.max(bp + dx);
+                        pad_t = pad_t.max(bp - dy);
+                        pad_b = pad_b.max(bp + dy);
+                    }
+                    let pl = pad_l.ceil().clamp(2.0, 64.0);
+                    let pr = pad_r.ceil().clamp(2.0, 64.0);
+                    let pt = pad_t.ceil().clamp(2.0, 64.0);
+                    let pb = pad_b.ceil().clamp(2.0, 64.0);
+
+                    let ox = (tl_x - pl).floor();
+                    let oy = (tl_y - pt).floor();
+                    let rel_x = pos.x - ox;
+                    let rel_y = pos.y - oy;
+                    let frac_x = tl_x - tl_x.floor();
+                    let frac_y = tl_y - tl_y.floor();
+
+                    let key = TextShadowCacheKey {
+                        text_hash,
+                        w_q: f32_q(min_b.width),
+                        h_q: f32_q(min_b.height),
+                        frac_x_q: f32_q(frac_x),
+                        frac_y_q: f32_q(frac_y),
+                        spec_hash: hash_text_shadow_layers(layers),
+                    };
+
+                    let default_font = skia.default_font();
+                    let default_size = skia.default_size();
+
+                    let cached = TEXT_SHADOW_CACHE.with(|cache| {
+                        let mut cache = cache.borrow_mut();
+                        if let Some(pos_idx) = cache.iter().position(|e| e.key == key) {
+                            let last = cache.len() - 1;
+                            if pos_idx != last {
+                                cache[pos_idx..].rotate_left(1);
+                            }
+                            let e = &cache[last];
+                            return Some((e.handle.clone(), e.pad_left, e.pad_top, e.out_w, e.out_h));
+                        }
+
+                        let cw = (min_b.width + pl + pr + 2.0).ceil().clamp(1.0, 2048.0) as usize;
+                        let ch = (min_b.height + pt + pb + 2.0).ceil().clamp(1.0, 1024.0) as usize;
+                        let n = cw * ch;
+
+                        // Render the shaped paragraph ONCE in solid white into reused scratch pixmap.
+                        let mut tmp_renderer =
+                            iced_tiny_skia::Renderer::new(default_font, default_size);
+                        let local_clip = Rectangle {
+                            x: 0.0,
+                            y: 0.0,
+                            width: cw as f32,
+                            height: ch as f32,
+                        };
+                        tmp_renderer.fill_paragraph(
+                            skia_para,
+                            Point::new(rel_x, rel_y),
+                            Color::WHITE,
+                            local_clip,
+                        );
+
+                        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
+                            let mut sc = sc_cell.borrow_mut();
+                            let mut clip_mask = sc.take_clip_mask(cw as u32, ch as u32)?;
+                            let Some(pm_slice) = sc.borrow_pixmap_bytes(cw as u32, ch as u32) else {
+                                sc.recycle_clip_mask(clip_mask);
+                                return None;
+                            };
+                            let Some(mut pm) =
+                                tiny_skia::PixmapMut::from_bytes(pm_slice, cw as u32, ch as u32)
+                            else {
+                                sc.recycle_clip_mask(clip_mask);
+                                return None;
+                            };
+                            let vp = iced_graphics::Viewport::with_physical_size(
+                                iced::Size::new(cw as u32, ch as u32),
+                                1.0,
+                            );
+                            tmp_renderer.draw(
+                                &mut pm,
+                                &mut clip_mask,
+                                &vp,
+                                &[local_clip],
+                                Color::TRANSPARENT,
+                                &[] as &[&str],
+                            );
+                            sc.recycle_clip_mask(clip_mask);
+
+                            sc.glyph_alpha.clear();
+                            sc.glyph_alpha.resize(n, 0.0);
+                            for i in 0..n {
+                                sc.glyph_alpha[i] = f32::from(sc.pm_bytes[i * 4 + 3]) / 255.0;
+                            }
+                            sc.accum.clear();
+                            sc.accum.resize(n, [0.0f32; 4]);
+                            sc.blur_buf.clear();
+                            sc.blur_buf.resize(n, 0.0);
+
+                            let EffectsScratch {
+                                ref glyph_alpha,
+                                ref mut blur_buf,
+                                ref mut blur_tmp,
+                                ref mut kernel,
+                                ref mut accum,
+                                ..
+                            } = *sc;
+
+                            for &(dx, dy, blur, color) in layers.iter().rev() {
+                                if color.a <= 1e-4 {
+                                    continue;
+                                }
+                                let idx_dx = dx.round() as isize;
+                                let idx_dy = dy.round() as isize;
+                                blur_buf[..n].fill(0.0);
+                                for y in 0..ch {
+                                    let sy = (y as isize) - idx_dy;
+                                    if sy < 0 || sy >= (ch as isize) {
+                                        continue;
+                                    }
+                                    let srow = (sy as usize) * cw;
+                                    let drow = y * cw;
+                                    for x in 0..cw {
+                                        let sx = (x as isize) - idx_dx;
+                                        if sx >= 0 && sx < (cw as isize) {
+                                            blur_buf[drow + x] = glyph_alpha[srow + sx as usize];
+                                        }
+                                    }
+                                }
+                                if blur > 0.35 {
+                                    gaussian_blur_alpha(
+                                        &mut blur_buf[..n],
+                                        blur_tmp,
+                                        kernel,
+                                        cw,
+                                        ch,
+                                        blur * 0.5,
+                                        0.0,
+                                    );
+                                }
+                                for i in 0..n {
+                                    let sa = (blur_buf[i] * color.a).clamp(0.0, 1.0);
+                                    if sa <= 1e-6 {
+                                        continue;
+                                    }
+                                    let dst = accum[i];
+                                    let inv = 1.0 - sa;
+                                    accum[i] = [
+                                        color.r * sa + dst[0] * inv,
+                                        color.g * sa + dst[1] * inv,
+                                        color.b * sa + dst[2] * inv,
+                                        sa + dst[3] * inv,
+                                    ];
+                                }
+                            }
+
+                            let mut rgba = vec![0u8; n * 4];
+                            for (i, &p) in accum.iter().enumerate().take(n) {
+                                if p[3] <= 1e-5 {
+                                    continue;
+                                }
+                                let idx = i * 4;
+                                rgba[idx] = ((p[0] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                                rgba[idx + 1] = ((p[1] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                                rgba[idx + 2] = ((p[2] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                                rgba[idx + 3] = (p[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+                            }
+                            Some(rgba)
+                        })?;
+
+                        let handle = widget_image::Handle::from_rgba(cw as u32, ch as u32, rgba);
+                        let out_w = cw as f32;
+                        let out_h = ch as f32;
+                        if cache.len() >= MAX_EFFECTS_CACHE_ENTRIES {
+                            cache.remove(0);
+                        }
+                        cache.push(CachedTextShadowEntry {
+                            key,
+                            handle: handle.clone(),
+                            pad_left: pl,
+                            pad_top: pt,
+                            out_w,
+                            out_h,
+                        });
+                        Some((handle, pl, pt, out_w, out_h))
+                    });
+
+                    if let Some((handle, pad_left, pad_top, out_w, out_h)) = cached {
+                        let draw_x = (tl_x - pad_left).floor();
+                        let draw_y = (tl_y - pad_top).floor();
+                        adv_image::Renderer::draw_image(
+                            skia,
+                            adv_image::Image::new(handle)
+                                .filter_method(adv_image::FilterMethod::Nearest)
+                                .snap(true),
+                            Rectangle {
+                                x: draw_x,
+                                y: draw_y,
+                                width: out_w,
+                                height: out_h,
+                            },
+                        );
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = text_hash;
+    // Direct draw for sharp (`blur <= 0.35`) layers or non-`tiny-skia` (`wgpu`) 5x5 Gaussian tap fallback.
     for &(dx, dy, blur, color) in layers.iter().rev() {
         if color.a <= 1e-4 {
             continue;
@@ -1159,22 +1564,26 @@ fn box_inset_rect(
     }
 }
 
-/// Evaluates the CSS Masking Level 1 scalar mask field `[0.0, 1.0]` for every pixel of `out_w x out_h`
-/// corresponding to `(origin_x, origin_y)` in page coordinates.
+/// Evaluates the CSS Masking Level 1 scalar mask field `[0.0, 1.0]` into reusable `field`
+/// for every pixel of `out_w x out_h` corresponding to `(origin_x, origin_y)` in page coordinates.
 #[allow(clippy::too_many_arguments)]
 fn eval_mask_field(
     effects: &ColdEffects,
     bounds: Rectangle,
     border_widths: [f32; 4],
+    border_radius: [f32; 4],
     user_pad: Padding,
     origin_x: f32,
     origin_y: f32,
     out_w: usize,
     out_h: usize,
-) -> Vec<f32> {
-    let mut field = vec![1.0f32; out_w * out_h];
+    field: &mut Vec<f32>,
+) {
+    let n = out_w * out_h;
+    field.clear();
+    field.resize(n, 1.0);
     if !effects.has_active_mask() {
-        return field;
+        return;
     }
 
     let snap_rect = |r: Rectangle| -> Rectangle {
@@ -1188,15 +1597,35 @@ fn eval_mask_field(
         }
     };
 
-    let clip_mode = effects.mask_clip.unwrap_or(MaskClip::Border);
-    let clip_rect = match clip_mode {
-        MaskClip::Padding => Some(snap_rect(box_inset_rect(bounds, border_widths, user_pad, 1))),
-        MaskClip::Content => Some(snap_rect(box_inset_rect(bounds, border_widths, user_pad, 2))),
+    let [bt, br, bb, bl] = border_widths;
+    let pad_radii = [
+        (border_radius[0] - bt.max(bl)).max(0.0),
+        (border_radius[1] - bt.max(br)).max(0.0),
+        (border_radius[2] - bb.max(br)).max(0.0),
+        (border_radius[3] - bb.max(bl)).max(0.0),
+    ];
+    let content_radii = [
+        (border_radius[0] - (bt + user_pad.top).max(bl + user_pad.left)).max(0.0),
+        (border_radius[1] - (bt + user_pad.top).max(br + user_pad.right)).max(0.0),
+        (border_radius[2] - (bb + user_pad.bottom).max(br + user_pad.right)).max(0.0),
+        (border_radius[3] - (bb + user_pad.bottom).max(bl + user_pad.left)).max(0.0),
+    ];
+
+    let clip_mode = effects.mask_clip().unwrap_or(MaskClip::Border);
+    let clip_box: Option<(Rectangle, [f32; 4])> = match clip_mode {
+        MaskClip::Padding => Some((
+            snap_rect(box_inset_rect(bounds, border_widths, user_pad, 1)),
+            pad_radii,
+        )),
+        MaskClip::Content => Some((
+            snap_rect(box_inset_rect(bounds, border_widths, user_pad, 2)),
+            content_radii,
+        )),
         MaskClip::NoClip => None,
-        _ => Some(snap_rect(bounds)),
+        _ => Some((snap_rect(bounds), border_radius)),
     };
 
-    let origin_mode = effects.mask_origin.unwrap_or(MaskOrigin::Border);
+    let origin_mode = effects.mask_origin().unwrap_or(MaskOrigin::Border);
     let origin_rect = match origin_mode {
         MaskOrigin::Padding => snap_rect(box_inset_rect(bounds, border_widths, user_pad, 1)),
         MaskOrigin::Content => snap_rect(box_inset_rect(bounds, border_widths, user_pad, 2)),
@@ -1222,7 +1651,7 @@ fn eval_mask_field(
         }
     };
 
-    let repeat = effects.mask_repeat.unwrap_or(MaskRepeat::Repeat);
+    let repeat = effects.mask_repeat().unwrap_or(MaskRepeat::Repeat);
     let (tw, th, gap_x, gap_y) = match repeat {
         MaskRepeat::Round => {
             let nx = (ow / raw_tw).round().max(1.0);
@@ -1252,8 +1681,8 @@ fn eval_mask_field(
     let stride_x = tw + gap_x;
     let stride_y = th + gap_y;
 
-    let mode = effects.mask_mode.unwrap_or(MaskMode::MatchSource);
-    let comp = effects.mask_composite.unwrap_or(MaskComposite::Intersect);
+    let mode = effects.mask_mode().unwrap_or(MaskMode::MatchSource);
+    let comp = effects.mask_composite().unwrap_or(MaskComposite::Intersect);
 
     // Build ordered active gradient mask layers (index 0 = topmost, matching `css.rs`).
     enum LayerKind {
@@ -1293,9 +1722,9 @@ fn eval_mask_field(
         let dx_max = cx.abs().max((tw - cx).abs());
         let dy_min = cy.abs().min((th - cy).abs());
         let dy_max = cy.abs().max((th - cy).abs());
-        let shape = effects.mask_radial_shape.unwrap_or(RadialShape::Ellipse);
+        let shape = effects.mask_radial_shape().unwrap_or(RadialShape::Ellipse);
         let extent = effects
-            .mask_radial_extent
+            .mask_radial_extent()
             .unwrap_or(RadialExtent::FarthestCorner);
         let (rx, ry) = match (shape, extent) {
             (RadialShape::Circle, RadialExtent::ClosestSide) => {
@@ -1351,7 +1780,7 @@ fn eval_mask_field(
     }
 
     if layers.is_empty() {
-        return field;
+        return;
     }
 
     #[derive(Clone, Copy)]
@@ -1364,14 +1793,11 @@ fn eval_mask_field(
 
     let layer_stops: Vec<LayerStop> = layers
         .iter()
-        .map(|(_, idx)| {
-            let st = effects.mask_stops[*idx];
-            LayerStop {
-                fc: iss_color_f32(st.from_color),
-                tc: iss_color_f32(st.to_color),
-                fp: effects.mask_stop_from_pos(*idx),
-                tp: effects.mask_stop_to_pos(*idx),
-            }
+        .map(|(_, idx)| LayerStop {
+            fc: iss_color_f32(effects.mask_stop_from_color(*idx)),
+            tc: iss_color_f32(effects.mask_stop_to_color(*idx)),
+            fp: effects.mask_stop_from_pos(*idx),
+            tp: effects.mask_stop_to_pos(*idx),
         })
         .collect();
 
@@ -1400,7 +1826,7 @@ fn eval_mask_field(
         for px in 0..out_w {
             let page_x = origin_x + (px as f32) + 0.5;
 
-            if let Some(cr) = clip_rect {
+            let clip_cov = if let Some((cr, cr_radii)) = clip_box {
                 if page_x < cr.x
                     || page_x > cr.x + cr.width
                     || page_y < cr.y
@@ -1409,7 +1835,26 @@ fn eval_mask_field(
                     field[row + px] = 0.0;
                     continue;
                 }
-            }
+                if cr_radii.iter().any(|&r| r > 0.0) {
+                    let d = rounded_rect_sdf(
+                        page_x - cr.x,
+                        page_y - cr.y,
+                        cr.width,
+                        cr.height,
+                        cr_radii,
+                    );
+                    let cov = (0.5 - d).clamp(0.0, 1.0);
+                    if cov <= 1e-5 {
+                        field[row + px] = 0.0;
+                        continue;
+                    }
+                    cov
+                } else {
+                    1.0
+                }
+            } else {
+                1.0
+            };
 
             let Some(ty) = ty_opt else {
                 field[row + px] = 0.0;
@@ -1480,11 +1925,9 @@ fn eval_mask_field(
                     acc = composite_mask(comp, val, acc);
                 }
             }
-            field[row + px] = acc;
+            field[row + px] = acc * clip_cov;
         }
     }
-
-    field
 }
 
 // ============================================================================
@@ -1580,12 +2023,12 @@ fn bgra_premul_to_rgba_straight(
     out
 }
 
-/// Composites `src` premul-BGRA pixmap onto `dst` premul-BGRA pixmap using `mode` over `[x0..x1, y0..y1]`.
+/// Composites `src_data` premul-BGRA bytes onto `dst` premul-BGRA pixmap using `mode` over `[x0..x1, y0..y1]`.
 #[cfg(feature = "tiny-skia")]
 #[allow(clippy::too_many_arguments)]
 fn blend_pixmap_region(
     dst: &mut tiny_skia::Pixmap,
-    src: &tiny_skia::Pixmap,
+    src_data: &[u8],
     mode: MixBlendMode,
     x0: usize,
     y0: usize,
@@ -1594,7 +2037,6 @@ fn blend_pixmap_region(
 ) {
     let w = dst.width() as usize;
     let dst_data = dst.data_mut();
-    let src_data = src.data();
     for y in y0..y1 {
         let row = y * w;
         for x in x0..x1 {
@@ -1659,6 +2101,7 @@ pub(crate) fn draw_subtree_with_opacity_and_mask<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
     border_widths: [f32; 4],
+    border_radius: [f32; 4],
     user_pad: Padding,
     opacity: f32,
     effects: Option<&ColdEffects>,
@@ -1719,61 +2162,91 @@ where
             draw_fn(r, &capture_vp);
         });
 
-        // Swap parent renderer back before rasterizing `offscreen`.
+        // Swap parent renderer back before rasterizing `offscreen` using reused thread-local scratch.
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
             std::mem::swap(skia, &mut offscreen);
         }
 
-        let Some(mut pixmap) = tiny_skia::Pixmap::new(cap_w, cap_h) else {
-            return true;
-        };
-        let Some(mut clip_mask) = tiny_skia::Mask::new(cap_w, cap_h) else {
-            return true;
-        };
-        let vp = iced_graphics::Viewport::with_physical_size(
-            iced::Size::new(cap_w, cap_h),
-            1.0,
-        );
-        offscreen.draw(
-            &mut pixmap.as_mut(),
-            &mut clip_mask,
-            &vp,
-            &[local_vp],
-            Color::TRANSPARENT,
-            &[] as &[&str],
-        );
+        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            let mut clip_mask = sc.take_clip_mask(cap_w, cap_h)?;
+            let byte_len = (cap_w as usize).checked_mul(cap_h as usize)?.checked_mul(4)?;
+            let pm_slice = sc.borrow_pixmap_bytes(cap_w, cap_h)?;
+            let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, cap_w, cap_h)?;
+            let vp = iced_graphics::Viewport::with_physical_size(
+                iced::Size::new(cap_w, cap_h),
+                1.0,
+            );
+            offscreen.draw(
+                &mut pixmap,
+                &mut clip_mask,
+                &vp,
+                &[local_vp],
+                Color::TRANSPARENT,
+                &[] as &[&str],
+            );
+            sc.recycle_clip_mask(clip_mask);
 
-        let mask_field = effects.filter(|e| e.has_active_mask()).map(|ef| {
-            eval_mask_field(
-                ef,
-                bounds,
-                border_widths,
-                user_pad,
-                x0,
-                y0,
-                cap_w as usize,
-                cap_h as usize,
-            )
+            let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+            let EffectsScratch {
+                ref pm_bytes,
+                ref mut mask_field,
+                ..
+            } = *sc;
+            let mask_slice = if has_mask {
+                eval_mask_field(
+                    effects.expect("checked"),
+                    bounds,
+                    border_widths,
+                    border_radius,
+                    user_pad,
+                    x0,
+                    y0,
+                    cap_w as usize,
+                    cap_h as usize,
+                    mask_field,
+                );
+                Some(&mask_field[..(cap_w as usize) * (cap_h as usize)])
+            } else {
+                None
+            };
+            Some(bgra_premul_to_rgba_straight(
+                &pm_bytes[..byte_len],
+                mask_slice,
+                opacity,
+            ))
         });
-        let rgba = bgra_premul_to_rgba_straight(pixmap.data(), mask_field.as_deref(), opacity);
-        let handle = widget_image::Handle::from_rgba(cap_w, cap_h, rgba);
-        renderer.draw_image(
-            adv_image::Image::new(handle)
-                .filter_method(adv_image::FilterMethod::Nearest)
-                .snap(true),
-            Rectangle {
-                x: x0,
-                y: y0,
-                width: cap_w as f32,
-                height: cap_h as f32,
-            },
-        );
+
+        if let Some(rgba) = rgba {
+            let handle = widget_image::Handle::from_rgba(cap_w, cap_h, rgba);
+            renderer.draw_image(
+                adv_image::Image::new(handle)
+                    .filter_method(adv_image::FilterMethod::Nearest)
+                    .snap(true),
+                Rectangle {
+                    x: x0,
+                    y: y0,
+                    width: cap_w as f32,
+                    height: cap_h as f32,
+                },
+            );
+        }
         true
     }
     #[cfg(not(feature = "tiny-skia"))]
     {
-        let _ = (renderer, bounds, border_widths, user_pad, opacity, effects, viewport, draw_fn);
+        let _ = (
+            renderer,
+            bounds,
+            border_widths,
+            border_radius,
+            user_pad,
+            opacity,
+            effects,
+            viewport,
+            draw_fn,
+        );
         false
     }
 }
@@ -1809,7 +2282,9 @@ where
             .min((viewport.y + viewport.height).ceil())
             .max(1.0) as u32;
 
-        let Some(backdrop) = tiny_skia::Pixmap::new(full_w, full_h) else {
+        let Some(backdrop) =
+            EFFECTS_SCRATCH.with(|sc| sc.borrow_mut().acquire_backdrop_pixmap(full_w, full_h))
+        else {
             return false;
         };
 
@@ -1848,54 +2323,83 @@ where
 
         let mut frame = BACKDROP_STACK.with(|s| s.borrow_mut().pop().expect("balanced backdrop"));
 
-        // Flush trailing siblings onto `frame.pixmap` via normal `SourceOver`.
-        if let (Some(mut tail_pm), Some(mut clip_mask)) = (
-            tiny_skia::Pixmap::new(full_w, full_h),
-            tiny_skia::Mask::new(full_w, full_h),
-        ) {
-            let vp = iced_graphics::Viewport::with_physical_size(
-                iced::Size::new(full_w, full_h),
-                1.0,
-            );
-            let damage = Rectangle {
-                x: 0.0,
-                y: 0.0,
-                width: full_w as f32,
-                height: full_h as f32,
-            };
-            group_skia.draw(
-                &mut tail_pm.as_mut(),
-                &mut clip_mask,
-                &vp,
-                &[damage],
-                Color::TRANSPARENT,
-                &[] as &[&str],
-            );
-            let x0 = frame.origin_x.max(0) as usize;
-            let y0 = frame.origin_y.max(0) as usize;
-            let x1 = (x0 + frame.width as usize).min(full_w as usize);
-            let y1 = (y0 + frame.height as usize).min(full_h as usize);
-            blend_pixmap_region(&mut frame.pixmap, &tail_pm, MixBlendMode::Normal, x0, y0, x1, y1);
-        }
-
-        // Extract cropped sub-rect `[ox..ox+cw, oy..oy+ch]` as straight RGBA and draw onto parent!
         let x0 = frame.origin_x.max(0) as usize;
         let y0 = frame.origin_y.max(0) as usize;
         let x1 = (x0 + frame.width as usize).min(full_w as usize);
         let y1 = (y0 + frame.height as usize).min(full_h as usize);
         let out_w = x1.saturating_sub(x0);
         let out_h = y1.saturating_sub(y0);
-        if out_w > 0 && out_h > 0 {
-            let src = frame.pixmap.data();
-            let stride = full_w as usize;
-            let mut crop_bgra = vec![0u8; out_w * out_h * 4];
-            for row_i in 0..out_h {
-                let s_off = ((y0 + row_i) * stride + x0) * 4;
-                let d_off = row_i * out_w * 4;
-                crop_bgra[d_off..d_off + out_w * 4]
-                    .copy_from_slice(&src[s_off..s_off + out_w * 4]);
+
+        let rgba_opt = EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+
+            // Flush trailing siblings onto `frame.pixmap` via normal `SourceOver` using reused scratch.
+            if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
+                if let Some(byte_len) = (full_w as usize)
+                    .checked_mul(full_h as usize)
+                    .and_then(|n| n.checked_mul(4))
+                {
+                    if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
+                        if let Some(mut tail_pm) =
+                            tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
+                        {
+                            let vp = iced_graphics::Viewport::with_physical_size(
+                                iced::Size::new(full_w, full_h),
+                                1.0,
+                            );
+                            let damage = Rectangle {
+                                x: 0.0,
+                                y: 0.0,
+                                width: full_w as f32,
+                                height: full_h as f32,
+                            };
+                            group_skia.draw(
+                                &mut tail_pm,
+                                &mut clip_mask,
+                                &vp,
+                                &[damage],
+                                Color::TRANSPARENT,
+                                &[] as &[&str],
+                            );
+                            blend_pixmap_region(
+                                &mut frame.pixmap,
+                                &sc.pm_bytes[..byte_len],
+                                MixBlendMode::Normal,
+                                x0,
+                                y0,
+                                x1,
+                                y1,
+                            );
+                        }
+                    }
+                }
+                sc.recycle_clip_mask(clip_mask);
             }
-            let rgba = bgra_premul_to_rgba_straight(&crop_bgra, None, 1.0);
+
+            // Extract cropped sub-rect `[ox..ox+cw, oy..oy+ch]` using reused `crop_bgra`.
+            let rgba = if out_w > 0 && out_h > 0 {
+                let src = frame.pixmap.data();
+                let stride = full_w as usize;
+                let crop_len = out_w * out_h * 4;
+                if sc.crop_bgra.len() < crop_len {
+                    sc.crop_bgra.resize(crop_len, 0);
+                }
+                for row_i in 0..out_h {
+                    let s_off = ((y0 + row_i) * stride + x0) * 4;
+                    let d_off = row_i * out_w * 4;
+                    sc.crop_bgra[d_off..d_off + out_w * 4]
+                        .copy_from_slice(&src[s_off..s_off + out_w * 4]);
+                }
+                Some(bgra_premul_to_rgba_straight(&sc.crop_bgra[..crop_len], None, 1.0))
+            } else {
+                None
+            };
+
+            sc.recycle_backdrop_pixmap(frame.pixmap);
+            rgba
+        });
+
+        if let Some(rgba) = rgba_opt {
             let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, rgba);
             renderer.draw_image(
                 adv_image::Image::new(handle)
@@ -1954,39 +2458,59 @@ where
             std::mem::swap(skia, &mut prior_skia);
         }
 
-        // Flush `prior_skia` onto the backdrop pixmap using `SourceOver`.
-        if let (Some(mut prior_pm), Some(mut clip_mask)) = (
-            tiny_skia::Pixmap::new(full_w, full_h),
-            tiny_skia::Mask::new(full_w, full_h),
-        ) {
-            let vp = iced_graphics::Viewport::with_physical_size(
-                iced::Size::new(full_w, full_h),
-                1.0,
-            );
-            let damage = Rectangle {
-                x: 0.0,
-                y: 0.0,
-                width: full_w as f32,
-                height: full_h as f32,
-            };
-            prior_skia.draw(
-                &mut prior_pm.as_mut(),
-                &mut clip_mask,
-                &vp,
-                &[damage],
-                Color::TRANSPARENT,
-                &[] as &[&str],
-            );
-            BACKDROP_STACK.with(|s| {
-                let mut stack = s.borrow_mut();
-                let top = stack.last_mut().expect("active backdrop");
-                let x0 = top.origin_x.max(0) as usize;
-                let y0 = top.origin_y.max(0) as usize;
-                let x1 = (x0 + top.width as usize).min(full_w as usize);
-                let y1 = (y0 + top.height as usize).min(full_h as usize);
-                blend_pixmap_region(&mut top.pixmap, &prior_pm, MixBlendMode::Normal, x0, y0, x1, y1);
-            });
-        }
+        // Flush `prior_skia` onto the backdrop pixmap using `SourceOver` via reused scratch.
+        EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
+                if let Some(byte_len) = (full_w as usize)
+                    .checked_mul(full_h as usize)
+                    .and_then(|n| n.checked_mul(4))
+                {
+                    if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
+                        if let Some(mut prior_pm) =
+                            tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
+                        {
+                            let vp = iced_graphics::Viewport::with_physical_size(
+                                iced::Size::new(full_w, full_h),
+                                1.0,
+                            );
+                            let damage = Rectangle {
+                                x: 0.0,
+                                y: 0.0,
+                                width: full_w as f32,
+                                height: full_h as f32,
+                            };
+                            prior_skia.draw(
+                                &mut prior_pm,
+                                &mut clip_mask,
+                                &vp,
+                                &[damage],
+                                Color::TRANSPARENT,
+                                &[] as &[&str],
+                            );
+                            BACKDROP_STACK.with(|s| {
+                                let mut stack = s.borrow_mut();
+                                let top = stack.last_mut().expect("active backdrop");
+                                let x0 = top.origin_x.max(0) as usize;
+                                let y0 = top.origin_y.max(0) as usize;
+                                let x1 = (x0 + top.width as usize).min(full_w as usize);
+                                let y1 = (y0 + top.height as usize).min(full_h as usize);
+                                blend_pixmap_region(
+                                    &mut top.pixmap,
+                                    &sc.pm_bytes[..byte_len],
+                                    MixBlendMode::Normal,
+                                    x0,
+                                    y0,
+                                    x1,
+                                    y1,
+                                );
+                            });
+                        }
+                    }
+                }
+                sc.recycle_clip_mask(clip_mask);
+            }
+        });
 
         // 2. Render THIS blended element into the fresh `renderer` (which is now empty!).
         draw_fn(renderer, viewport);
@@ -1998,45 +2522,65 @@ where
             std::mem::swap(skia, &mut elem_skia);
         }
 
-        // 4. Rasterize `elem_skia` and blend over `backdrop` using exact `mode`!
-        if let (Some(mut elem_pm), Some(mut clip_mask)) = (
-            tiny_skia::Pixmap::new(full_w, full_h),
-            tiny_skia::Mask::new(full_w, full_h),
-        ) {
-            let vp = iced_graphics::Viewport::with_physical_size(
-                iced::Size::new(full_w, full_h),
-                1.0,
-            );
-            let damage = Rectangle {
-                x: 0.0,
-                y: 0.0,
-                width: full_w as f32,
-                height: full_h as f32,
-            };
-            elem_skia.draw(
-                &mut elem_pm.as_mut(),
-                &mut clip_mask,
-                &vp,
-                &[damage],
-                Color::TRANSPARENT,
-                &[] as &[&str],
-            );
-            let bx0 = (bounds.x - 64.0).floor().max(0.0) as usize;
-            let by0 = (bounds.y - 64.0).floor().max(0.0) as usize;
-            let bx1 = (bounds.x + bounds.width + 64.0)
-                .ceil()
-                .min(full_w as f32)
-                .max(0.0) as usize;
-            let by1 = (bounds.y + bounds.height + 64.0)
-                .ceil()
-                .min(full_h as f32)
-                .max(0.0) as usize;
-            BACKDROP_STACK.with(|s| {
-                let mut stack = s.borrow_mut();
-                let top = stack.last_mut().expect("active backdrop");
-                blend_pixmap_region(&mut top.pixmap, &elem_pm, mode, bx0, by0, bx1, by1);
-            });
-        }
+        // 4. Rasterize `elem_skia` and blend over `backdrop` using exact `mode` via reused scratch!
+        EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
+                if let Some(byte_len) = (full_w as usize)
+                    .checked_mul(full_h as usize)
+                    .and_then(|n| n.checked_mul(4))
+                {
+                    if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
+                        if let Some(mut elem_pm) =
+                            tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
+                        {
+                            let vp = iced_graphics::Viewport::with_physical_size(
+                                iced::Size::new(full_w, full_h),
+                                1.0,
+                            );
+                            let damage = Rectangle {
+                                x: 0.0,
+                                y: 0.0,
+                                width: full_w as f32,
+                                height: full_h as f32,
+                            };
+                            elem_skia.draw(
+                                &mut elem_pm,
+                                &mut clip_mask,
+                                &vp,
+                                &[damage],
+                                Color::TRANSPARENT,
+                                &[] as &[&str],
+                            );
+                            let bx0 = (bounds.x - 64.0).floor().max(0.0) as usize;
+                            let by0 = (bounds.y - 64.0).floor().max(0.0) as usize;
+                            let bx1 = (bounds.x + bounds.width + 64.0)
+                                .ceil()
+                                .min(full_w as f32)
+                                .max(0.0) as usize;
+                            let by1 = (bounds.y + bounds.height + 64.0)
+                                .ceil()
+                                .min(full_h as f32)
+                                .max(0.0) as usize;
+                            BACKDROP_STACK.with(|s| {
+                                let mut stack = s.borrow_mut();
+                                let top = stack.last_mut().expect("active backdrop");
+                                blend_pixmap_region(
+                                    &mut top.pixmap,
+                                    &sc.pm_bytes[..byte_len],
+                                    mode,
+                                    bx0,
+                                    by0,
+                                    bx1,
+                                    by1,
+                                );
+                            });
+                        }
+                    }
+                }
+                sc.recycle_clip_mask(clip_mask);
+            }
+        });
         true
     }
     #[cfg(not(feature = "tiny-skia"))]

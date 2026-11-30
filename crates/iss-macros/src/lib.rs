@@ -11,7 +11,7 @@ use iss_core::{
     ColdLayout, ColdTextStrings, ColdTypography, Columns, CompactGridTrack, CompactShadow,
     DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack, GridTrackBound,
     HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp, LineHeight,
-    MaskStops, OptF32, OutlineColor, ShadowColor, StyleOp, TextDecorationThickness,
+    OptF32, OutlineColor, ShadowColor, StyleOp, TextDecorationThickness,
     TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
 };
 
@@ -443,22 +443,11 @@ fn emit_shadow_color(c: ShadowColor) -> String {
     }
 }
 
-fn emit_mask_stops(ms: MaskStops) -> String {
-    if ms == MaskStops::EMPTY {
-        String::from("_i::MaskStops::EMPTY")
-    } else {
-        format!(
-            "_i::MaskStops{{from_color:{},to_color:{},from_pos_q:{},to_pos_q:{}}}",
-            emit_color(ms.from_color),
-            emit_color(ms.to_color),
-            ms.from_pos_q,
-            ms.to_pos_q
-        )
-    }
-}
-
 fn emit_cold_effects(e: &ColdEffects) -> String {
     let mut f: Vec<String> = Vec::new();
+    if e.packed_meta != [0, 0] {
+        f.push(format!("packed_meta:[{},{}]", e.packed_meta[0], e.packed_meta[1]));
+    }
     if e.outer_shadow_custom != CompactShadow::ZERO {
         f.push(format!("outer_shadow_custom:{}", emit_compact_shadow(e.outer_shadow_custom)));
     }
@@ -468,24 +457,16 @@ fn emit_cold_effects(e: &ColdEffects) -> String {
     if e.text_shadow_custom != CompactShadow::ZERO {
         f.push(format!("text_shadow_custom:{}", emit_compact_shadow(e.text_shadow_custom)));
     }
-    if e.shadow_color_raw != IssColor::TRANSPARENT {
-        f.push(format!("shadow_color_raw:{}", emit_color(e.shadow_color_raw)));
+    if e.mask_stop_pos != ColdEffects::EMPTY_STOP_POS {
+        let items: Vec<String> = e
+            .mask_stop_pos
+            .iter()
+            .map(|p| format!("[{},{}]", p[0], p[1]))
+            .collect();
+        f.push(format!("mask_stop_pos:[{}]", items.join(",")));
     }
-    if e.inset_shadow_color_raw != IssColor::TRANSPARENT {
-        f.push(format!("inset_shadow_color_raw:{}", emit_color(e.inset_shadow_color_raw)));
-    }
-    if e.inset_ring_color_raw != IssColor::TRANSPARENT {
-        f.push(format!("inset_ring_color_raw:{}", emit_color(e.inset_ring_color_raw)));
-    }
-    if e.text_shadow_color_raw != IssColor::TRANSPARENT {
-        f.push(format!("text_shadow_color_raw:{}", emit_color(e.text_shadow_color_raw)));
-    }
-    if e.inset_ring_width.is_some() {
-        f.push(format!("inset_ring_width:{}", emit_opt_f32(e.inset_ring_width)));
-    }
-    if e.mask_stops != [MaskStops::EMPTY; 7] {
-        let items: Vec<String> = e.mask_stops.iter().copied().map(emit_mask_stops).collect();
-        f.push(format!("mask_stops:[{}]", items.join(",")));
+    if e.inset_ring_width_q != ColdEffects::WIDTH_UNSET {
+        f.push(format!("inset_ring_width_q:{}", e.inset_ring_width_q));
     }
     if e.shadow_flags != 0 { f.push(format!("shadow_flags:{}", e.shadow_flags)); }
     if e.shadow_alpha_q != ColdEffects::ALPHA_UNSET { f.push(format!("shadow_alpha_q:{}", e.shadow_alpha_q)); }
@@ -502,20 +483,24 @@ fn emit_cold_effects(e: &ColdEffects) -> String {
     if e.mask_size_y_q != 0 { f.push(format!("mask_size_y_q:{}", e.mask_size_y_q)); }
     if e.mask_radial_at_x_q != 0 { f.push(format!("mask_radial_at_x_q:{}", e.mask_radial_at_x_q)); }
     if e.mask_radial_at_y_q != 0 { f.push(format!("mask_radial_at_y_q:{}", e.mask_radial_at_y_q)); }
-    if let Some(v) = e.inset_shadow { f.push(format!("inset_shadow:Some(_i::InsetShadowPreset::{v:?})")); }
-    if let Some(v) = e.text_shadow { f.push(format!("text_shadow:Some(_i::TextShadowPreset::{v:?})")); }
-    if let Some(v) = e.mix_blend_mode { f.push(format!("mix_blend_mode:Some(_i::MixBlendMode::{v:?})")); }
-    if let Some(v) = e.bg_blend_mode { f.push(format!("bg_blend_mode:Some(_i::BgBlendMode::{v:?})")); }
-    if let Some(v) = e.mask_clip { f.push(format!("mask_clip:Some(_i::MaskClip::{v:?})")); }
-    if let Some(v) = e.mask_composite { f.push(format!("mask_composite:Some(_i::MaskComposite::{v:?})")); }
-    if let Some(v) = e.mask_mode { f.push(format!("mask_mode:Some(_i::MaskMode::{v:?})")); }
-    if let Some(v) = e.mask_origin { f.push(format!("mask_origin:Some(_i::MaskOrigin::{v:?})")); }
-    if let Some(v) = e.mask_repeat { f.push(format!("mask_repeat:Some(_i::MaskRepeat::{v:?})")); }
-    if let Some(v) = e.mask_type { f.push(format!("mask_type:Some(_i::MaskType::{v:?})")); }
-    if e.mask_size_meta != 0 { f.push(format!("mask_size_meta:{}", e.mask_size_meta)); }
-    if let Some(v) = e.mask_radial_shape { f.push(format!("mask_radial_shape:Some(_i::RadialShape::{v:?})")); }
-    if let Some(v) = e.mask_radial_extent { f.push(format!("mask_radial_extent:Some(_i::RadialExtent::{v:?})")); }
-    if e.mask_extra_flags != 0 { f.push(format!("mask_extra_flags:{}", e.mask_extra_flags)); }
+    if e.shadow_color_raw != IssColor::TRANSPARENT {
+        f.push(format!("shadow_color_raw:{}", emit_color(e.shadow_color_raw)));
+    }
+    if e.inset_shadow_color_raw != IssColor::TRANSPARENT {
+        f.push(format!("inset_shadow_color_raw:{}", emit_color(e.inset_shadow_color_raw)));
+    }
+    if e.inset_ring_color_raw != IssColor::TRANSPARENT {
+        f.push(format!("inset_ring_color_raw:{}", emit_color(e.inset_ring_color_raw)));
+    }
+    if e.text_shadow_color_raw != IssColor::TRANSPARENT {
+        f.push(format!("text_shadow_color_raw:{}", emit_color(e.text_shadow_color_raw)));
+    }
+    if e.mask_from_color != IssColor::BLACK {
+        f.push(format!("mask_from_color:{}", emit_color(e.mask_from_color)));
+    }
+    if e.mask_to_color != IssColor::TRANSPARENT {
+        f.push(format!("mask_to_color:{}", emit_color(e.mask_to_color)));
+    }
     if f.is_empty() {
         String::from("_i::ColdEffects::EMPTY")
     } else {

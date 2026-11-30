@@ -805,15 +805,15 @@ where
     };
     let inset_ring_width = style.inset_ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
     let inset_ring_color = if inset_ring_width > 0.0 {
-        let base_irc = match style.inset_ring_color() {
-            Some(ShadowColor::Color(c)) => c,
-            Some(ShadowColor::Current) | Some(ShadowColor::Inherit) | Some(ShadowColor::Initial) | None => {
-                style.text_color().unwrap_or(IssColor::rgba(15, 23, 42, 255))
+        match style.inset_ring_color() {
+            Some(ShadowColor::Color(c)) => Some(to_iced_color(c)),
+            // Per CSS & Tailwind v4, `inset-ring` defaults to `currentColor` (inherits ancestor `text-*`).
+            Some(ShadowColor::Current | ShadowColor::Inherit | ShadowColor::Initial) | None => {
+                style.text_color().map(to_iced_color)
             }
-        };
-        to_iced_color(base_irc)
+        }
     } else {
-        Color::TRANSPARENT
+        Some(Color::TRANSPARENT)
     };
 
     let has_flex_grid = style.has_flex_grid_item_meta();
@@ -858,7 +858,7 @@ where
         .unwrap_or_default();
     let has_mix_blend = cold_effects
         .as_ref()
-        .and_then(|e| e.mix_blend_mode)
+        .and_then(ColdEffects::mix_blend_mode)
         .is_some_and(|m| m != MixBlendMode::Normal);
 
     let margin = style.resolved_margin();
@@ -1758,7 +1758,7 @@ where
         ring_color: Color::TRANSPARENT,
         ring_inset: false,
         inset_ring_width: 0.0,
-        inset_ring_color: Color::TRANSPARENT,
+        inset_ring_color: Some(Color::TRANSPARENT),
         visibility: Visibility::Visible,
         margin,
         has_margin: style.has_margin(),
@@ -1801,7 +1801,7 @@ pub fn text_tw<'a, 's, Theme, Renderer>(
 where
     Theme: text::Catalog + 'a,
     Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::text::Renderer<Font = Font>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'static,
 {
     let style = classes.into_iss();
     IssText::from_style(content, &style)
@@ -1816,7 +1816,7 @@ pub fn text_tw_force_extended<'a, 's, Theme, Renderer>(
 where
     Theme: text::Catalog + 'a,
     Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::text::Renderer<Font = Font>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'static,
 {
     let style = classes.into_iss();
     IssText::from_style_forced_extended(content, &style)
@@ -2644,7 +2644,7 @@ mod tests {
 
     #[test]
     fn milestone10_compile_time_macro_and_typed_builder_parity() {
-        assert!(core::mem::size_of::<ColdEffects>() <= 192);
+        assert!(core::mem::size_of::<ColdEffects>() <= 128);
         assert_eq!(core::mem::size_of::<TwStyle>(), 8);
 
         let typed_shadows = IssStyle::new()
@@ -2694,5 +2694,81 @@ mod tests {
             box_tw(shadowed_txt, COMPILE_TIME_M10_SHADOWS);
         let _mask_card: Element<'_, (), iced::Theme, iced::Renderer> =
             box_tw(Space::new(64, 40), COMPILE_TIME_M10_BLEND_MASK);
+    }
+
+    #[test]
+    fn milestone10_opt_non_tiny_skia_wgpu_fallback_safety() {
+        use iced::advanced::image as adv_image;
+        use iced::advanced::layout;
+        use iced::advanced::renderer as adv_renderer;
+        use iced::advanced::widget::Tree;
+        use iced::{mouse, Background, Point, Rectangle, Size, Transformation};
+
+        #[derive(Default)]
+        struct MockWgpuLikeRenderer {
+            quads: usize,
+            images: usize,
+        }
+
+        impl adv_renderer::Renderer for MockWgpuLikeRenderer {
+            fn start_layer(&mut self, _bounds: Rectangle) {}
+            fn end_layer(&mut self) {}
+            fn start_transformation(&mut self, _transformation: Transformation) {}
+            fn end_transformation(&mut self) {}
+            fn fill_quad(&mut self, _quad: adv_renderer::Quad, _background: impl Into<Background>) {
+                self.quads += 1;
+            }
+            fn clear(&mut self) {}
+        }
+
+        impl adv_image::Renderer for MockWgpuLikeRenderer {
+            type Handle = iced_widget_image::Handle;
+            fn measure_image(&self, _handle: &Self::Handle) -> Size<u32> {
+                Size::new(16, 16)
+            }
+            fn draw_image(&mut self, _image: adv_image::Image<Self::Handle>, _bounds: Rectangle) {
+                self.images += 1;
+            }
+        }
+
+        let draw_box = |tw_style: TwStyle| -> (usize, usize) {
+            let elem: Element<'_, (), iced::Theme, MockWgpuLikeRenderer> =
+                box_tw(Space::new(40, 24), tw_style);
+            let mut tree = Tree::new(&elem);
+            let mut renderer = MockWgpuLikeRenderer::default();
+            let limits = layout::Limits::new(Size::ZERO, Size::new(200.0, 200.0));
+            let node = elem.as_widget().layout(&mut tree, &renderer, &limits);
+            let vp = Rectangle::new(Point::ORIGIN, Size::new(200.0, 200.0));
+            elem.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &iced::Theme::Dark,
+                &adv_renderer::Style {
+                    text_color: Color::from_rgb(0.2, 0.6, 1.0),
+                },
+                layout::Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &vp,
+            );
+            (renderer.quads, renderer.images)
+        };
+
+        // 1. `opacity-0` hides the entire subtree cleanly on wgpu/non-tiny-skia too (0 draws)
+        assert_eq!(draw_box(tw!("w-16 h-10 bg-sky-500 rounded-lg opacity-0")), (0, 0));
+
+        // 2. `opacity-50`, colored outer shadow, inset shadow, inset-ring (inheriting currentColor),
+        //    mix-blend-mode, and mask-* all degrade gracefully with 0 panics and visible draws!
+        let (q_op, i_op) = draw_box(tw!("w-16 h-10 bg-sky-500 rounded-lg opacity-50"));
+        assert!(q_op + i_op > 0, "opacity-50 fallback must still render visible content");
+
+        let (q_sh, i_sh) = draw_box(tw!(
+            "w-16 h-10 bg-white rounded-lg shadow-lg shadow-sky-500/50 inset-shadow-sm inset-ring-2"
+        ));
+        assert!(q_sh >= 2 && i_sh >= 2, "shadows & inset-ring must render on non-tiny-skia");
+
+        let (q_bm, i_bm) = draw_box(tw!(
+            "w-16 h-10 bg-sky-500 rounded-lg mix-blend-multiply mask-b-from-50%"
+        ));
+        assert!(q_bm + i_bm > 0, "mix-blend/mask fallback must remain visible without panicking");
     }
 }

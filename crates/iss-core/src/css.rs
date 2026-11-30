@@ -320,9 +320,8 @@ fn fmt_mask_stop_color_css(c: IssColor) -> String {
 }
 
 fn fmt_mask_stops_css(e: &ColdEffects, layer: usize) -> String {
-    let st = e.mask_stops[layer];
-    let from_c = fmt_mask_stop_color_css(st.from_color);
-    let to_c = fmt_mask_stop_color_css(st.to_color);
+    let from_c = fmt_mask_stop_color_css(e.mask_stop_from_color(layer));
+    let to_c = fmt_mask_stop_color_css(e.mask_stop_to_color(layer));
     let from_p = e
         .mask_stop_from_pos(layer)
         .unwrap_or(BgCoord::Percent(0.0));
@@ -362,11 +361,11 @@ fn fmt_mask_image_layers(e: &ColdEffects, custom: Option<&str>) -> Option<(Strin
         }
     }
     if (e.mask_flags & ColdEffects::MASK_RADIAL) != 0 {
-        let sh = match e.mask_radial_shape.unwrap_or(RadialShape::Ellipse) {
+        let sh = match e.mask_radial_shape().unwrap_or(RadialShape::Ellipse) {
             RadialShape::Circle => "circle",
             RadialShape::Ellipse => "ellipse",
         };
-        let ex = match e.mask_radial_extent.unwrap_or(RadialExtent::FarthestCorner) {
+        let ex = match e.mask_radial_extent().unwrap_or(RadialExtent::FarthestCorner) {
             RadialExtent::ClosestSide => "closest-side",
             RadialExtent::FarthestSide => "farthest-side",
             RadialExtent::ClosestCorner => "closest-corner",
@@ -1546,24 +1545,24 @@ impl<'a> StyleRef<'a> {
                 decls.push(format!("mask-image: {mask_img}"));
                 if is_grad_mask {
                     let comp = ef
-                        .mask_composite
+                        .mask_composite()
                         .unwrap_or(crate::style::MaskComposite::Intersect);
                     decls.push(format!("mask-composite: {}", comp.to_css()));
                     emitted_composite = true;
                 }
             }
             if !emitted_composite {
-                if let Some(mc) = ef.mask_composite {
+                if let Some(mc) = ef.mask_composite() {
                     decls.push(format!("mask-composite: {}", mc.to_css()));
                 }
             }
-            if let Some(mc) = ef.mask_clip {
+            if let Some(mc) = ef.mask_clip() {
                 decls.push(format!("mask-clip: {}", mc.to_css()));
             }
-            if let Some(mm) = ef.mask_mode {
+            if let Some(mm) = ef.mask_mode() {
                 decls.push(format!("mask-mode: {}", mm.to_css()));
             }
-            if let Some(mo) = ef.mask_origin {
+            if let Some(mo) = ef.mask_origin() {
                 decls.push(format!("mask-origin: {}", mo.to_css()));
             }
             let mpx = ef.mask_position_x();
@@ -1577,7 +1576,7 @@ impl<'a> StyleRef<'a> {
                     fmt_bg_coord(y)
                 ));
             }
-            if let Some(mr) = ef.mask_repeat {
+            if let Some(mr) = ef.mask_repeat() {
                 decls.push(format!("mask-repeat: {}", mr.to_css()));
             }
             if let Some(ms) = ef.mask_size() {
@@ -1592,7 +1591,7 @@ impl<'a> StyleRef<'a> {
                     )),
                 }
             }
-            if let Some(mt) = ef.mask_type {
+            if let Some(mt) = ef.mask_type() {
                 decls.push(format!("mask-type: {}", mt.to_css()));
             }
         }

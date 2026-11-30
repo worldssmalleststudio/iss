@@ -2315,7 +2315,9 @@ fn apply_base_token<T: StyleSink>(
         "mask-type-alpha" => { style.set_mask_type(MaskType::Alpha); return Ok(()); }
         "mask-type-luminance" => { style.set_mask_type(MaskType::Luminance); return Ok(()); }
         "mask-none" => { style.set_mask_none(); return Ok(()); }
+        "mask-linear" => { style.set_mask_linear_angle(0.0); return Ok(()); }
         "mask-radial" => { style.set_mask_radial(); return Ok(()); }
+        "mask-conic" => { style.set_mask_conic_angle(0.0); return Ok(()); }
         "mask-circle" | "mask-radial-circle" => { style.set_mask_radial_shape(RadialShape::Circle); return Ok(()); }
         "mask-ellipse" | "mask-radial-ellipse" => { style.set_mask_radial_shape(RadialShape::Ellipse); return Ok(()); }
         "mask-radial-closest-side" => { style.set_mask_radial_extent(RadialExtent::ClosestSide); return Ok(()); }
@@ -2537,10 +2539,17 @@ fn apply_base_token<T: StyleSink>(
     if let Some(rest) = pos_tok.strip_prefix("mask-linear-") {
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let decoded = decode_tailwind_arbitrary_str(inner);
-            let deg = parse_css_angle_deg(decoded.trim())
-                .ok_or_else(|| ParseError::unknown(raw_token))?;
-            style.set_mask_linear_angle(if neg_offset { -deg } else { deg });
-            return Ok(());
+            let trimmed = decoded.trim();
+            if let Some(deg) = parse_css_angle_deg(trimmed) {
+                style.set_mask_linear_angle(if neg_offset { -deg } else { deg });
+                return Ok(());
+            }
+            if !neg_offset && trimmed.contains(',') {
+                let css_grad = format!("linear-gradient({trimmed})");
+                style.set_text_str(TextStrSlot::MaskImageCustom, &css_grad);
+                return Ok(());
+            }
+            return Err(ParseError::unknown(raw_token));
         }
         let deg = parse_nonneg_decimal_token(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_mask_linear_angle(if neg_offset { -deg } else { deg });
@@ -2563,10 +2572,17 @@ fn apply_base_token<T: StyleSink>(
     if let Some(rest) = pos_tok.strip_prefix("mask-conic-") {
         if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let decoded = decode_tailwind_arbitrary_str(inner);
-            let deg = parse_css_angle_deg(decoded.trim())
-                .ok_or_else(|| ParseError::unknown(raw_token))?;
-            style.set_mask_conic_angle(if neg_offset { -deg } else { deg });
-            return Ok(());
+            let trimmed = decoded.trim();
+            if let Some(deg) = parse_css_angle_deg(trimmed) {
+                style.set_mask_conic_angle(if neg_offset { -deg } else { deg });
+                return Ok(());
+            }
+            if !neg_offset && trimmed.contains(',') {
+                let css_grad = format!("conic-gradient({trimmed})");
+                style.set_text_str(TextStrSlot::MaskImageCustom, &css_grad);
+                return Ok(());
+            }
+            return Err(ParseError::unknown(raw_token));
         }
         let deg = parse_nonneg_decimal_token(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_mask_conic_angle(if neg_offset { -deg } else { deg });
@@ -2601,6 +2617,40 @@ fn apply_base_token<T: StyleSink>(
                 .ok_or_else(|| ParseError::unknown(raw_token))?;
             style.set_mask_radial_at(x, y);
             return Ok(());
+        }
+        if let Some(inner) = token
+            .strip_prefix("mask-radial-[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            let decoded = decode_tailwind_arbitrary_str(inner);
+            let trimmed = decoded.trim();
+            if trimmed.is_empty() {
+                return Err(ParseError::unknown(raw_token));
+            }
+            if let Some((shape, extent, at)) = parse_radial_arbitrary(inner) {
+                style.set_mask_radial();
+                if let Some(sh) = shape {
+                    style.set_mask_radial_shape(sh);
+                }
+                if let Some(ex) = extent {
+                    style.set_mask_radial_extent(ex);
+                }
+                if let Some((ax, ay)) = at {
+                    style.set_mask_radial_at(ax, ay);
+                }
+                return Ok(());
+            }
+            if trimmed.contains(',') {
+                let css_grad = format!("radial-gradient({trimmed})");
+                style.set_text_str(TextStrSlot::MaskImageCustom, &css_grad);
+                return Ok(());
+            }
+            if let Some((w, h)) = parse_bg_size_arbitrary(inner) {
+                style.set_mask_radial();
+                style.set_mask_size_custom(w, h);
+                return Ok(());
+            }
+            return Err(ParseError::unknown(raw_token));
         }
         if let Some(rest) = token.strip_prefix("mask-t-from-") {
             apply_mask_stop(style, 1 << 0, false, rest, raw_token)?;
