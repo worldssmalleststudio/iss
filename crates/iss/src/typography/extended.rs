@@ -824,10 +824,11 @@ where
                     let total_cap_h = flet.margin[0] + cap_box_h + flet.margin[2];
                     drop_cap_lines = (total_cap_h / line_h_px).ceil().max(1.0) as usize;
                     drop_cap_min_h = total_cap_h;
+                    let cap_y_cal = if cap_sz >= 20.0 { -1.0 } else { 0.0 };
                     state.drop_cap = Some(PlacedDropCap {
                         para: cap_para,
                         x: flet.margin[3] + flet.pad[3],
-                        y: flet.margin[0] + flet.pad[0],
+                        y: flet.margin[0] + flet.pad[0] + cap_y_cal,
                         box_rect: Rectangle {
                             x: flet.margin[3],
                             y: flet.margin[0],

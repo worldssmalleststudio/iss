@@ -29,12 +29,12 @@ pub fn page_57_pseudo_elements() -> ParityFixture {
                     vec![
                         ParityNode::text("Before / After", "text-xs font-semibold text-zinc-400"),
                         ParityNode::box_with(
-                            "relative w-full pl-3.5 pr-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden before:content-[''] before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-sky-500 before:rounded-l-lg",
-                            ParityNode::text("Accent Bar", "text-xs font-semibold text-zinc-100"),
+                            "relative w-full pl-3.5 pr-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-sky-500",
+                            ParityNode::text("Accent", "text-xs font-semibold text-zinc-100"),
                         ),
                         ParityNode::box_with(
                             "w-full px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg items-center gap-2 before:content-['+'] before:text-amber-400 before:text-xs before:font-bold after:content-['NEW'] after:text-xs after:font-bold after:text-emerald-400",
-                            ParityNode::text("Featured", "text-xs font-semibold text-white"),
+                            ParityNode::text("Badge", "text-xs font-semibold text-white"),
                         ),
                     ],
                 ),
@@ -70,8 +70,8 @@ pub fn page_57_pseudo_elements() -> ParityFixture {
                         ParityNode::list(
                             "list-decimal pl-5 gap-1 text-xs text-zinc-200 marker:text-emerald-400 marker:font-bold",
                             vec![
-                                ParityNode::list_item("First", "text-xs text-zinc-200"),
-                                ParityNode::list_item("Second", "text-xs text-zinc-200"),
+                                ParityNode::list_item("One", "text-xs text-zinc-200"),
+                                ParityNode::list_item("Two", "text-xs text-zinc-200"),
                             ],
                         ),
                     ],
@@ -82,7 +82,7 @@ pub fn page_57_pseudo_elements() -> ParityFixture {
                     vec![
                         ParityNode::text("Drop Cap", "text-xs font-semibold text-zinc-400"),
                         ParityNode::text(
-                            "Editorial lead wraps around the drop cap cleanly.",
+                            "Editorial lead wraps.",
                             "w-full text-xs leading-4 text-zinc-300 first-line:uppercase first-line:text-white first-letter:text-3xl first-letter:leading-none first-letter:font-bold first-letter:text-sky-400 first-letter:mr-2 first-letter:float-left",
                         ),
                     ],
@@ -129,7 +129,7 @@ pub fn page_58_aria_data_form_states() -> ParityFixture {
                     vec![
                         ParityNode::text("Data", "text-xs font-semibold text-zinc-400"),
                         ParityNode::stateful_box(
-                            "w-full px-2.5 py-1 rounded-md bg-zinc-800 border border-zinc-700 data-[active]:bg-emerald-700 data-[active]:border-emerald-400",
+                            "w-full px-2.5 py-1 rounded-md bg-zinc-800 border border-zinc-700 data-active:bg-emerald-700 data-active:border-emerald-400",
                             IssNodeState::new().with_data_flag("active"),
                             ParityNode::text("Active", "text-xs font-semibold text-white"),
                         ),
@@ -246,15 +246,15 @@ pub fn page_59_rtl_ltr_media_prefs() -> ParityFixture {
                     "w-full flex-row gap-1.5 items-center",
                     vec![
                         ParityNode::box_with(
-                            "px-2 py-1 rounded-md bg-sky-600",
+                            "w-6 h-6 items-center justify-center rounded-md bg-sky-600",
                             ParityNode::text("1", "text-xs font-bold text-white"),
                         ),
                         ParityNode::box_with(
-                            "px-2 py-1 rounded-md bg-emerald-600 ms-4",
+                            "w-6 h-6 items-center justify-center rounded-md bg-emerald-600 ms-4",
                             ParityNode::text("2", "text-xs font-bold text-white"),
                         ),
                         ParityNode::box_with(
-                            "px-2 py-1 rounded-md bg-amber-600",
+                            "w-6 h-6 items-center justify-center rounded-md bg-amber-600",
                             ParityNode::text("3", "text-xs font-bold text-white"),
                         ),
                     ],
@@ -280,7 +280,7 @@ pub fn page_59_rtl_ltr_media_prefs() -> ParityFixture {
                     "w-full flex-1 grid-cols-2 gap-2.5 items-stretch",
                     vec![
                         ParityNode::dir_scope(IssDirection::Ltr, logical_card("LTR Flow")),
-                        ParityNode::dir_scope(IssDirection::Rtl, logical_card("RTL Flipped")),
+                        ParityNode::dir_scope(IssDirection::Rtl, logical_card("RTL Flow")),
                     ],
                 ),
                 // Bottom half: Media preference variants (motion-reduce, contrast-more, portrait/landscape)
@@ -297,7 +297,7 @@ pub fn page_59_rtl_ltr_media_prefs() -> ParityFixture {
                                 "w-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-700 contrast-more:border-2 contrast-more:border-white rounded-xl",
                                 vec![
                                     ParityNode::text(
-                                        "Motion + Contrast",
+                                        "Contrast",
                                         "text-xs font-semibold text-white",
                                     ),
                                     ParityNode::row(
@@ -327,7 +327,7 @@ pub fn page_59_rtl_ltr_media_prefs() -> ParityFixture {
                                 "w-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-700 forced-colors:border-sky-400 rounded-xl",
                                 vec![
                                     ParityNode::text(
-                                        "Forced Colors",
+                                        "Forced",
                                         "text-xs font-semibold text-white",
                                     ),
                                     ParityNode::row(

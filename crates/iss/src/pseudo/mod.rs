@@ -9,6 +9,7 @@ pub(crate) use types::{
 };
 use types::{
     build_pseudo_box, is_pseudo_absolute, is_pseudo_block, pseudo_z_index, resolve_offset_px,
+    try_draw_rounded_clipped_solid_pseudo,
 };
 
 use std::cell::RefCell;
@@ -939,14 +940,77 @@ where
             viewport,
         );
 
-        // Non-negative z-index absolute pseudos above host (clipped to host surface if overflow-hidden).
-        let clip_rect = if effective.as_style_ref().is_clipped() {
-            surface_bounds.intersection(viewport)
+        // Non-negative z-index absolute pseudos above host (clipped to host inner padding-box
+        // and rounded corners when `overflow-hidden` / `overflow-clip` is active).
+        let eff_ref = effective.as_style_ref();
+        let is_clipped = eff_ref.is_clipped();
+        let bw = eff_ref.effective_border_widths();
+        let inner_bounds = Rectangle {
+            x: surface_bounds.x + bw[3],
+            y: surface_bounds.y + bw[0],
+            width: (surface_bounds.width - bw[3] - bw[1]).max(0.0),
+            height: (surface_bounds.height - bw[0] - bw[2]).max(0.0),
+        };
+        let clip_rect = if is_clipped {
+            inner_bounds.intersection(viewport)
         } else {
             Some(*viewport)
         };
         if let Some(clip) = clip_rect {
-            let draw_top = |renderer: &mut Renderer| {
+            if is_clipped {
+                let outer_r = eff_ref.resolved_border_radius();
+                let inner_r = [
+                    (outer_r[0] - bw[0].max(bw[3])).max(0.0),
+                    (outer_r[1] - bw[0].max(bw[1])).max(0.0),
+                    (outer_r[2] - bw[2].max(bw[1])).max(0.0),
+                    (outer_r[3] - bw[2].max(bw[3])).max(0.0),
+                ];
+                let has_inner_r = inner_r.iter().any(|&r| r > 0.0);
+                let _rclip = has_inner_r.then(|| {
+                    crate::decorators::RoundedClipGuard::push(crate::decorators::RoundedClipRect {
+                        bounds: inner_bounds,
+                        radius: inner_r,
+                    })
+                });
+                renderer.with_layer(clip, |renderer| {
+                    if let (Some(ref ps), Some(al)) = (&before_abs, abs_before_layout) {
+                        let p_bounds = al
+                            .children()
+                            .next()
+                            .map_or_else(|| al.bounds(), |l| l.bounds());
+                        if pseudo_z_index(ps) >= 0
+                            && (!has_inner_r
+                                || !try_draw_rounded_clipped_solid_pseudo(
+                                    renderer,
+                                    ps,
+                                    p_bounds,
+                                    inner_bounds,
+                                    inner_r,
+                                ))
+                        {
+                            draw_abs(renderer, ps, al, &tree.children[1]);
+                        }
+                    }
+                    if let (Some(ref ps), Some(al)) = (&after_abs, abs_after_layout) {
+                        let p_bounds = al
+                            .children()
+                            .next()
+                            .map_or_else(|| al.bounds(), |l| l.bounds());
+                        if pseudo_z_index(ps) >= 0
+                            && (!has_inner_r
+                                || !try_draw_rounded_clipped_solid_pseudo(
+                                    renderer,
+                                    ps,
+                                    p_bounds,
+                                    inner_bounds,
+                                    inner_r,
+                                ))
+                        {
+                            draw_abs(renderer, ps, al, &tree.children[2]);
+                        }
+                    }
+                });
+            } else {
                 if let (Some(ref ps), Some(al)) = (&before_abs, abs_before_layout) {
                     if pseudo_z_index(ps) >= 0 {
                         draw_abs(renderer, ps, al, &tree.children[1]);
@@ -957,11 +1021,6 @@ where
                         draw_abs(renderer, ps, al, &tree.children[2]);
                     }
                 }
-            };
-            if effective.as_style_ref().is_clipped() {
-                renderer.with_layer(clip, draw_top);
-            } else {
-                draw_top(renderer);
             }
         }
     }

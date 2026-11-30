@@ -40,7 +40,7 @@
 | `page_29_font_style_tracking_transform` | Page 29: Font Family, Style, Weight, Stretch, Tracking, Transform & Tabular Nums | `480x320` | **98.08%** | 95.49% | 0.519 | >= 97.5% | PASS |
 | `page_30_text_decoration` | Page 30: Text Decoration Line, Color, Style, Thickness & Underline Offset | `480x320` | **98.06%** | 96.09% | 0.538 | >= 97.5% | PASS |
 | `page_31_clamp_whitespace_wrap` | Page 31: Line Clamp, Truncate, Overflow, Whitespace, Word Break & Tab Size | `480x320` | **97.52%** | 93.71% | 0.469 | >= 97.5% | PASS |
-| `page_32_lists_indent_align` | Page 32: Lists, Text Indent, Vertical Align, Content & Hyphens | `480x320` | **98.43%** | 96.03% | 0.384 | >= 97.5% | PASS |
+| `page_32_lists_indent_align` | Page 32: Lists, Text Indent, Vertical Align, Content & Hyphens | `480x320` | **98.44%** | 96.04% | 0.363 | >= 97.5% | PASS |
 | `page_33_bg_linear_gradients` | Page 33: Linear Gradients, Color Stops & Background Clip | `480x320` | **98.93%** | 78.41% | 0.424 | >= 98.5% | PASS |
 | `page_34_bg_radial_conic_size_pos` | Page 34: Radial & Conic Gradients, Size, Position, Repeat & Origin | `480x320` | **99.29%** | 79.91% | 0.317 | >= 98.0% | PASS |
 | `page_35_border_styles_logical` | Page 35: Border Styles, Per-Side Colors, Logical Borders & Styled Dividers | `480x320` | **98.84%** | 97.26% | 0.413 | >= 98.5% | PASS |
@@ -65,11 +65,11 @@
 | `page_54_structural_nth_child_star` | Page 54: Structural Pseudo-Classes, `nth-*`, `not-*`, Direct-Child `*:*` & Descendant `**:*` | `480x320` | **98.81%** | 96.68% | 0.248 | >= 98.5% | PASS |
 | `page_55_group_peer_relational` | Page 55: `group` / Named `group/<name>`, `peer` / Named `peer/<name>`, `has-*` & `in-*` | `480x320` | **98.84%** | 97.22% | 0.208 | >= 98.5% | PASS |
 | `page_56_native_tw_ergonomics` | Page 56: Native Iced `.tw(...)` Ergonomics (`button`, `text`, `container`, `checkbox`, `text_input`) | `480x320` | **98.77%** | 96.29% | 0.277 | >= 98.5% | PASS |
-| `page_57_pseudo_elements` | Page 57: Pseudo-Elements (`before:`, `after:`, `placeholder:`, `marker:`, `selection:`, `first-line:`, `first-letter:`) | `480x320` | **98.52%** | 96.28% | 0.414 | >= 98.5% | PASS |
+| `page_57_pseudo_elements` | Page 57: Pseudo-Elements (`before:`, `after:`, `placeholder:`, `marker:`, `selection:`, `first-line:`, `first-letter:`) | `480x320` | **98.86%** | 97.03% | 0.258 | >= 98.5% | PASS |
 | `page_58_aria_data_form_states` | Page 58: ARIA, Data Attributes, Group/Peer Combinators & Form States | `480x320` | **98.65%** | 96.91% | 0.234 | >= 98.5% | PASS |
-| `page_59_rtl_ltr_media_prefs` | Page 59: RTL/LTR Directionality, Logical Flipping & Media Preferences | `480x320` | **98.59%** | 97.04% | 0.306 | >= 98.5% | PASS |
+| `page_59_rtl_ltr_media_prefs` | Page 59: RTL/LTR Directionality, Logical Flipping & Media Preferences | `480x320` | **98.89%** | 97.51% | 0.204 | >= 98.5% | PASS |
 
-**Overall Mean Parity:** `98.91%` (tolerance match) / `91.85%` (exact 0-diff match) / `0.347` RGB MAE across all 60 fixture runs (Pages 1-59).
+**Overall Mean Parity:** `98.92%` (tolerance match) / `91.87%` (exact 0-diff match) / `0.343` RGB MAE across all 60 fixture runs (Pages 1-59).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -307,6 +307,6 @@
 - [x] Structural pseudo-classes (`first`, `last`, `only`, `odd`, `even`, `*-of-type`, `nth-*`, `nth-last-*`, `empty`), `not-*`, direct-child `*:*`, and all-descendant `**:*` (`page_54_structural_nth_child_star`) - **98.81%** (DONE)
 - [x] `group` / named `group/<name>` isolation, `peer` / named `peer/<name>` sibling propagation, `has-*`, and `in-*` (`page_55_group_peer_relational`) - **98.84%** (DONE)
 - [x] First-class native Iced `.tw(...)` widget ergonomics on `button`, `text`, `text_input`, `checkbox`, `container`, `scrollable`, `svg`, and `Element` (`page_56_native_tw_ergonomics`) - **98.77%** (DONE)
-- [x] Real rendered pseudo-elements: `before:`, `after:` (in-flow prefixes/badges + absolute overlays), `placeholder:`, `marker:`, `selection:`, `first-line:`, `first-letter:` (including `float-left` drop-caps), plus `file:` and `backdrop:` (`page_57_pseudo_elements`) - **98.52%** (DONE)
-- [x] Complete form states (`focus-within`, `checked`, `indeterminate`, `default`, `required`, `valid`, `invalid`, `in-range`, `out-of-range`, `placeholder-shown`, `autofill`, `read-only`, `open`, `inert`, `visited`, `target`, `enabled`), built-in + arbitrary `aria-*` / `aria-[...]:*`, `data-[...]:*`, and `group`/`peer`/`in`/`has`/`not` ARIA/data combinators (`page_58_aria_data_form_states`) - **98.65%** (DONE)
-- [x] `rtl:`/`ltr:` directionality with real W3C logical flipping (`ps`/`pe`, `ms`/`me`, `start`/`end`, `text-start`/`text-end`, `rounded-s`/`e`/`ss`/`se`/`es`/`ee`, `border-s`/`e`, `flex-row`, `float-start`/`end`, `clear-start`/`end`) plus media preferences (`motion-safe`/`reduce`, `contrast-more`/`less`, `forced-colors`, `portrait`/`landscape`, `print`, `noscript`, `starting`) (`page_59_rtl_ltr_media_prefs`) - **98.59%** (DONE)
+- [x] Real rendered pseudo-elements: `before:`, `after:` (automatic Tailwind v4 default `content: ""`, in-flow prefixes/badges + rounded-clipped absolute overlays), `placeholder:`, `marker:`, `selection:`, `first-line:`, `first-letter:` (including `float-left` drop-caps), plus `file:` and `backdrop:` (`page_57_pseudo_elements`) - **98.86%** (DONE)
+- [x] Complete form states (`focus-within`, `checked`, `indeterminate`, `default`, `required`, `valid`, `invalid`, `in-range`, `out-of-range`, `placeholder-shown`, `autofill`, `read-only`, `open`, `inert`, `visited`, `target`, `enabled`), strict `aria-*="true"` + arbitrary `aria-[...]:*`, bare `data-<name>:*` + bracketed `data-[...]:*`, and `group`/`peer`/`in`/`not-in`/`has`/`not` ARIA/data combinators (`page_58_aria_data_form_states`) - **98.65%** (DONE)
+- [x] `rtl:`/`ltr:` directionality with idempotent W3C logical flipping (`ps`/`pe`, `ms`/`me`, `start`/`end`, `text-start`/`text-end`, `rounded-s`/`e`/`ss`/`se`/`es`/`ee`, `border-s`/`e`, `scroll-ms`/`me`/`ps`/`pe`, `flex-row`, `float-start`/`end`, `clear-start`/`end`) plus media preferences (`motion-safe`/`reduce`, `contrast-more`/`less`, `forced-colors`, `portrait`/`landscape`, `print`, `noscript`, `starting`) (`page_59_rtl_ltr_media_prefs`) - **98.89%** (DONE)

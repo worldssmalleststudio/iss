@@ -402,6 +402,9 @@ pub enum VariantStorage {
     Static(&'static [VariantEntry]),
     Owned(Vec<VariantEntry>),
     StaticExt(&'static StaticExtendedVariants),
+    /// Resolved style retaining only pseudo-element entries from a static `.rodata` bundle
+    /// (zero heap allocations on `resolve_with_selector_ctx`).
+    StaticPseudoOnly(&'static StaticExtendedVariants),
     OwnedExt(Box<OwnedExtendedVariants>),
 }
 
@@ -409,7 +412,7 @@ impl VariantStorage {
     #[inline]
     pub fn as_slice(&self) -> &[VariantEntry] {
         match self {
-            Self::None => &[],
+            Self::None | Self::StaticPseudoOnly(_) => &[],
             Self::Static(s) => s,
             Self::Owned(v) => v.as_slice(),
             Self::StaticExt(e) => e.variants,
@@ -421,8 +424,21 @@ impl VariantStorage {
     pub fn extended_slice(&self) -> &[ExtendedVariantEntry] {
         match self {
             Self::None | Self::Static(_) | Self::Owned(_) => &[],
-            Self::StaticExt(e) => e.extended,
+            Self::StaticExt(e) | Self::StaticPseudoOnly(e) => e.extended,
             Self::OwnedExt(e) => e.extended.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub const fn is_static_pseudo_only(&self) -> bool {
+        matches!(self, Self::StaticPseudoOnly(_))
+    }
+
+    #[inline]
+    pub const fn static_ext_ref(&self) -> Option<&'static StaticExtendedVariants> {
+        match self {
+            Self::StaticExt(e) | Self::StaticPseudoOnly(e) => Some(e),
+            _ => None,
         }
     }
 
@@ -430,7 +446,7 @@ impl VariantStorage {
     pub fn markers(&self) -> &SelectorMarkers {
         match self {
             Self::None | Self::Static(_) | Self::Owned(_) => &SelectorMarkers::EMPTY,
-            Self::StaticExt(e) => &e.markers,
+            Self::StaticExt(e) | Self::StaticPseudoOnly(e) => &e.markers,
             Self::OwnedExt(e) => &e.markers,
         }
     }
@@ -472,11 +488,45 @@ impl VariantStorage {
                     markers: e.markers,
                 }));
             }
+            Self::StaticPseudoOnly(e) => {
+                let extended = e
+                    .extended
+                    .iter()
+                    .copied()
+                    .filter(|x| x.chain.contains_pseudo())
+                    .collect();
+                *self = Self::OwnedExt(Box::new(OwnedExtendedVariants {
+                    variants: Vec::new(),
+                    extended,
+                    markers: e.markers,
+                }));
+            }
             Self::OwnedExt(_) => {}
         }
         match self {
             Self::OwnedExt(e) => e,
             _ => unreachable!(),
+        }
+    }
+
+    #[inline]
+    pub fn from_pseudo_entries(
+        variants: Vec<VariantEntry>,
+        extended: Vec<ExtendedVariantEntry>,
+        markers: SelectorMarkers,
+    ) -> Self {
+        if extended.is_empty() && markers.is_empty() {
+            if variants.is_empty() {
+                Self::None
+            } else {
+                Self::Owned(variants)
+            }
+        } else {
+            Self::OwnedExt(Box::new(OwnedExtendedVariants {
+                variants,
+                extended,
+                markers,
+            }))
         }
     }
 
@@ -505,7 +555,7 @@ impl VariantStorage {
                 *self = Self::Owned(v);
             }
             Self::Owned(v) => v.push(entry),
-            Self::StaticExt(_) | Self::OwnedExt(_) => {
+            Self::StaticExt(_) | Self::StaticPseudoOnly(_) | Self::OwnedExt(_) => {
                 self.ensure_owned_ext().variants.push(entry);
             }
         }
@@ -525,7 +575,7 @@ impl VariantStorage {
                 *self = Self::Owned(v);
             }
             Self::Owned(v) => v.extend_from_slice(entries),
-            Self::StaticExt(_) | Self::OwnedExt(_) => {
+            Self::StaticExt(_) | Self::StaticPseudoOnly(_) | Self::OwnedExt(_) => {
                 self.ensure_owned_ext().variants.extend_from_slice(entries);
             }
         }

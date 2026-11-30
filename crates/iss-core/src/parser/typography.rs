@@ -125,7 +125,11 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
         .and_then(|s| s.strip_suffix(']'))
     {
         let val = decode_quoted_content(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_text_str(TextStrSlot::Content, &val);
+        if val.is_empty() {
+            style.push_op(StyleOp::ContentValue(ContentValue::Text));
+        } else {
+            style.set_text_str(TextStrSlot::Content, &val);
+        }
         return Ok(true);
     }
 

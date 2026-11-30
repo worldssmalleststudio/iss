@@ -8,7 +8,8 @@ use iced::Element;
 use crate::{
     box_tw, box_tw_state, col_tw, dir_ltr, dir_rtl, input_tw, list_item_tw, list_tw, palette,
     row_tw, text_tw, text_tw_state, tw, with_direction, with_media_prefs, AnimationPreset,
-    FlexDirection, IntoIss, IssContrast, IssDirection, IssNodeState, IssViewport, TextAlign,
+    FlexDirection, IntoIss, IssContrast, IssDirection, IssNodeState, IssViewport, NodeAttr,
+    PseudoElement, SelectorEvalContext, TextAlign,
 };
 
 #[test]
@@ -163,4 +164,64 @@ fn milestone18_pseudo_element_widgets_and_dir_scope_construct_cleanly() {
         ],
         tw!("gap-2"),
     ));
+}
+
+#[test]
+fn milestone18_opt_runtime_audit_default_content_bare_data_and_rtl_idempotency() {
+    // 1. Compile-time `tw!()` bare `data-*` shorthand matches runtime parser & evaluates cleanly
+    let bare_tw = tw!(
+        "bg-zinc-900 data-active:bg-sky-600 group-data-open:border-emerald-400 \
+         peer-data-error:text-rose-400 not-data-closed:rounded-lg"
+    );
+    let ctx = SelectorEvalContext::new()
+        .with_data_flag("active")
+        .with_group_attr(NodeAttr::data_flag("open"))
+        .with_peer_attr(NodeAttr::data_flag("error"));
+    let res = bare_tw.into_iss().resolve_with_selector_ctx(&ctx);
+    assert_eq!(res.as_style_ref().bg(), Some(palette::SKY_600));
+    assert_eq!(res.as_style_ref().border_color(), Some(palette::EMERALD_400));
+    assert_eq!(res.as_style_ref().text_color(), Some(palette::ROSE_400));
+
+    // 2. Tailwind v4 automatic `before:` default content renders without `before:content-['']`,
+    //    while `before:content-none` explicitly suppresses generation.
+    let auto_style = tw!("relative before:block before:w-2 before:h-2 before:bg-sky-400");
+    let host_eff = auto_style.into_iss().into_owned();
+    let gen = crate::pseudo::resolve_generated_pseudo_style(
+        &auto_style.into_iss(),
+        &host_eff,
+        PseudoElement::Before,
+        &SelectorEvalContext::new(),
+    );
+    assert!(gen.is_some(), "Tailwind v4 before:* must render without explicit content-['']");
+    assert_eq!(gen.unwrap().as_style_ref().bg(), Some(palette::SKY_400));
+
+    let none_style = tw!("relative before:content-none before:w-2 before:bg-sky-400");
+    let none_host = none_style.into_iss().into_owned();
+    let suppressed = crate::pseudo::resolve_generated_pseudo_style(
+        &none_style.into_iss(),
+        &none_host,
+        PseudoElement::Before,
+        &SelectorEvalContext::new(),
+    );
+    assert!(suppressed.is_none(), "before:content-none must suppress generated box");
+
+    // 3. RTL viewport resolution + nested `with_direction(Rtl)` never double-flips back to LTR.
+    let vp_rtl = IssViewport::new(800.0).with_direction(IssDirection::Rtl);
+    let pre_flipped = vp_rtl.resolve(tw!("ps-6 pe-2 border-s-4 border-s-sky-500 rounded-s-lg")).into_owned();
+    assert_eq!(pre_flipped.as_style_ref().resolved_padding(), [0.0, 24.0, 0.0, 8.0]);
+    let nested = with_direction(IssDirection::Rtl, || {
+        let (c, d, dr) = crate::selector_ctx::snapshot_current_selector_env(
+            iss_core::NodeStateFlags::NONE,
+            &[],
+            iss_core::NodeStateFlags::NONE,
+            &[],
+            false,
+        );
+        crate::selector_ctx::resolve_cascaded_style(&pre_flipped, &c, &d, &dr)
+    });
+    assert_eq!(
+        nested.as_style_ref().resolved_padding(),
+        [0.0, 24.0, 0.0, 8.0],
+        "Nested dir_rtl must not double-flip an already RTL-resolved style"
+    );
 }

@@ -455,7 +455,15 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn tab_size(mut self, n: u8) -> Self { self.push_op(StyleOp::TabSize(n)); self }
             #[inline] pub fn tab(mut self, n: u8) -> Self { self.push_op(StyleOp::TabSize(n)); self }
             #[inline] pub fn align_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::VerticalAlign(VerticalAlign::Px(px.to_px_raw()))); self }
-            #[inline] pub fn content_str(mut self, s: &str) -> Self { self.set_text_str(TextStrSlot::Content, s); self }
+            #[inline]
+            pub fn content_str(mut self, s: &str) -> Self {
+                if s.is_empty() {
+                    self.push_op(StyleOp::ContentValue(ContentValue::Text));
+                } else {
+                    self.set_text_str(TextStrSlot::Content, s);
+                }
+                self
+            }
             #[inline] pub fn content(self, s: &str) -> Self { self.content_str(s) }
 
             // Section 10: Tables parameterized builders
@@ -715,8 +723,8 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn scroll_mr(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b0010, px: u.to_px() }); self }
             #[inline] pub fn scroll_mb(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b0100, px: u.to_px() }); self }
             #[inline] pub fn scroll_ml(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b1000, px: u.to_px() }); self }
-            #[inline] pub fn scroll_ms(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b1000, px: u.to_px() }); self }
-            #[inline] pub fn scroll_me(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0b0010, px: u.to_px() }); self }
+            #[inline] pub fn scroll_ms(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0x10 | 0b1000, px: u.to_px() }); self }
+            #[inline] pub fn scroll_me(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollMargin { mask: 0x20 | 0b0010, px: u.to_px() }); self }
             #[inline] pub fn scroll_p(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1111, px: u.to_px() }); self }
             #[inline] pub fn scroll_p_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1111, px: px.to_px_raw() }); self }
             #[inline] pub fn scroll_px(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1010, px: u.to_px() }); self }
@@ -727,8 +735,8 @@ macro_rules! impl_typography_motion_builders {
             #[inline] pub fn scroll_pr(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b0010, px: u.to_px() }); self }
             #[inline] pub fn scroll_pb(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b0100, px: u.to_px() }); self }
             #[inline] pub fn scroll_pl(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1000, px: u.to_px() }); self }
-            #[inline] pub fn scroll_ps(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b1000, px: u.to_px() }); self }
-            #[inline] pub fn scroll_pe(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0b0010, px: u.to_px() }); self }
+            #[inline] pub fn scroll_ps(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0x10 | 0b1000, px: u.to_px() }); self }
+            #[inline] pub fn scroll_pe(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::ScrollPadding { mask: 0x20 | 0b0010, px: u.to_px() }); self }
 
             // Glass presets
             #[inline] pub fn glass_sheet_dark(mut self) -> Self { let _ = apply_glass_preset_sink(&mut self, "glass-sheet-dark"); self }

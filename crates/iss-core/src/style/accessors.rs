@@ -368,7 +368,9 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn hyphens(&self) -> Option<Hyphens> { self.typo().and_then(|t| t.hyphens) }
     #[inline]
-    pub fn content_value(&self) -> Option<ContentValue> { self.typo().and_then(|t| t.content) }
+    pub fn content_value(&self) -> Option<ContentValue> {
+        self.hot().flags.content_value().or_else(|| self.typo().and_then(|t| t.content))
+    }
     #[inline]
     pub fn content_str(&self) -> Option<&str> {
         if matches!(self.content_value(), Some(ContentValue::Text)) {
@@ -873,7 +875,7 @@ impl IssStyle {
     #[inline] pub fn get_list_style_type_custom(&self) -> Option<&str> { self.typo.strings_ref().and_then(|s| s.get(TextStrSlot::ListStyleTypeCustom)) }
     #[inline] pub fn get_list_style_image_custom(&self) -> Option<&str> { self.typo.strings_ref().and_then(|s| s.get(TextStrSlot::ListStyleImage)) }
     #[inline] pub fn get_content_str(&self) -> Option<&str> {
-        if matches!(self.typo.as_ref().and_then(|t| t.content), Some(ContentValue::Text)) {
+        if matches!(self.as_style_ref().content_value(), Some(ContentValue::Text)) {
             Some(self.typo.strings_ref().and_then(|s| s.get(TextStrSlot::Content)).unwrap_or(""))
         } else {
             None

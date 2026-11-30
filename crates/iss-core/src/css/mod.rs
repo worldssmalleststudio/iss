@@ -466,9 +466,18 @@ impl<'a> StyleRef<'a> {
                     sub.apply_op_raw(crate::style::StyleOp::BorderColorKeyword(kw));
                 }
             }
-            let decls = sub.to_inline_css();
+            let mut decls = sub.to_inline_css();
             if decls.is_empty() {
                 continue;
+            }
+            // Tailwind CSS v4 automatically sets `content: ""` on `before:` / `after:` unless
+            // explicitly overridden (e.g. `before:content-['...']` or `before:content-none`).
+            if matches!(
+                chain.pseudo_element(),
+                Some(crate::style::PseudoElement::Before | crate::style::PseudoElement::After)
+            ) && sub.as_style_ref().content_value().is_none()
+            {
+                decls = format!(r#"content: ""; {decls}"#);
             }
             let sel = crate::style::format_selector_css(scope_selector, key, &chain);
             let body = if key.has_important() {

@@ -366,6 +366,7 @@ impl SelectorEvalContext {
         self
     }
 
+    #[inline]
     fn matches_self_simple_state(&self, st: SimpleState) -> bool {
         match st {
             SimpleState::First => self.child_pos.is_some_and(ChildPosition::is_first),
@@ -440,6 +441,7 @@ impl SelectorEvalContext {
         }
     }
 
+    #[inline]
     fn state_matches_flags(st: SimpleState, self_f: NodeStateFlags, desc_f: NodeStateFlags) -> bool {
         match st {
             SimpleState::FocusWithin => {
@@ -470,10 +472,12 @@ impl SelectorEvalContext {
             .any(|t| t.as_str() == raw || t.as_str() == cleaned)
     }
 
+    #[inline]
     fn matches_attr_slice(kind: AttrKind, expr: &str, attrs: &[NodeAttr]) -> bool {
         attrs.iter().any(|a| a.matches(kind, expr))
     }
 
+    #[inline]
     fn matches_named_attr_slice(
         kind: AttrKind,
         expr: &str,
@@ -485,6 +489,7 @@ impl SelectorEvalContext {
             .any(|(n, a)| n.as_str() == name && a.matches(kind, expr))
     }
 
+    #[inline]
     fn matches_attr_target(
         &self,
         kind: AttrKind,
@@ -502,6 +507,9 @@ impl SelectorEvalContext {
                 !Self::matches_attr_slice(kind, expr, &self.descendant_attrs)
             }
             AttrTarget::InAncestor => Self::matches_attr_slice(kind, expr, &self.ancestor_attrs),
+            AttrTarget::NotInAncestor => {
+                !Self::matches_attr_slice(kind, expr, &self.ancestor_attrs)
+            }
             AttrTarget::Group => {
                 if name.is_empty() {
                     Self::matches_attr_slice(kind, expr, &self.group_attrs)
@@ -533,6 +541,7 @@ impl SelectorEvalContext {
         }
     }
 
+    #[inline]
     fn matches_media(&self, pref: MediaPref) -> bool {
         match pref {
             MediaPref::Rtl => self.direction.is_rtl(),
@@ -556,9 +565,10 @@ impl SelectorEvalContext {
         }
     }
 
-    /// Evaluates one [`SelectorAtom`] against this context.
-    pub fn matches_atom(&self, atom: SelectorAtom) -> bool {
-        match atom {
+    /// Evaluates one [`SelectorAtom`] against this context (borrowing to avoid 36 B value copies).
+    #[inline]
+    pub fn matches_atom_ref(&self, atom: &SelectorAtom) -> bool {
+        match *atom {
             SelectorAtom::Structural(st) => self.matches_self_simple_state(st),
             SelectorAtom::NthChild(ab) => self
                 .child_pos
@@ -572,35 +582,35 @@ impl SelectorEvalContext {
             SelectorAtom::NthLastOfType(ab) => self
                 .child_pos
                 .is_some_and(|p| ab.matches_1based(p.type_last_pos_1based())),
-            SelectorAtom::Group { state, name } => {
+            SelectorAtom::Group { state, ref name } => {
                 let (gs, gd) = self.group_states_for_str(name.as_str());
                 Self::state_matches_flags(state, gs, gd)
             }
-            SelectorAtom::GroupHas { state, name } => {
+            SelectorAtom::GroupHas { state, ref name } => {
                 let (_, gd) = self.group_states_for_str(name.as_str());
                 gd.contains(state.to_flag())
             }
-            SelectorAtom::GroupHasArbitrary { raw, name } => {
+            SelectorAtom::GroupHasArbitrary { ref raw, ref name } => {
                 let (_, gd) = self.group_states_for_str(name.as_str());
                 Self::arbitrary_matches_states(raw.as_str(), gd, &self.descendant_tokens)
             }
-            SelectorAtom::GroupNot { state, name } => {
+            SelectorAtom::GroupNot { state, ref name } => {
                 let (gs, gd) = self.group_states_for_str(name.as_str());
                 !Self::state_matches_flags(state, gs, gd)
             }
-            SelectorAtom::Peer { state, name } => {
+            SelectorAtom::Peer { state, ref name } => {
                 let (ps, pd) = self.peer_states_for_str(name.as_str());
                 Self::state_matches_flags(state, ps, pd)
             }
-            SelectorAtom::PeerHas { state, name } => {
+            SelectorAtom::PeerHas { state, ref name } => {
                 let (_, pd) = self.peer_states_for_str(name.as_str());
                 pd.contains(state.to_flag())
             }
-            SelectorAtom::PeerHasArbitrary { raw, name } => {
+            SelectorAtom::PeerHasArbitrary { ref raw, ref name } => {
                 let (_, pd) = self.peer_states_for_str(name.as_str());
                 Self::arbitrary_matches_states(raw.as_str(), pd, &self.descendant_tokens)
             }
-            SelectorAtom::PeerNot { state, name } => {
+            SelectorAtom::PeerNot { state, ref name } => {
                 let (ps, pd) = self.peer_states_for_str(name.as_str());
                 !Self::state_matches_flags(state, ps, pd)
             }
@@ -610,11 +620,11 @@ impl SelectorEvalContext {
             | SelectorAtom::Pseudo(_) => false,
             SelectorAtom::SelfState(st) => self.matches_self_simple_state(st),
             SelectorAtom::NotState(st) => !self.matches_self_simple_state(st),
-            SelectorAtom::NotGroup { state, name } => {
+            SelectorAtom::NotGroup { state, ref name } => {
                 let (gs, gd) = self.group_states_for_str(name.as_str());
                 !Self::state_matches_flags(state, gs, gd)
             }
-            SelectorAtom::NotPeer { state, name } => {
+            SelectorAtom::NotPeer { state, ref name } => {
                 let (ps, pd) = self.peer_states_for_str(name.as_str());
                 !Self::state_matches_flags(state, ps, pd)
             }
@@ -632,49 +642,73 @@ impl SelectorEvalContext {
                 .child_pos
                 .is_none_or(|p| !ab.matches_1based(p.type_last_pos_1based())),
             SelectorAtom::NotHas(st) => !self.descendant_states.contains(st.to_flag()),
-            SelectorAtom::NotArbitrary(raw) => !Self::arbitrary_matches_states(
+            SelectorAtom::NotArbitrary(ref raw) => !Self::arbitrary_matches_states(
                 raw.as_str(),
                 self.self_states,
                 &self.ancestor_tokens,
             ),
             SelectorAtom::HasState(st) => self.descendant_states.contains(st.to_flag()),
-            SelectorAtom::HasArbitrary(raw) => Self::arbitrary_matches_states(
+            SelectorAtom::HasArbitrary(ref raw) => Self::arbitrary_matches_states(
                 raw.as_str(),
                 self.descendant_states,
                 &self.descendant_tokens,
             ),
             SelectorAtom::InState(st) => self.matches_in_state(st),
-            SelectorAtom::InArbitrary(raw) => Self::arbitrary_matches_states(
+            SelectorAtom::InArbitrary(ref raw) => Self::arbitrary_matches_states(
                 raw.as_str(),
                 self.ancestor_states,
                 &self.ancestor_tokens,
             ),
-            SelectorAtom::Attr { kind, target, expr } => {
-                self.matches_attr_target(kind, target, expr.as_str(), "")
-            }
+            SelectorAtom::Attr {
+                kind,
+                target,
+                ref expr,
+            } => self.matches_attr_target(kind, target, expr.as_str(), ""),
             SelectorAtom::NamedAttr {
                 kind,
                 target,
-                expr,
-                name,
+                ref expr,
+                ref name,
             } => self.matches_attr_target(kind, target, expr.as_str(), name.as_str()),
             SelectorAtom::Media(pref) => self.matches_media(pref),
         }
     }
 
+    /// Evaluates one [`SelectorAtom`] against this context.
+    #[inline]
+    pub fn matches_atom(&self, atom: SelectorAtom) -> bool {
+        self.matches_atom_ref(&atom)
+    }
+
     /// Evaluates every atom in a [`SelectorChain`] (logical AND across stacked variants).
+    #[inline]
     pub fn matches_chain(&self, chain: &SelectorChain) -> bool {
-        if chain.is_empty() {
-            return true;
+        match chain.len {
+            0 => true,
+            1 => match &chain.atoms[0] {
+                Some(a) => self.matches_atom_ref(a),
+                None => true,
+            },
+            n => chain.atoms[..n as usize].iter().all(|opt| match opt {
+                Some(a) => self.matches_atom_ref(a),
+                None => true,
+            }),
         }
-        chain.iter().all(|a| self.matches_atom(a))
     }
 
     /// Evaluates every non-pseudo atom in a [`SelectorChain`] (used when resolving pseudo-elements).
+    #[inline]
     pub fn matches_chain_ignoring_pseudo(&self, chain: &SelectorChain) -> bool {
-        chain.iter().all(|a| match a {
-            SelectorAtom::Pseudo(_) => true,
-            other => self.matches_atom(other),
+        let n = chain.len as usize;
+        if n <= 1 {
+            return match &chain.atoms[0] {
+                Some(SelectorAtom::Pseudo(_)) | None => true,
+                Some(other) => self.matches_atom_ref(other),
+            };
+        }
+        chain.atoms[..n].iter().all(|opt| match opt {
+            Some(SelectorAtom::Pseudo(_)) | None => true,
+            Some(other) => self.matches_atom_ref(other),
         })
     }
 }

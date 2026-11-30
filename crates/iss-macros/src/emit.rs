@@ -868,10 +868,15 @@ fn emit_selector_chain(chain: SelectorChain) -> String {
             None => String::from("None"),
         })
         .collect();
+    let pseudo = match chain.pseudo {
+        Some(p) => format!("Some(_i::PseudoElement::{p:?})"),
+        None => String::from("None"),
+    };
     format!(
-        "_i::SelectorChain{{atoms:[{}],len:{}}}",
+        "_i::SelectorChain{{atoms:[{}],len:{},pseudo:{}}}",
         atoms.join(","),
-        chain.len
+        chain.len,
+        pseudo
     )
 }
 
@@ -984,16 +989,45 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
         }
         (l, g, b, bo, e, fi, tr, m, ia) => {
             let mut full_fields: Vec<String> = Vec::new();
-            if let Some(v) = l { full_fields.push(format!("layout:{}", emit_cold_layout_val(v))); }
-            if let Some(v) = g { full_fields.push(format!("grid:{}", emit_cold_grid(v))); }
-            if let Some(v) = b { full_fields.push(format!("bg:{}", emit_cold_bg(v))); }
-            if let Some(v) = bo { full_fields.push(format!("border:{}", emit_cold_border(v))); }
-            if let Some(v) = e { full_fields.push(format!("effects:{}", emit_cold_effects(v))); }
-            if let Some(v) = fi { full_fields.push(format!("filters:{}", emit_cold_filters(v))); }
-            if let Some(v) = tr { full_fields.push(format!("transforms:{}", emit_cold_transforms(v))); }
-            if let Some(v) = m { full_fields.push(format!("motion:{}", emit_cold_motion(v))); }
-            if let Some(v) = ia { full_fields.push(format!("interactivity:{}", emit_cold_interactivity(v))); }
-            if full_fields.len() == 9 {
+            let mut present: u16 = 0;
+            if let Some(v) = l {
+                present |= ColdFull::LAYOUT;
+                full_fields.push(format!("layout:{}", emit_cold_layout_val(v)));
+            }
+            if let Some(v) = g {
+                present |= ColdFull::GRID;
+                full_fields.push(format!("grid:{}", emit_cold_grid(v)));
+            }
+            if let Some(v) = b {
+                present |= ColdFull::BG;
+                full_fields.push(format!("bg:{}", emit_cold_bg(v)));
+            }
+            if let Some(v) = bo {
+                present |= ColdFull::BORDER;
+                full_fields.push(format!("border:{}", emit_cold_border(v)));
+            }
+            if let Some(v) = e {
+                present |= ColdFull::EFFECTS;
+                full_fields.push(format!("effects:{}", emit_cold_effects(v)));
+            }
+            if let Some(v) = fi {
+                present |= ColdFull::FILTERS;
+                full_fields.push(format!("filters:{}", emit_cold_filters(v)));
+            }
+            if let Some(v) = tr {
+                present |= ColdFull::TRANSFORMS;
+                full_fields.push(format!("transforms:{}", emit_cold_transforms(v)));
+            }
+            if let Some(v) = m {
+                present |= ColdFull::MOTION;
+                full_fields.push(format!("motion:{}", emit_cold_motion(v)));
+            }
+            if let Some(v) = ia {
+                present |= ColdFull::INTERACTIVITY;
+                full_fields.push(format!("interactivity:{}", emit_cold_interactivity(v)));
+            }
+            full_fields.insert(0, format!("present:{present}"));
+            if full_fields.len() == 10 {
                 fields.push(format!(
                     "cold:_i::StaticCold::Full(&_i::ColdFull{{{}}})",
                     full_fields.join(",")
@@ -1026,10 +1060,24 @@ pub(super) fn emit_compiled_style(s: &IssStyle) -> String {
         fields.push(format!("variants:{}", emit_variants(variants)));
     }
     if has_ext {
+        let ext_slice = s.variants.extended_slice();
+        let mut pseudo_mask: u16 = 0;
+        let mut first_pseudo: usize = ext_slice.len();
+        let mut last_non_pseudo: usize = 0;
+        for (idx, e) in ext_slice.iter().enumerate() {
+            if let Some(p) = e.chain.pseudo {
+                pseudo_mask |= 1u16 << (p as u8);
+                if idx < first_pseudo {
+                    first_pseudo = idx;
+                }
+            } else {
+                last_non_pseudo = idx + 1;
+            }
+        }
         fields.push(format!(
-            "ext_variants:Some(&_i::StaticExtendedVariants{{variants:{},extended:{},markers:{}}})",
+            "ext_variants:Some(&_i::StaticExtendedVariants{{variants:{},extended:{},markers:{},pseudo_mask:{pseudo_mask},first_pseudo:{first_pseudo},last_non_pseudo:{last_non_pseudo}}})",
             emit_variants(variants),
-            emit_extended_variants(s.variants.extended_slice()),
+            emit_extended_variants(ext_slice),
             emit_selector_markers(s.variants.markers()),
         ));
     }

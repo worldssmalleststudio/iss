@@ -516,9 +516,9 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
         } else if let Some(r) = after.strip_prefix("l-") {
             (0b1000u8, r)
         } else if let Some(r) = after.strip_prefix("s-") {
-            (0b1000u8, r)
+            (0x10 | 0b1000u8, r)
         } else if let Some(r) = after.strip_prefix("e-") {
-            (0b0010u8, r)
+            (0x20 | 0b0010u8, r)
         } else if let Some(r) = after.strip_prefix("bs-") {
             (0b0001u8, r)
         } else if let Some(r) = after.strip_prefix("be-") {
@@ -549,9 +549,9 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
             } else if let Some(r) = after.strip_prefix("l-") {
                 (0b1000u8, r)
             } else if let Some(r) = after.strip_prefix("s-") {
-                (0b1000u8, r)
+                (0x10 | 0b1000u8, r)
             } else if let Some(r) = after.strip_prefix("e-") {
-                (0b0010u8, r)
+                (0x20 | 0b0010u8, r)
             } else if let Some(r) = after.strip_prefix("bs-") {
                 (0b0001u8, r)
             } else if let Some(r) = after.strip_prefix("be-") {

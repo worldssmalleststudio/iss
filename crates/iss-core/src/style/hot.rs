@@ -987,20 +987,46 @@ impl IssStyle {
 
     #[inline]
     pub fn recompute_features(&mut self) {
-        let mut f = compute_features_all(
-            &self.hot,
-            self.cold.as_ref(),
-            self.cold.grid_ref(),
-            self.cold.bg_ref(),
-            self.cold.border_ref(),
-            self.cold.effects_ref(),
-            self.cold.filters_ref(),
-            self.cold.transforms_ref(),
-            self.cold.motion_ref(),
-            self.cold.interactivity_ref(),
-            self.typo.as_ref(),
-        );
-        if self.variants.has_extended_or_markers() {
+        let mut f = if self.typo.as_ref().is_none() {
+            match &self.cold {
+                ColdStorage::None => compute_features_hot_layout(&self.hot, None),
+                ColdStorage::Static(l) => compute_features_hot_layout(&self.hot, Some(l)),
+                ColdStorage::Owned(l) => compute_features_hot_layout(&self.hot, Some(l)),
+                _ => compute_features_all(
+                    &self.hot,
+                    self.cold.as_ref(),
+                    self.cold.grid_ref(),
+                    self.cold.bg_ref(),
+                    self.cold.border_ref(),
+                    self.cold.effects_ref(),
+                    self.cold.filters_ref(),
+                    self.cold.transforms_ref(),
+                    self.cold.motion_ref(),
+                    self.cold.interactivity_ref(),
+                    None,
+                ),
+            }
+        } else {
+            compute_features_all(
+                &self.hot,
+                self.cold.as_ref(),
+                self.cold.grid_ref(),
+                self.cold.bg_ref(),
+                self.cold.border_ref(),
+                self.cold.effects_ref(),
+                self.cold.filters_ref(),
+                self.cold.transforms_ref(),
+                self.cold.motion_ref(),
+                self.cold.interactivity_ref(),
+                self.typo.as_ref(),
+            )
+        };
+        if self.variants.is_static_pseudo_only() {
+            f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
+            if !self.variants.markers().is_empty() {
+                f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
+            }
+        } else if self.variants.has_extended_or_markers() {
             f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
             if self
                 .variants

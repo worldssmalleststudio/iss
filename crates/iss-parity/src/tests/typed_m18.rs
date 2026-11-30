@@ -44,11 +44,11 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                 vec![
                     text_tw("Before / After", tw!("text-xs font-semibold text-zinc-400")).into(),
                     box_tw(
-                        text_tw("Accent Bar", tw!("text-xs font-semibold text-zinc-100")),
-                        tw!("relative w-full pl-3.5 pr-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden before:content-[''] before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-sky-500 before:rounded-l-lg"),
+                        text_tw("Accent", tw!("text-xs font-semibold text-zinc-100")),
+                        tw!("relative w-full pl-3.5 pr-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-sky-500"),
                     ),
                     box_tw(
-                        text_tw("Featured", tw!("text-xs font-semibold text-white")),
+                        text_tw("Badge", tw!("text-xs font-semibold text-white")),
                         tw!("w-full px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg items-center gap-2 before:content-['+'] before:text-amber-400 before:text-xs before:font-bold after:content-['NEW'] after:text-xs after:font-bold after:text-emerald-400"),
                     ),
                 ],
@@ -84,8 +84,8 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                     ),
                     list_tw(
                         vec![
-                            list_item_tw("First", tw!("text-xs text-zinc-200")),
-                            list_item_tw("Second", tw!("text-xs text-zinc-200")),
+                            list_item_tw("One", tw!("text-xs text-zinc-200")),
+                            list_item_tw("Two", tw!("text-xs text-zinc-200")),
                         ],
                         tw!("list-decimal pl-5 gap-1 text-xs text-zinc-200 marker:text-emerald-400 marker:font-bold"),
                     ),
@@ -96,7 +96,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                 vec![
                     text_tw("Drop Cap", tw!("text-xs font-semibold text-zinc-400")).into(),
                     text_tw(
-                        "Editorial lead wraps around the drop cap cleanly.",
+                        "Editorial lead wraps.",
                         tw!("w-full text-xs leading-4 text-zinc-300 first-line:uppercase first-line:text-white first-letter:text-3xl first-letter:leading-none first-letter:font-bold first-letter:text-sky-400 first-letter:mr-2 first-letter:float-left"),
                     )
                     .into(),
@@ -113,7 +113,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                 vec![
                     text_tw("Before / After", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
                     box_tw(
-                        text_tw("Accent Bar", style().text_xs().font_semibold().text_color(palette::ZINC_100)),
+                        text_tw("Accent", style().text_xs().font_semibold().text_color(palette::ZINC_100)),
                         style()
                             .relative()
                             .w_full()
@@ -125,10 +125,10 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                             .border_color(palette::ZINC_800)
                             .rounded_lg()
                             .overflow_hidden()
-                            .before(|s| s.content("").absolute().inset_y(0).left(0).w(1).bg(palette::SKY_500).rounded_l_lg()),
+                            .before(|s| s.absolute().inset_y(0).left(0).w(1).bg(palette::SKY_500)),
                     ),
                     box_tw(
-                        text_tw("Featured", style().text_xs().font_semibold().text_color(palette::WHITE)),
+                        text_tw("Badge", style().text_xs().font_semibold().text_color(palette::WHITE)),
                         style()
                             .w_full()
                             .px(2.5)
@@ -202,8 +202,8 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                     ),
                     list_tw(
                         vec![
-                            list_item_tw("First", style().text_xs().text_color(palette::ZINC_200)),
-                            list_item_tw("Second", style().text_xs().text_color(palette::ZINC_200)),
+                            list_item_tw("One", style().text_xs().text_color(palette::ZINC_200)),
+                            list_item_tw("Two", style().text_xs().text_color(palette::ZINC_200)),
                         ],
                         style()
                             .list_decimal()
@@ -220,7 +220,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                 vec![
                     text_tw("Drop Cap", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
                     text_tw(
-                        "Editorial lead wraps around the drop cap cleanly.",
+                        "Editorial lead wraps.",
                         style()
                             .w_full()
                             .text_xs()
@@ -402,9 +402,9 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                 ),
                 row_tw(
                     vec![
-                        box_tw(text_tw("1", style().text_xs().font_bold().text_color(palette::WHITE)), style().px(2).py(1).rounded_md().bg(palette::SKY_600)),
-                        box_tw(text_tw("2", style().text_xs().font_bold().text_color(palette::WHITE)), style().px(2).py(1).rounded_md().bg(palette::EMERALD_600).ms(4)),
-                        box_tw(text_tw("3", style().text_xs().font_bold().text_color(palette::WHITE)), style().px(2).py(1).rounded_md().bg(palette::AMBER_600)),
+                        box_tw(text_tw("1", style().text_xs().font_bold().text_color(palette::WHITE)), style().w(6).h(6).items_center().justify_center().rounded_md().bg(palette::SKY_600)),
+                        box_tw(text_tw("2", style().text_xs().font_bold().text_color(palette::WHITE)), style().w(6).h(6).items_center().justify_center().rounded_md().bg(palette::EMERALD_600).ms(4)),
+                        box_tw(text_tw("3", style().text_xs().font_bold().text_color(palette::WHITE)), style().w(6).h(6).items_center().justify_center().rounded_md().bg(palette::AMBER_600)),
                     ],
                     style().w_full().flex_row().gap(1.5).items_center(),
                 ),
@@ -426,7 +426,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
             grid_tw(
                 vec![
                     dir_ltr(logical_card_typed("LTR Flow")),
-                    dir_rtl(logical_card_typed("RTL Flipped")),
+                    dir_rtl(logical_card_typed("RTL Flow")),
                 ],
                 style().w_full().flex_1().grid_cols(2).gap(2.5).items_stretch(),
             ),
@@ -434,7 +434,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                 vec![
                     col_tw(
                         vec![
-                            text_tw("Motion + Contrast", style().text_xs().font_semibold().text_color(palette::WHITE)).into(),
+                            text_tw("Contrast", style().text_xs().font_semibold().text_color(palette::WHITE)).into(),
                             row_tw(
                                 vec![
                                     box_tw(Space::new(0, 0), vp_port.with_animation_time(1.0).resolve(anim_style())),
@@ -447,7 +447,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                     ),
                     col_tw(
                         vec![
-                            text_tw("Forced Colors", style().text_xs().font_semibold().text_color(palette::WHITE)).into(),
+                            text_tw("Forced", style().text_xs().font_semibold().text_color(palette::WHITE)).into(),
                             row_tw(
                                 vec![
                                     box_tw(Space::new(0, 0), vp_land.with_animation_time(1.0).resolve(anim_style())),

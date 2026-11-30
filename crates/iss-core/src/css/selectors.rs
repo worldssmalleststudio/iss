@@ -47,6 +47,7 @@ fn push_attr_atom(
         AttrTarget::HasDescendant => target_suffixes.push(format!(":has({attr})")),
         AttrTarget::NotHasDescendant => target_suffixes.push(format!(":not(:has({attr}))")),
         AttrTarget::InAncestor => ancestor_prefixes.push(format!(":where({attr}) ")),
+        AttrTarget::NotInAncestor => target_suffixes.push(format!(":not(:where({attr}) *)")),
         AttrTarget::Group => {
             let g = if name.is_empty() {
                 String::from(".group")

@@ -452,19 +452,33 @@ impl<'a> StyleRef<'a> {
                 };
                 decls.push(format!("scrollbar-gutter: {s}"));
             }
+            let lbits = self
+                .cold()
+                .filter(|c| !c.rtl_flipped())
+                .map_or(0, crate::style::ColdLayout::logical_bits);
             if ia.has_scroll_margin() {
                 let sm = ia.scroll_margin_px();
                 if let Some(v) = sm[0] {
                     decls.push(format!("scroll-margin-top: {}", fmt_px(v)));
                 }
                 if let Some(v) = sm[1] {
-                    decls.push(format!("scroll-margin-right: {}", fmt_px(v)));
+                    let prop = if (lbits & crate::style::ColdLayout::LOGICAL_SCROLL_M_END_BIT) != 0 {
+                        "scroll-margin-inline-end"
+                    } else {
+                        "scroll-margin-right"
+                    };
+                    decls.push(format!("{prop}: {}", fmt_px(v)));
                 }
                 if let Some(v) = sm[2] {
                     decls.push(format!("scroll-margin-bottom: {}", fmt_px(v)));
                 }
                 if let Some(v) = sm[3] {
-                    decls.push(format!("scroll-margin-left: {}", fmt_px(v)));
+                    let prop = if (lbits & crate::style::ColdLayout::LOGICAL_SCROLL_M_START_BIT) != 0 {
+                        "scroll-margin-inline-start"
+                    } else {
+                        "scroll-margin-left"
+                    };
+                    decls.push(format!("{prop}: {}", fmt_px(v)));
                 }
             }
             if ia.has_scroll_padding() {
@@ -473,13 +487,23 @@ impl<'a> StyleRef<'a> {
                     decls.push(format!("scroll-padding-top: {}", fmt_px(v)));
                 }
                 if let Some(v) = sp[1] {
-                    decls.push(format!("scroll-padding-right: {}", fmt_px(v)));
+                    let prop = if (lbits & crate::style::ColdLayout::LOGICAL_SCROLL_P_END_BIT) != 0 {
+                        "scroll-padding-inline-end"
+                    } else {
+                        "scroll-padding-right"
+                    };
+                    decls.push(format!("{prop}: {}", fmt_px(v)));
                 }
                 if let Some(v) = sp[2] {
                     decls.push(format!("scroll-padding-bottom: {}", fmt_px(v)));
                 }
                 if let Some(v) = sp[3] {
-                    decls.push(format!("scroll-padding-left: {}", fmt_px(v)));
+                    let prop = if (lbits & crate::style::ColdLayout::LOGICAL_SCROLL_P_START_BIT) != 0 {
+                        "scroll-padding-inline-start"
+                    } else {
+                        "scroll-padding-left"
+                    };
+                    decls.push(format!("{prop}: {}", fmt_px(v)));
                 }
             }
             if let Some(ssa) = ia.scroll_snap_align() {

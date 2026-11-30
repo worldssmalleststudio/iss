@@ -4,8 +4,9 @@
 
 use crate::palette;
 use crate::style::{
-    AnimationPreset, ContentValue, FlexDirection, IssContrast, IssDirection, IssStyle,
-    NodeStateFlags, PseudoElement, SelectorEvalContext, TextAlign, ViewportResolveCtx,
+    AnimationPreset, Clear, ContentValue, FlexDirection, Float, IssContrast, IssDirection,
+    IssStyle, NodeAttr, NodeStateFlags, PseudoElement, SelectorEvalContext, TextAlign,
+    ViewportResolveCtx,
 };
 use crate::parse_classes;
 
@@ -265,4 +266,148 @@ fn rtl_logical_flipping_idempotency_and_media_preferences() {
     assert!(media_css.contains("@media print"), "{media_css}");
     assert!(media_css.contains("@media (scripting: none)"), "{media_css}");
     assert!(media_css.contains("@starting-style"), "{media_css}");
+}
+
+#[test]
+fn milestone18_opt_tailwind_v4_discrepancy_audit() {
+    // 1. Bare Tailwind v4 `data-<name>:*` shorthand + relational combinators alongside bracketed `data-[...]:*`
+    let bare = parse_classes(
+        "bg-zinc-900 data-active:bg-sky-500 data-open:block data-disabled:opacity-50 \
+         group-data-open:text-white group-data-open/menu:border-sky-400 \
+         peer-data-active:bg-emerald-700 in-data-open:rounded-xl not-in-data-closed:p-2 \
+         has-data-active:border-amber-400 not-data-open:text-zinc-400 data-[state=open]:border-2",
+    )
+    .unwrap();
+    let bare_typed = IssStyle::new()
+        .bg(palette::ZINC_900)
+        .data("active", |s| s.bg(palette::SKY_500))
+        .data("open", |s| s.block())
+        .data("disabled", |s| s.opacity(50))
+        .group_data("open", |s| s.text_color(palette::WHITE))
+        .group_data_named("open", "menu", |s| s.border_color(palette::SKY_400))
+        .peer_data("active", |s| s.bg(palette::EMERALD_700))
+        .in_data("open", |s| s.rounded_xl())
+        .not_in_data("closed", |s| s.p(2))
+        .has_data("active", |s| s.border_color(palette::AMBER_400))
+        .not_data("open", |s| s.text_color(palette::ZINC_400))
+        .data("state=open", |s| s.border_2());
+    assert_eq!(bare, bare_typed);
+
+    let mut ctx = SelectorEvalContext::new()
+        .with_data_flag("active")
+        .with_data("state", "open")
+        .with_group_attr(NodeAttr::data_flag("open"))
+        .with_peer_attr(NodeAttr::data_flag("active"))
+        .with_ancestor_attr(NodeAttr::data_flag("open"))
+        .with_descendant_attr(NodeAttr::data_flag("active"));
+    ctx.push_named_group_attrs("menu", &[NodeAttr::data_flag("open")]);
+    let res = bare.resolve_with_selector_ctx(&ctx);
+    assert_eq!(res.as_style_ref().bg(), Some(palette::EMERALD_700));
+    assert_eq!(res.as_style_ref().text_color(), Some(palette::ZINC_400));
+    assert_eq!(res.as_style_ref().border_color(), Some(palette::AMBER_400));
+    assert_eq!(res.as_style_ref().resolved_padding(), [8.0; 4]);
+    assert_eq!(res.as_style_ref().uniform_border_width(), Some(2.0));
+
+    let bare_css = bare.to_css_rules(".d").join("\n");
+    assert!(bare_css.contains(".d[data-active]"), "{bare_css}");
+    assert!(bare_css.contains(".group[data-open] .d"), "{bare_css}");
+    assert!(bare_css.contains(".group\\/menu[data-open] .d"), "{bare_css}");
+    assert!(bare_css.contains(".peer[data-active] ~ .d"), "{bare_css}");
+    assert!(bare_css.contains(":not(:where([data-closed]) *)"), "{bare_css}");
+
+    // 2. Strict `aria-*` ="true" matching (rejects "false") + `not-aria-*` / `has-aria-*`
+    let aria_s = parse_classes(
+        "bg-zinc-900 aria-expanded:bg-sky-700 not-aria-expanded:border-rose-500 \
+         has-aria-selected:rounded-xl group-aria-busy:opacity-50 peer-aria-checked:p-4",
+    )
+    .unwrap();
+    let false_ctx = SelectorEvalContext::new().with_aria("expanded", "false");
+    let false_res = aria_s.resolve_with_selector_ctx(&false_ctx);
+    assert_eq!(false_res.as_style_ref().bg(), Some(palette::ZINC_900));
+    assert_eq!(false_res.as_style_ref().border_color(), Some(palette::ROSE_500));
+
+    let true_ctx = SelectorEvalContext::new()
+        .with_aria("expanded", "true")
+        .with_descendant_attr(NodeAttr::aria("selected", "true"))
+        .with_group_attr(NodeAttr::aria("busy", "true"))
+        .with_peer_attr(NodeAttr::aria("checked", "true"));
+    let true_res = aria_s.resolve_with_selector_ctx(&true_ctx);
+    assert_eq!(true_res.as_style_ref().bg(), Some(palette::SKY_700));
+    assert_eq!(true_res.as_style_ref().border_color(), None);
+    assert_eq!(true_res.as_style_ref().opacity(), Some(0.5));
+    assert_eq!(true_res.as_style_ref().resolved_padding(), [16.0; 4]);
+
+    // 3. Tailwind v4 automatic `before:` / `after:` default `content: ""` + explicit `content-none`
+    let auto_before = parse_classes("before:block before:w-2 before:h-2 before:bg-sky-400").unwrap();
+    let auto_css = auto_before.to_css_rules(".ab").join("\n");
+    assert!(auto_css.contains(r#"content: "";"#), "{auto_css}");
+    let suppressed = parse_classes("before:content-none before:w-2 before:bg-sky-400").unwrap();
+    let sup_css = suppressed.to_css_rules(".sp").join("\n");
+    assert!(sup_css.contains("content: none"), "{sup_css}");
+    assert!(!sup_css.contains(r#"content: "";"#), "{sup_css}");
+
+    // 4. Complete RTL logical flipping including `scroll-ms`/`me`/`ps`/`pe` + strict idempotency
+    let scroll_log = parse_classes(
+        "scroll-ms-4 scroll-me-2 scroll-ps-6 scroll-pe-1 float-start clear-end text-end",
+    )
+    .unwrap();
+    assert_eq!(
+        scroll_log,
+        IssStyle::new()
+            .scroll_ms(4)
+            .scroll_me(2)
+            .scroll_ps(6)
+            .scroll_pe(1)
+            .float_start()
+            .clear_end()
+            .text_end()
+    );
+    let scroll_css = scroll_log.to_inline_css();
+    assert!(scroll_css.contains("scroll-margin-inline-start: 16px"), "{scroll_css}");
+    assert!(scroll_css.contains("scroll-margin-inline-end: 8px"), "{scroll_css}");
+    assert!(scroll_css.contains("scroll-padding-inline-start: 24px"), "{scroll_css}");
+    assert!(scroll_css.contains("scroll-padding-inline-end: 4px"), "{scroll_css}");
+
+    let mut flipped = scroll_log.clone();
+    flipped.flip_logical_for_rtl();
+    assert_eq!(flipped.get_scroll_margin(), [None, Some(16.0), None, Some(8.0)]);
+    assert_eq!(flipped.get_scroll_padding(), [None, Some(24.0), None, Some(4.0)]);
+    assert_eq!(flipped.as_style_ref().float(), Some(Float::Right));
+    assert_eq!(flipped.as_style_ref().clear(), Some(Clear::Left));
+    assert_eq!(flipped.as_style_ref().text_align(), Some(TextAlign::Left));
+    let snapshot = flipped.clone();
+    flipped.flip_logical_for_rtl();
+    assert_eq!(flipped, snapshot, "RTL logical flip must be strictly idempotent");
+
+    // 5. Stacked variants & `IssStyle::mix()` fidelity
+    let stacked = parse_classes(
+        "dark:before:bg-sky-400 hover:after:text-white rtl:before:ml-2 dark:placeholder:text-zinc-500 \
+         md:marker:text-emerald-400 dark:data-[state=open]:border-sky-400 motion-reduce:animate-none",
+    )
+    .unwrap();
+    let mixed = parse_classes("p-2 bg-zinc-900").unwrap().mix(&stacked);
+    let mut sctx = SelectorEvalContext::new()
+        .with_self_states(NodeStateFlags::HOVER)
+        .with_data("state", "open")
+        .with_direction(IssDirection::Rtl)
+        .with_reduced_motion(true);
+    sctx.is_dark = Some(true);
+    sctx.viewport_width = Some(800.0);
+
+    let main_res = mixed.resolve_with_selector_ctx(&sctx);
+    assert_eq!(main_res.as_style_ref().border_color(), Some(palette::SKY_400));
+    assert_eq!(main_res.as_style_ref().animation(), Some(AnimationPreset::None));
+
+    let b_res = main_res.resolve_pseudo_style(PseudoElement::Before, &sctx).unwrap();
+    assert_eq!(b_res.as_style_ref().bg(), Some(palette::SKY_400));
+    assert_eq!(b_res.as_style_ref().resolved_margin(), [0.0, 0.0, 0.0, 8.0]);
+
+    let a_res = main_res.resolve_pseudo_style(PseudoElement::After, &sctx).unwrap();
+    assert_eq!(a_res.as_style_ref().text_color(), Some(palette::WHITE));
+
+    let ph_res = main_res.resolve_pseudo_style(PseudoElement::Placeholder, &sctx).unwrap();
+    assert_eq!(ph_res.as_style_ref().text_color(), Some(palette::ZINC_500));
+
+    let mk_res = main_res.resolve_pseudo_style(PseudoElement::Marker, &sctx).unwrap();
+    assert_eq!(mk_res.as_style_ref().text_color(), Some(palette::EMERALD_400));
 }

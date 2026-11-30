@@ -266,89 +266,188 @@ impl<'a> StyleRef<'a> {
     /// (`group-*`, `peer-*`, structural, `has-*`, `not-*`, `in-*`) against `ctx`.
     pub fn resolve_with_selector_ctx(&self, ctx: &SelectorEvalContext) -> IssStyle {
         let states_key = ctx.self_states.to_variant_key();
-        let base_resolved = resolve_into_owned_storage(
-            *self.hot(),
-            match self {
-                Self::Static(c) => TwStyle(c).to_style().cold,
-                Self::Borrowed(s) => s.cold.clone(),
-                Self::Owned(s) => s.cold.clone(),
-            },
-            match self {
-                Self::Static(c) => TwStyle(c).to_style().typo,
-                Self::Borrowed(s) => s.typo.clone(),
-                Self::Owned(s) => s.typo.clone(),
-            },
-            self.variants(),
-            &[],
-            self.selector_markers(),
-            ctx.viewport_width,
-            ctx.is_dark,
-            Some(states_key),
-        );
+        let vars = self.variants();
+        let static_ext_source = match self {
+            Self::Static(c) => c.ext_variants,
+            Self::Borrowed(s) => s.variants.static_ext_ref(),
+            Self::Owned(s) => s.variants.static_ext_ref(),
+        };
+        let is_pseudo_only_src = match self {
+            Self::Borrowed(s) => s.variants.is_static_pseudo_only(),
+            Self::Owned(s) => s.variants.is_static_pseudo_only(),
+            Self::Static(_) => false,
+        };
+        let mut out = if vars.is_empty() {
+            let mut o = IssStyle {
+                hot: *self.hot(),
+                cold: match self {
+                    Self::Static(c) => TwStyle(c).to_style().cold,
+                    Self::Borrowed(s) => s.cold.clone(),
+                    Self::Owned(s) => s.cold.clone(),
+                },
+                typo: match self {
+                    Self::Static(c) => TwStyle(c).to_style().typo,
+                    Self::Borrowed(s) => s.typo.clone(),
+                    Self::Owned(s) => s.typo.clone(),
+                },
+                variants: VariantStorage::None,
+            };
+            let markers = self.selector_markers();
+            if !markers.is_empty() {
+                o.variants.merge_markers(markers);
+            }
+            o
+        } else {
+            resolve_into_owned_storage(
+                *self.hot(),
+                match self {
+                    Self::Static(c) => TwStyle(c).to_style().cold,
+                    Self::Borrowed(s) => s.cold.clone(),
+                    Self::Owned(s) => s.cold.clone(),
+                },
+                match self {
+                    Self::Static(c) => TwStyle(c).to_style().typo,
+                    Self::Borrowed(s) => s.typo.clone(),
+                    Self::Owned(s) => s.typo.clone(),
+                },
+                vars,
+                &[],
+                self.selector_markers(),
+                ctx.viewport_width,
+                ctx.is_dark,
+                Some(states_key),
+            )
+        };
+
         let ext = self.extended_variants();
-        if ext.is_empty() {
-            let mut out = base_resolved;
-            if ctx.direction.is_rtl() {
-                out.flip_logical_for_rtl();
+        if ext.is_empty() || is_pseudo_only_src {
+            if is_pseudo_only_src {
+                if let Some(se) = static_ext_source {
+                    out.variants = VariantStorage::StaticPseudoOnly(se);
+                }
+            }
+            if ctx.direction.is_rtl() && out.flip_logical_for_rtl_raw() {
+                out.recompute_features();
             }
             return out;
         }
-        let mut out = base_resolved;
+
+        // Pass 1: apply non-important matching non-pseudo entries in source order,
+        // while counting pseudo-element entries and checking for `!important` in 1 branch.
+        // For static `.rodata` extended bundles, `last_non_pseudo` and `pseudo_mask` let us
+        // skip trailing pseudo-element cache lines completely.
+        let (scan_ext, mut pseudo_count) = match static_ext_source {
+            Some(se) => (
+                &ext[..(se.last_non_pseudo as usize).min(ext.len())],
+                usize::from(se.pseudo_mask != 0),
+            ),
+            None => (ext, 0usize),
+        };
+        let mut any_important = false;
+        let mut applied_any = false;
+        for entry in scan_ext {
+            if entry.chain.contains_pseudo() {
+                pseudo_count += 1;
+                continue;
+            }
+            if entry.key.0 != 0 {
+                if entry.key.has_important() {
+                    any_important = true;
+                    continue;
+                }
+                if !entry.key.matches_states(states_key) {
+                    continue;
+                }
+                if let Some(w) = ctx.viewport_width {
+                    if !entry.key.matches_width(w) {
+                        continue;
+                    }
+                }
+                if let Some(d) = ctx.is_dark {
+                    if entry.key.has_dark() && !d {
+                        continue;
+                    }
+                }
+            }
+            if ctx.matches_chain(&entry.chain) {
+                out.apply_op_raw(entry.op);
+                applied_any = true;
+            }
+        }
+
+        // Pass 2: `!important` matching non-pseudo entries (skipped completely when none exist).
+        if any_important {
+            for entry in scan_ext {
+                if !entry.key.has_important() || entry.chain.contains_pseudo() {
+                    continue;
+                }
+                if !entry.key.matches_states(states_key) {
+                    continue;
+                }
+                if let Some(w) = ctx.viewport_width {
+                    if !entry.key.matches_width(w) {
+                        continue;
+                    }
+                }
+                if let Some(d) = ctx.is_dark {
+                    if entry.key.has_dark() && !d {
+                        continue;
+                    }
+                }
+                if ctx.matches_chain(&entry.chain) {
+                    out.apply_op_raw(entry.op);
+                    applied_any = true;
+                }
+            }
+        }
+
         // Preserve pseudo-element entries so downstream widgets (`IssBox`, `IssText`, `IssList`)
         // can resolve `before:`, `after:`, `marker:`, `placeholder:`, `first-line:`, `first-letter:`.
-        for entry in ext {
-            if entry.chain.contains_pseudo() {
-                out.variants.push_extended(*entry);
+        if pseudo_count > 0 {
+            if let Some(se) = static_ext_source {
+                if out.variants.as_slice().is_empty() {
+                    out.variants = VariantStorage::StaticPseudoOnly(se);
+                } else {
+                    let mut kept = Vec::with_capacity(pseudo_count);
+                    for entry in &ext[(se.first_pseudo as usize).min(ext.len())..] {
+                        if entry.chain.contains_pseudo() {
+                            kept.push(*entry);
+                        }
+                    }
+                    let existing_vars = out.variants.as_slice().to_vec();
+                    let markers = *out.variants.markers();
+                    out.variants = VariantStorage::from_pseudo_entries(existing_vars, kept, markers);
+                }
+            } else {
+                let mut kept = Vec::with_capacity(pseudo_count);
+                for entry in ext {
+                    if entry.chain.contains_pseudo() {
+                        kept.push(*entry);
+                    }
+                }
+                let existing_vars = out.variants.as_slice().to_vec();
+                let markers = *out.variants.markers();
+                out.variants = VariantStorage::from_pseudo_entries(existing_vars, kept, markers);
             }
         }
-        // Pass 1: non-important matching extended entries in source order.
-        for entry in ext {
-            if entry.key.has_important() || entry.chain.contains_pseudo() {
-                continue;
+
+        let flipped = ctx.direction.is_rtl() && out.flip_logical_for_rtl_raw();
+        if applied_any || flipped {
+            out.recompute_features();
+        } else if vars.is_empty() {
+            // Only selector/pseudo feature bits changed when no ops or RTL flips ran.
+            let mut f = out.hot.features;
+            f = FeatureFlags(
+                f.0 & !(FeatureFlags::HAS_SELECTOR_STATE.0 | FeatureFlags::HAS_PSEUDO_ELEMENT.0),
+            );
+            if pseudo_count > 0 {
+                f = f.union(FeatureFlags::HAS_PSEUDO_ELEMENT);
             }
-            if !entry.key.matches_states(states_key) {
-                continue;
+            if !out.variants.markers().is_empty() {
+                f = f.union(FeatureFlags::HAS_SELECTOR_STATE);
             }
-            if let Some(w) = ctx.viewport_width {
-                if !entry.key.matches_width(w) {
-                    continue;
-                }
-            }
-            if let Some(d) = ctx.is_dark {
-                if entry.key.has_dark() && !d {
-                    continue;
-                }
-            }
-            if ctx.matches_chain(&entry.chain) {
-                out.apply_op_raw(entry.op);
-            }
+            out.hot.features = f;
         }
-        // Pass 2: `!important` matching extended entries.
-        for entry in ext {
-            if !entry.key.has_important() || entry.chain.contains_pseudo() {
-                continue;
-            }
-            if !entry.key.matches_states(states_key) {
-                continue;
-            }
-            if let Some(w) = ctx.viewport_width {
-                if !entry.key.matches_width(w) {
-                    continue;
-                }
-            }
-            if let Some(d) = ctx.is_dark {
-                if entry.key.has_dark() && !d {
-                    continue;
-                }
-            }
-            if ctx.matches_chain(&entry.chain) {
-                out.apply_op_raw(entry.op);
-            }
-        }
-        if ctx.direction.is_rtl() {
-            out.flip_logical_for_rtl();
-        }
-        out.recompute_features();
         out
     }
 
@@ -530,6 +629,12 @@ impl IssStyle {
         if let Some(v) = oh.flags.font_style() { self.hot.flags.set_font_style(Some(v)); }
         if let Some(v) = oh.flags.text_align() { self.hot.flags.set_text_align(Some(v)); }
         if let Some(v) = oh.flags.shadow() { self.hot.flags.set_shadow(Some(v)); }
+        if let Some(v) = oh.flags.content_value() {
+            self.hot.flags.set_content_value(Some(v));
+            if v != ContentValue::Text {
+                self.clear_text_str_slot(TextStrSlot::Content);
+            }
+        }
         if let Some(v) = oh.flags.white_space() {
             self.hot.flags.set_white_space(Some(v));
             if v != WhiteSpace::Nowrap {

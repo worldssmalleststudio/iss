@@ -276,6 +276,9 @@ macro_rules! impl_selector_variant_methods {
             #[inline] pub fn in_aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::InAncestor, expr: normalize_attr_expr(expr) }, f)
             }
+            #[inline] pub fn not_in_aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::NotInAncestor, expr: normalize_attr_expr(expr) }, f)
+            }
 
             // --- Data attribute variants (`data-[...]`, `group/peer/in/has/not-data-*`) ---
             #[inline] pub fn data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
@@ -295,6 +298,9 @@ macro_rules! impl_selector_variant_methods {
             }
             #[inline] pub fn in_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::InAncestor, expr: normalize_attr_expr(expr) }, f)
+            }
+            #[inline] pub fn not_in_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
+                self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::NotInAncestor, expr: normalize_attr_expr(expr) }, f)
             }
             #[inline] pub fn has_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::HasDescendant, expr: normalize_attr_expr(expr) }, f)

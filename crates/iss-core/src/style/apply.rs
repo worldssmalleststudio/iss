@@ -725,7 +725,7 @@ impl IssStyle {
             StyleOp::OverflowWrap(ow) => self.typo.make_mut().overflow_wrap = Some(ow),
             StyleOp::Hyphens(h) => self.typo.make_mut().hyphens = Some(h),
             StyleOp::ContentValue(cv) => {
-                self.typo.make_mut().content = Some(cv);
+                self.hot.flags.set_content_value(Some(cv));
                 if cv != ContentValue::Text {
                     self.clear_text_str_slot(TextStrSlot::Content);
                 }
@@ -744,7 +744,7 @@ impl IssStyle {
                         t.list_style_image = Some(ListStyleImage::Custom);
                     }
                     TextStrSlot::Content => {
-                        t.content = Some(ContentValue::Text);
+                        self.hot.flags.set_content_value(Some(ContentValue::Text));
                     }
                     TextStrSlot::MaskImageCustom => {
                         let e = self.cold.make_mut_effects();

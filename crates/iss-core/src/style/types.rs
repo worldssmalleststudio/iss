@@ -414,8 +414,8 @@ pub struct StyleFlags {
 impl StyleFlags {
     pub const EMPTY: Self = Self { w0: 0, w1: 0, w2: 0 };
 
-    /// Total number of active flag bits across `w0` (26b) + `w1` (19b) + `w2` (26b).
-    pub const USED_BITS: u32 = 26 + 19 + 26;
+    /// Total number of active flag bits across `w0` (26b) + `w1` (21b) + `w2` (26b).
+    pub const USED_BITS: u32 = 26 + 21 + 26;
     /// Free headroom bits remaining inside the 12-byte (`96-bit`) `StyleFlags` block.
     pub const FREE_BITS: u32 = 96 - Self::USED_BITS;
 
@@ -792,6 +792,24 @@ impl StyleFlags {
     pub const fn set_shadow(&mut self, v: Option<ShadowPreset>) {
         let code = match v { Some(x) => x as u8, None => 0 };
         self.w1 = Self::set_u32(self.w1, 15, 0xF, code);
+    }
+
+    #[inline]
+    pub const fn content_value(self) -> Option<super::ContentValue> {
+        match Self::get_u32(self.w1, 19, 0x3) {
+            1 => Some(super::ContentValue::None),
+            2 => Some(super::ContentValue::Text),
+            _ => None,
+        }
+    }
+    #[inline]
+    pub const fn set_content_value(&mut self, v: Option<super::ContentValue>) {
+        let code = match v {
+            None => 0,
+            Some(super::ContentValue::None) => 1,
+            Some(super::ContentValue::Text) => 2,
+        };
+        self.w1 = Self::set_u32(self.w1, 19, 0x3, code);
     }
 
     #[inline]

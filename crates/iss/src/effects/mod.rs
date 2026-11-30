@@ -21,9 +21,9 @@ pub(crate) use compositor::{
     run_backdrop_group_clipped,
 };
 #[cfg(feature = "tiny-skia")]
-pub(crate) use shadows::{gaussian_blur_alpha, rounded_rect_sdf};
+pub(crate) use shadows::gaussian_blur_alpha;
 pub(crate) use shadows::{
     draw_inset_ring, draw_inset_shadows, draw_outer_shadows, needs_custom_outer_shadow,
-    resolve_inset_shadow_layers, resolve_outer_shadow_layers,
+    resolve_inset_shadow_layers, resolve_outer_shadow_layers, rounded_rect_sdf,
 };
 pub(crate) use text_shadow::{draw_paragraph_text_shadow, resolve_text_shadow_layers};

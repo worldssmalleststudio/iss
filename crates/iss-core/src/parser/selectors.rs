@@ -340,6 +340,9 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<SelectorAtom
             return None;
         }
         if let Some(in_rest) = rest.strip_prefix("in-") {
+            if let Some((kind, expr)) = parse_attr_predicate(in_rest) {
+                return make_attr_atom(kind, AttrTarget::NotInAncestor, &expr, InlineStr::EMPTY);
+            }
             if let Some(st) = SimpleState::from_name(in_rest) {
                 return Some(SelectorAtom::NotIn(st));
             }

@@ -9,8 +9,11 @@ use super::{
 
 /// Combined cold bundle allocated only when a widget combines multiple cold families
 /// (e.g. cold layout + grid + gradient background + custom border/outline + effects + filters + transforms + motion/svg).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct ColdFull {
+    /// Bitmask of populated sub-structs (`LAYOUT..=INTERACTIVITY`) so `*_ref()` and
+    /// `recompute_features()` skip untouched cold families in O(1).
+    pub present: u16,
     pub layout: ColdLayout,
     pub grid: ColdGrid,
     pub bg: ColdBackground,
@@ -22,6 +25,20 @@ pub struct ColdFull {
     pub interactivity: ColdInteractivity,
 }
 
+impl PartialEq for ColdFull {
+    fn eq(&self, other: &Self) -> bool {
+        self.layout == other.layout
+            && self.grid == other.grid
+            && self.bg == other.bg
+            && self.border == other.border
+            && self.effects == other.effects
+            && self.filters == other.filters
+            && self.transforms == other.transforms
+            && self.motion == other.motion
+            && self.interactivity == other.interactivity
+    }
+}
+
 impl Default for ColdFull {
     #[inline]
     fn default() -> Self {
@@ -30,7 +47,18 @@ impl Default for ColdFull {
 }
 
 impl ColdFull {
+    pub const LAYOUT: u16 = 1 << 0;
+    pub const GRID: u16 = 1 << 1;
+    pub const BG: u16 = 1 << 2;
+    pub const BORDER: u16 = 1 << 3;
+    pub const EFFECTS: u16 = 1 << 4;
+    pub const FILTERS: u16 = 1 << 5;
+    pub const TRANSFORMS: u16 = 1 << 6;
+    pub const MOTION: u16 = 1 << 7;
+    pub const INTERACTIVITY: u16 = 1 << 8;
+
     pub const EMPTY: Self = Self {
+        present: 0,
         layout: ColdLayout::EMPTY,
         grid: ColdGrid::EMPTY,
         bg: ColdBackground::EMPTY,
@@ -64,7 +92,7 @@ impl StaticCold {
     pub const fn layout(self) -> Option<&'static ColdLayout> {
         match self {
             Self::Layout(l) => Some(l),
-            Self::Full(f) => Some(&f.layout),
+            Self::Full(f) if (f.present & ColdFull::LAYOUT) != 0 => Some(&f.layout),
             _ => None,
         }
     }
@@ -73,7 +101,7 @@ impl StaticCold {
     pub const fn grid(self) -> Option<&'static ColdGrid> {
         match self {
             Self::Grid(g) => Some(g),
-            Self::Full(f) => Some(&f.grid),
+            Self::Full(f) if (f.present & ColdFull::GRID) != 0 => Some(&f.grid),
             _ => None,
         }
     }
@@ -82,7 +110,7 @@ impl StaticCold {
     pub const fn bg(self) -> Option<&'static ColdBackground> {
         match self {
             Self::Bg(b) => Some(b),
-            Self::Full(f) => Some(&f.bg),
+            Self::Full(f) if (f.present & ColdFull::BG) != 0 => Some(&f.bg),
             _ => None,
         }
     }
@@ -91,7 +119,7 @@ impl StaticCold {
     pub const fn border(self) -> Option<&'static ColdBorderOutline> {
         match self {
             Self::Border(bo) => Some(bo),
-            Self::Full(f) => Some(&f.border),
+            Self::Full(f) if (f.present & ColdFull::BORDER) != 0 => Some(&f.border),
             _ => None,
         }
     }
@@ -100,7 +128,7 @@ impl StaticCold {
     pub const fn effects(self) -> Option<&'static ColdEffects> {
         match self {
             Self::Effects(e) => Some(e),
-            Self::Full(f) => Some(&f.effects),
+            Self::Full(f) if (f.present & ColdFull::EFFECTS) != 0 => Some(&f.effects),
             _ => None,
         }
     }
@@ -109,7 +137,7 @@ impl StaticCold {
     pub const fn filters(self) -> Option<&'static ColdFilters> {
         match self {
             Self::Filters(fi) => Some(fi),
-            Self::Full(f) => Some(&f.filters),
+            Self::Full(f) if (f.present & ColdFull::FILTERS) != 0 => Some(&f.filters),
             _ => None,
         }
     }
@@ -118,7 +146,7 @@ impl StaticCold {
     pub const fn transforms(self) -> Option<&'static ColdTransforms> {
         match self {
             Self::Transforms(tr) => Some(tr),
-            Self::Full(f) => Some(&f.transforms),
+            Self::Full(f) if (f.present & ColdFull::TRANSFORMS) != 0 => Some(&f.transforms),
             _ => None,
         }
     }
@@ -127,7 +155,7 @@ impl StaticCold {
     pub const fn motion(self) -> Option<&'static ColdMotionSvg> {
         match self {
             Self::Motion(m) => Some(m),
-            Self::Full(f) => Some(&f.motion),
+            Self::Full(f) if (f.present & ColdFull::MOTION) != 0 => Some(&f.motion),
             _ => None,
         }
     }
@@ -136,7 +164,7 @@ impl StaticCold {
     pub const fn interactivity(self) -> Option<&'static ColdInteractivity> {
         match self {
             Self::Interactivity(ia) => Some(ia),
-            Self::Full(f) => Some(&f.interactivity),
+            Self::Full(f) if (f.present & ColdFull::INTERACTIVITY) != 0 => Some(&f.interactivity),
             _ => None,
         }
     }
@@ -162,6 +190,194 @@ pub const fn compute_features_full(
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
     compute_features_all(hot, cold, None, bg, border, effects, None, None, None, None, typo)
+}
+
+/// Fast inline [`FeatureFlags`] calculation when only `HotStyle` + optional `ColdLayout` are active
+/// (no grid/bg/border/effects/filters/transforms/motion/interactivity/typo cold storage).
+#[inline]
+pub const fn compute_features_hot_layout(hot: &HotStyle, cold: Option<&ColdLayout>) -> FeatureFlags {
+    let mut bits: u32 = 0;
+
+    if hot.has_margin() || hot.flags.margin_auto_mask() != 0 {
+        bits |= FeatureFlags::HAS_MARGIN.0;
+    }
+    if hot.is_clipped() || hot.is_scrollable() {
+        bits |= FeatureFlags::HAS_CLIP_OR_SCROLL.0;
+        if hot.has_border_radius() {
+            bits |= FeatureFlags::HAS_CONCENTRIC_RADIUS_CLIP.0;
+        }
+    }
+    if hot.has_any_border_width_set() && hot.uniform_border_width().is_none() {
+        bits |= FeatureFlags::HAS_PER_SIDE_BORDER.0;
+    }
+
+    let hot_sized = matches!(
+        hot.width,
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_))
+    ) || matches!(
+        hot.height,
+        Some(IssLength::Fraction(_, _) | IssLength::Percent(_))
+    );
+
+    if let Some(c) = cold {
+        if hot_sized
+            || c.aspect_ratio.is_some()
+            || c.min_width.is_some()
+            || c.min_height.is_some()
+            || c.max_height.is_some()
+            || c.inline_size.is_some()
+            || c.min_inline_size.is_some()
+            || c.max_inline_size.is_some()
+            || c.block_size.is_some()
+            || c.min_block_size.is_some()
+            || c.max_block_size.is_some()
+            || matches!(c.box_sizing(), Some(BoxSizing::Content))
+            || matches!(
+                c.max_width,
+                Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_))
+            )
+        {
+            bits |= FeatureFlags::HAS_ASPECT_OR_SIZED.0;
+        }
+        if c.ring_width.is_some() && c.ring_width.unwrap_or(0.0) > 0.0 {
+            bits |= FeatureFlags::HAS_RING.0;
+        }
+        if c.space_x.is_some()
+            || c.space_y.is_some()
+            || c.space_x_reverse()
+            || c.space_y_reverse()
+        {
+            bits |= FeatureFlags::HAS_SPACE_BETWEEN.0;
+        }
+        if matches!(c.visibility(), Some(Visibility::Hidden | Visibility::Collapse)) {
+            bits |= FeatureFlags::HAS_VISIBILITY_OR_HIDDEN.0;
+        }
+        if matches!(c.isolation(), Some(Isolation::Isolate)) {
+            bits |= FeatureFlags::HAS_ISOLATION.0;
+        }
+        if c.float().is_some() || c.clear().is_some() {
+            bits |= FeatureFlags::HAS_FLOAT_OR_CLEAR.0;
+        }
+        if c.break_before().is_some()
+            || c.break_after().is_some()
+            || c.break_inside().is_some()
+            || hot.margin[2].unwrap_or(0.0) > 0.0
+        {
+            bits |= FeatureFlags::HAS_BREAK_META.0;
+        }
+        if c.flex_basis.is_some()
+            || c.flex_grow.is_some()
+            || c.flex_shrink.is_some()
+            || c.order().is_some()
+            || c.min_width.is_some()
+            || c.min_height.is_some()
+            || c.max_height.is_some()
+            || c.min_inline_size.is_some()
+            || c.max_inline_size.is_some()
+            || c.min_block_size.is_some()
+            || c.max_block_size.is_some()
+            || hot.flags.align_self().is_some()
+            || hot.flags.justify_self().is_some()
+        {
+            bits |= FeatureFlags::HAS_FLEX_GRID_META.0;
+        }
+        if c.has_logical_bits()
+            || matches!(c.float(), Some(super::Float::Start | super::Float::End))
+            || matches!(c.clear(), Some(super::Clear::Start | super::Clear::End))
+            || matches!(
+                hot.flags.text_align(),
+                Some(TextAlign::Start | TextAlign::End)
+            )
+        {
+            bits |= FeatureFlags::HAS_LOGICAL_PROPS.0;
+        }
+    } else {
+        if hot_sized {
+            bits |= FeatureFlags::HAS_ASPECT_OR_SIZED.0;
+        }
+        if hot.margin[2].unwrap_or(0.0) > 0.0 {
+            bits |= FeatureFlags::HAS_BREAK_META.0;
+        }
+        if hot.flags.align_self().is_some() || hot.flags.justify_self().is_some() {
+            bits |= FeatureFlags::HAS_FLEX_GRID_META.0;
+        }
+        if matches!(
+            hot.flags.text_align(),
+            Some(TextAlign::Start | TextAlign::End)
+        ) {
+            bits |= FeatureFlags::HAS_LOGICAL_PROPS.0;
+        }
+    }
+
+    if hot.is_hidden() {
+        bits |= FeatureFlags::HAS_VISIBILITY_OR_HIDDEN.0;
+    }
+
+    let has_pos = match hot.flags.position() {
+        Some(Position::Absolute | Position::Fixed) => true,
+        Some(Position::Relative) => match cold {
+            Some(c) => {
+                c.pos_top.is_some()
+                    || c.pos_right.is_some()
+                    || c.pos_bottom.is_some()
+                    || c.pos_left.is_some()
+                    || c.z_index.is_some()
+            }
+            None => false,
+        },
+        _ => false,
+    };
+    if has_pos {
+        bits |= FeatureFlags::HAS_POSITION.0;
+    }
+
+    if matches!(hot.flags.overflow_x(), Some(Overflow::Visible))
+        || matches!(hot.flags.overflow_y(), Some(Overflow::Visible))
+    {
+        bits |= FeatureFlags::HAS_OVERFLOW_VISIBLE.0;
+    }
+
+    if matches!(
+        hot.flags.justify_content(),
+        Some(JustifyContent::Center | JustifyContent::End)
+    ) || matches!(
+        hot.flags.align_items(),
+        Some(AlignItems::Center | AlignItems::End)
+    ) {
+        bits |= FeatureFlags::HAS_ALIGN_SNAP.0;
+    }
+
+    if matches!(
+        hot.flags.white_space(),
+        Some(
+            WhiteSpace::Normal
+                | WhiteSpace::Pre
+                | WhiteSpace::PreLine
+                | WhiteSpace::PreWrap
+                | WhiteSpace::BreakSpaces
+        )
+    ) || matches!(hot.flags.text_align(), Some(TextAlign::Justify))
+        || hot.flags.content_value().is_some()
+    {
+        bits |= FeatureFlags::HAS_EXTENDED_TYPOGRAPHY.0;
+    }
+
+    if (hot.opacity.is_some() && hot.opacity.unwrap_or(1.0) < 0.999)
+        || matches!(
+            hot.flags.shadow(),
+            Some(
+                ShadowPreset::TwoXs
+                    | ShadowPreset::Lg
+                    | ShadowPreset::Xl
+                    | ShadowPreset::TwoXl
+                    | ShadowPreset::Custom
+            )
+        )
+    {
+        bits |= FeatureFlags::HAS_EFFECTS.0;
+    }
+
+    FeatureFlags(bits)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot and ALL cold storage families
@@ -353,7 +569,8 @@ pub const fn compute_features_all(
                 | WhiteSpace::PreWrap
                 | WhiteSpace::BreakSpaces
         )
-    ) || matches!(hot.flags.text_align(), Some(TextAlign::Justify));
+    ) || matches!(hot.flags.text_align(), Some(TextAlign::Justify))
+        || hot.flags.content_value().is_some();
     let cold_ext_typo = match typo {
         Some(t) => t.needs_extended_text(),
         None => false,
@@ -479,8 +696,8 @@ impl ColdStorage {
         match self {
             Self::Static(s) => Some(s),
             Self::Owned(b) => Some(b),
-            Self::StaticFull(f) => Some(&f.layout),
-            Self::OwnedFull(f) => Some(&f.layout),
+            Self::StaticFull(f) if (f.present & ColdFull::LAYOUT) != 0 => Some(&f.layout),
+            Self::OwnedFull(f) if (f.present & ColdFull::LAYOUT) != 0 => Some(&f.layout),
             _ => None,
         }
     }
@@ -490,8 +707,8 @@ impl ColdStorage {
         match self {
             Self::StaticGrid(g) => Some(g),
             Self::OwnedGrid(g) => Some(g),
-            Self::StaticFull(f) => Some(&f.grid),
-            Self::OwnedFull(f) => Some(&f.grid),
+            Self::StaticFull(f) if (f.present & ColdFull::GRID) != 0 => Some(&f.grid),
+            Self::OwnedFull(f) if (f.present & ColdFull::GRID) != 0 => Some(&f.grid),
             _ => None,
         }
     }
@@ -501,8 +718,8 @@ impl ColdStorage {
         match self {
             Self::StaticBg(b) => Some(b),
             Self::OwnedBg(b) => Some(b),
-            Self::StaticFull(f) => Some(&f.bg),
-            Self::OwnedFull(f) => Some(&f.bg),
+            Self::StaticFull(f) if (f.present & ColdFull::BG) != 0 => Some(&f.bg),
+            Self::OwnedFull(f) if (f.present & ColdFull::BG) != 0 => Some(&f.bg),
             _ => None,
         }
     }
@@ -512,8 +729,8 @@ impl ColdStorage {
         match self {
             Self::StaticBorder(bo) => Some(bo),
             Self::OwnedBorder(bo) => Some(bo),
-            Self::StaticFull(f) => Some(&f.border),
-            Self::OwnedFull(f) => Some(&f.border),
+            Self::StaticFull(f) if (f.present & ColdFull::BORDER) != 0 => Some(&f.border),
+            Self::OwnedFull(f) if (f.present & ColdFull::BORDER) != 0 => Some(&f.border),
             _ => None,
         }
     }
@@ -523,8 +740,8 @@ impl ColdStorage {
         match self {
             Self::StaticEffects(e) => Some(e),
             Self::OwnedEffects(e) => Some(e),
-            Self::StaticFull(f) => Some(&f.effects),
-            Self::OwnedFull(f) => Some(&f.effects),
+            Self::StaticFull(f) if (f.present & ColdFull::EFFECTS) != 0 => Some(&f.effects),
+            Self::OwnedFull(f) if (f.present & ColdFull::EFFECTS) != 0 => Some(&f.effects),
             _ => None,
         }
     }
@@ -534,8 +751,8 @@ impl ColdStorage {
         match self {
             Self::StaticFilters(fi) => Some(fi),
             Self::OwnedFilters(fi) => Some(fi),
-            Self::StaticFull(f) => Some(&f.filters),
-            Self::OwnedFull(f) => Some(&f.filters),
+            Self::StaticFull(f) if (f.present & ColdFull::FILTERS) != 0 => Some(&f.filters),
+            Self::OwnedFull(f) if (f.present & ColdFull::FILTERS) != 0 => Some(&f.filters),
             _ => None,
         }
     }
@@ -545,8 +762,8 @@ impl ColdStorage {
         match self {
             Self::StaticTransforms(tr) => Some(tr),
             Self::OwnedTransforms(tr) => Some(tr),
-            Self::StaticFull(f) => Some(&f.transforms),
-            Self::OwnedFull(f) => Some(&f.transforms),
+            Self::StaticFull(f) if (f.present & ColdFull::TRANSFORMS) != 0 => Some(&f.transforms),
+            Self::OwnedFull(f) if (f.present & ColdFull::TRANSFORMS) != 0 => Some(&f.transforms),
             _ => None,
         }
     }
@@ -556,8 +773,8 @@ impl ColdStorage {
         match self {
             Self::StaticMotion(m) => Some(m),
             Self::OwnedMotion(m) => Some(m),
-            Self::StaticFull(f) => Some(&f.motion),
-            Self::OwnedFull(f) => Some(&f.motion),
+            Self::StaticFull(f) if (f.present & ColdFull::MOTION) != 0 => Some(&f.motion),
+            Self::OwnedFull(f) if (f.present & ColdFull::MOTION) != 0 => Some(&f.motion),
             _ => None,
         }
     }
@@ -567,23 +784,74 @@ impl ColdStorage {
         match self {
             Self::StaticInteractivity(ia) => Some(ia),
             Self::OwnedInteractivity(ia) => Some(ia),
-            Self::StaticFull(f) => Some(&f.interactivity),
-            Self::OwnedFull(f) => Some(&f.interactivity),
+            Self::StaticFull(f) if (f.present & ColdFull::INTERACTIVITY) != 0 => {
+                Some(&f.interactivity)
+            }
+            Self::OwnedFull(f) if (f.present & ColdFull::INTERACTIVITY) != 0 => {
+                Some(&f.interactivity)
+            }
             _ => None,
         }
     }
 
-    fn promote_to_full(&mut self) -> &mut ColdFull {
+    fn promote_to_full(&mut self, add_mask: u16) -> &mut ColdFull {
+        if let Self::StaticFull(f) = *self {
+            let mut boxed = Box::new(*f);
+            boxed.present |= add_mask;
+            *self = Self::OwnedFull(boxed);
+            return match self {
+                Self::OwnedFull(b) => b,
+                _ => unreachable!(),
+            };
+        }
+        let mut present = add_mask;
+        let layout = match self.as_ref() {
+            Some(v) => { present |= ColdFull::LAYOUT; *v }
+            None => ColdLayout::EMPTY,
+        };
+        let grid = match self.grid_ref() {
+            Some(v) => { present |= ColdFull::GRID; *v }
+            None => ColdGrid::EMPTY,
+        };
+        let bg = match self.bg_ref() {
+            Some(v) => { present |= ColdFull::BG; *v }
+            None => ColdBackground::EMPTY,
+        };
+        let border = match self.border_ref() {
+            Some(v) => { present |= ColdFull::BORDER; *v }
+            None => ColdBorderOutline::EMPTY,
+        };
+        let effects = match self.effects_ref() {
+            Some(v) => { present |= ColdFull::EFFECTS; *v }
+            None => ColdEffects::EMPTY,
+        };
+        let filters = match self.filters_ref() {
+            Some(v) => { present |= ColdFull::FILTERS; *v }
+            None => ColdFilters::EMPTY,
+        };
+        let transforms = match self.transforms_ref() {
+            Some(v) => { present |= ColdFull::TRANSFORMS; *v }
+            None => ColdTransforms::EMPTY,
+        };
+        let motion = match self.motion_ref() {
+            Some(v) => { present |= ColdFull::MOTION; *v }
+            None => ColdMotionSvg::EMPTY,
+        };
+        let interactivity = match self.interactivity_ref() {
+            Some(v) => { present |= ColdFull::INTERACTIVITY; *v }
+            None => ColdInteractivity::EMPTY,
+        };
         let full = ColdFull {
-            layout: self.as_ref().copied().unwrap_or(ColdLayout::EMPTY),
-            grid: self.grid_ref().copied().unwrap_or(ColdGrid::EMPTY),
-            bg: self.bg_ref().copied().unwrap_or(ColdBackground::EMPTY),
-            border: self.border_ref().copied().unwrap_or(ColdBorderOutline::EMPTY),
-            effects: self.effects_ref().copied().unwrap_or(ColdEffects::EMPTY),
-            filters: self.filters_ref().copied().unwrap_or(ColdFilters::EMPTY),
-            transforms: self.transforms_ref().copied().unwrap_or(ColdTransforms::EMPTY),
-            motion: self.motion_ref().copied().unwrap_or(ColdMotionSvg::EMPTY),
-            interactivity: self.interactivity_ref().copied().unwrap_or(ColdInteractivity::EMPTY),
+            present,
+            layout,
+            grid,
+            bg,
+            border,
+            effects,
+            filters,
+            transforms,
+            motion,
+            interactivity,
         };
         *self = Self::OwnedFull(Box::new(full));
         match self {
@@ -611,8 +879,11 @@ impl ColdStorage {
                 }
             }
             Self::Owned(b) => b,
-            Self::OwnedFull(f) => &mut f.layout,
-            _ => &mut self.promote_to_full().layout,
+            Self::OwnedFull(f) => {
+                f.present |= ColdFull::LAYOUT;
+                &mut f.layout
+            }
+            _ => &mut self.promote_to_full(ColdFull::LAYOUT).layout,
         }
     }
 
@@ -635,8 +906,11 @@ impl ColdStorage {
                 }
             }
             Self::OwnedGrid(g) => g,
-            Self::OwnedFull(f) => &mut f.grid,
-            _ => &mut self.promote_to_full().grid,
+            Self::OwnedFull(f) => {
+                f.present |= ColdFull::GRID;
+                &mut f.grid
+            }
+            _ => &mut self.promote_to_full(ColdFull::GRID).grid,
         }
     }
 
@@ -659,8 +933,11 @@ impl ColdStorage {
                 }
             }
             Self::OwnedBg(b) => b,
-            Self::OwnedFull(f) => &mut f.bg,
-            _ => &mut self.promote_to_full().bg,
+            Self::OwnedFull(f) => {
+                f.present |= ColdFull::BG;
+                &mut f.bg
+            }
+            _ => &mut self.promote_to_full(ColdFull::BG).bg,
         }
     }
 
@@ -683,8 +960,11 @@ impl ColdStorage {
                 }
             }
             Self::OwnedBorder(b) => b,
-            Self::OwnedFull(f) => &mut f.border,
-            _ => &mut self.promote_to_full().border,
+            Self::OwnedFull(f) => {
+                f.present |= ColdFull::BORDER;
+                &mut f.border
+            }
+            _ => &mut self.promote_to_full(ColdFull::BORDER).border,
         }
     }
 
@@ -707,8 +987,11 @@ impl ColdStorage {
                 }
             }
             Self::OwnedEffects(e) => e,
-            Self::OwnedFull(f) => &mut f.effects,
-            _ => &mut self.promote_to_full().effects,
+            Self::OwnedFull(f) => {
+                f.present |= ColdFull::EFFECTS;
+                &mut f.effects
+            }
+            _ => &mut self.promote_to_full(ColdFull::EFFECTS).effects,
         }
     }
 
@@ -731,8 +1014,11 @@ impl ColdStorage {
                 }
             }
             Self::OwnedFilters(fi) => fi,
-            Self::OwnedFull(f) => &mut f.filters,
-            _ => &mut self.promote_to_full().filters,
+            Self::OwnedFull(f) => {
+                f.present |= ColdFull::FILTERS;
+                &mut f.filters
+            }
+            _ => &mut self.promote_to_full(ColdFull::FILTERS).filters,
         }
     }
 
@@ -755,8 +1041,11 @@ impl ColdStorage {
                 }
             }
             Self::OwnedTransforms(tr) => tr,
-            Self::OwnedFull(f) => &mut f.transforms,
-            _ => &mut self.promote_to_full().transforms,
+            Self::OwnedFull(f) => {
+                f.present |= ColdFull::TRANSFORMS;
+                &mut f.transforms
+            }
+            _ => &mut self.promote_to_full(ColdFull::TRANSFORMS).transforms,
         }
     }
 
@@ -779,8 +1068,11 @@ impl ColdStorage {
                 }
             }
             Self::OwnedMotion(m) => m,
-            Self::OwnedFull(f) => &mut f.motion,
-            _ => &mut self.promote_to_full().motion,
+            Self::OwnedFull(f) => {
+                f.present |= ColdFull::MOTION;
+                &mut f.motion
+            }
+            _ => &mut self.promote_to_full(ColdFull::MOTION).motion,
         }
     }
 
@@ -803,8 +1095,11 @@ impl ColdStorage {
                 }
             }
             Self::OwnedInteractivity(ia) => ia,
-            Self::OwnedFull(f) => &mut f.interactivity,
-            _ => &mut self.promote_to_full().interactivity,
+            Self::OwnedFull(f) => {
+                f.present |= ColdFull::INTERACTIVITY;
+                &mut f.interactivity
+            }
+            _ => &mut self.promote_to_full(ColdFull::INTERACTIVITY).interactivity,
         }
     }
 }

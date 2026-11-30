@@ -84,7 +84,7 @@ impl Default for ViewportResolveCtx {
 }
 
 impl ColdLayout {
-    // Packed into spare bits 41..=55 of `ColdLayout::flags: u64` (zero extra bytes!).
+    // Packed into spare bits 41..=59 of `ColdLayout::flags: u64` (zero extra bytes!).
     pub const LOGICAL_PAD_START_BIT: u64 = 1u64 << 41;
     pub const LOGICAL_PAD_END_BIT: u64 = 1u64 << 42;
     pub const LOGICAL_MARGIN_START_BIT: u64 = 1u64 << 43;
@@ -100,6 +100,10 @@ impl ColdLayout {
     pub const LOGICAL_RADIUS_EE_BIT: u64 = 1u64 << 53;
     pub const LOGICAL_RADIUS_ES_BIT: u64 = 1u64 << 54;
     pub const RTL_FLIPPED_BIT: u64 = 1u64 << 55;
+    pub const LOGICAL_SCROLL_M_START_BIT: u64 = 1u64 << 56;
+    pub const LOGICAL_SCROLL_M_END_BIT: u64 = 1u64 << 57;
+    pub const LOGICAL_SCROLL_P_START_BIT: u64 = 1u64 << 58;
+    pub const LOGICAL_SCROLL_P_END_BIT: u64 = 1u64 << 59;
 
     pub const LOGICAL_ANY_MASK: u64 = Self::LOGICAL_PAD_START_BIT
         | Self::LOGICAL_PAD_END_BIT
@@ -114,7 +118,11 @@ impl ColdLayout {
         | Self::LOGICAL_RADIUS_SS_BIT
         | Self::LOGICAL_RADIUS_SE_BIT
         | Self::LOGICAL_RADIUS_EE_BIT
-        | Self::LOGICAL_RADIUS_ES_BIT;
+        | Self::LOGICAL_RADIUS_ES_BIT
+        | Self::LOGICAL_SCROLL_M_START_BIT
+        | Self::LOGICAL_SCROLL_M_END_BIT
+        | Self::LOGICAL_SCROLL_P_START_BIT
+        | Self::LOGICAL_SCROLL_P_END_BIT;
 
     #[inline]
     pub const fn has_logical_bits(&self) -> bool {
@@ -152,15 +160,12 @@ impl ColdLayout {
 }
 
 impl IssStyle {
-    /// Flips all W3C CSS Logical Properties (`ps-*`/`pe-*`, `ms-*`/`me-*`, `start-*`/`end-*`,
-    /// `border-s/e-*`, `rounded-s/e/ss/se/es/ee-*`, `text-start`/`text-end`, `float-start`/`end`,
-    /// `clear-start`/`end`, `flex-row`/`flex-row-reverse`) for right-to-left (`dir="rtl"`) layout.
-    ///
-    /// Idempotent: calling twice on an already-flipped style is a no-op.
-    pub fn flip_logical_for_rtl(&mut self) {
+    /// Internal RTL logical flip that skips `recompute_features()` so multi-step resolution
+    /// pipelines only recompute feature flags once at the end.
+    pub(crate) fn flip_logical_for_rtl_raw(&mut self) -> bool {
         let already_flipped = self.cold.as_ref().is_some_and(ColdLayout::rtl_flipped);
         if already_flipped {
-            return;
+            return false;
         }
 
         let mut flipped_any = false;
@@ -228,30 +233,27 @@ impl IssStyle {
             & (ColdLayout::LOGICAL_BORDER_COLOR_START_BIT
                 | ColdLayout::LOGICAL_BORDER_COLOR_END_BIT))
             != 0
+            && self.cold.border_ref().is_some()
         {
-            if let Some(bo) = self.cold.border_ref().copied() {
-                let mut next = bo;
-                let left_c = bo.side_color(3);
-                let right_c = bo.side_color(1);
-                let left_kw = bo.side_color_keyword(3);
-                let right_kw = bo.side_color_keyword(1);
-                // Clear bits 1 & 3 (right & left) and rewrite swapped.
-                next.side_color_meta &= !((0b11u8 << 2) | (0b11u8 << 6));
-                next.side_colors_raw[1] = IssColor::TRANSPARENT;
-                next.side_colors_raw[3] = IssColor::TRANSPARENT;
-                if let Some(c) = left_c {
-                    next.set_side_color(0b0010, c);
-                } else if let Some(kw) = left_kw {
-                    next.set_side_color_keyword(0b0010, kw);
-                }
-                if let Some(c) = right_c {
-                    next.set_side_color(0b1000, c);
-                } else if let Some(kw) = right_kw {
-                    next.set_side_color_keyword(0b1000, kw);
-                }
-                *self.cold.make_mut_border() = next;
-                flipped_any = true;
+            let bo = self.cold.make_mut_border();
+            let left_c = bo.side_color(3);
+            let right_c = bo.side_color(1);
+            let left_kw = bo.side_color_keyword(3);
+            let right_kw = bo.side_color_keyword(1);
+            bo.side_color_meta &= !((0b11u8 << 2) | (0b11u8 << 6));
+            bo.side_colors_raw[1] = IssColor::TRANSPARENT;
+            bo.side_colors_raw[3] = IssColor::TRANSPARENT;
+            if let Some(c) = left_c {
+                bo.set_side_color(0b0010, c);
+            } else if let Some(kw) = left_kw {
+                bo.set_side_color_keyword(0b0010, kw);
             }
+            if let Some(c) = right_c {
+                bo.set_side_color(0b1000, c);
+            } else if let Some(kw) = right_kw {
+                bo.set_side_color_keyword(0b1000, kw);
+            }
+            flipped_any = true;
         }
 
         if (lbits & (ColdLayout::LOGICAL_RADIUS_SS_BIT | ColdLayout::LOGICAL_RADIUS_SE_BIT)) != 0 {
@@ -260,6 +262,23 @@ impl IssStyle {
         }
         if (lbits & (ColdLayout::LOGICAL_RADIUS_ES_BIT | ColdLayout::LOGICAL_RADIUS_EE_BIT)) != 0 {
             self.hot.border_radius.swap(3, 2);
+            flipped_any = true;
+        }
+
+        if (lbits
+            & (ColdLayout::LOGICAL_SCROLL_M_START_BIT | ColdLayout::LOGICAL_SCROLL_M_END_BIT))
+            != 0
+            && self.cold.interactivity_ref().is_some()
+        {
+            self.cold.make_mut_interactivity().scroll_margin_q.swap(3, 1);
+            flipped_any = true;
+        }
+        if (lbits
+            & (ColdLayout::LOGICAL_SCROLL_P_START_BIT | ColdLayout::LOGICAL_SCROLL_P_END_BIT))
+            != 0
+            && self.cold.interactivity_ref().is_some()
+        {
+            self.cold.make_mut_interactivity().scroll_padding_q.swap(3, 1);
             flipped_any = true;
         }
 
@@ -286,6 +305,18 @@ impl IssStyle {
 
         if flipped_any {
             self.cold.make_mut().set_rtl_flipped(true);
+        }
+        flipped_any
+    }
+
+    /// Flips all W3C CSS Logical Properties (`ps-*`/`pe-*`, `ms-*`/`me-*`, `start-*`/`end-*`,
+    /// `border-s/e-*`, `rounded-s/e/ss/se/es/ee-*`, `scroll-ms/me/ps/pe-*`, `text-start`/`text-end`,
+    /// `float-start`/`end`, `clear-start`/`end`, `flex-row`/`flex-row-reverse`) for right-to-left
+    /// (`dir="rtl"`) layout.
+    ///
+    /// Idempotent: calling twice on an already-flipped style is a no-op.
+    pub fn flip_logical_for_rtl(&mut self) {
+        if self.flip_logical_for_rtl_raw() {
             self.recompute_features();
         }
     }
@@ -304,9 +335,17 @@ impl<'a> StyleRef<'a> {
         if !self.features().contains(FeatureFlags::HAS_PSEUDO_ELEMENT) {
             return false;
         }
+        let static_ext = match self {
+            Self::Static(c) => c.ext_variants,
+            Self::Borrowed(s) => s.variants.static_ext_ref(),
+            Self::Owned(s) => s.variants.static_ext_ref(),
+        };
+        if let Some(se) = static_ext {
+            return (se.pseudo_mask & (1u16 << (pseudo as u8))) != 0;
+        }
         self.extended_variants()
             .iter()
-            .any(|e| e.chain.pseudo_element() == Some(pseudo))
+            .any(|e| e.chain.pseudo == Some(pseudo))
     }
 
     /// Returns `true` if this style carries any `before:` or `after:` pseudo-element rules.
@@ -315,9 +354,19 @@ impl<'a> StyleRef<'a> {
         if !self.features().contains(FeatureFlags::HAS_PSEUDO_ELEMENT) {
             return false;
         }
+        let static_ext = match self {
+            Self::Static(c) => c.ext_variants,
+            Self::Borrowed(s) => s.variants.static_ext_ref(),
+            Self::Owned(s) => s.variants.static_ext_ref(),
+        };
+        if let Some(se) = static_ext {
+            const MASK: u16 =
+                (1u16 << (PseudoElement::Before as u8)) | (1u16 << (PseudoElement::After as u8));
+            return (se.pseudo_mask & MASK) != 0;
+        }
         self.extended_variants().iter().any(|e| {
             matches!(
-                e.chain.pseudo_element(),
+                e.chain.pseudo,
                 Some(PseudoElement::Before | PseudoElement::After)
             )
         })
@@ -334,62 +383,77 @@ impl<'a> StyleRef<'a> {
         if !self.features().contains(FeatureFlags::HAS_PSEUDO_ELEMENT) {
             return None;
         }
-        let ext = self.extended_variants();
+        let static_ext = match self {
+            Self::Static(c) => c.ext_variants,
+            Self::Borrowed(s) => s.variants.static_ext_ref(),
+            Self::Owned(s) => s.variants.static_ext_ref(),
+        };
+        let ext = if let Some(se) = static_ext {
+            if (se.pseudo_mask & (1u16 << (pseudo as u8))) == 0 {
+                return None;
+            }
+            &se.extended[(se.first_pseudo as usize).min(se.extended.len())..]
+        } else {
+            self.extended_variants()
+        };
         let states_key = ctx.self_states.to_variant_key();
         let mut out = IssStyle::EMPTY;
         let mut matched_any = false;
+        let mut any_important = false;
 
         // Pass 1: non-important matching entries in source order.
         for entry in ext {
-            if entry.key.has_important() {
+            if entry.chain.pseudo != Some(pseudo) {
                 continue;
             }
-            if entry.chain.pseudo_element() != Some(pseudo) {
-                continue;
-            }
-            if !entry.key.matches_states(states_key) {
-                continue;
-            }
-            if let Some(w) = ctx.viewport_width {
-                if !entry.key.matches_width(w) {
+            if entry.key.0 != 0 {
+                if entry.key.has_important() {
+                    any_important = true;
                     continue;
                 }
-            }
-            if let Some(d) = ctx.is_dark {
-                if entry.key.has_dark() && !d {
+                if !entry.key.matches_states(states_key) {
                     continue;
                 }
+                if let Some(w) = ctx.viewport_width {
+                    if !entry.key.matches_width(w) {
+                        continue;
+                    }
+                }
+                if let Some(d) = ctx.is_dark {
+                    if entry.key.has_dark() && !d {
+                        continue;
+                    }
+                }
             }
-            if ctx.matches_chain_ignoring_pseudo(&entry.chain) {
+            if entry.chain.len == 1 || ctx.matches_chain_ignoring_pseudo(&entry.chain) {
                 out.apply_op_raw(entry.op);
                 matched_any = true;
             }
         }
 
-        // Pass 2: `!important` matching entries.
-        for entry in ext {
-            if !entry.key.has_important() {
-                continue;
-            }
-            if entry.chain.pseudo_element() != Some(pseudo) {
-                continue;
-            }
-            if !entry.key.matches_states(states_key) {
-                continue;
-            }
-            if let Some(w) = ctx.viewport_width {
-                if !entry.key.matches_width(w) {
+        // Pass 2: `!important` matching entries (skipped completely when none exist).
+        if any_important {
+            for entry in ext {
+                if !entry.key.has_important() || entry.chain.pseudo != Some(pseudo) {
                     continue;
                 }
-            }
-            if let Some(d) = ctx.is_dark {
-                if entry.key.has_dark() && !d {
+                if !entry.key.matches_states(states_key) {
                     continue;
                 }
-            }
-            if ctx.matches_chain_ignoring_pseudo(&entry.chain) {
-                out.apply_op_raw(entry.op);
-                matched_any = true;
+                if let Some(w) = ctx.viewport_width {
+                    if !entry.key.matches_width(w) {
+                        continue;
+                    }
+                }
+                if let Some(d) = ctx.is_dark {
+                    if entry.key.has_dark() && !d {
+                        continue;
+                    }
+                }
+                if entry.chain.len == 1 || ctx.matches_chain_ignoring_pseudo(&entry.chain) {
+                    out.apply_op_raw(entry.op);
+                    matched_any = true;
+                }
             }
         }
 
@@ -397,7 +461,7 @@ impl<'a> StyleRef<'a> {
             return None;
         }
         if ctx.direction.is_rtl() {
-            out.flip_logical_for_rtl();
+            out.flip_logical_for_rtl_raw();
         }
         out.recompute_features();
         Some(out)
@@ -470,7 +534,7 @@ impl<'a> StyleRef<'a> {
         }
 
         if vp.direction.is_rtl() {
-            owned.flip_logical_for_rtl();
+            owned.flip_logical_for_rtl_raw();
         }
         owned.recompute_features();
         StyleRef::Owned(owned)

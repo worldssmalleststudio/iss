@@ -111,7 +111,8 @@ pub(crate) fn extract_first_pseudo_config(
     }
 }
 
-/// Extracts an inline `::before` or `::after` text run from `style` (only when `content-['...']` is set).
+/// Extracts an inline `::before` or `::after` text run from `style` (following Tailwind CSS v4
+/// default `content: ""` semantics; suppressed by `content-none`).
 pub(crate) fn extract_inline_pseudo_run(
     style: &StyleRef<'_>,
     pseudo: PseudoElement,
@@ -119,25 +120,36 @@ pub(crate) fn extract_inline_pseudo_run(
 ) -> Option<InlinePseudoRun> {
     let ps = style.resolve_pseudo_style(pseudo, ctx)?;
     let sr = ps.as_style_ref();
-    if sr.content_value() != Some(ContentValue::Text) {
+    if sr.content_value() == Some(ContentValue::None) {
         return None;
     }
     let raw = sr.content_str().unwrap_or("");
+    let bg = sr.resolved_bg(None).map(to_iced_color);
+    let pad = sr.resolved_padding();
+    if sr.content_value().is_none()
+        && raw.is_empty()
+        && bg.is_none()
+        && pad == [0.0; 4]
+        && sr.effective_width().is_none()
+    {
+        return None;
+    }
     let text = apply_text_transform(raw, sr.text_transform());
     Some(InlinePseudoRun {
         text,
         color: sr.resolved_text_color(None).map(to_iced_color),
         font: resolve_iced_font(&sr),
         font_size: sr.font_size(),
-        bg: sr.resolved_bg(None).map(to_iced_color),
-        pad: sr.resolved_padding(),
+        bg,
+        pad,
         margin: sr.resolved_margin(),
         radius: sr.resolved_border_radius(),
     })
 }
 
-/// Resolves a `before:` or `after:` pseudo-element style against `ctx`, returning `Some` only when
-/// `content-['...']` (`ContentValue::Text`) is set (per W3C CSS Pseudo-Elements Level 4).
+/// Resolves a `before:` or `after:` pseudo-element style against `ctx`, following Tailwind CSS v4
+/// semantics where `before:*` / `after:*` automatically default `content` to `""` unless
+/// explicitly suppressed with `content-none` (`ContentValue::None`).
 pub(crate) fn resolve_generated_pseudo_style(
     base: &StyleRef<'_>,
     host_effective: &IssStyle,
@@ -145,7 +157,7 @@ pub(crate) fn resolve_generated_pseudo_style(
     ctx: &SelectorEvalContext,
 ) -> Option<IssStyle> {
     let mut ps = base.resolve_pseudo_style(pseudo, ctx)?;
-    if ps.as_style_ref().content_value() != Some(ContentValue::Text) {
+    if ps.as_style_ref().content_value() == Some(ContentValue::None) {
         return None;
     }
     let host_ref = host_effective.as_style_ref();
@@ -336,5 +348,114 @@ where
     };
     let cfg = build_iss_box_config_and_inner(&sref, align_x, align_y, false, None);
     IssBox::new(inner, cfg)
+}
+
+/// Rasterizes a solid-color decorative absolute `::before`/`::after` pseudo-element clipped
+/// against its host's rounded inner padding-box (`overflow-hidden` + `rounded-*`).
+///
+/// Necessary because `iced::Renderer::fill_quad` clamps a narrow quad's corner radii to half its
+/// own width (e.g., a 4px `before:w-1` accent bar inside a `rounded-lg` 7px inner corner),
+/// whereas CSS `overflow: hidden` clips the strip strictly against the host's full 7px arc.
+pub(super) fn try_draw_rounded_clipped_solid_pseudo<Renderer>(
+    renderer: &mut Renderer,
+    ps: &IssStyle,
+    al_bounds: Rectangle,
+    inner_bounds: Rectangle,
+    inner_r: [f32; 4],
+) -> bool
+where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+{
+    let sref = ps.as_style_ref();
+    if sref.content_str().is_some_and(|t| !t.is_empty()) {
+        return false;
+    }
+    let Some(bg_c) = sref.bg() else {
+        return false;
+    };
+    if sref.effective_border_widths().iter().any(|&w| w > 0.0)
+        || sref.cold_bg().is_some()
+        || sref.cold_effects().is_some()
+        || sref.cold_filters().is_some()
+        || sref.cold_transforms().is_some()
+        || sref.shadow().is_some()
+    {
+        return false;
+    }
+    let Some(rect) = al_bounds.intersection(&inner_bounds) else {
+        return true;
+    };
+    let x0 = rect.x.floor();
+    let y0 = rect.y.floor();
+    let x1 = (rect.x + rect.width).ceil();
+    let y1 = (rect.y + rect.height).ceil();
+    let w = (x1 - x0).max(0.0) as u32;
+    let h = (y1 - y0).max(0.0) as u32;
+    if w == 0 || h == 0 || (w as usize).saturating_mul(h as usize) > 1_048_576 {
+        return false;
+    }
+    let opacity = sref.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
+    let base_a = (f32::from(bg_c.a) / 255.0) * opacity;
+    if base_a <= 0.0 {
+        return true;
+    }
+    let self_r = sref.resolved_border_radius();
+    let has_self_r = self_r.iter().any(|&r| r > 0.0);
+    let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+    for iy in 0..h {
+        let py = y0 + iy as f32 + 0.5;
+        let gy = py - inner_bounds.y;
+        let ly = py - al_bounds.y;
+        for ix in 0..w {
+            let px = x0 + ix as f32 + 0.5;
+            let gx = px - inner_bounds.x;
+            let clip_d = crate::effects::rounded_rect_sdf(
+                gx,
+                gy,
+                inner_bounds.width,
+                inner_bounds.height,
+                inner_r,
+            );
+            let box_d = if has_self_r {
+                crate::effects::rounded_rect_sdf(
+                    px - al_bounds.x,
+                    ly,
+                    al_bounds.width,
+                    al_bounds.height,
+                    self_r,
+                )
+            } else {
+                let dx = (al_bounds.x - px).max(px - (al_bounds.x + al_bounds.width));
+                let dy = (al_bounds.y - py).max(py - (al_bounds.y + al_bounds.height));
+                dx.max(dy)
+            };
+            let cov = (0.5 - clip_d.max(box_d)).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                let off = ((iy * w + ix) as usize) * 4;
+                rgba[off] = bg_c.r;
+                rgba[off + 1] = bg_c.g;
+                rgba[off + 2] = bg_c.b;
+                rgba[off + 3] = (base_a * cov * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    let handle = widget_image::Handle::from_rgba(w, h, rgba);
+    let dst = Rectangle {
+        x: x0,
+        y: y0,
+        width: w as f32,
+        height: h as f32,
+    };
+    renderer.draw_image(
+        adv_image::Image {
+            handle,
+            filter_method: adv_image::FilterMethod::Nearest,
+            rotation: iced::Radians(0.0),
+            opacity: 1.0,
+            snap: true,
+        },
+        dst,
+    );
+    true
 }
 

@@ -393,19 +393,19 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
         );
     }
     if bl > 0.0 {
-        let clip_w = if !colors_equal(cl, ct) || !colors_equal(cl, cb) {
+        let clip_w = if (bt > 0.0 && !colors_equal(cl, ct)) || (bb > 0.0 && !colors_equal(cl, cb)) {
             bl.max(tl.min(bounds.width * 0.5).max(bl_r.min(bounds.width * 0.5)) * 0.5)
         } else {
             bl
         };
-        let top_y = if tl > 0.0 && colors_equal(cl, ct) {
+        let top_y = if tl > 0.0 && (bt <= 0.0 || colors_equal(cl, ct)) {
             bounds.y
         } else if tl > 0.0 {
             bounds.y + (tl * 0.5).min(bounds.height * 0.5)
         } else {
             bounds.y + bt
         };
-        let bot_y = if bl_r > 0.0 && colors_equal(cl, cb) {
+        let bot_y = if bl_r > 0.0 && (bb <= 0.0 || colors_equal(cl, cb)) {
             bounds.y + bounds.height
         } else if bl_r > 0.0 {
             bounds.y + bounds.height - (bl_r * 0.5).min(bounds.height * 0.5)
@@ -425,19 +425,19 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
         );
     }
     if br > 0.0 {
-        let clip_w = if !colors_equal(cr, ct) || !colors_equal(cr, cb) {
+        let clip_w = if (bt > 0.0 && !colors_equal(cr, ct)) || (bb > 0.0 && !colors_equal(cr, cb)) {
             br.max(tr.min(bounds.width * 0.5).max(br_r.min(bounds.width * 0.5)) * 0.5)
         } else {
             br
         };
-        let top_y = if tr > 0.0 && colors_equal(cr, ct) {
+        let top_y = if tr > 0.0 && (bt <= 0.0 || colors_equal(cr, ct)) {
             bounds.y
         } else if tr > 0.0 {
             bounds.y + (tr * 0.5).min(bounds.height * 0.5)
         } else {
             bounds.y + bt
         };
-        let bot_y = if br_r > 0.0 && colors_equal(cr, cb) {
+        let bot_y = if br_r > 0.0 && (bb <= 0.0 || colors_equal(cr, cb)) {
             bounds.y + bounds.height
         } else if br_r > 0.0 {
             bounds.y + bounds.height - (br_r * 0.5).min(bounds.height * 0.5)

@@ -534,6 +534,7 @@ pub enum AttrTarget {
     NotHasDescendant = 7,
     NotGroup = 8,
     NotPeer = 9,
+    NotInAncestor = 10,
 }
 
 /// Runtime ARIA or `data-*` attribute attached to a widget node.
@@ -581,14 +582,26 @@ impl NodeAttr {
 
     /// Evaluates whether this attribute satisfies canonical predicate `expr` (e.g. `"expanded=true"`,
     /// `"sort=ascending"`, `"state=open"`, or boolean presence `"active"`).
+    #[inline]
     pub fn matches(&self, kind: AttrKind, expr: &str) -> bool {
         if self.kind != kind {
             return false;
         }
-        if let Some((k, v)) = expr.split_once('=') {
-            self.has_value && self.key.as_str() == k && self.value.as_str() == v
+        let eb = expr.as_bytes();
+        let kb = self.key.as_str().as_bytes();
+        let mut eq_idx = None;
+        let mut i = 0usize;
+        while i < eb.len() {
+            if eb[i] == b'=' {
+                eq_idx = Some(i);
+                break;
+            }
+            i += 1;
+        }
+        if let Some(eq) = eq_idx {
+            self.has_value && kb == &eb[..eq] && self.value.as_str().as_bytes() == &eb[eq + 1..]
         } else {
-            self.key.as_str() == expr
+            kb == eb
         }
     }
 
@@ -727,6 +740,8 @@ pub enum SelectorAtom {
 pub struct SelectorChain {
     pub atoms: [Option<SelectorAtom>; 4],
     pub len: u8,
+    /// Cached pseudo-element atom (packed into the 1-byte trailing alignment gap: zero extra bytes).
+    pub pseudo: Option<PseudoElement>,
 }
 
 impl Default for SelectorChain {
@@ -740,13 +755,19 @@ impl SelectorChain {
     pub const EMPTY: Self = Self {
         atoms: [None; 4],
         len: 0,
+        pseudo: None,
     };
 
     #[inline]
     pub const fn single(atom: SelectorAtom) -> Self {
+        let pseudo = match atom {
+            SelectorAtom::Pseudo(p) => Some(p),
+            _ => None,
+        };
         Self {
             atoms: [Some(atom), None, None, None],
             len: 1,
+            pseudo,
         }
     }
 
@@ -763,6 +784,9 @@ impl SelectorChain {
         }
         self.atoms[idx] = Some(atom);
         self.len += 1;
+        if let SelectorAtom::Pseudo(p) = atom {
+            self.pseudo = Some(p);
+        }
         Some(self)
     }
 
@@ -798,16 +822,13 @@ impl SelectorChain {
     }
 
     #[inline]
-    pub fn contains_pseudo(&self) -> bool {
-        self.iter().any(|a| matches!(a, SelectorAtom::Pseudo(_)))
+    pub const fn contains_pseudo(&self) -> bool {
+        self.pseudo.is_some()
     }
 
     #[inline]
-    pub fn pseudo_element(&self) -> Option<PseudoElement> {
-        self.iter().find_map(|a| match a {
-            SelectorAtom::Pseudo(p) => Some(p),
-            _ => None,
-        })
+    pub const fn pseudo_element(&self) -> Option<PseudoElement> {
+        self.pseudo
     }
 
     #[inline]
@@ -967,6 +988,12 @@ pub struct StaticExtendedVariants {
     pub variants: &'static [VariantEntry],
     pub extended: &'static [ExtendedVariantEntry],
     pub markers: SelectorMarkers,
+    /// Bitmask of `PseudoElement` variants present (`1u16 << (pseudo as u8)`).
+    pub pseudo_mask: u16,
+    /// Minimum index of any pseudo-element entry in `extended` (or `extended.len()` when none).
+    pub first_pseudo: u16,
+    /// Exclusive upper bound (`1 + max index`) of non-pseudo entries in `extended` (or `0` when none).
+    pub last_non_pseudo: u16,
 }
 
 /// Owned runtime bundle storing standard variants, extended selector variants, and group/peer markers.
