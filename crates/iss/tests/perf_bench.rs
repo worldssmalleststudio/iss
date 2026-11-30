@@ -46,6 +46,10 @@ fn benchmark_core_style_and_view_construction() {
         "size_of::<ExtendedVariantEntry>() = {} B",
         size_of::<iss::ExtendedVariantEntry>()
     );
+    println!(
+        "size_of::<ThemeVarBinding>() = {} B",
+        size_of::<iss::ThemeVarBinding>()
+    );
 
     // Benchmark 1: 1,000-node view() style construction + widget wrapping (typical card)
     let vp = IssViewport::with_theme(800.0, true);

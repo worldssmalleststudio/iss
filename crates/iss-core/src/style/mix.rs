@@ -702,6 +702,9 @@ impl IssStyle {
             }
         }
 
+        if self.variants.has_theme_bindings() {
+            clear_shadowed_base_bindings_for_mix(&mut self.variants, &other);
+        }
         self.variants.extend_from_slice(other.variants());
         self.variants.extend_extended(other.extended_variants());
         self.variants.extend_theme_bindings(other.theme_bindings());

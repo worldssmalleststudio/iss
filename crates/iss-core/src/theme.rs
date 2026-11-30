@@ -6,11 +6,91 @@
 //! CSS `@theme { ... }` parsing via [`IssTheme::from_css_vars`], inheritance via
 //! [`IssTheme::merge`], and CSS custom property emission via [`IssTheme::to_css_vars`].
 
-use std::collections::BTreeMap;
-
 use crate::color::{parse_arbitrary_color, parse_color_token, IssColor};
 use crate::palette;
-use crate::style::{CompactShadow, StyleRef};
+use crate::style::{CompactShadow, StyleRef, ViewportResolveCtx};
+
+/// Deterministic 32-bit FNV-1a hash usable in `const fn` for zero-alloc theme-variable lookups.
+#[inline]
+pub const fn fnv1a_32(bytes: &[u8]) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    hash
+}
+
+/// Validates and splits a single balanced CSS `var(--name)` or `var(--name, fallback)` call
+/// (including nested fallbacks such as `var(--a, var(--b, #22c55e))`).
+pub(crate) fn split_balanced_var_expr(raw: &str) -> Option<(&str, Option<&str>)> {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with("var(") || !trimmed.ends_with(')') {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut depth: i32 = 0;
+    for (i, &b) in bytes.iter().enumerate().skip(3) {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 && i + 1 != bytes.len() {
+                    // Balanced `var(...)` closed before the end (e.g. `var(--a) + var(--b)`).
+                    return None;
+                }
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    let body = &trimmed[4..trimmed.len() - 1];
+    let (raw_name, raw_fb) = match body.split_once(',') {
+        Some((n, fb)) => (n.trim(), Some(fb.trim())),
+        None => (body.trim(), None),
+    };
+    let rest = raw_name.strip_prefix("--")?;
+    if rest.is_empty()
+        || !rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some((raw_name, raw_fb))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ThemeEntry {
+    hash: u32,
+    key: String,
+    val: ThemeValue,
+    parsed_shadow: Option<CompactShadow>,
+}
+
+impl ThemeEntry {
+    fn new(key: String, val: ThemeValue) -> Self {
+        let hash = fnv1a_32(key.as_bytes());
+        let parsed_shadow = match &val {
+            ThemeValue::Shadow(s) => parse_theme_shadow_str(s),
+            ThemeValue::Raw(s) if key.starts_with("--shadow-") => parse_theme_shadow_str(s),
+            _ => None,
+        };
+        Self {
+            hash,
+            key,
+            val,
+            parsed_shadow,
+        }
+    }
+}
 
 /// Typed value stored for a CSS custom property inside [`IssTheme`].
 #[derive(Debug, Clone, PartialEq)]
@@ -209,8 +289,12 @@ pub struct IssTheme {
     pub accent_fg: IssColor,
     /// Base `--spacing` multiplier in px (Tailwind CSS v4 default is `4.0` px / `0.25rem`).
     spacing_unit_px: f32,
-    /// Ordered custom CSS variable registry (`--name` -> [`ThemeValue`]).
-    tokens: BTreeMap<String, ThemeValue>,
+    /// Compact parallel FNV-1a 32-bit hash array aligned 1:1 with `tokens` so scanning up to
+    /// 16 custom properties touches only ONE 64-byte CPU cache line.
+    hashes: Vec<u32>,
+    /// Canonical sorted custom CSS variable registry (`--name` -> [`ThemeValue`]) with
+    /// pre-parsed shadows for zero-allocation runtime lookups.
+    tokens: Vec<ThemeEntry>,
 }
 
 impl Default for IssTheme {
@@ -234,7 +318,8 @@ impl IssTheme {
         accent: IssColor::hex(0xF5E027),
         accent_fg: IssColor::hex(0x141416),
         spacing_unit_px: 4.0,
-        tokens: BTreeMap::new(),
+        hashes: Vec::new(),
+        tokens: Vec::new(),
     };
 
     pub const LIGHT: Self = Self {
@@ -251,7 +336,8 @@ impl IssTheme {
         accent: IssColor::hex(0xF5E027),
         accent_fg: IssColor::hex(0x141416),
         spacing_unit_px: 4.0,
-        tokens: BTreeMap::new(),
+        hashes: Vec::new(),
+        tokens: Vec::new(),
     };
 
     /// Creates an empty light [`IssTheme`] token registry with default Tailwind v4 `--spacing` (`4px`).
@@ -288,75 +374,145 @@ impl IssTheme {
         self
     }
 
+    fn insert_entry(&mut self, key: String, val: ThemeValue) {
+        let entry = ThemeEntry::new(key, val);
+        let h = entry.hash;
+        match self.tokens.binary_search_by(|e| e.key.as_str().cmp(entry.key.as_str())) {
+            Ok(idx) => {
+                self.tokens[idx] = entry;
+                self.hashes[idx] = h;
+            }
+            Err(idx) => {
+                self.tokens.insert(idx, entry);
+                self.hashes.insert(idx, h);
+            }
+        }
+    }
+
+    #[inline]
+    fn contains_canonical(&self, key: &str) -> bool {
+        self.get_by_hash_bytes(fnv1a_32(key.as_bytes()), key.as_bytes())
+            .is_some()
+    }
+
+    /// Zero-allocation canonical `--name` byte-slice lookup using the cache-compact `hashes` table
+    /// (avoids UTF-8 validation and touches only 1 cache line for up to 16 theme tokens).
+    #[inline]
+    pub(crate) fn get_by_hash_bytes(&self, hash: u32, key_bytes: &[u8]) -> Option<&ThemeValue> {
+        let hashes = self.hashes.as_slice();
+        for (idx, &h) in hashes.iter().enumerate() {
+            if h == hash {
+                let entry = &self.tokens[idx];
+                if entry.key.as_bytes() == key_bytes {
+                    return Some(&entry.val);
+                }
+            }
+        }
+        None
+    }
+
+    /// Zero-allocation canonical `--name` entry lookup using a precomputed FNV-1a 32-bit hash.
+    #[inline]
+    pub(crate) fn get_by_hash(&self, hash: u32, canonical_name: &str) -> Option<&ThemeValue> {
+        self.get_by_hash_bytes(hash, canonical_name.as_bytes())
+    }
+
+    /// Zero-allocation pre-parsed shadow lookup using a precomputed FNV-1a 32-bit hash.
+    #[inline]
+    pub(crate) fn get_shadow_by_hash_bytes(
+        &self,
+        hash: u32,
+        key_bytes: &[u8],
+    ) -> Option<CompactShadow> {
+        let hashes = self.hashes.as_slice();
+        for (idx, &h) in hashes.iter().enumerate() {
+            if h == hash {
+                let entry = &self.tokens[idx];
+                if entry.key.as_bytes() == key_bytes {
+                    return entry.parsed_shadow.or_else(|| entry.val.as_shadow());
+                }
+            }
+        }
+        None
+    }
+
+    /// Zero-allocation pre-parsed shadow lookup using a precomputed FNV-1a 32-bit hash.
+    #[inline]
+    pub(crate) fn get_shadow_by_hash(
+        &self,
+        hash: u32,
+        canonical_name: &str,
+    ) -> Option<CompactShadow> {
+        self.get_shadow_by_hash_bytes(hash, canonical_name.as_bytes())
+    }
+
     /// Binds a color token in the `--color-*` namespace (accepts `"primary"` or `"--color-primary"`).
     pub fn color(mut self, name: &str, color: IssColor) -> Self {
         let key = normalize_var_name("--color-", name);
-        self.tokens.insert(key, ThemeValue::Color(color));
+        self.insert_entry(key, ThemeValue::Color(color));
         self
     }
 
     /// Overrides the foundational `--spacing` base unit in px (Tailwind CSS v4 default: `4.0`).
     pub fn spacing_base(mut self, px: f32) -> Self {
         self.spacing_unit_px = px;
-        self.tokens
-            .insert(String::from("--spacing"), ThemeValue::LengthPx(px));
+        self.insert_entry(String::from("--spacing"), ThemeValue::LengthPx(px));
         self
     }
 
     /// Binds a spacing token in the `--spacing-*` namespace (accepts `"card"` or `"--spacing-card"`).
     pub fn spacing(mut self, name: &str, px: f32) -> Self {
         let key = normalize_var_name("--spacing-", name);
-        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self.insert_entry(key, ThemeValue::LengthPx(px));
         self
     }
 
     /// Binds a border-radius token in the `--radius-*` namespace (accepts `"card"` or `"--radius-card"`).
     pub fn radius(mut self, name: &str, px: f32) -> Self {
         let key = normalize_var_name("--radius-", name);
-        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self.insert_entry(key, ThemeValue::LengthPx(px));
         self
     }
 
     /// Binds a font-family token in the `--font-*` namespace (accepts `"display"` or `"--font-display"`).
     pub fn font(mut self, name: &str, family: impl Into<String>) -> Self {
         let key = normalize_var_name("--font-", name);
-        self.tokens.insert(key, ThemeValue::Font(family.into()));
+        self.insert_entry(key, ThemeValue::Font(family.into()));
         self
     }
 
     /// Binds a font-size token in the `--text-*` namespace (accepts `"title"` or `"--text-title"`).
     pub fn text_size(mut self, name: &str, px: f32) -> Self {
         let key = normalize_var_name("--text-", name);
-        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self.insert_entry(key, ThemeValue::LengthPx(px));
         self
     }
 
     /// Binds a box-shadow token in the `--shadow-*` namespace (accepts `"card"` or `"--shadow-card"`).
     pub fn shadow(mut self, name: &str, shadow_spec: impl Into<String>) -> Self {
         let key = normalize_var_name("--shadow-", name);
-        self.tokens
-            .insert(key, ThemeValue::Shadow(shadow_spec.into()));
+        self.insert_entry(key, ThemeValue::Shadow(shadow_spec.into()));
         self
     }
 
     /// Binds a transition easing token in the `--ease-*` namespace (accepts `"fluid"` or `"--ease-fluid"`).
     pub fn ease(mut self, name: &str, easing: impl IntoThemeEase) -> Self {
         let key = normalize_var_name("--ease-", name);
-        self.tokens.insert(key, easing.into_theme_ease());
+        self.insert_entry(key, easing.into_theme_ease());
         self
     }
 
     /// Binds a responsive breakpoint token in the `--breakpoint-*` namespace (px).
     pub fn breakpoint(mut self, name: &str, px: f32) -> Self {
         let key = normalize_var_name("--breakpoint-", name);
-        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self.insert_entry(key, ThemeValue::LengthPx(px));
         self
     }
 
     /// Binds a container-query breakpoint token in the `--container-*` namespace (px).
     pub fn container_breakpoint(mut self, name: &str, px: f32) -> Self {
         let key = normalize_var_name("--container-", name);
-        self.tokens.insert(key, ThemeValue::LengthPx(px));
+        self.insert_entry(key, ThemeValue::LengthPx(px));
         self
     }
 
@@ -369,7 +525,7 @@ impl IssTheme {
                 self.spacing_unit_px = px;
             }
         }
-        self.tokens.insert(key, val);
+        self.insert_entry(key, val);
         self
     }
 
@@ -404,7 +560,7 @@ impl IssTheme {
                     self.spacing_unit_px = px;
                 }
             }
-            self.tokens.insert(key.to_owned(), val);
+            self.insert_entry(key.to_owned(), val);
         }
         self
     }
@@ -418,11 +574,11 @@ impl IssTheme {
 
     /// Mutably overlays all tokens from `child` onto `self`.
     pub fn extend_from(&mut self, child: &IssTheme) {
-        if child.tokens.contains_key("--spacing") {
+        if child.contains_canonical("--spacing") {
             self.spacing_unit_px = child.spacing_unit_px;
         }
-        for (k, v) in &child.tokens {
-            self.tokens.insert(k.clone(), v.clone());
+        for e in &child.tokens {
+            self.insert_entry(e.key.clone(), e.val.clone());
         }
     }
 
@@ -430,11 +586,11 @@ impl IssTheme {
     /// suitable for inline `style="..."` or `:root { ... }` in 1:1 Chromium parity rendering.
     pub fn to_css_vars(&self) -> String {
         let mut parts: Vec<String> = Vec::with_capacity(self.tokens.len() + 1);
-        if (self.spacing_unit_px - 4.0).abs() > 1e-4 && !self.tokens.contains_key("--spacing") {
+        if (self.spacing_unit_px - 4.0).abs() > 1e-4 && !self.contains_canonical("--spacing") {
             parts.push(format!("--spacing: {}px", fmt_num(self.spacing_unit_px)));
         }
-        for (k, v) in &self.tokens {
-            parts.push(format!("{k}: {}", v.to_css()));
+        for e in &self.tokens {
+            parts.push(format!("{}: {}", e.key, e.val.to_css()));
         }
         parts.join("; ")
     }
@@ -445,24 +601,39 @@ impl IssTheme {
         self.spacing_unit_px
     }
 
-    /// Looks up a raw [`ThemeValue`] by canonical `--name` (or bare `name`).
+    /// Looks up a raw [`ThemeValue`] by canonical `--name` (or bare `name`) with zero heap allocations.
+    #[inline]
     pub fn get(&self, var_name: &str) -> Option<&ThemeValue> {
-        if let Some(v) = self.tokens.get(var_name) {
-            return Some(v);
+        if var_name.starts_with("--") {
+            return self.get_by_hash(fnv1a_32(var_name.as_bytes()), var_name);
         }
-        if !var_name.starts_with("--") {
-            let prefixed = format!("--{var_name}");
-            return self.tokens.get(&prefixed);
+        // Zero-alloc stack prefixing for bare names (up to 62 bytes).
+        if var_name.len() <= 62 {
+            let mut buf = [0u8; 64];
+            buf[0] = b'-';
+            buf[1] = b'-';
+            buf[2..2 + var_name.len()].copy_from_slice(var_name.as_bytes());
+            let slice = &buf[..2 + var_name.len()];
+            let hash = fnv1a_32(slice);
+            for e in &self.tokens {
+                if e.hash == hash && e.key.as_bytes() == slice {
+                    return Some(&e.val);
+                }
+            }
+            return None;
         }
-        None
+        let prefixed = format!("--{var_name}");
+        self.get_by_hash(fnv1a_32(prefixed.as_bytes()), &prefixed)
     }
 
     /// Looks up a color token (`--color-*` or custom `--*`).
+    #[inline]
     pub fn get_color(&self, var_name: &str) -> Option<IssColor> {
         self.get(var_name).and_then(ThemeValue::as_color)
     }
 
     /// Looks up a pixel-length token (`--spacing-*`, `--radius-*`, `--text-*`, etc.).
+    #[inline]
     pub fn get_px(&self, var_name: &str) -> Option<f32> {
         if var_name == "--spacing" {
             return Some(self.spacing_unit_px);
@@ -471,21 +642,28 @@ impl IssTheme {
     }
 
     /// Looks up a unitless number token (e.g. `--leading-body: 1.5`).
+    #[inline]
     pub fn get_number(&self, var_name: &str) -> Option<f32> {
         self.get(var_name).and_then(ThemeValue::as_number)
     }
 
     /// Looks up a font-family string token (`--font-*`).
+    #[inline]
     pub fn get_font(&self, var_name: &str) -> Option<&str> {
         self.get(var_name).and_then(ThemeValue::as_font)
     }
 
-    /// Looks up a parsed box-shadow token (`--shadow-*`).
+    /// Looks up a pre-parsed box-shadow token (`--shadow-*`).
+    #[inline]
     pub fn get_shadow(&self, var_name: &str) -> Option<CompactShadow> {
+        if var_name.starts_with("--") {
+            return self.get_shadow_by_hash(fnv1a_32(var_name.as_bytes()), var_name);
+        }
         self.get(var_name).and_then(ThemeValue::as_shadow)
     }
 
     /// Looks up a cubic-bezier easing curve (`--ease-*`).
+    #[inline]
     pub fn get_ease(&self, var_name: &str) -> Option<[f32; 4]> {
         self.get(var_name).and_then(ThemeValue::as_ease)
     }
@@ -517,7 +695,7 @@ impl IssTheme {
     /// Iterates over all registered `(--name, &ThemeValue)` entries in deterministic order.
     #[inline]
     pub fn iter(&self) -> impl Iterator<Item = (&str, &ThemeValue)> {
-        self.tokens.iter().map(|(k, v)| (k.as_str(), v))
+        self.tokens.iter().map(|e| (e.key.as_str(), &e.val))
     }
 
     /// Resolves both theme-variable tokens and `dark:` overrides on `style`.
@@ -540,8 +718,12 @@ impl IssTheme {
     ) -> StyleRef<'a> {
         let sref: StyleRef<'a> = style.into();
         if sref.has_theme_tokens() {
-            let themed = sref.resolve_theme(self);
-            return StyleRef::Owned(themed.resolve(viewport_width, self.is_dark));
+            let ctx = ViewportResolveCtx {
+                width: viewport_width,
+                is_dark: self.is_dark,
+                ..ViewportResolveCtx::default()
+            };
+            return StyleRef::Owned(sref.resolve_theme_and_viewport(&[self], &ctx));
         }
         sref.resolve(viewport_width, self.is_dark)
     }

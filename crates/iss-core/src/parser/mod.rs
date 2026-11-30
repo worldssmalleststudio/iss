@@ -523,6 +523,12 @@ pub(crate) trait StyleSink {
 impl StyleSink for IssStyle {
     #[inline]
     fn push_op(&mut self, op: StyleOp) {
+        if self.variants.has_theme_bindings() {
+            crate::style::clear_shadowed_base_binding_for_op(&mut self.variants, op);
+            if !self.variants.has_theme_bindings() {
+                self.hot.features = self.hot.features.without(FeatureFlags::HAS_THEME_TOKENS);
+            }
+        }
         self.apply_op(op);
     }
 
@@ -544,6 +550,9 @@ struct BatchSink<'a>(&'a mut IssStyle);
 impl<'a> StyleSink for BatchSink<'a> {
     #[inline]
     fn push_op(&mut self, op: StyleOp) {
+        if self.0.variants.has_theme_bindings() {
+            crate::style::clear_shadowed_base_binding_for_op(&mut self.0.variants, op);
+        }
         self.0.apply_op_raw(op);
     }
 

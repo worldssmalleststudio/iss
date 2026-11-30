@@ -598,12 +598,73 @@ impl VariantStorage {
 
     #[inline]
     pub fn clear_theme_bindings(&mut self) {
+        match self {
+            Self::None | Self::Static(_) | Self::Owned(_) | Self::StaticMarkersOnly(_) => {}
+            Self::StaticExt(e) => {
+                if e.extended.is_empty() && e.markers.is_empty() {
+                    *self = if e.variants.is_empty() {
+                        Self::None
+                    } else {
+                        Self::Static(e.variants)
+                    };
+                } else if !e.theme_bindings.is_empty() {
+                    *self = Self::OwnedExt(Box::new(OwnedExtendedVariants {
+                        variants: e.variants.to_vec(),
+                        extended: e.extended.to_vec(),
+                        markers: e.markers,
+                        theme_bindings: Vec::new(),
+                    }));
+                }
+            }
+            Self::StaticPseudoOnly(e) => {
+                if e.extended.is_empty() && e.markers.is_empty() {
+                    *self = Self::None;
+                } else if !e.theme_bindings.is_empty() {
+                    let extended = e
+                        .extended
+                        .iter()
+                        .copied()
+                        .filter(|x| x.chain.contains_pseudo())
+                        .collect();
+                    *self = Self::OwnedExt(Box::new(OwnedExtendedVariants {
+                        variants: Vec::new(),
+                        extended,
+                        markers: e.markers,
+                        theme_bindings: Vec::new(),
+                    }));
+                }
+            }
+            Self::OwnedExt(ext) => {
+                ext.theme_bindings.clear();
+                if ext.extended.is_empty() && ext.markers.is_empty() {
+                    let vars = core::mem::take(&mut ext.variants);
+                    *self = if vars.is_empty() {
+                        Self::None
+                    } else {
+                        Self::Owned(vars)
+                    };
+                }
+            }
+        }
+    }
+
+    /// Removes unconditional base [`ThemeVarBinding`] entries matching `pred` (e.g. when a later
+    /// concrete utility or `via-none` reset overrides an earlier theme-variable binding).
+    pub fn remove_base_theme_bindings(&mut self, pred: impl Fn(&ThemeVarBinding) -> bool) {
         if !self.has_theme_bindings() {
             return;
         }
+        let any_match = self
+            .theme_bindings_slice()
+            .iter()
+            .any(|b| b.key == VariantKey::BASE && b.chain.is_empty() && pred(b));
+        if !any_match {
+            return;
+        }
         let ext = self.ensure_owned_ext();
-        ext.theme_bindings.clear();
-        if ext.extended.is_empty() && ext.markers.is_empty() {
+        ext.theme_bindings
+            .retain(|b| !(b.key == VariantKey::BASE && b.chain.is_empty() && pred(b)));
+        if ext.theme_bindings.is_empty() && ext.extended.is_empty() && ext.markers.is_empty() {
             let vars = core::mem::take(&mut ext.variants);
             *self = if vars.is_empty() {
                 Self::None

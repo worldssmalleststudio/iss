@@ -377,8 +377,15 @@ where
                 is_empty,
                 self.forced_state.theme_scope_raw(),
             );
+        let themed_base;
+        let base_src = if self.base_style.has_theme_tokens() {
+            themed_base = crate::theme_scope::resolve_with_active_theme(&self.base_style);
+            &themed_base
+        } else {
+            self.base_style.as_ref()
+        };
         let resolved = crate::selector_ctx::resolve_cascaded_style(
-            &self.base_style,
+            base_src,
             &ctx,
             &desc_ops,
             &direct_ops,
@@ -390,7 +397,7 @@ where
         let ext = IssText::from_style_opts_with_ctx(
             self.raw_content.clone(),
             &sref,
-            &self.base_style.as_style_ref(),
+            &base_src.as_style_ref(),
             Some(&ctx),
             true,
         );

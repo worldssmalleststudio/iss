@@ -7,8 +7,9 @@
 
 use crate::color::IssColor;
 use crate::theme::{
-    parse_theme_color_str, parse_theme_cubic_bezier, parse_theme_length_px,
-    parse_theme_length_px_strict, parse_theme_shadow_str, IssTheme,
+    fnv1a_32, parse_theme_color_str, parse_theme_cubic_bezier, parse_theme_length_px,
+    parse_theme_length_px_strict, parse_theme_shadow_str, split_balanced_var_expr, IssTheme,
+    ThemeValue,
 };
 use super::*;
 
@@ -89,7 +90,20 @@ pub enum ThemeVarTarget {
     TransitionTiming = 71,
 }
 
-/// Compact, `Copy`, `.rodata`-compatible theme-variable binding entry.
+#[inline]
+const fn fnv1a_32_inline40(s: &InlineStr<40>) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    let mut i = 0usize;
+    let n = s.len as usize;
+    while i < n {
+        hash ^= s.bytes[i] as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    hash
+}
+
+/// Compact, `Copy`, `.rodata`-compatible theme-variable binding entry (`<= 256 B`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemeVarBinding {
     pub key: VariantKey,
@@ -98,12 +112,13 @@ pub struct ThemeVarBinding {
     pub mask: u8,
     pub negate: bool,
     pub alpha: OptF32,
+    pub var_hash: u32,
     pub var_name: InlineStr<40>,
-    pub fallback: InlineStr<32>,
+    pub fallback: InlineStr<52>,
 }
 
 impl ThemeVarBinding {
-    /// Creates an unconditional base theme-variable binding.
+    /// Creates an unconditional base theme-variable binding with precomputed FNV-1a hash.
     #[inline]
     pub const fn new(
         target: ThemeVarTarget,
@@ -111,8 +126,9 @@ impl ThemeVarBinding {
         negate: bool,
         alpha: OptF32,
         var_name: InlineStr<40>,
-        fallback: InlineStr<32>,
+        fallback: InlineStr<52>,
     ) -> Self {
+        let var_hash = fnv1a_32_inline40(&var_name);
         Self {
             key: VariantKey::BASE,
             chain: SelectorChain::EMPTY,
@@ -120,6 +136,7 @@ impl ThemeVarBinding {
             mask,
             negate,
             alpha,
+            var_hash,
             var_name,
             fallback,
         }
@@ -167,56 +184,194 @@ impl ThemeVarBinding {
     }
 }
 
+/// Zero-allocation resolved token result from walking a theme stack and any nested
+/// `var(--a, var(--b, fallback))` or custom-property-to-custom-property chains.
+enum ResolvedToken<'a> {
+    Value(&'a ThemeValue),
+    SpacingBase(f32),
+    Literal(&'a str),
+}
+
+const MAX_VAR_CHAIN_DEPTH: u8 = 8;
+
+/// Resolves a CSS custom property reference (including nested `var(--a, var(--b, fallback))`
+/// chains and `--alias: var(--other)` references) against `themes` (outermost first, innermost
+/// last) with zero heap allocations and cycle protection per W3C CSS Custom Properties Level 1.
+#[inline]
+fn resolve_var_token_bytes<'a>(
+    themes: &'a [&'a IssTheme],
+    hash: u32,
+    var_bytes: &[u8],
+    fallback: &'a InlineStr<52>,
+    depth: u8,
+) -> Option<ResolvedToken<'a>> {
+    if depth >= MAX_VAR_CHAIN_DEPTH {
+        return None;
+    }
+    // Fast path for the 99% single-theme case (avoids slice reverse iterator).
+    if let [single] = themes {
+        if let Some(val) = single.get_by_hash_bytes(hash, var_bytes) {
+            if let ThemeValue::Raw(raw_s) = val {
+                if let Some((next_var, next_fb)) = split_balanced_var_expr(raw_s) {
+                    let next_hash = fnv1a_32(next_var.as_bytes());
+                    if let Some(resolved) =
+                        resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1)
+                    {
+                        return Some(resolved);
+                    }
+                    // Fall through to caller fallback below.
+                    return resolve_inline_fallback(themes, fallback, depth);
+                }
+            }
+            return Some(ResolvedToken::Value(val));
+        }
+        if var_bytes == b"--spacing" {
+            return Some(ResolvedToken::SpacingBase(single.spacing_base_px()));
+        }
+        return resolve_inline_fallback(themes, fallback, depth);
+    }
+
+    for t in themes.iter().rev() {
+        if let Some(val) = t.get_by_hash_bytes(hash, var_bytes) {
+            if let ThemeValue::Raw(raw_s) = val {
+                if let Some((next_var, next_fb)) = split_balanced_var_expr(raw_s) {
+                    let next_hash = fnv1a_32(next_var.as_bytes());
+                    if let Some(resolved) =
+                        resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1)
+                    {
+                        return Some(resolved);
+                    }
+                    break;
+                }
+            }
+            return Some(ResolvedToken::Value(val));
+        }
+        if var_bytes == b"--spacing" {
+            return Some(ResolvedToken::SpacingBase(t.spacing_base_px()));
+        }
+    }
+    resolve_inline_fallback(themes, fallback, depth)
+}
+
+#[inline]
+fn resolve_inline_fallback<'a>(
+    themes: &'a [&'a IssTheme],
+    fallback: &'a InlineStr<52>,
+    depth: u8,
+) -> Option<ResolvedToken<'a>> {
+    if fallback.is_empty() {
+        return None;
+    }
+    let fb = fallback.as_str();
+    if fb.starts_with("var(") {
+        if let Some((next_var, next_fb)) = split_balanced_var_expr(fb) {
+            let next_hash = fnv1a_32(next_var.as_bytes());
+            return resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1);
+        }
+    }
+    Some(ResolvedToken::Literal(fb))
+}
+
+fn resolve_var_token_str<'a>(
+    themes: &'a [&'a IssTheme],
+    hash: u32,
+    var_name: &str,
+    fallback: Option<&'a str>,
+    depth: u8,
+) -> Option<ResolvedToken<'a>> {
+    if depth >= MAX_VAR_CHAIN_DEPTH {
+        return None;
+    }
+    let var_bytes = var_name.as_bytes();
+    for t in themes.iter().rev() {
+        if let Some(val) = t.get_by_hash_bytes(hash, var_bytes) {
+            if let ThemeValue::Raw(raw_s) = val {
+                if let Some((next_var, next_fb)) = split_balanced_var_expr(raw_s) {
+                    let next_hash = fnv1a_32(next_var.as_bytes());
+                    if let Some(resolved) =
+                        resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1)
+                    {
+                        return Some(resolved);
+                    }
+                    break;
+                }
+            }
+            return Some(ResolvedToken::Value(val));
+        }
+        if var_bytes == b"--spacing" {
+            return Some(ResolvedToken::SpacingBase(t.spacing_base_px()));
+        }
+    }
+    let fb = fallback?;
+    if fb.is_empty() {
+        return None;
+    }
+    if fb.starts_with("var(") {
+        if let Some((next_var, next_fb)) = split_balanced_var_expr(fb) {
+            let next_hash = fnv1a_32(next_var.as_bytes());
+            return resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1);
+        }
+    }
+    Some(ResolvedToken::Literal(fb))
+}
+
+#[inline]
 fn lookup_color(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<IssColor> {
-    let name = binding.var_name_str();
-    let base = themes
-        .iter()
-        .rev()
-        .find_map(|t| t.get_color(name))
-        .or_else(|| binding.fallback_str().and_then(parse_theme_color_str))?;
+    let base = match resolve_var_token_bytes(
+        themes,
+        binding.var_hash,
+        binding.var_name.as_bytes(),
+        &binding.fallback,
+        0,
+    )? {
+        ResolvedToken::Value(v) => v.as_color()?,
+        ResolvedToken::Literal(fb) => parse_theme_color_str(fb)?,
+        ResolvedToken::SpacingBase(_) => return None,
+    };
     Some(match binding.alpha.get() {
         Some(a) => base.with_opacity(a),
         None => base,
     })
 }
 
+#[inline]
 fn lookup_px(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<f32> {
-    let name = binding.var_name_str();
-    let v = themes
-        .iter()
-        .rev()
-        .find_map(|t| t.get_px(name))
-        .or_else(|| binding.fallback_str().and_then(parse_theme_length_px))?;
+    let v = match resolve_var_token_bytes(
+        themes,
+        binding.var_hash,
+        binding.var_name.as_bytes(),
+        &binding.fallback,
+        0,
+    )? {
+        ResolvedToken::Value(val) => val.as_px()?,
+        ResolvedToken::SpacingBase(px) => px,
+        ResolvedToken::Literal(fb) => parse_theme_length_px(fb)?,
+    };
     Some(if binding.negate { -v } else { v })
 }
 
 fn lookup_line_height(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<LineHeight> {
-    let name = binding.var_name_str();
-    for t in themes.iter().rev() {
-        if let Some(val) = t.get(name) {
-            return match val {
-                crate::theme::ThemeValue::Number(n) => Some(LineHeight::Relative(*n)),
-                crate::theme::ThemeValue::LengthPx(px) => Some(LineHeight::Absolute(*px)),
-                crate::theme::ThemeValue::Raw(s) => {
-                    if let Some(px) = parse_theme_length_px_strict(s) {
-                        Some(LineHeight::Absolute(px))
-                    } else {
-                        s.trim()
-                            .parse::<f32>()
-                            .ok()
-                            .filter(|v| v.is_finite())
-                            .map(LineHeight::Relative)
-                    }
-                }
-                _ => None,
-            };
-        }
+    match resolve_var_token_bytes(
+        themes,
+        binding.var_hash,
+        binding.var_name.as_bytes(),
+        &binding.fallback,
+        0,
+    )? {
+        ResolvedToken::Value(ThemeValue::Number(n)) => Some(LineHeight::Relative(*n)),
+        ResolvedToken::Value(ThemeValue::LengthPx(px)) => Some(LineHeight::Absolute(*px)),
+        ResolvedToken::SpacingBase(px) => Some(LineHeight::Absolute(px)),
+        ResolvedToken::Value(ThemeValue::Raw(s)) => parse_line_height_str(s),
+        ResolvedToken::Literal(fb) => parse_line_height_str(fb),
+        _ => None,
     }
-    let fb = binding.fallback_str()?;
-    if let Some(px) = parse_theme_length_px_strict(fb) {
+}
+
+fn parse_line_height_str(raw: &str) -> Option<LineHeight> {
+    if let Some(px) = parse_theme_length_px_strict(raw) {
         Some(LineHeight::Absolute(px))
     } else {
-        fb.trim()
+        raw.trim()
             .parse::<f32>()
             .ok()
             .filter(|v| v.is_finite())
@@ -225,21 +380,21 @@ fn lookup_line_height(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option
 }
 
 fn lookup_letter_spacing(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<LetterSpacing> {
-    let name = binding.var_name_str();
     let sign = if binding.negate { -1.0 } else { 1.0 };
-    for t in themes.iter().rev() {
-        if let Some(val) = t.get(name) {
-            return match val {
-                crate::theme::ThemeValue::LengthPx(px) => Some(LetterSpacing::Px(px * sign)),
-                crate::theme::ThemeValue::Number(em) => Some(LetterSpacing::Em(em * sign)),
-                crate::theme::ThemeValue::Raw(s) => parse_letter_spacing_str(s, sign),
-                _ => None,
-            };
-        }
+    match resolve_var_token_bytes(
+        themes,
+        binding.var_hash,
+        binding.var_name.as_bytes(),
+        &binding.fallback,
+        0,
+    )? {
+        ResolvedToken::Value(ThemeValue::LengthPx(px)) => Some(LetterSpacing::Px(*px * sign)),
+        ResolvedToken::SpacingBase(px) => Some(LetterSpacing::Px(px * sign)),
+        ResolvedToken::Value(ThemeValue::Number(em)) => Some(LetterSpacing::Em(*em * sign)),
+        ResolvedToken::Value(ThemeValue::Raw(s)) => parse_letter_spacing_str(s, sign),
+        ResolvedToken::Literal(fb) => parse_letter_spacing_str(fb, sign),
+        _ => None,
     }
-    binding
-        .fallback_str()
-        .and_then(|fb| parse_letter_spacing_str(fb, sign))
 }
 
 fn parse_letter_spacing_str(raw: &str, sign: f32) -> Option<LetterSpacing> {
@@ -253,31 +408,49 @@ fn parse_letter_spacing_str(raw: &str, sign: f32) -> Option<LetterSpacing> {
     parse_theme_length_px_strict(t).map(|px| LetterSpacing::Px(px * sign))
 }
 
+#[inline]
 fn lookup_font<'a>(themes: &'a [&'a IssTheme], binding: &'a ThemeVarBinding) -> Option<&'a str> {
-    let name = binding.var_name_str();
-    themes
-        .iter()
-        .rev()
-        .find_map(|t| t.get_font(name))
-        .or_else(|| binding.fallback_str())
+    match resolve_var_token_bytes(
+        themes,
+        binding.var_hash,
+        binding.var_name.as_bytes(),
+        &binding.fallback,
+        0,
+    )? {
+        ResolvedToken::Value(val) => val.as_font(),
+        ResolvedToken::Literal(fb) => Some(fb),
+        ResolvedToken::SpacingBase(_) => None,
+    }
 }
 
+#[inline]
 fn lookup_shadow(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<CompactShadow> {
-    let name = binding.var_name_str();
-    themes
-        .iter()
-        .rev()
-        .find_map(|t| t.get_shadow(name))
-        .or_else(|| binding.fallback_str().and_then(parse_theme_shadow_str))
+    let key_bytes = binding.var_name.as_bytes();
+    for t in themes.iter().rev() {
+        if let Some(cs) = t.get_shadow_by_hash_bytes(binding.var_hash, key_bytes) {
+            return Some(cs);
+        }
+    }
+    match resolve_var_token_bytes(themes, binding.var_hash, key_bytes, &binding.fallback, 0)? {
+        ResolvedToken::Value(val) => val.as_shadow(),
+        ResolvedToken::Literal(fb) => parse_theme_shadow_str(fb),
+        ResolvedToken::SpacingBase(_) => None,
+    }
 }
 
+#[inline]
 fn lookup_ease(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Option<[f32; 4]> {
-    let name = binding.var_name_str();
-    themes
-        .iter()
-        .rev()
-        .find_map(|t| t.get_ease(name))
-        .or_else(|| binding.fallback_str().and_then(parse_theme_cubic_bezier))
+    match resolve_var_token_bytes(
+        themes,
+        binding.var_hash,
+        binding.var_name.as_bytes(),
+        &binding.fallback,
+        0,
+    )? {
+        ResolvedToken::Value(val) => val.as_ease(),
+        ResolvedToken::Literal(fb) => parse_theme_cubic_bezier(fb),
+        ResolvedToken::SpacingBase(_) => None,
+    }
 }
 
 /// Resolves a single [`ThemeVarBinding`] against the theme stack (innermost last) into zero or more
@@ -589,106 +762,3 @@ pub(crate) fn resolve_binding_ops(
     }
 }
 
-impl<'a> StyleRef<'a> {
-    /// Returns all out-of-line theme-variable bindings attached to this style (empty for non-themed styles).
-    #[inline]
-    pub fn theme_bindings(&self) -> &[ThemeVarBinding] {
-        match self {
-            Self::Static(c) => match c.ext_variants {
-                Some(ext) => ext.theme_bindings,
-                None => &[],
-            },
-            Self::Borrowed(s) => s.variants.theme_bindings_slice(),
-            Self::Owned(s) => s.variants.theme_bindings_slice(),
-        }
-    }
-
-    /// Fast O(1) check returning `true` only when this style carries unresolved theme-variable tokens.
-    #[inline]
-    pub fn has_theme_tokens(&self) -> bool {
-        self.features().contains(FeatureFlags::HAS_THEME_TOKENS)
-    }
-
-    /// Resolves all theme-variable bindings (`(--var)`, `(--var)/alpha`, `[var(--var, fallback)]`)
-    /// against `theme`, converting base bindings into concrete fields and conditional bindings
-    /// into concrete `VariantEntry` / `ExtendedVariantEntry` entries.
-    #[inline]
-    pub fn resolve_theme(&self, theme: &IssTheme) -> IssStyle {
-        self.resolve_theme_stack(&[theme])
-    }
-
-    /// Resolves all theme-variable bindings against an ordered inheritance stack of themes
-    /// (outermost first, innermost last) plus CSS `var(--x, fallback)` literals.
-    pub fn resolve_theme_stack(&self, themes: &[&IssTheme]) -> IssStyle {
-        if !self.has_theme_tokens() {
-            return self.clone().into_owned();
-        }
-        let bindings = self.theme_bindings();
-        let mut out = self.clone().into_owned();
-        if bindings.is_empty() {
-            out.hot.features = out.hot.features.without(FeatureFlags::HAS_THEME_TOKENS);
-            return out;
-        }
-        let owned_bindings = bindings.to_vec();
-        out.variants.clear_theme_bindings();
-        for b in &owned_bindings {
-            if b.key == VariantKey::BASE && b.chain.is_empty() {
-                resolve_binding_ops(themes, b, |op| out.apply_op_raw(op));
-            } else if b.chain.is_empty() {
-                resolve_binding_ops(themes, b, |op| {
-                    out.variants.push(VariantEntry { key: b.key, op });
-                });
-            } else {
-                resolve_binding_ops(themes, b, |op| {
-                    out.variants.push_extended(ExtendedVariantEntry {
-                        key: b.key,
-                        chain: b.chain,
-                        op,
-                    });
-                });
-            }
-        }
-        out.recompute_features();
-        out
-    }
-}
-
-impl TwStyle {
-    /// Returns `true` when this compile-time style carries unresolved theme-variable tokens.
-    #[inline]
-    pub const fn has_theme_tokens(self) -> bool {
-        self.0.features.contains(FeatureFlags::HAS_THEME_TOKENS)
-    }
-
-    /// Resolves theme-variable bindings against `theme`.
-    #[inline]
-    pub fn resolve_theme(self, theme: &IssTheme) -> IssStyle {
-        StyleRef::Static(self.0).resolve_theme(theme)
-    }
-}
-
-impl IssStyle {
-    /// Returns all out-of-line theme-variable bindings attached to this style.
-    #[inline]
-    pub fn theme_bindings(&self) -> &[ThemeVarBinding] {
-        self.variants.theme_bindings_slice()
-    }
-
-    /// Fast O(1) check returning `true` only when this style carries unresolved theme-variable tokens.
-    #[inline]
-    pub fn has_theme_tokens(&self) -> bool {
-        self.hot.features.contains(FeatureFlags::HAS_THEME_TOKENS)
-    }
-
-    /// Resolves all theme-variable bindings against `theme`.
-    #[inline]
-    pub fn resolve_theme(&self, theme: &IssTheme) -> IssStyle {
-        self.as_style_ref().resolve_theme(theme)
-    }
-
-    /// Resolves all theme-variable bindings against an inheritance stack of themes.
-    #[inline]
-    pub fn resolve_theme_stack(&self, themes: &[&IssTheme]) -> IssStyle {
-        self.as_style_ref().resolve_theme_stack(themes)
-    }
-}

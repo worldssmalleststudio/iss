@@ -143,14 +143,14 @@ Measurements below come from `cargo test --release -p iss --test perf_bench -- -
 | `size_of::<StyleFlags>()` | 12 B |
 | `size_of::<HotStyle>()` | 128 B |
 | `size_of::<IssStyle>()` | 184 B |
-| `1000x` static `resolve()` | 34.69 us |
-| `1000x` responsive + dark `resolve()` | 105.49 us |
-| `1000x` `group` / `peer` / structural `resolve()` | 135.50 us |
-| `1000x` `@container` + `max-*` + dark `resolve()` | 204.76 us |
-| `1000x` live `@theme` variable `resolve()` | 682.04 us |
-| `1000-node` static card `view()` | 650.78 us |
-| `1000-node` responsive + dark `resolve + view()` | 667.75 us |
-| `1000-node` native `.tw()` `button` + `text` + `container` `view()` | 721.93 us |
+| `1000x` static `resolve()` | 25.89 us |
+| `1000x` responsive + dark `resolve()` | 94.44 us |
+| `1000x` `group` / `peer` / structural `resolve()` | 127.54 us |
+| `1000x` `@container` + `max-*` + dark `resolve()` | 183.98 us |
+| `1000x` live `@theme` variable `resolve()` | 199.47 us |
+| `1000-node` static card `view()` | 632.20 us |
+| `1000-node` responsive + dark `resolve + view()` | 605.76 us |
+| `1000-node` native `.tw()` `button` + `text` + `container` `view()` | 683.94 us |
 | Tailwind CSS v4 utility reference coverage | 184 / 184 pages |
 | Tailwind CSS v4 Core Concepts coverage | Complete (states, responsive, `@container`, dark mode, `@theme`) |
 | Headless Chromium vs Iced 1:1 parity | 63 / 63 runs (98.92% mean match) |

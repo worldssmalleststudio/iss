@@ -64,7 +64,7 @@ macro_rules! impl_theme_var_builders {
                     false,
                     OptF32::NONE,
                     norm_var_inline(var),
-                    InlineStr::<32>::from_str(fallback.trim()),
+                    InlineStr::<52>::from_str(fallback.trim()),
                 ));
                 self
             }
@@ -134,7 +134,7 @@ macro_rules! impl_theme_var_builders {
                     false,
                     OptF32::NONE,
                     norm_var_inline(var),
-                    InlineStr::<32>::from_str(fallback.trim()),
+                    InlineStr::<52>::from_str(fallback.trim()),
                 ));
                 self
             }
@@ -209,6 +209,20 @@ macro_rules! impl_theme_var_builders {
                 self
             }
 
+            /// Binds gradient `from-*` color stop with alpha (`from-(--var)/60`).
+            #[inline]
+            pub fn from_var_alpha(mut self, var: &str, alpha: f32) -> Self {
+                self.push_theme_binding(ThemeVarBinding::new(
+                    ThemeVarTarget::BgFromColor,
+                    0,
+                    false,
+                    OptF32::some(alpha.clamp(0.0, 1.0)),
+                    norm_var_inline(var),
+                    InlineStr::EMPTY,
+                ));
+                self
+            }
+
             /// Binds gradient `via-*` color stop to a live theme variable (`via-(--var)`).
             #[inline]
             pub fn via_var(mut self, var: &str) -> Self {
@@ -223,6 +237,20 @@ macro_rules! impl_theme_var_builders {
                 self
             }
 
+            /// Binds gradient `via-*` color stop with alpha (`via-(--var)/50`).
+            #[inline]
+            pub fn via_var_alpha(mut self, var: &str, alpha: f32) -> Self {
+                self.push_theme_binding(ThemeVarBinding::new(
+                    ThemeVarTarget::BgViaColor,
+                    0,
+                    false,
+                    OptF32::some(alpha.clamp(0.0, 1.0)),
+                    norm_var_inline(var),
+                    InlineStr::EMPTY,
+                ));
+                self
+            }
+
             /// Binds gradient `to-*` color stop to a live theme variable (`to-(--var)`).
             #[inline]
             pub fn to_var(mut self, var: &str) -> Self {
@@ -231,6 +259,20 @@ macro_rules! impl_theme_var_builders {
                     0,
                     false,
                     OptF32::NONE,
+                    norm_var_inline(var),
+                    InlineStr::EMPTY,
+                ));
+                self
+            }
+
+            /// Binds gradient `to-*` color stop with alpha (`to-(--var)/80`).
+            #[inline]
+            pub fn to_var_alpha(mut self, var: &str, alpha: f32) -> Self {
+                self.push_theme_binding(ThemeVarBinding::new(
+                    ThemeVarTarget::BgToColor,
+                    0,
+                    false,
+                    OptF32::some(alpha.clamp(0.0, 1.0)),
                     norm_var_inline(var),
                     InlineStr::EMPTY,
                 ));
@@ -302,7 +344,7 @@ macro_rules! impl_theme_var_builders {
                     false,
                     OptF32::NONE,
                     norm_var_inline(var),
-                    InlineStr::<32>::from_str(fallback.trim()),
+                    InlineStr::<52>::from_str(fallback.trim()),
                 ));
                 self
             }

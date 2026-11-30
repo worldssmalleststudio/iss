@@ -120,3 +120,63 @@ fn theme_provider_and_with_iss_theme_build_widgets_cleanly() {
         )
     });
 }
+
+#[test]
+fn m20_opt_multilevel_theme_provider_nested_var_and_stacked_variants() {
+    let outer = Arc::new(
+        IssTheme::new()
+            .color("surface", IssColor::hex(0x0F172A))
+            .color("surface-dark", IssColor::hex(0x020617))
+            .color("primary", IssColor::hex(0x38BDF8))
+            .color("accent", IssColor::hex(0x22C55E))
+            .radius("card", 14.0),
+    );
+    let mid = Arc::new(IssTheme::new().color("border", IssColor::hex(0x334155)));
+    let inner = Arc::new(IssTheme::new().color("primary", IssColor::hex(0xF59E0B)));
+
+    // 3-level nested `with_iss_theme` verifies live inheritance stack (outer -> mid -> inner)
+    let resolved = with_iss_theme(Arc::clone(&outer), || {
+        with_iss_theme(Arc::clone(&mid), || {
+            with_iss_theme(Arc::clone(&inner), || {
+                crate::theme_scope::resolve_with_active_theme(
+                    &tw!(
+                        "bg-(--color-surface) border border-(--color-border) \
+                         text-(--color-primary) rounded-(--radius-card) \
+                         before:bg-(--color-accent) \
+                         p-[var(--pad-a,_var(--pad-b,_18px))]"
+                    )
+                    .to_style(),
+                )
+            })
+        })
+    });
+    assert_eq!(resolved.as_style_ref().bg(), Some(IssColor::hex(0x0F172A)));
+    assert_eq!(resolved.as_style_ref().border_color(), Some(IssColor::hex(0x334155)));
+    assert_eq!(resolved.as_style_ref().text_color(), Some(IssColor::hex(0xF59E0B)));
+    assert_eq!(resolved.as_style_ref().border_radius(), Some([14.0; 4]));
+    assert_eq!(resolved.as_style_ref().pad_top(), Some(18.0));
+
+    // Nested 3-level `theme_provider` widget tree with stacked dark/hover/group-hover/@md/before
+    let _tree: Element<'_, (), iced::Theme, iced::Renderer> = theme_provider(
+        outer,
+        theme_provider(
+            mid,
+            theme_provider(
+                inner,
+                col_tw(
+                    [
+                        text("Nested").tw(tw!(
+                            "text-sm text-(--color-primary) group-hover:text-(--color-accent)"
+                        )),
+                        container(text("Before").tw(tw!("text-xs text-white"))).tw(tw!(
+                            "relative pl-3 bg-(--color-surface) dark:bg-(--color-surface-dark) \
+                             hover:bg-(--color-primary)/80 @md:p-[var(--pad,_16px)] \
+                             before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-(--color-accent)"
+                        )),
+                    ],
+                    tw!("@container group p-[var(--pad,_12px)] rounded-(--radius-card)"),
+                ),
+            ),
+        ),
+    );
+}

@@ -5,8 +5,8 @@
 use crate::palette;
 use crate::style::{
     AccentColor, CaretColor, DecorationColor, FontFamily, IssLength, IssStyle, IssThemeMode,
-    LetterSpacing, LineHeight, OutlineColor, ScrollbarColorPart, SelectorEvalContext, ShadowColor,
-    SvgPaint, VariantKey,
+    LetterSpacing, LineHeight, NodeStateFlags, OutlineColor, PseudoElement, ScrollbarColorPart,
+    SelectorEvalContext, ShadowColor, SvgPaint, VariantKey, ViewportResolveCtx,
 };
 use crate::{parse_classes, IssColor, IssTheme};
 
@@ -269,4 +269,180 @@ fn typed_builders_mix_and_css_emission_parity() {
     assert!(parse_classes("bg-(not-a-var)").is_err());
     assert!(parse_classes("bg-(--color-primary)/banana").is_err());
     assert!(parse_classes("banana-(--color-primary)").is_err());
+    // Unbalanced / compound var() expressions must not be misparsed as a single var()
+    assert!(parse_classes("bg-[var(--a)+var(--b)]").is_err());
+}
+
+#[test]
+fn m20_opt_nested_var_fallbacks_underscore_spaces_and_var_aliases() {
+    // Nested var(--a, var(--b, fallback)) + Tailwind underscore-as-space syntax in brackets
+    let s = parse_classes(
+        "bg-[var(--color-x,_#22c55e)] \
+         p-[var(--pad,_16px)] \
+         text-[var(--a,_var(--b,_#ef4444))] \
+         border-[var(--bw,_var(--bw2,_3px))]",
+    )
+    .unwrap();
+
+    // 1. Neither --a nor --b defined -> terminal literal fallbacks win
+    let empty = IssTheme::new();
+    let r_empty = s.resolve_theme(&empty);
+    assert_eq!(r_empty.as_style_ref().bg(), Some(IssColor::hex(0x22C55E)));
+    assert_eq!(r_empty.as_style_ref().pad_top(), Some(16.0));
+    assert_eq!(r_empty.as_style_ref().text_color(), Some(IssColor::hex(0xEF4444)));
+    assert_eq!(r_empty.as_style_ref().uniform_border_width(), Some(3.0));
+
+    // 2. --b defined -> second level of nested var() wins!
+    let with_b = IssTheme::new()
+        .var("--b", IssColor::hex(0x38BDF8))
+        .var("--bw2", 5.0);
+    let r_b = s.resolve_theme(&with_b);
+    assert_eq!(r_b.as_style_ref().text_color(), Some(IssColor::hex(0x38BDF8)));
+    assert_eq!(r_b.as_style_ref().uniform_border_width(), Some(5.0));
+
+    // 3. --a defined -> first level wins over --b
+    let with_a = with_b.clone().var("--a", IssColor::hex(0xA855F7));
+    let r_a = s.resolve_theme(&with_a);
+    assert_eq!(r_a.as_style_ref().text_color(), Some(IssColor::hex(0xA855F7)));
+
+    // 4. CSS custom property aliasing (`--color-accent: var(--color-primary)`) + cycle guard
+    let aliased = IssTheme::from_css_vars(
+        r#"@theme {
+            --color-primary: #0ea5e9;
+            --color-accent: var(--color-primary);
+            --cycle-a: var(--cycle-b);
+            --cycle-b: var(--cycle-a);
+        }"#,
+    );
+    let alias_s = parse_classes("bg-(--color-accent) text-[var(--cycle-a,#f59e0b)]").unwrap();
+    let alias_r = alias_s.resolve_theme(&aliased);
+    assert_eq!(alias_r.as_style_ref().bg(), Some(IssColor::hex(0x0EA5E9)));
+    // Cycle terminates cleanly and falls back to caller's fallback literal!
+    assert_eq!(alias_r.as_style_ref().text_color(), Some(IssColor::hex(0xF59E0B)));
+}
+
+#[test]
+fn m20_opt_semitransparent_color_mix_alpha_multiplication() {
+    // W3C CSS Color 5: color-mix(in oklab, rgba(56, 189, 248, 0.8) 25%, transparent)
+    // multiplies alpha: 0.8 * 0.25 = 0.20 (51/255).
+    // And #38bdf880 (alpha 128/255 = 0.502) * 0.25 = 32/255!
+    let t = IssTheme::from_css_vars(
+        r#"@theme {
+            --color-semi-rgba: rgba(56, 189, 248, 0.8);
+            --color-semi-hex: #38bdf880;
+        }"#,
+    );
+    let s = parse_classes("bg-(--color-semi-rgba)/25 text-(--color-semi-hex)/25").unwrap();
+    let r = s.resolve_theme(&t);
+    assert_eq!(r.as_style_ref().bg(), Some(IssColor::rgba(56, 189, 248, 51)));
+    assert_eq!(r.as_style_ref().text_color(), Some(IssColor::rgba(56, 189, 248, 32)));
+}
+
+#[test]
+fn m20_opt_nested_theme_stack_stacked_variants_gradient_via_none_and_mix() {
+    // 3-level nested theme inheritance: outer -> mid -> inner
+    let outer = IssTheme::new()
+        .color("surface", IssColor::hex(0x0F172A))
+        .color("surface-dark", IssColor::hex(0x020617))
+        .color("primary", IssColor::hex(0x38BDF8))
+        .color("accent", IssColor::hex(0x22C55E))
+        .color("a", IssColor::hex(0x0EA5E9))
+        .color("b", IssColor::hex(0x6366F1))
+        .color("c", IssColor::hex(0xEC4899))
+        .radius("card", 14.0)
+        .spacing("lg", 24.0);
+    let mid = IssTheme::new().color("border", IssColor::hex(0x334155));
+    let inner = IssTheme::new().color("primary", IssColor::hex(0xF59E0B));
+
+    // Stacked with ALL Core Concepts variants: dark:, hover:, group-hover:, @md:, before:
+    let stacked = parse_classes(
+        "bg-(--color-surface) dark:bg-(--color-surface-dark) \
+         hover:bg-(--color-primary)/80 group-hover:text-(--color-accent) \
+         @md:p-(--spacing-lg) before:bg-(--color-accent) \
+         border border-(--color-border) rounded-(--radius-card)",
+    )
+    .unwrap();
+    let themed = stacked.resolve_theme_stack(&[&outer, &mid, &inner]);
+    assert!(!themed.has_theme_tokens());
+    assert_eq!(themed.as_style_ref().bg(), Some(IssColor::hex(0x0F172A)));
+    assert_eq!(themed.as_style_ref().border_color(), Some(IssColor::hex(0x334155)));
+    assert_eq!(themed.as_style_ref().border_radius(), Some([14.0; 4]));
+
+    // Evaluate dark + hover + group-hover + @md (450px >= 448px)
+    let ctx = SelectorEvalContext::default()
+        .with_dark(true)
+        .with_self_states(NodeStateFlags::HOVER)
+        .with_group_states(NodeStateFlags::HOVER)
+        .with_container_width(450.0);
+    let eval = themed.as_style_ref().resolve_with_selector_ctx(&ctx);
+    // hover:bg-(--color-primary)/80 uses inner override (#F59E0B @ 80% = alpha 204), beating dark:
+    assert_eq!(eval.as_style_ref().bg(), Some(IssColor::hex(0xF59E0B).with_opacity(0.8)));
+    assert_eq!(eval.as_style_ref().text_color(), Some(IssColor::hex(0x22C55E)));
+    assert_eq!(eval.as_style_ref().pad_top(), Some(24.0));
+
+    // Pseudo-element `before:bg-(--color-accent)` resolves cleanly
+    let before = themed
+        .as_style_ref()
+        .resolve_pseudo_style(PseudoElement::Before, &ctx)
+        .expect("before pseudo style present");
+    assert_eq!(before.as_style_ref().bg(), Some(IssColor::hex(0x22C55E)));
+
+    // Gradient alpha modifiers (`from-(--a)/60 via-(--b)/50 to-(--c)/80`) + `via-none` reset!
+    let grad = parse_classes("bg-linear-to-r from-(--color-a)/60 via-(--color-b)/50 to-(--color-c)/80").unwrap();
+    let grad_typed = IssStyle::new()
+        .bg_linear_to_r()
+        .from_var_alpha("--color-a", 0.6)
+        .via_var_alpha("--color-b", 0.5)
+        .to_var_alpha("--color-c", 0.8);
+    assert_eq!(grad, grad_typed);
+    let grad_r = grad.resolve_theme(&outer);
+    let grad_ref = grad_r.as_style_ref();
+    let cb = grad_ref.cold_bg().unwrap();
+    assert_eq!(cb.from_color(), Some(IssColor::hex(0x0EA5E9).with_opacity(0.6)));
+    assert_eq!(cb.via_color(), Some(IssColor::hex(0x6366F1).with_opacity(0.5)));
+    assert_eq!(cb.to_color(), Some(IssColor::hex(0xEC4899).with_opacity(0.8)));
+
+    // 1. Same-class `via-(--color-b) via-none` clears `via` cleanly
+    let grad_reset_same = parse_classes("bg-linear-to-r from-(--color-a) via-(--color-b) via-none to-(--color-c)").unwrap();
+    let gr1 = grad_reset_same.resolve_theme(&outer);
+    assert!(gr1.as_style_ref().cold_bg().unwrap().via_cleared());
+    assert_eq!(gr1.as_style_ref().cold_bg().unwrap().via_color(), None);
+
+    // 2. `.mix(parse_classes("via-none"))` clears earlier `via-(--color-b)` cleanly
+    let grad_reset_mix = grad.clone().mix(parse_classes("via-none").unwrap());
+    let gr2 = grad_reset_mix.resolve_theme(&outer);
+    assert!(gr2.as_style_ref().cold_bg().unwrap().via_cleared());
+    assert_eq!(gr2.as_style_ref().cold_bg().unwrap().via_color(), None);
+
+    // 3. Typed `.via_var("--color-b").via_none()` clears earlier `via_var` cleanly
+    let grad_reset_typed = IssStyle::new()
+        .bg_linear_to_r()
+        .from_var("--color-a")
+        .via_var("--color-b")
+        .via_none()
+        .to_var("--color-c");
+    let gr3 = grad_reset_typed.resolve_theme(&outer);
+    assert!(gr3.as_style_ref().cold_bg().unwrap().via_cleared());
+    assert_eq!(gr3.as_style_ref().cold_bg().unwrap().via_color(), None);
+
+    // 4. `dark:via-none` clears `via-(--color-b)` in dark mode via fused `resolve_theme_and_viewport`
+    let grad_dark_reset = parse_classes("bg-linear-to-r from-(--color-a) via-(--color-b) dark:via-none to-(--color-c)").unwrap();
+    let vp_dark = ViewportResolveCtx { width: 800.0, is_dark: true, ..ViewportResolveCtx::default() };
+    let gr4 = grad_dark_reset.as_style_ref().resolve_theme_and_viewport(&[&outer], &vp_dark);
+    assert!(gr4.as_style_ref().cold_bg().unwrap().via_cleared());
+    assert_eq!(gr4.as_style_ref().cold_bg().unwrap().via_color(), None);
+
+    // 5. Concrete utility overriding earlier theme binding in same class list & `mix()`
+    let override_same = parse_classes("bg-(--color-surface) bg-sky-500").unwrap().resolve_theme(&outer);
+    assert_eq!(override_same.as_style_ref().bg(), Some(palette::SKY_500));
+    let override_mix = parse_classes("bg-(--color-surface)").unwrap()
+        .mix(parse_classes("bg-sky-500").unwrap())
+        .resolve_theme(&outer);
+    assert_eq!(override_mix.as_style_ref().bg(), Some(palette::SKY_500));
+
+    // 6. Fused `resolve_theme_and_viewport` matches two-step `resolve_theme_stack().resolve_viewport()` identically!
+    let vp_ctx = ViewportResolveCtx { width: 800.0, is_dark: true, ..ViewportResolveCtx::default() };
+    let fused = stacked.as_style_ref().resolve_theme_and_viewport(&[&outer, &mid, &inner], &vp_ctx);
+    let two_step = stacked.resolve_theme_stack(&[&outer, &mid, &inner]).resolve_viewport(&vp_ctx);
+    assert_eq!(fused, two_step);
 }

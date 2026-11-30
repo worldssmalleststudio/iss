@@ -517,8 +517,9 @@ impl IssViewport {
         let sref = classes.into_iss();
         if let Some(theme) = &self.theme_tokens {
             if sref.has_theme_tokens() {
-                let themed = sref.resolve_theme(theme);
-                return StyleRef::Owned(themed.resolve_viewport(&self.to_resolve_ctx()));
+                return StyleRef::Owned(
+                    sref.resolve_theme_and_viewport(&[theme.as_ref()], &self.to_resolve_ctx()),
+                );
             }
         }
         sref.resolve_viewport(&self.to_resolve_ctx())

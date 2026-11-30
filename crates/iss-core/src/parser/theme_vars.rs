@@ -6,7 +6,9 @@
 
 use crate::color::parse_alpha_modifier_value;
 use crate::style::{InlineStr, OptF32, ThemeVarBinding, ThemeVarTarget};
-use crate::theme::{parse_theme_color_str, parse_theme_length_px_strict};
+use crate::theme::{
+    parse_theme_color_str, parse_theme_length_px_strict, split_balanced_var_expr,
+};
 use super::typography::decode_tailwind_arbitrary_str;
 use super::visual::split_top_level_slash;
 use super::{ParseError, StyleSink};
@@ -22,7 +24,7 @@ enum VarTypeHint {
 
 struct ParsedVarRef {
     var_name: InlineStr<40>,
-    fallback: InlineStr<32>,
+    fallback: InlineStr<52>,
     alpha: OptF32,
     hint: VarTypeHint,
 }
@@ -78,33 +80,43 @@ fn parse_var_ref(rest: &str, allow_alpha: bool) -> Option<ParsedVarRef> {
         }
         return Some(ParsedVarRef {
             var_name: InlineStr::<40>::from_str(name),
-            fallback: InlineStr::<32>::EMPTY,
+            fallback: InlineStr::<52>::EMPTY,
             alpha,
             hint,
         });
     }
 
-    // Form 2: Arbitrary `[var(--var)]` or `[var(--var, fallback)]` or `[hint:var(--var, fallback)]`
+    // Form 2: Arbitrary `[var(--var)]` or `[var(--var, fallback)]` or `[var(--a, var(--b, fallback))]`
+    // (including Tailwind underscore-as-space syntax inside brackets, e.g. `[var(--a,_var(--b,_#22c55e))]`).
     if let Some(inner) = lhs.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let decoded = decode_tailwind_arbitrary_str(inner);
         let (hint, expr) = split_type_hint(&decoded);
-        let var_body = expr.strip_prefix("var(")?.strip_suffix(')')?;
-        let (raw_name, raw_fb) = match var_body.split_once(',') {
-            Some((n, fb)) => (n.trim(), fb.trim()),
-            None => (var_body.trim(), ""),
-        };
-        if !is_valid_css_var_name(raw_name) || raw_fb.len() > 32 {
+        let (raw_name, raw_fb_opt) = split_balanced_var_expr(expr)?;
+        let raw_fb = raw_fb_opt.unwrap_or("");
+        if !is_valid_css_var_name(raw_name) || raw_fb.len() > 52 {
             return None;
         }
         return Some(ParsedVarRef {
             var_name: InlineStr::<40>::from_str(raw_name),
-            fallback: InlineStr::<32>::from_str(raw_fb),
+            fallback: InlineStr::<52>::from_str(raw_fb),
             alpha,
             hint,
         });
     }
 
     None
+}
+
+/// Unwraps nested `var(--b, var(--c, leaf))` fallbacks to inspect the terminal literal fallback.
+fn terminal_fallback(mut fb: &str) -> &str {
+    for _ in 0..8 {
+        if let Some((_, Some(inner_fb))) = split_balanced_var_expr(fb) {
+            fb = inner_fb;
+        } else {
+            break;
+        }
+    }
+    fb
 }
 
 fn is_border_width_var(v: &ParsedVarRef) -> bool {
@@ -115,7 +127,7 @@ fn is_border_width_var(v: &ParsedVarRef) -> bool {
             if v.alpha.is_some() {
                 return false;
             }
-            let fb = v.fallback.as_str();
+            let fb = terminal_fallback(v.fallback.as_str());
             if !fb.is_empty() {
                 if parse_theme_length_px_strict(fb).is_some() {
                     return true;
@@ -141,7 +153,7 @@ fn is_box_shadow_var(v: &ParsedVarRef) -> bool {
             if v.alpha.is_some() {
                 return false;
             }
-            let fb = v.fallback.as_str();
+            let fb = terminal_fallback(v.fallback.as_str());
             if !fb.is_empty() && parse_theme_color_str(fb).is_some() {
                 return false;
             }

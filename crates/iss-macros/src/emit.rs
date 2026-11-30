@@ -917,13 +917,14 @@ fn emit_theme_bindings(bindings: &[ThemeVarBinding]) -> String {
         .iter()
         .map(|b| {
             format!(
-                "_i::ThemeVarBinding{{key:_i::VariantKey({}),chain:{},target:_i::ThemeVarTarget::{:?},mask:{},negate:{},alpha:{},var_name:_i::InlineStr::<40>::from_str({:?}),fallback:_i::InlineStr::<32>::from_str({:?})}}",
+                "_i::ThemeVarBinding{{key:_i::VariantKey({}),chain:{},target:_i::ThemeVarTarget::{:?},mask:{},negate:{},alpha:{},var_hash:{}u32,var_name:_i::InlineStr::<40>::from_str({:?}),fallback:_i::InlineStr::<52>::from_str({:?})}}",
                 b.key.0,
                 emit_selector_chain(b.chain),
                 b.target,
                 b.mask,
                 b.negate,
                 emit_opt_f32(b.alpha),
+                b.var_hash,
                 b.var_name.as_str(),
                 b.fallback.as_str(),
             )
