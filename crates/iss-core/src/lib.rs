@@ -13,13 +13,18 @@ pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
     compute_features, AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak,
-    BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdLayout, ColdStorage, Columns,
-    CompactGridTrack, CompiledStyle, Display, FeatureFlags, FlexDirection, FlexWrap, Float,
-    FontFamily, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound,
-    HotStyle, Isolation, IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems,
-    JustifySelf, LineHeight, ObjectFit, ObjectPosition, OptF32, Overflow, OverscrollBehavior,
-    Position, ResolvedStyle, ShadowPreset, StateStyle, StyleFlags, StyleOp, StyleRef, TextAlign,
-    TwStyle, VariantEntry, VariantKey, VariantStorage, Visibility, ZIndex, DEFAULT_BORDER_COLOR,
+    BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdLayout, ColdStorage, ColdTypography,
+    Columns, CompactGridTrack, CompiledStyle, ContentValue, DecorationColor, Display, FeatureFlags,
+    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    FontVariantNumeric, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation, IssLength, IssOffset, IssStyle,
+    IssTheme, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OptF32, Overflow,
+    OverflowWrap, OverscrollBehavior, Position, ResolvedStyle, ShadowPreset, StateStyle,
+    StyleFlags, StyleOp, StyleRef, TextAlign, TextColorKeyword, TextDecorationLine,
+    TextDecorationStyle, TextDecorationThickness, TextOverflow, TextStrSlot, TextTransform,
+    TextUnderlineOffset, TextWrap, TwStyle, VariantEntry, VariantKey, VariantStorage,
+    VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
     DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
@@ -817,5 +822,103 @@ mod tests {
         assert_eq!(merged.uniform_border_width(), Some(1.0));
         assert_eq!(merged.get_border_color(), Some(palette::ZINC_700));
         assert_eq!(merged.border_radius(), Some([12.0; 4]));
+    }
+
+    #[test]
+    fn parses_milestone8_spacing_sizing_and_typography_and_matches_typed_builders() {
+        // Section 3: Spacing audit (#44..#45)
+        assert_tw_eq("ps-4 pe-2 ps-[10px] pe-[6px]", IssStyle::new().ps(4).pe(2).ps_px(10).pe_px(6));
+        assert_tw_eq("ms-3 me-2 -mt-2 -ml-4 -mx-1 -m-[6px]", IssStyle::new().ms(3).me(2).mt(-2).ml(-4).mx(-1).m_px(-6));
+        assert_tw_eq("m-auto", IssStyle::new().m_auto());
+        assert_tw_eq("my-auto", IssStyle::new().my_auto());
+        assert_tw_eq("ms-auto me-auto", IssStyle::new().ms_auto().me_auto());
+        assert_tw_eq("space-x-3 -space-y-2 space-x-reverse", IssStyle::new().space_x(3).space_y(-2).space_x_reverse());
+
+        // Section 4: Sizing complete (#46..#57)
+        assert_tw_eq("w-3xs max-w-prose w-fit h-min w-5/12", IssStyle::new().w_3xs().max_w_prose().w_fit().h_min().w_frac(5, 12));
+        assert_tw_eq("inline-32 min-inline-16 max-inline-full", IssStyle::new().inline_u(32).min_inline_u(16).max_inline_full());
+        assert_tw_eq("block-12 min-block-8 max-block-24", IssStyle::new().block_u(12).min_block_u(8).max_block_u(24));
+        let logical_css = parse_classes("inline-32 min-inline-16 max-inline-48 block-12 min-block-8 max-block-24")
+            .unwrap()
+            .to_inline_css();
+        assert!(logical_css.contains("inline-size: 128px"));
+        assert!(logical_css.contains("min-inline-size: 64px"));
+        assert!(logical_css.contains("max-inline-size: 192px"));
+        assert!(logical_css.contains("block-size: 48px"));
+        assert!(logical_css.contains("min-block-size: 32px"));
+        assert!(logical_css.contains("max-block-size: 96px"));
+
+        // Section 5: Typography complete (#58..#89)
+        assert_tw_eq("font-serif", IssStyle::new().font_serif());
+        assert_tw_eq("font-['Georgia']", IssStyle::new().font_family_custom("Georgia"));
+        assert_tw_eq("text-4xl", IssStyle::new().text_4xl());
+        assert_tw_eq("text-5xl", IssStyle::new().text_5xl());
+        assert_tw_eq("text-sm/6", IssStyle::new().text_sm().leading(6));
+        assert_tw_eq("text-base/[22px]", IssStyle::new().text_base().leading_px(22));
+        assert_tw_eq("text-[15px]/7", IssStyle::new().text_px(15).leading(7));
+        assert_tw_eq("antialiased", IssStyle::new().antialiased());
+        assert_tw_eq("subpixel-antialiased", IssStyle::new().subpixel_antialiased());
+        assert_tw_eq("italic", IssStyle::new().italic());
+        assert_tw_eq("not-italic", IssStyle::new().not_italic());
+        assert_tw_eq("font-thin", IssStyle::new().font_thin());
+        assert_tw_eq("font-extralight", IssStyle::new().font_extralight());
+        assert_tw_eq("font-light", IssStyle::new().font_light());
+        assert_tw_eq("font-extrabold", IssStyle::new().font_extrabold());
+        assert_tw_eq("font-black", IssStyle::new().font_black());
+        assert_tw_eq("font-[550]", IssStyle::new().font_weight_num(550));
+        assert_tw_eq("font-stretch-condensed", IssStyle::new().font_stretch_condensed());
+        assert_tw_eq("font-stretch-125%", IssStyle::new().font_stretch_pct(125));
+        assert_tw_eq("tabular-nums slashed-zero", IssStyle::new().tabular_nums().slashed_zero());
+        assert_tw_eq("font-features-[\"tnum\"]", IssStyle::new().font_feature_settings("\"tnum\""));
+        assert_tw_eq("tracking-tighter", IssStyle::new().tracking_tighter());
+        assert_tw_eq("tracking-widest", IssStyle::new().tracking_widest());
+        assert_tw_eq("-tracking-wide", IssStyle::new().tracking_em(-0.025));
+        assert_tw_eq("tracking-[2px]", IssStyle::new().tracking_px(2));
+        assert_tw_eq("line-clamp-3", IssStyle::new().line_clamp_3());
+        assert_tw_eq("line-clamp-none", IssStyle::new().line_clamp_none());
+        assert_tw_eq("list-disc list-inside list-image-none", IssStyle::new().list_disc().list_inside().list_image_none());
+        assert_tw_eq("list-decimal list-outside", IssStyle::new().list_decimal().list_outside());
+        assert_tw_eq("list-[square]", IssStyle::new().list_type_custom("square"));
+        assert_tw_eq("text-justify", IssStyle::new().text_justify());
+        assert_tw_eq("text-start", IssStyle::new().text_start());
+        assert_tw_eq("text-end", IssStyle::new().text_end());
+        assert_tw_eq("text-inherit", IssStyle::new().text_inherit());
+        assert_tw_eq("text-current", IssStyle::new().text_current());
+        assert_tw_eq(
+            "underline decoration-sky-400 decoration-wavy decoration-2 underline-offset-4",
+            IssStyle::new()
+                .underline()
+                .decoration_color(palette::SKY_400)
+                .decoration_wavy()
+                .decoration_2()
+                .underline_offset_4(),
+        );
+        assert_tw_eq("overline decoration-dashed decoration-[3px]", IssStyle::new().overline().decoration_dashed().decoration_thickness_px(3));
+        assert_tw_eq("line-through decoration-double -underline-offset-2", IssStyle::new().line_through().decoration_double().underline_offset_px(-2));
+        assert_tw_eq("no-underline", IssStyle::new().no_underline());
+        assert_tw_eq("uppercase", IssStyle::new().uppercase());
+        assert_tw_eq("lowercase", IssStyle::new().lowercase());
+        assert_tw_eq("capitalize", IssStyle::new().capitalize());
+        assert_tw_eq("normal-case", IssStyle::new().normal_case());
+        assert_tw_eq("text-ellipsis", IssStyle::new().text_ellipsis());
+        assert_tw_eq("text-clip", IssStyle::new().text_clip());
+        assert_tw_eq("text-wrap", IssStyle::new().text_wrap());
+        assert_tw_eq("text-nowrap", IssStyle::new().text_nowrap());
+        assert_tw_eq("text-balance", IssStyle::new().text_balance());
+        assert_tw_eq("text-pretty", IssStyle::new().text_pretty());
+        assert_tw_eq("indent-4", IssStyle::new().indent(4));
+        assert_tw_eq("-indent-2", IssStyle::new().indent(-2));
+        assert_tw_eq("tab-size-4", IssStyle::new().tab_size_4());
+        assert_tw_eq("align-middle", IssStyle::new().align_middle());
+        assert_tw_eq("align-sub", IssStyle::new().align_sub());
+        assert_tw_eq("align-super", IssStyle::new().align_super());
+        assert_tw_eq("align-[3px]", IssStyle::new().align_px(3));
+        assert_tw_eq("whitespace-pre-wrap", IssStyle::new().whitespace_pre_wrap());
+        assert_tw_eq("whitespace-pre-line", IssStyle::new().whitespace_pre_line());
+        assert_tw_eq("whitespace-break-spaces", IssStyle::new().whitespace_break_spaces());
+        assert_tw_eq("break-all wrap-break-word", IssStyle::new().break_all().wrap_break_word());
+        assert_tw_eq("hyphens-manual", IssStyle::new().hyphens_manual());
+        assert_tw_eq("content-none", IssStyle::new().content_none());
+        assert_tw_eq("content-['Hi_ISS']", IssStyle::new().content_str("Hi ISS"));
     }
 }

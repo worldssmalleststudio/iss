@@ -11,7 +11,7 @@
 //! ```
 //!
 //! 2. **Typed Rust builder surface** (`iss::typed::*` / `iss::short::*`, full rust-analyzer
-//! autocomplete & zero strings):
+//!    autocomplete & zero strings):
 //! ```
 //! use iss::typed::*;
 //! use iss::tw;
@@ -38,13 +38,14 @@ mod flex_grid;
 mod iss_box;
 mod layout_m5;
 mod layout_widgets;
+mod typography;
 
 use iced::alignment;
 use iced::border::{Border, Radius};
-use iced::font::{Family, Font, Weight};
+use iced::font::Font;
 use iced::widget::{
     button, container, image as iced_widget_image, scrollable, text, text_input, Button, Column,
-    Container, Row, Scrollable, Space, Text, TextInput,
+    Container, Row, Scrollable, Space, TextInput,
 };
 use iced::{Background, Color, Element, Length, Padding, Pixels, Shadow, Size, Vector};
 
@@ -53,19 +54,27 @@ pub use crate::flex_grid::{IssFlex, IssGrid};
 pub use crate::iss_box::IssBox;
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
+pub use crate::typography::{
+    resolve_iced_font, to_iced_family, to_iced_font_style, to_iced_stretch, to_iced_weight,
+    IssList, IssText,
+};
 #[doc(hidden)]
 pub use iss_core as __private_core;
 pub use iss_core::{
     compute_features, palette, parse_classes, AlignContent, AlignItems, AlignSelf, AspectRatio,
     BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdLayout,
-    ColdStorage, Columns, CompactGridTrack, CompiledStyle, Display, FeatureFlags, FlexDirection,
-    FlexWrap, Float, FontFamily, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, HotStyle, Isolation, IssColor, IssLength, IssOffset, IssStyle, IssTheme,
-    JustifyContent, JustifyItems, JustifySelf, LineHeight, ObjectFit, ObjectPosition, OptF32,
-    Overflow, OverscrollBehavior, ParseError, Position, Px, ResolvedStyle, ShadowPreset,
-    StateStyle, StyleFlags, StyleOp, StyleRef, TextAlign, TwStyle, TwUnit, VariantBuilder,
-    VariantEntry, VariantKey, VariantStorage, Visibility, ZIndex, DEFAULT_BORDER_COLOR,
-    DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    ColdStorage, ColdTypography, Columns, CompactGridTrack, CompiledStyle, ContentValue,
+    DecorationColor, Display, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily,
+    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, GridAutoFlow, GridLine,
+    GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation, IssColor,
+    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
+    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
+    ObjectFit, ObjectPosition, OptF32, Overflow, OverflowWrap, OverscrollBehavior, ParseError,
+    Position, Px, ResolvedStyle, ShadowPreset, StateStyle, StyleFlags, StyleOp, StyleRef,
+    TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, TwStyle, TwUnit,
+    VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility,
+    WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -75,16 +84,22 @@ pub use iss_macros::tw;
 pub mod typed {
     pub use crate::{
         box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-        input_tw, palette, row_tw, stack_tw, text_tw, tw_resolve, tw_responsive, tw_themed,
-        AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
-        BreakInside, Breakpoint, Clear, Columns, Display, FeatureFlags, FlexDirection, FlexWrap,
-        Float, FontFamily, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound,
-        IntoIss, Isolation, IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns,
-        IssFlex, IssFloatFlow, IssGrid, IssHidden, IssImage, IssLength, IssOffset, IssRoundedClip,
-        IssScrollable, IssStyle, IssTheme, IssViewport, IssVisibility, JustifyContent,
-        JustifyItems, JustifySelf, LineHeight, ObjectFit, ObjectPosition, OptF32, Overflow,
-        OverscrollBehavior, Position, Px, ResolvedStyle, ShadowPreset, StateStyle, StyleRef, TwExt,
-        TwStyle, TwUnit, VariantBuilder, VariantKey, Visibility, ZIndex,
+        input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, text_tw, tw_resolve,
+        tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf, AspectRatio,
+        BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, Columns,
+        ContentValue, DecorationColor, Display, FeatureFlags, FlexDirection, FlexWrap, Float,
+        FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+        GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, IntoIss,
+        Isolation, IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex,
+        IssFloatFlow, IssGrid, IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip,
+        IssScrollable, IssStyle, IssText, IssTheme, IssViewport, IssVisibility, JustifyContent,
+        JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage,
+        ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OptF32, Overflow,
+        OverflowWrap, OverscrollBehavior, Position, Px, ResolvedStyle, ShadowPreset, StateStyle,
+        StyleRef, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
+        TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap, TwExt,
+        TwStyle, TwUnit, VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace,
+        WordBreak, ZIndex,
     };
 
     /// Starts a new typed [`IssStyle`] builder (`IssStyle::new()`).
@@ -99,16 +114,21 @@ pub mod typed {
 pub mod short {
     pub use crate::{
         box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-        input_tw, palette, row_tw, stack_tw, text_tw, tw, tw_resolve, tw_responsive, tw_themed,
-        AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
-        BreakInside, Breakpoint, Clear, Columns, Display, FeatureFlags, FlexDirection, FlexWrap,
-        Float, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound, IntoIss, Isolation,
+        input_tw, list_item_tw, list_tw, palette, row_tw, stack_tw, text_tw, tw, tw_resolve,
+        tw_responsive, tw_themed, AlignContent, AlignItems, AlignSelf, AspectRatio,
+        BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, Columns,
+        ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float, FontFamily,
+        FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, GridAutoFlow,
+        GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, IntoIss, Isolation,
         IssAspectRatio, IssBox, IssBoxDecoration, IssColor, IssColumns, IssFlex, IssFloatFlow,
-        IssGrid, IssHidden, IssImage, IssLength, IssOffset, IssRoundedClip, IssScrollable, IssStyle,
-        IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems, JustifySelf, ObjectFit,
-        ObjectPosition, OptF32, Overflow, OverscrollBehavior, Position, Px, ResolvedStyle,
-        StateStyle, StyleRef, TwExt, TwStyle, TwUnit, VariantBuilder, VariantKey, Visibility,
-        ZIndex,
+        IssGrid, IssHidden, IssImage, IssLength, IssList, IssOffset, IssRoundedClip, IssScrollable,
+        IssStyle, IssText, IssTheme, IssViewport, IssVisibility, JustifyContent, JustifyItems,
+        JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition,
+        ListStyleType, ObjectFit, ObjectPosition, OptF32, Overflow, OverflowWrap,
+        OverscrollBehavior, Position, Px, ResolvedStyle, StateStyle, StyleRef, TextAlign,
+        TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+        TextOverflow, TextTransform, TextUnderlineOffset, TextWrap, TwExt, TwStyle, TwUnit,
+        VariantBuilder, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
     };
 
     /// Shorthand for `IssStyle::new()`.
@@ -314,26 +334,6 @@ pub fn to_iced_radius(r: [f32; 4]) -> Radius {
     corners_to_radius(r)
 }
 
-/// Converts a [`FontWeight`] into an [`iced::font::Weight`].
-#[inline]
-pub fn to_iced_weight(w: FontWeight) -> Weight {
-    match w {
-        FontWeight::Normal => Weight::Normal,
-        FontWeight::Medium => Weight::Medium,
-        FontWeight::Semibold => Weight::Semibold,
-        FontWeight::Bold => Weight::Bold,
-    }
-}
-
-/// Converts a [`FontFamily`] into an [`iced::font::Family`].
-#[inline]
-pub fn to_iced_family(f: FontFamily) -> Family {
-    match f {
-        FontFamily::Sans => Family::SansSerif,
-        FontFamily::Mono => Family::Monospace,
-    }
-}
-
 /// Converts a [`LineHeight`] into an [`iced::widget::text::LineHeight`].
 #[inline]
 pub fn to_iced_line_height(lh: LineHeight) -> text::LineHeight {
@@ -397,12 +397,14 @@ fn is_out_of_flow_position(pos: Option<Position>) -> bool {
 
 fn resolve_box_lengths(style: &StyleRef<'_>) -> (Length, Length, bool) {
     let extra = content_box_extra(style);
-    let w_opt = style.width();
-    let h_opt = style.height();
+    let w_opt = style.effective_width();
+    let h_opt = style.effective_height();
     let needs_sized_wrapper = matches!(w_opt, Some(IssLength::Fraction(_, _) | IssLength::Percent(_)))
         || matches!(h_opt, Some(IssLength::Fraction(_, _) | IssLength::Percent(_)))
-        || style.min_width().is_some()
-        || style.min_height().is_some();
+        || style.effective_min_width().is_some()
+        || style.effective_min_height().is_some()
+        || style.effective_max_width().is_some()
+        || style.effective_max_height().is_some();
 
     let pos = style.position();
     let abs_stretch_x = is_out_of_flow_position(pos)
@@ -414,8 +416,21 @@ fn resolve_box_lengths(style: &StyleRef<'_>) -> (Length, Length, bool) {
 
     let mut w = match w_opt {
         Some(IssLength::Px(px)) => Length::Fixed(px + extra.width),
-        Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_)) => Length::Fill,
-        Some(IssLength::Auto) | None => {
+        Some(IssLength::Ch(c)) => Length::Fixed(c * 8.0 + extra.width),
+        Some(
+            IssLength::Full
+            | IssLength::Fraction(_, _)
+            | IssLength::Percent(_)
+            | IssLength::Screen
+            | IssLength::Svw
+            | IssLength::Lvw
+            | IssLength::Dvw
+            | IssLength::Svh
+            | IssLength::Lvh
+            | IssLength::Dvh,
+        ) => Length::Fill,
+        Some(IssLength::Auto | IssLength::MinContent | IssLength::MaxContent | IssLength::FitContent)
+        | None => {
             if abs_stretch_x
                 || (style.display() == Some(Display::Block)
                     && !matches!(
@@ -432,8 +447,21 @@ fn resolve_box_lengths(style: &StyleRef<'_>) -> (Length, Length, bool) {
 
     let mut h = match h_opt {
         Some(IssLength::Px(px)) => Length::Fixed(px + extra.height),
-        Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_)) => Length::Fill,
-        Some(IssLength::Auto) | None => {
+        Some(IssLength::Ch(c)) => Length::Fixed(c * 8.0 + extra.height),
+        Some(
+            IssLength::Full
+            | IssLength::Fraction(_, _)
+            | IssLength::Percent(_)
+            | IssLength::Screen
+            | IssLength::Svw
+            | IssLength::Lvw
+            | IssLength::Dvw
+            | IssLength::Svh
+            | IssLength::Lvh
+            | IssLength::Dvh,
+        ) => Length::Fill,
+        Some(IssLength::Auto | IssLength::MinContent | IssLength::MaxContent | IssLength::FitContent)
+        | None => {
             if abs_stretch_y {
                 Length::Fill
             } else {
@@ -524,13 +552,15 @@ fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
         grid_row_end: style.grid_row_end(),
         align_self: style.align_self(),
         justify_self: style.justify_self(),
-        has_explicit_width: style.width().is_some(),
-        has_explicit_height: style.height().is_some(),
-        min_width: style.min_width(),
-        max_width: style.max_width(),
-        min_height: style.min_height(),
-        max_height: style.max_height(),
+        has_explicit_width: style.effective_width().is_some(),
+        has_explicit_height: style.effective_height().is_some(),
+        min_width: style.effective_min_width(),
+        max_width: style.effective_max_width(),
+        min_height: style.effective_min_height(),
+        max_height: style.effective_max_height(),
         baseline_hint,
+        vertical_align: style.vertical_align(),
+        font_size: style.font_size().unwrap_or(14.0),
     }
 }
 
@@ -565,20 +595,23 @@ where
         .map(|sh| to_iced_shadow(sh, style.opacity()))
         .unwrap_or_default();
     let text_color = style.resolved_text_color(None).map(to_iced_color);
-    let max_width = match style.max_width() {
+    let max_width = match style.effective_max_width() {
         Some(IssLength::Px(mw)) => mw + extra.width,
+        Some(IssLength::Ch(c)) => c * 8.0 + extra.width,
         _ => f32::INFINITY,
     };
-    let max_height = match style.max_height() {
+    let max_height = match style.effective_max_height() {
         Some(IssLength::Px(mh)) => mh + extra.height,
+        Some(IssLength::Ch(c)) => c * 8.0 + extra.height,
         _ => f32::INFINITY,
     };
 
-    // Zero-overhead native Iced `Container` fast path when no custom ISS features are active.
+    // Zero-overhead native Iced `Container` fast path when no custom container ISS features are active.
+    let container_features = FeatureFlags(style.features().0 & FeatureFlags::CONTAINER_MASK);
     let eff_features = if align_x_override.is_none() && align_y_override.is_none() {
-        style.features().without(FeatureFlags::HAS_ALIGN_SNAP)
+        container_features.without(FeatureFlags::HAS_ALIGN_SNAP)
     } else {
-        style.features()
+        container_features
     };
 
     if !force_iss_box && !skip_user_padding && eff_features.is_none() {
@@ -769,12 +802,12 @@ where
         overscroll_y: style.overscroll_y(),
         aspect_ratio: style.aspect_ratio().and_then(AspectRatio::ratio),
         needs_sized,
-        style_width: style.width(),
-        style_height: style.height(),
-        min_width: style.min_width(),
-        max_width_len: style.max_width(),
-        min_height: style.min_height(),
-        max_height_len: style.max_height(),
+        style_width: style.effective_width(),
+        style_height: style.effective_height(),
+        min_width: style.effective_min_width(),
+        max_width_len: style.effective_max_width(),
+        min_height: style.effective_min_height(),
+        max_height_len: style.effective_max_height(),
         content_extra: extra,
         flex_grow: style.is_flex_grow(),
         is_flex_1: style.is_flex_grow() && style.flex_basis() == Some(IssLength::Percent(0.0)),
@@ -785,7 +818,7 @@ where
         visibility: style.visibility().unwrap_or(Visibility::Visible),
         margin,
         has_margin: style.has_margin(),
-        margin_x_auto: style.margin_x_auto(),
+        margin_auto_mask: style.margin_auto_mask(),
         pos_mode,
         pos_top: style.pos_top(),
         pos_right: style.pos_right(),
@@ -952,7 +985,7 @@ where
             && style.pos_top().is_some_and(IssOffset::is_definite)
             && style.pos_bottom().is_some_and(IssOffset::is_definite));
 
-    let gap_x = style.gap_x().unwrap_or(0.0);
+    let gap_x = style.gap_x().unwrap_or(0.0) + style.space_x().unwrap_or(0.0);
     let gap_y = style.gap_y().unwrap_or(0.0);
     let justify = style.justify_content().unwrap_or(JustifyContent::Start);
     let divide_w = style.divide_x().filter(|&w| w > 0.0);
@@ -1101,7 +1134,7 @@ where
             && style.pos_bottom().is_some_and(IssOffset::is_definite));
 
     let gap_x = style.gap_x().unwrap_or(0.0);
-    let gap_y = style.gap_y().unwrap_or(0.0);
+    let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
     let justify = style.justify_content().unwrap_or(JustifyContent::Start);
     let divide_w = style.divide_y().filter(|&w| w > 0.0);
 
@@ -1485,10 +1518,23 @@ where
         .map(|sh| to_iced_shadow(sh, style.opacity()))
         .unwrap_or_default();
     let text_align = style.text_align().unwrap_or(TextAlign::Left);
-    let width = match style.width() {
+    let width = match style.effective_width() {
         Some(IssLength::Px(px)) => Length::Fixed(px),
-        Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_)) => Length::Fill,
-        Some(IssLength::Auto) | None => Length::Shrink,
+        Some(IssLength::Ch(c)) => Length::Fixed(c * 8.0),
+        Some(
+            IssLength::Full
+            | IssLength::Fraction(_, _)
+            | IssLength::Percent(_)
+            | IssLength::Screen
+            | IssLength::Svw
+            | IssLength::Lvw
+            | IssLength::Dvw
+            | IssLength::Svh
+            | IssLength::Lvh
+            | IssLength::Dvh,
+        ) => Length::Fill,
+        Some(IssLength::Auto | IssLength::MinContent | IssLength::MaxContent | IssLength::FitContent)
+        | None => Length::Shrink,
     };
 
     let elem: Element<'a, Message, Theme, Renderer> = IssBoxDecoration::new(
@@ -1569,7 +1615,7 @@ where
         visibility: Visibility::Visible,
         margin,
         has_margin: style.has_margin(),
-        margin_x_auto: style.margin_x_auto(),
+        margin_auto_mask: style.margin_auto_mask(),
         pos_mode,
         pos_top: style.pos_top(),
         pos_right: style.pos_right(),
@@ -1598,77 +1644,112 @@ where
     IssBox::new(elem, cfg).into()
 }
 
-/// Creates a Tailwind-styled [`Text`] widget.
+/// Creates a Tailwind-styled [`IssText`] widget (takes the zero-overhead native Iced `Text`
+/// fast path when no extended typography features are active).
 pub fn text_tw<'a, 's, Theme, Renderer>(
     content: impl text::IntoFragment<'a>,
     classes: impl IntoIss<'s>,
-) -> Text<'a, Theme, Renderer>
+) -> IssText<'a, Theme, Renderer>
 where
     Theme: text::Catalog + 'a,
     Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::text::Renderer<Font = Font>,
 {
     let style = classes.into_iss();
-    let mut t = Text::new(content).shaping(text::Shaping::Advanced);
+    IssText::from_style(content, &style)
+}
 
-    if let Some(sz) = style.font_size() {
-        t = t.size(sz);
+/// Creates a Tailwind-styled list container (`ul` / `ol`) supporting `list-disc`, `list-decimal`,
+/// `list-none`, `list-[...]`, `list-inside`, and `list-outside` markers matching Chromium.
+pub fn list_tw<'a, 's, Message, Theme, Renderer>(
+    items: impl IntoIterator<Item = Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+{
+    let style = classes.into_iss();
+    if style.is_hidden() {
+        return IssHidden::new().into();
     }
-    if let Some(lh) = style.resolved_line_height() {
-        let iced_lh = match (lh, style.font_size()) {
-            (LineHeight::Relative(r), Some(sz)) => {
-                text::LineHeight::Absolute(Pixels((sz * r).round()))
-            }
-            _ => to_iced_line_height(lh),
-        };
-        t = t.line_height(iced_lh);
-    }
-    if style.font_weight().is_some() || style.font_family().is_some() {
-        let family = style
-            .font_family()
-            .map(to_iced_family)
-            .unwrap_or(Family::SansSerif);
-        let weight = style
-            .font_weight()
-            .map(to_iced_weight)
-            .unwrap_or(Weight::Normal);
-        t = t.font(Font {
-            family,
-            weight,
-            ..Font::DEFAULT
-        });
-    }
-    if let Some(color) = style.resolved_text_color(None) {
-        t = t.color(to_iced_color(color));
-    }
-    if let Some(align) = style.text_align() {
-        t = t.align_x(match align {
-            TextAlign::Left => alignment::Horizontal::Left,
-            TextAlign::Center => alignment::Horizontal::Center,
-            TextAlign::Right => alignment::Horizontal::Right,
-        });
-    }
-    if style.whitespace_nowrap() || style.truncate() {
-        t = t.wrapping(text::Wrapping::None);
-    }
-    if let Some(w) = style.width() {
-        if !(style.whitespace_nowrap() || style.truncate()) {
-            t = t.width(match w {
-                IssLength::Px(px) => Length::Fixed(px),
-                IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_) => Length::Fill,
-                IssLength::Auto => Length::Shrink,
-            });
-        }
-    }
-    if let Some(h) = style.height() {
-        t = t.height(match h {
-            IssLength::Px(px) => Length::Fixed(px),
-            IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_) => Length::Fill,
-            IssLength::Auto => Length::Shrink,
-        });
-    }
+    let items_vec: Vec<Element<'a, Message, Theme, Renderer>> = items
+        .into_iter()
+        .filter(|c| !is_hidden_element(c))
+        .collect();
+    let list_type = style.list_style_type().unwrap_or(ListStyleType::Disc);
+    let custom_marker = style.list_style_type_custom().unwrap_or("").to_owned();
+    let position = style
+        .list_style_position()
+        .unwrap_or(ListStylePosition::Outside);
+    let font = resolve_iced_font(&style).unwrap_or(Font::DEFAULT);
+    let font_size = style.font_size().unwrap_or(14.0);
+    let line_height = match style.resolved_line_height() {
+        Some(LineHeight::Absolute(px)) => px,
+        Some(LineHeight::Relative(r)) => (font_size * r).round(),
+        None => (font_size * 1.4).round(),
+    };
+    let marker_color = style.resolved_text_color(None).map(to_iced_color);
+    let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
+    let (box_w, box_h, _) = resolve_box_lengths(&style);
+    let inner_w = if !matches!(box_w, Length::Shrink) {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+    let inner_h = if !matches!(box_h, Length::Shrink) {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+    let list = IssList::new(
+        items_vec,
+        list_type,
+        custom_marker,
+        position,
+        font,
+        font_size,
+        line_height,
+        marker_color,
+        gap_y,
+        inner_w,
+        inner_h,
+    );
+    wrap_in_styled_container(list.into(), &style, None, None, false, false)
+}
 
-    t
+/// Creates a Tailwind-styled list item (`li`) for use inside [`list_tw`].
+pub fn list_item_tw<'a, 's, Message, Theme, Renderer>(
+    content: impl text::IntoFragment<'a>,
+    classes: impl IntoIss<'s>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + text::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    <Theme as text::Catalog>::Class<'a>: From<text::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+{
+    let style = classes.into_iss();
+    if style.is_hidden() {
+        return IssHidden::new().into();
+    }
+    let txt: Element<'a, Message, Theme, Renderer> =
+        IssText::from_style_list_item(content, &style).into();
+    let needs_box = style.has_padding()
+        || style.has_margin()
+        || style.bg().is_some()
+        || style.has_border()
+        || style.has_border_radius();
+    if needs_box {
+        wrap_in_styled_container(txt, &style, None, None, false, false)
+    } else {
+        txt
+    }
 }
 
 /// Compact `'static` `Copy` interactive snapshot captured by `button_tw` and `input_tw` closures.
@@ -1961,27 +2042,11 @@ where
     if let Some(lh) = style.resolved_line_height() {
         input = input.line_height(to_iced_line_height(lh));
     }
-    if style.font_weight().is_some() || style.font_family().is_some() {
-        let family = style
-            .font_family()
-            .map(to_iced_family)
-            .unwrap_or(Family::SansSerif);
-        let weight = style
-            .font_weight()
-            .map(to_iced_weight)
-            .unwrap_or(Weight::Normal);
-        input = input.font(Font {
-            family,
-            weight,
-            ..Font::DEFAULT
-        });
+    if let Some(font) = resolve_iced_font(&style) {
+        input = input.font(font);
     }
     if let Some(align) = style.text_align() {
-        input = input.align_x(match align {
-            TextAlign::Left => alignment::Horizontal::Left,
-            TextAlign::Center => alignment::Horizontal::Center,
-            TextAlign::Right => alignment::Horizontal::Right,
-        });
+        input = input.align_x(crate::typography::resolve_horizontal_align(Some(align)));
     }
 
     input
@@ -2271,5 +2336,42 @@ mod tests {
         let _ext: Element<'_, (), iced::Theme, iced::Renderer> =
             iced::widget::text("Dynamic")
                 .tw("p-2 m-2 bg-zinc-800 rounded-md ring-2 ring-amber-400");
+    }
+
+    const COMPILE_TIME_M8: TwStyle = tw!(
+        "inline-48 block-16 ps-4 pe-3 -mt-2 font-serif italic tracking-wide underline decoration-wavy decoration-amber-400 underline-offset-4 uppercase tabular-nums line-clamp-2"
+    );
+
+    #[test]
+    fn milestone8_compile_time_macro_and_text_fast_path() {
+        let s = COMPILE_TIME_M8.as_style_ref();
+        assert_eq!(s.inline_size(), Some(IssLength::Px(192.0)));
+        assert_eq!(s.block_size(), Some(IssLength::Px(64.0)));
+        assert_eq!(s.pad_left(), Some(16.0));
+        assert_eq!(s.pad_right(), Some(12.0));
+        assert_eq!(s.margin_top(), Some(-8.0));
+
+        let plain = text_tw::<iced::Theme, iced::Renderer>(
+            "Plain fast-path text",
+            tw!("text-sm font-bold font-mono text-white leading-6"),
+        );
+        assert!(plain.is_fast_path(), "Plain text_tw must stay on native Iced Text fast path");
+
+        let styled = text_tw::<iced::Theme, iced::Renderer>(
+            "Extended decorated text",
+            tw!("text-sm underline decoration-wavy tracking-wide"),
+        );
+        assert!(
+            !styled.is_fast_path(),
+            "Decorated/tracked text_tw must dispatch to ExtendedText"
+        );
+
+        let _list: Element<'_, (), iced::Theme, iced::Renderer> = list_tw(
+            [
+                list_item_tw("First item", tw!("text-xs text-zinc-200")),
+                list_item_tw("Second item", tw!("text-xs text-zinc-200")),
+            ],
+            tw!("list-disc list-outside pl-5 text-zinc-200"),
+        );
     }
 }

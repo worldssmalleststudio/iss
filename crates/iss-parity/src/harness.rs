@@ -30,9 +30,14 @@ pub const INTER_SEMIBOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Se
 pub const INTER_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.otf");
 pub const MONO_REGULAR_BYTES: &[u8] = include_bytes!("../assets/fonts/LiberationMono-Regular.ttf");
 pub const MONO_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/LiberationMono-Bold.ttf");
+pub const MONO_ITALIC_BYTES: &[u8] = include_bytes!("../assets/fonts/LiberationMono-Italic.ttf");
+pub const SERIF_REGULAR_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf");
+pub const SERIF_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Bold.ttf");
+pub const SERIF_ITALIC_BYTES: &[u8] = include_bytes!("../assets/fonts/LiberationSerif-Italic.ttf");
 
-/// Loads the exact pinned `Inter` and `Liberation Mono` font bytes into `iced_graphics`'s
-/// global `FontSystem` once per process and pins default sans/mono families.
+/// Loads the exact pinned `Inter`, `Liberation Serif`, and `Liberation Mono` font bytes into
+/// `iced_graphics`'s global `FontSystem` once per process and pins default sans/serif/mono families.
 pub fn ensure_pinned_fonts_loaded() {
     FONTS_INIT.call_once(|| {
         let mut fs = iced_graphics::text::font_system()
@@ -44,7 +49,12 @@ pub fn ensure_pinned_fonts_loaded() {
         fs.load_font(Cow::Borrowed(INTER_BOLD_BYTES));
         fs.load_font(Cow::Borrowed(MONO_REGULAR_BYTES));
         fs.load_font(Cow::Borrowed(MONO_BOLD_BYTES));
+        fs.load_font(Cow::Borrowed(MONO_ITALIC_BYTES));
+        fs.load_font(Cow::Borrowed(SERIF_REGULAR_BYTES));
+        fs.load_font(Cow::Borrowed(SERIF_BOLD_BYTES));
+        fs.load_font(Cow::Borrowed(SERIF_ITALIC_BYTES));
         fs.raw().db_mut().set_sans_serif_family("Inter");
+        fs.raw().db_mut().set_serif_family("Liberation Serif");
         fs.raw().db_mut().set_monospace_family("Liberation Mono");
     });
 }
@@ -201,6 +211,14 @@ pub fn render_html(fixture: &ParityFixture) -> RgbaImage {
         .expect("write LiberationMono-Regular.ttf");
     fs::write(temp.path().join("LiberationMono-Bold.ttf"), MONO_BOLD_BYTES)
         .expect("write LiberationMono-Bold.ttf");
+    fs::write(temp.path().join("LiberationMono-Italic.ttf"), MONO_ITALIC_BYTES)
+        .expect("write LiberationMono-Italic.ttf");
+    fs::write(temp.path().join("LiberationSerif-Regular.ttf"), SERIF_REGULAR_BYTES)
+        .expect("write LiberationSerif-Regular.ttf");
+    fs::write(temp.path().join("LiberationSerif-Bold.ttf"), SERIF_BOLD_BYTES)
+        .expect("write LiberationSerif-Bold.ttf");
+    fs::write(temp.path().join("LiberationSerif-Italic.ttf"), SERIF_ITALIC_BYTES)
+        .expect("write LiberationSerif-Italic.ttf");
 
     let html_path = temp.path().join("fixture.html");
     let png_path = temp.path().join("html.png");
@@ -487,7 +505,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     ));
     md.push_str("- **HTML Reference:** Headless Chromium (`/usr/bin/helium-browser --headless=new`)\n");
     md.push_str("- **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.13`)\n");
-    md.push_str("- **Pinned Fonts:** Exact identical SIL OFL `Inter` (`400/500/600/700`) + `Liberation Mono` (`400/700`) bytes loaded into both HTML `@font-face` and `iced_tiny_skia` `font_system`\n");
+    md.push_str("- **Pinned Fonts:** Exact identical SIL OFL `Inter` (`400/500/600/700`) + `Liberation Serif` (`400/700/italic`) + `Liberation Mono` (`400/700/italic`) bytes loaded into both HTML `@font-face` and `iced_tiny_skia` `font_system`\n");
     md.push_str("- **Pixel Tolerance:** `<= 8/255` per RGB channel (strict geometric + color fidelity)\n\n");
     md.push_str("| Fixture | Tailwind Docs Page | Viewport | Match % (<=8 tol) | Exact Match % | RGB MAE | Threshold | Status |\n");
     md.push_str("| :--- | :--- | :---: | ---: | ---: | ---: | ---: | :---: |\n");
@@ -512,7 +530,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-27).\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-32).\n",
         results.len()
     ));
 
@@ -633,6 +651,71 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         ("place-content", "page_27_place_alignment"),
         ("place-items", "page_27_place_alignment"),
         ("place-self", "page_27_place_alignment"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
+    // Append Tailwind CSS v4 Spacing, Sizing & Typography Docs Sidebar Progress (Sections 3, 4, 5: 46/46 DONE)
+    md.push_str("\n## Tailwind CSS v4 Spacing & Sizing Docs Sidebar Progress (14/14 DONE)\n\n");
+    for (name, page_id) in [
+        ("padding", "page_01_spacing"),
+        ("margin", "page_07_margins"),
+        ("width", "page_02_sizing"),
+        ("min-width", "page_02_sizing"),
+        ("max-width", "page_02_sizing"),
+        ("height", "page_02_sizing"),
+        ("min-height", "page_02_sizing"),
+        ("max-height", "page_02_sizing"),
+        ("inline-size", "page_28_sizing_spacing_logical"),
+        ("min-inline-size", "page_28_sizing_spacing_logical"),
+        ("max-inline-size", "page_28_sizing_spacing_logical"),
+        ("block-size", "page_28_sizing_spacing_logical"),
+        ("min-block-size", "page_28_sizing_spacing_logical"),
+        ("max-block-size", "page_28_sizing_spacing_logical"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
+    md.push_str("\n## Tailwind CSS v4 Typography Docs Sidebar Progress (32/32 DONE)\n\n");
+    for (name, page_id) in [
+        ("font-family", "page_29_font_style_tracking_transform"),
+        ("font-size", "page_08_typography"),
+        ("font-smoothing", "page_29_font_style_tracking_transform"),
+        ("font-style", "page_29_font_style_tracking_transform"),
+        ("font-weight", "page_29_font_style_tracking_transform"),
+        ("font-stretch", "page_29_font_style_tracking_transform"),
+        ("font-variant-numeric", "page_29_font_style_tracking_transform"),
+        ("font-feature-settings", "page_29_font_style_tracking_transform"),
+        ("letter-spacing", "page_29_font_style_tracking_transform"),
+        ("line-clamp", "page_31_clamp_whitespace_wrap"),
+        ("line-height", "page_08_typography"),
+        ("list-style-image", "page_32_lists_indent_align"),
+        ("list-style-position", "page_32_lists_indent_align"),
+        ("list-style-type", "page_32_lists_indent_align"),
+        ("text-align", "page_08_typography"),
+        ("color", "page_08_typography"),
+        ("text-decoration-line", "page_30_text_decoration"),
+        ("text-decoration-color", "page_30_text_decoration"),
+        ("text-decoration-style", "page_30_text_decoration"),
+        ("text-decoration-thickness", "page_30_text_decoration"),
+        ("text-underline-offset", "page_30_text_decoration"),
+        ("text-transform", "page_29_font_style_tracking_transform"),
+        ("text-overflow", "page_31_clamp_whitespace_wrap"),
+        ("text-wrap", "page_31_clamp_whitespace_wrap"),
+        ("text-indent", "page_32_lists_indent_align"),
+        ("tab-size", "page_31_clamp_whitespace_wrap"),
+        ("vertical-align", "page_32_lists_indent_align"),
+        ("white-space", "page_31_clamp_whitespace_wrap"),
+        ("word-break", "page_31_clamp_whitespace_wrap"),
+        ("overflow-wrap", "page_31_clamp_whitespace_wrap"),
+        ("hyphens", "page_32_lists_indent_align"),
+        ("content", "page_32_lists_indent_align"),
     ] {
         md.push_str(&format!(
             "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",

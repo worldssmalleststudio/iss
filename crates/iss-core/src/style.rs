@@ -105,7 +105,7 @@ impl core::fmt::Debug for OptF32 {
     }
 }
 
-/// Sizing value for width/height/flex-basis utilities (`8 bytes`).
+/// Sizing value for width/height/inline-size/block-size/flex-basis utilities (`8 bytes`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IssLength {
     /// Fixed pixel size (`w-32` -> `128.0`, `w-[180px]` -> `180.0`).
@@ -114,10 +114,32 @@ pub enum IssLength {
     Full,
     /// `w-auto` / `h-auto` / `basis-auto` (shrink-to-content / auto).
     Auto,
-    /// Fractional size (`w-1/2`, `basis-1/3`, `basis-2/3`, `basis-3/4`).
+    /// Fractional size (`w-1/2`, `basis-1/3`, `basis-2/3`, `basis-3/4`, `w-5/12`).
     Fraction(u16, u16),
     /// Percentage size (`basis-[40%]` -> `40.0`, `flex-1` basis -> `0.0`).
     Percent(f32),
+    /// `w-min` / `h-min` (`min-content`).
+    MinContent,
+    /// `w-max` / `h-max` (`max-content`).
+    MaxContent,
+    /// `w-fit` / `h-fit` (`fit-content`).
+    FitContent,
+    /// `w-screen` (`100vw`) / `h-screen` (`100vh`).
+    Screen,
+    /// `w-svw` (`100svw`).
+    Svw,
+    /// `w-lvw` (`100lvw`).
+    Lvw,
+    /// `w-dvw` (`100dvw`).
+    Dvw,
+    /// `h-svh` (`100svh`).
+    Svh,
+    /// `h-lvh` (`100lvh`).
+    Lvh,
+    /// `h-dvh` (`100dvh`).
+    Dvh,
+    /// Character-width measure (`max-w-prose` -> `65ch`, `w-[40ch]`).
+    Ch(f32),
 }
 
 /// Flex direction (`flex-row`, `flex-row-reverse`, `flex-col`, `flex-col-reverse`).
@@ -450,22 +472,456 @@ pub enum GridAutoFlow {
     ColDense,
 }
 
-/// Font weight (`font-*`).
+/// Font weight (`font-thin`..`font-black`, arbitrary `font-[550]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
 pub enum FontWeight {
-    Normal = 1,
-    Medium = 2,
-    Semibold = 3,
-    Bold = 4,
+    Thin,
+    ExtraLight,
+    Light,
+    Normal,
+    Medium,
+    Semibold,
+    Bold,
+    ExtraBold,
+    Black,
+    Custom(u16),
 }
 
-/// Font family (`font-sans`, `font-mono`).
+impl FontWeight {
+    #[inline]
+    pub const fn numeric(self) -> u16 {
+        match self {
+            Self::Thin => 100,
+            Self::ExtraLight => 200,
+            Self::Light => 300,
+            Self::Normal => 400,
+            Self::Medium => 500,
+            Self::Semibold => 600,
+            Self::Bold => 700,
+            Self::ExtraBold => 800,
+            Self::Black => 900,
+            Self::Custom(w) => w,
+        }
+    }
+}
+
+/// Font family (`font-sans`, `font-serif`, `font-mono`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum FontFamily {
     Sans = 1,
     Mono = 2,
+    Serif = 3,
+}
+
+/// Font style (`italic`, `not-italic`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FontStyle {
+    Normal = 1,
+    Italic = 2,
+}
+
+/// Font smoothing (`antialiased`, `subpixel-antialiased`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FontSmoothing {
+    Antialiased = 1,
+    Subpixel = 2,
+}
+
+/// Font stretch (`font-stretch-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontStretch {
+    UltraCondensed,
+    ExtraCondensed,
+    Condensed,
+    SemiCondensed,
+    Normal,
+    SemiExpanded,
+    Expanded,
+    ExtraExpanded,
+    UltraExpanded,
+    Percent(u16),
+}
+
+/// Combinable CSS `font-variant-numeric` bitflags (`normal-nums`, `tabular-nums`, etc.).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(transparent)]
+pub struct FontVariantNumeric(pub u16);
+
+impl FontVariantNumeric {
+    pub const EMPTY: Self = Self(0);
+    pub const NORMAL: Self = Self(1 << 0);
+    pub const ORDINAL: Self = Self(1 << 1);
+    pub const SLASHED_ZERO: Self = Self(1 << 2);
+    pub const LINING_NUMS: Self = Self(1 << 3);
+    pub const OLDSTYLE_NUMS: Self = Self(1 << 4);
+    pub const PROPORTIONAL_NUMS: Self = Self(1 << 5);
+    pub const TABULAR_NUMS: Self = Self(1 << 6);
+    pub const DIAGONAL_FRACTIONS: Self = Self(1 << 7);
+    pub const STACKED_FRACTIONS: Self = Self(1 << 8);
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[inline]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    #[inline]
+    pub const fn apply(self, flag: Self) -> Self {
+        if flag.0 == Self::NORMAL.0 {
+            return Self::NORMAL;
+        }
+        let mut bits = self.0 & !Self::NORMAL.0;
+        if flag.0 == Self::LINING_NUMS.0 {
+            bits &= !Self::OLDSTYLE_NUMS.0;
+        } else if flag.0 == Self::OLDSTYLE_NUMS.0 {
+            bits &= !Self::LINING_NUMS.0;
+        } else if flag.0 == Self::PROPORTIONAL_NUMS.0 {
+            bits &= !Self::TABULAR_NUMS.0;
+        } else if flag.0 == Self::TABULAR_NUMS.0 {
+            bits &= !Self::PROPORTIONAL_NUMS.0;
+        } else if flag.0 == Self::DIAGONAL_FRACTIONS.0 {
+            bits &= !Self::STACKED_FRACTIONS.0;
+        } else if flag.0 == Self::STACKED_FRACTIONS.0 {
+            bits &= !Self::DIAGONAL_FRACTIONS.0;
+        }
+        Self(bits | flag.0)
+    }
+
+    #[inline]
+    pub const fn merge(self, other: Self) -> Self {
+        if other.0 == 0 {
+            return self;
+        }
+        if other.0 == Self::NORMAL.0 {
+            return Self::NORMAL;
+        }
+        let mut bits = self.0 & !Self::NORMAL.0;
+        if (other.0 & Self::LINING_NUMS.0) != 0 {
+            bits &= !Self::OLDSTYLE_NUMS.0;
+        }
+        if (other.0 & Self::OLDSTYLE_NUMS.0) != 0 {
+            bits &= !Self::LINING_NUMS.0;
+        }
+        if (other.0 & Self::PROPORTIONAL_NUMS.0) != 0 {
+            bits &= !Self::TABULAR_NUMS.0;
+        }
+        if (other.0 & Self::TABULAR_NUMS.0) != 0 {
+            bits &= !Self::PROPORTIONAL_NUMS.0;
+        }
+        if (other.0 & Self::DIAGONAL_FRACTIONS.0) != 0 {
+            bits &= !Self::STACKED_FRACTIONS.0;
+        }
+        if (other.0 & Self::STACKED_FRACTIONS.0) != 0 {
+            bits &= !Self::DIAGONAL_FRACTIONS.0;
+        }
+        Self(bits | other.0)
+    }
+}
+
+/// Letter spacing (`tracking-*`, `-tracking-*`, `tracking-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LetterSpacing {
+    /// Em-relative tracking (`tracking-wide` -> `0.025`).
+    Em(f32),
+    /// Fixed pixel tracking (`tracking-[2px]` -> `2.0`).
+    Px(f32),
+}
+
+impl LetterSpacing {
+    #[inline]
+    pub const fn resolve_px(self, font_size: f32) -> f32 {
+        match self {
+            Self::Em(e) => e * font_size,
+            Self::Px(px) => px,
+        }
+    }
+}
+
+/// Line clamp (`line-clamp-1`..`line-clamp-6`, `line-clamp-none`, `line-clamp-[n]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineClamp {
+    None,
+    Lines(u16),
+}
+
+/// List style type (`list-none`, `list-disc`, `list-decimal`, `list-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ListStyleType {
+    None = 1,
+    Disc = 2,
+    Decimal = 3,
+    Custom = 4,
+}
+
+/// List style position (`list-inside`, `list-outside`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ListStylePosition {
+    Inside = 1,
+    Outside = 2,
+}
+
+/// List style image (`list-image-none`, `list-image-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ListStyleImage {
+    None = 1,
+    Custom = 2,
+}
+
+/// Text color keyword (`text-inherit`, `text-current`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextColorKeyword {
+    Inherit = 1,
+    Current = 2,
+}
+
+/// Text decoration line bitflags (`underline`, `overline`, `line-through`, `no-underline`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(transparent)]
+pub struct TextDecorationLine(pub u8);
+
+impl TextDecorationLine {
+    pub const EMPTY: Self = Self(0);
+    pub const NONE: Self = Self(1 << 0);
+    pub const UNDERLINE: Self = Self(1 << 1);
+    pub const OVERLINE: Self = Self(1 << 2);
+    pub const LINE_THROUGH: Self = Self(1 << 3);
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[inline]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    #[inline]
+    pub const fn has_any_line(self) -> bool {
+        (self.0 & (Self::UNDERLINE.0 | Self::OVERLINE.0 | Self::LINE_THROUGH.0)) != 0
+    }
+
+    #[inline]
+    pub const fn apply(self, flag: Self) -> Self {
+        if flag.0 == Self::NONE.0 {
+            Self::NONE
+        } else {
+            Self((self.0 & !Self::NONE.0) | flag.0)
+        }
+    }
+}
+
+/// Text decoration color (`decoration-<color>`, `decoration-inherit`, `decoration-current`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecorationColor {
+    Color(IssColor),
+    Inherit,
+    Current,
+}
+
+/// Text decoration style (`decoration-solid/double/dotted/dashed/wavy`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextDecorationStyle {
+    Solid = 1,
+    Double = 2,
+    Dotted = 3,
+    Dashed = 4,
+    Wavy = 5,
+}
+
+/// Text decoration thickness (`decoration-auto/from-font/0/1/2/4/8/[...]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TextDecorationThickness {
+    Auto,
+    FromFont,
+    Px(f32),
+}
+
+/// Text underline offset (`underline-offset-auto/0/1/2/4/8/-*/[...]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TextUnderlineOffset {
+    Auto,
+    Px(f32),
+}
+
+/// Text transform (`uppercase`, `lowercase`, `capitalize`, `normal-case`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextTransform {
+    None = 1,
+    Uppercase = 2,
+    Lowercase = 3,
+    Capitalize = 4,
+}
+
+/// Text overflow (`text-ellipsis`, `text-clip`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextOverflow {
+    Clip = 1,
+    Ellipsis = 2,
+}
+
+/// Text wrap (`text-wrap`, `text-nowrap`, `text-balance`, `text-pretty`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextWrap {
+    Wrap = 1,
+    Nowrap = 2,
+    Balance = 3,
+    Pretty = 4,
+}
+
+/// Vertical alignment (`align-baseline/top/middle/bottom/text-top/text-bottom/sub/super/[...]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VerticalAlign {
+    Baseline,
+    Top,
+    Middle,
+    Bottom,
+    TextTop,
+    TextBottom,
+    Sub,
+    Super,
+    Px(f32),
+}
+
+/// White space mode (`whitespace-normal/nowrap/pre/pre-line/pre-wrap/break-spaces`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WhiteSpace {
+    Normal = 1,
+    Nowrap = 2,
+    Pre = 3,
+    PreLine = 4,
+    PreWrap = 5,
+    BreakSpaces = 6,
+}
+
+/// Word break (`break-normal`, `break-all`, `break-keep`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WordBreak {
+    Normal = 1,
+    All = 2,
+    Keep = 3,
+}
+
+/// Overflow wrap (`wrap-normal`, `wrap-break-word`, `wrap-anywhere`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum OverflowWrap {
+    Normal = 1,
+    BreakWord = 2,
+    Anywhere = 3,
+}
+
+/// Hyphens (`hyphens-none`, `hyphens-manual`, `hyphens-auto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Hyphens {
+    None = 1,
+    Manual = 2,
+    Auto = 3,
+}
+
+/// CSS `content` property (`content-none`, `content-['...']`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ContentValue {
+    None = 1,
+    Text = 2,
+}
+
+/// Slot selector for compact cold string payloads inside [`ColdTypography`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextStrSlot {
+    FontFamilyCustom = 0,
+    FontFeatureSettings = 1,
+    ListStyleTypeCustom = 2,
+    ListStyleImage = 3,
+    Content = 4,
+}
+
+/// Fixed-capacity `Copy` & `const`-constructible inline UTF-8 string stored inside [`ColdTypography`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct InlineStr<const N: usize> {
+    pub bytes: [u8; N],
+    pub len: u8,
+}
+
+impl<const N: usize> InlineStr<N> {
+    pub const EMPTY: Self = Self {
+        bytes: [0; N],
+        len: 0,
+    };
+
+    pub const fn from_str(s: &str) -> Self {
+        let mut out = Self::EMPTY;
+        let src = s.as_bytes();
+        let cap = if src.len() > N { N } else { src.len() };
+        let mut i = 0;
+        while i < cap {
+            out.bytes[i] = src[i];
+            i += 1;
+        }
+        out.len = cap as u8;
+        out
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.bytes = [0; N];
+        self.len = 0;
+    }
+
+    pub fn push_bytes(&mut self, src: &[u8]) {
+        let start = self.len as usize;
+        let avail = N.saturating_sub(start);
+        let take = src.len().min(avail);
+        let mut i = 0;
+        while i < take {
+            self.bytes[start + i] = src[i];
+            i += 1;
+        }
+        self.len = (start + take) as u8;
+    }
+}
+
+impl<const N: usize> Default for InlineStr<N> {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl<const N: usize> core::fmt::Debug for InlineStr<N> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:?}", self.as_str())
+    }
 }
 
 /// Line-height value (`leading-*` or paired Tailwind v4 `text-*` default).
@@ -477,13 +933,16 @@ pub enum LineHeight {
     Absolute(f32),
 }
 
-/// Horizontal text alignment (`text-left`, `text-center`, `text-right`).
+/// Horizontal text alignment (`text-left`, `text-center`, `text-right`, `text-justify`, `text-start`, `text-end`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum TextAlign {
     Left = 1,
     Center = 2,
     Right = 3,
+    Justify = 4,
+    Start = 5,
+    End = 6,
 }
 
 /// Overflow behavior (`overflow-visible`, `overflow-hidden`, `overflow-clip`, `overflow-auto`, `overflow-scroll`).
@@ -868,7 +1327,8 @@ pub const DEFAULT_RING_COLOR: IssColor = IssColor::rgba(59, 130, 246, 128);
 /// Default border/divider color matching Tailwind v4 (`gray-200`: `#e5e7eb`).
 pub const DEFAULT_BORDER_COLOR: IssColor = IssColor::rgba(229, 231, 235, 255);
 
-/// Encodes paired Tailwind v4 `text-*` default line-height into a 3-bit index (`0..=6`).
+/// Encodes paired Tailwind v4 `text-*` default line-height into a 4-bit index (`0..=8`).
+/// `1..=7` = absolute px (`16, 20, 24, 28, 32, 36, 40`), `8` = relative `1.0` (`text-5xl`..`text-9xl`).
 #[inline]
 pub const fn encode_paired_line_height(px: Option<f32>) -> u8 {
     match px {
@@ -887,6 +1347,10 @@ pub const fn encode_paired_line_height(px: Option<f32>) -> u8 {
                 5
             } else if b == 36.0_f32.to_bits() {
                 6
+            } else if b == 40.0_f32.to_bits() {
+                7
+            } else if b == (-1.0_f32).to_bits() {
+                8
             } else {
                 0
             }
@@ -894,7 +1358,23 @@ pub const fn encode_paired_line_height(px: Option<f32>) -> u8 {
     }
 }
 
-/// Decodes a 3-bit paired line-height index back into pixels.
+/// Decodes a 4-bit paired line-height index back into a [`LineHeight`].
+#[inline]
+pub const fn decode_paired_line_height_value(idx: u8) -> Option<LineHeight> {
+    match idx {
+        1 => Some(LineHeight::Absolute(16.0)),
+        2 => Some(LineHeight::Absolute(20.0)),
+        3 => Some(LineHeight::Absolute(24.0)),
+        4 => Some(LineHeight::Absolute(28.0)),
+        5 => Some(LineHeight::Absolute(32.0)),
+        6 => Some(LineHeight::Absolute(36.0)),
+        7 => Some(LineHeight::Absolute(40.0)),
+        8 => Some(LineHeight::Relative(1.0)),
+        _ => None,
+    }
+}
+
+/// Decodes a 4-bit paired line-height index back into absolute pixels (for legacy callers).
 #[inline]
 pub const fn decode_paired_line_height(idx: u8) -> Option<f32> {
     match idx {
@@ -904,6 +1384,7 @@ pub const fn decode_paired_line_height(idx: u8) -> Option<f32> {
         4 => Some(28.0),
         5 => Some(32.0),
         6 => Some(36.0),
+        7 => Some(40.0),
         _ => None,
     }
 }
@@ -1331,6 +1812,7 @@ impl StyleFlags {
         match Self::get_u32(self.w1, 29, 0x3) {
             1 => Some(FontFamily::Sans),
             2 => Some(FontFamily::Mono),
+            3 => Some(FontFamily::Serif),
             _ => None,
         }
     }
@@ -1349,55 +1831,85 @@ impl StyleFlags {
         self.w1 = Self::set_u32(self.w1, 31, 1, rel as u8);
     }
 
-    // --- Word 2 layout (21 bits used, 11 spare) ---
-    // 0..3   (3b): font_weight
-    // 3..5   (2b): text_align
-    // 5..7   (2b): box_decoration_break
-    // 7..10  (3b): shadow
-    // 10..13 (3b): paired_line_height_idx
-    // 13     (1b): margin_x_auto
-    // 14     (1b): whitespace_nowrap
-    // 15     (1b): truncate
-    // 16     (1b): display_flex
-    // 17     (1b): display_grid
-    // 18     (1b): has_bg
-    // 19     (1b): has_border_color
-    // 20     (1b): has_text_color
+    // --- Word 2 layout (31 bits used, 1 spare) ---
+    // 0..4   (4b): font_weight_code (0=None, 1..=9=Thin..Black, 10=Custom)
+    // 4..7   (3b): text_align (1..=6)
+    // 7..9   (2b): box_decoration_break
+    // 9..12  (3b): shadow
+    // 12..16 (4b): paired_line_height_idx (0..=8)
+    // 16..19 (3b): white_space (1..=6)
+    // 19..21 (2b): font_style (1=Normal, 2=Italic)
+    // 21..25 (4b): margin_auto_mask (bit0=top, bit1=right, bit2=bottom, bit3=left)
+    // 25     (1b): truncate
+    // 26     (1b): display_flex
+    // 27     (1b): display_grid
+    // 28     (1b): has_bg
+    // 29     (1b): has_border_color
+    // 30     (1b): has_text_color
+
+    #[inline]
+    pub const fn font_weight_code(self) -> u8 {
+        Self::get_u32(self.w2, 0, 0xF)
+    }
+    #[inline]
+    pub const fn set_font_weight_code(&mut self, code: u8) {
+        self.w2 = Self::set_u32(self.w2, 0, 0xF, code);
+    }
 
     #[inline]
     pub const fn font_weight(self) -> Option<FontWeight> {
-        match Self::get_u32(self.w2, 0, 0x7) {
-            1 => Some(FontWeight::Normal),
-            2 => Some(FontWeight::Medium),
-            3 => Some(FontWeight::Semibold),
-            4 => Some(FontWeight::Bold),
+        match Self::get_u32(self.w2, 0, 0xF) {
+            1 => Some(FontWeight::Thin),
+            2 => Some(FontWeight::ExtraLight),
+            3 => Some(FontWeight::Light),
+            4 => Some(FontWeight::Normal),
+            5 => Some(FontWeight::Medium),
+            6 => Some(FontWeight::Semibold),
+            7 => Some(FontWeight::Bold),
+            8 => Some(FontWeight::ExtraBold),
+            9 => Some(FontWeight::Black),
             _ => None,
         }
     }
     #[inline]
     pub const fn set_font_weight(&mut self, v: Option<FontWeight>) {
-        let code = match v { Some(x) => x as u8, None => 0 };
-        self.w2 = Self::set_u32(self.w2, 0, 0x7, code);
+        let code = match v {
+            None => 0,
+            Some(FontWeight::Thin) => 1,
+            Some(FontWeight::ExtraLight) => 2,
+            Some(FontWeight::Light) => 3,
+            Some(FontWeight::Normal) => 4,
+            Some(FontWeight::Medium) => 5,
+            Some(FontWeight::Semibold) => 6,
+            Some(FontWeight::Bold) => 7,
+            Some(FontWeight::ExtraBold) => 8,
+            Some(FontWeight::Black) => 9,
+            Some(FontWeight::Custom(_)) => 10,
+        };
+        self.w2 = Self::set_u32(self.w2, 0, 0xF, code);
     }
 
     #[inline]
     pub const fn text_align(self) -> Option<TextAlign> {
-        match Self::get_u32(self.w2, 3, 0x3) {
+        match Self::get_u32(self.w2, 4, 0x7) {
             1 => Some(TextAlign::Left),
             2 => Some(TextAlign::Center),
             3 => Some(TextAlign::Right),
+            4 => Some(TextAlign::Justify),
+            5 => Some(TextAlign::Start),
+            6 => Some(TextAlign::End),
             _ => None,
         }
     }
     #[inline]
     pub const fn set_text_align(&mut self, v: Option<TextAlign>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w2 = Self::set_u32(self.w2, 3, 0x3, code);
+        self.w2 = Self::set_u32(self.w2, 4, 0x7, code);
     }
 
     #[inline]
     pub const fn box_decoration_break(self) -> Option<BoxDecorationBreak> {
-        match Self::get_u32(self.w2, 5, 0x3) {
+        match Self::get_u32(self.w2, 7, 0x3) {
             1 => Some(BoxDecorationBreak::Clone),
             2 => Some(BoxDecorationBreak::Slice),
             _ => None,
@@ -1406,12 +1918,12 @@ impl StyleFlags {
     #[inline]
     pub const fn set_box_decoration_break(&mut self, v: Option<BoxDecorationBreak>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w2 = Self::set_u32(self.w2, 5, 0x3, code);
+        self.w2 = Self::set_u32(self.w2, 7, 0x3, code);
     }
 
     #[inline]
     pub const fn shadow(self) -> Option<ShadowPreset> {
-        match Self::get_u32(self.w2, 7, 0x7) {
+        match Self::get_u32(self.w2, 9, 0x7) {
             1 => Some(ShadowPreset::None),
             2 => Some(ShadowPreset::Xs),
             3 => Some(ShadowPreset::Sm),
@@ -1424,93 +1936,141 @@ impl StyleFlags {
     #[inline]
     pub const fn set_shadow(&mut self, v: Option<ShadowPreset>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w2 = Self::set_u32(self.w2, 7, 0x7, code);
+        self.w2 = Self::set_u32(self.w2, 9, 0x7, code);
     }
 
     #[inline]
     pub const fn paired_line_height_idx(self) -> u8 {
-        Self::get_u32(self.w2, 10, 0x7)
+        Self::get_u32(self.w2, 12, 0xF)
     }
     #[inline]
     pub const fn set_paired_line_height_idx(&mut self, idx: u8) {
-        self.w2 = Self::set_u32(self.w2, 10, 0x7, idx);
+        self.w2 = Self::set_u32(self.w2, 12, 0xF, idx);
+    }
+
+    #[inline]
+    pub const fn white_space(self) -> Option<WhiteSpace> {
+        match Self::get_u32(self.w2, 16, 0x7) {
+            1 => Some(WhiteSpace::Normal),
+            2 => Some(WhiteSpace::Nowrap),
+            3 => Some(WhiteSpace::Pre),
+            4 => Some(WhiteSpace::PreLine),
+            5 => Some(WhiteSpace::PreWrap),
+            6 => Some(WhiteSpace::BreakSpaces),
+            _ => None,
+        }
+    }
+    #[inline]
+    pub const fn set_white_space(&mut self, v: Option<WhiteSpace>) {
+        let code = match v { Some(x) => x as u8, None => 0 };
+        self.w2 = Self::set_u32(self.w2, 16, 0x7, code);
+    }
+
+    #[inline]
+    pub const fn font_style(self) -> Option<FontStyle> {
+        match Self::get_u32(self.w2, 19, 0x3) {
+            1 => Some(FontStyle::Normal),
+            2 => Some(FontStyle::Italic),
+            _ => None,
+        }
+    }
+    #[inline]
+    pub const fn set_font_style(&mut self, v: Option<FontStyle>) {
+        let code = match v { Some(x) => x as u8, None => 0 };
+        self.w2 = Self::set_u32(self.w2, 19, 0x3, code);
+    }
+
+    /// 4-bit auto-margin mask: bit0=top, bit1=right, bit2=bottom, bit3=left.
+    #[inline]
+    pub const fn margin_auto_mask(self) -> u8 {
+        Self::get_u32(self.w2, 21, 0xF)
+    }
+    #[inline]
+    pub const fn set_margin_auto_mask(&mut self, mask: u8) {
+        self.w2 = Self::set_u32(self.w2, 21, 0xF, mask);
     }
 
     #[inline]
     pub const fn margin_x_auto(self) -> bool {
-        ((self.w2 >> 13) & 1) != 0
+        (self.margin_auto_mask() & 0b1010) == 0b1010
     }
     #[inline]
     pub const fn set_margin_x_auto(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 13, 1, v as u8);
+        let cur = self.margin_auto_mask();
+        let next = if v { cur | 0b1010 } else { cur & !0b1010 };
+        self.set_margin_auto_mask(next);
     }
 
     #[inline]
     pub const fn whitespace_nowrap(self) -> bool {
-        ((self.w2 >> 14) & 1) != 0
+        matches!(self.white_space(), Some(WhiteSpace::Nowrap)) || self.truncate()
     }
     #[inline]
     pub const fn set_whitespace_nowrap(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 14, 1, v as u8);
+        if v {
+            self.set_white_space(Some(WhiteSpace::Nowrap));
+        } else if matches!(self.white_space(), Some(WhiteSpace::Nowrap)) {
+            self.set_white_space(None);
+        }
     }
 
     #[inline]
     pub const fn truncate(self) -> bool {
-        ((self.w2 >> 15) & 1) != 0
+        ((self.w2 >> 25) & 1) != 0
     }
     #[inline]
     pub const fn set_truncate(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 15, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 25, 1, v as u8);
     }
 
     #[inline]
     pub const fn display_flex(self) -> bool {
-        ((self.w2 >> 16) & 1) != 0
+        ((self.w2 >> 26) & 1) != 0
     }
     #[inline]
     pub const fn set_display_flex(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 16, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 26, 1, v as u8);
     }
 
     #[inline]
     pub const fn display_grid(self) -> bool {
-        ((self.w2 >> 17) & 1) != 0
+        ((self.w2 >> 27) & 1) != 0
     }
     #[inline]
     pub const fn set_display_grid(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 17, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 27, 1, v as u8);
     }
 
     #[inline]
     pub const fn has_bg(self) -> bool {
-        ((self.w2 >> 18) & 1) != 0
+        ((self.w2 >> 28) & 1) != 0
     }
     #[inline]
     pub const fn set_has_bg(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 18, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 28, 1, v as u8);
     }
 
     #[inline]
     pub const fn has_border_color(self) -> bool {
-        ((self.w2 >> 19) & 1) != 0
+        ((self.w2 >> 29) & 1) != 0
     }
     #[inline]
     pub const fn set_has_border_color(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 19, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 29, 1, v as u8);
     }
 
     #[inline]
     pub const fn has_text_color(self) -> bool {
-        ((self.w2 >> 20) & 1) != 0
+        ((self.w2 >> 30) & 1) != 0
     }
     #[inline]
     pub const fn set_has_text_color(&mut self, v: bool) {
-        self.w2 = Self::set_u32(self.w2, 20, 1, v as u8);
+        self.w2 = Self::set_u32(self.w2, 30, 1, v as u8);
     }
 }
 
 /// Compile-time and runtime feature bitmask enabling the zero-overhead native Iced `Container`
-/// fast path when [`FeatureFlags::NONE`].
+/// and `Text` fast paths when relevant bits are unset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(transparent)]
 pub struct FeatureFlags(pub u32);
@@ -1531,6 +2091,17 @@ impl FeatureFlags {
     pub const HAS_POSITION: Self = Self(1 << 11);
     pub const HAS_OVERFLOW_VISIBLE: Self = Self(1 << 12);
     pub const HAS_ALIGN_SNAP: Self = Self(1 << 13);
+    /// Extended typography features requiring `IssText` custom layout/rendering
+    /// (decoration, tracking, line-clamp, text-indent, tab-size, white-space transforms,
+    /// text-transform, vertical-align, tabular-nums, hyphens, text-overflow, content, etc.).
+    pub const HAS_EXTENDED_TYPOGRAPHY: Self = Self(1 << 14);
+    /// Child-spacing utilities (`space-x-*`, `space-y-*`).
+    pub const HAS_SPACE_BETWEEN: Self = Self(1 << 15);
+    /// List styling utilities (`list-*`).
+    pub const HAS_LIST_STYLE: Self = Self(1 << 16);
+
+    /// Container-affecting feature bits (simple boxes ignore typography/list flags on fast path).
+    pub const CONTAINER_MASK: u32 = !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0);
 
     #[inline]
     pub const fn is_none(self) -> bool {
@@ -1652,10 +2223,8 @@ impl HotStyle {
     pub const fn resolved_line_height(&self) -> Option<LineHeight> {
         if let Some(lh) = self.line_height_opt() {
             Some(lh)
-        } else if let Some(plh) = self.paired_line_height_opt() {
-            Some(LineHeight::Absolute(plh))
         } else {
-            None
+            decode_paired_line_height_value(self.flags.paired_line_height_idx())
         }
     }
 
@@ -1784,6 +2353,136 @@ impl HotStyle {
     }
 }
 
+/// Out-of-line extended typography storage nested inside [`ColdLayout`] (0 bytes on simple widgets).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdTypography {
+    pub font_weight_custom: Option<u16>,
+    pub font_smoothing: Option<FontSmoothing>,
+    pub font_stretch: Option<FontStretch>,
+    pub font_variant_numeric: FontVariantNumeric,
+    pub letter_spacing: Option<LetterSpacing>,
+    pub line_clamp: Option<LineClamp>,
+    pub list_style_type: Option<ListStyleType>,
+    pub list_style_position: Option<ListStylePosition>,
+    pub list_style_image: Option<ListStyleImage>,
+    pub text_color_keyword: Option<TextColorKeyword>,
+    pub decoration_line: TextDecorationLine,
+    pub decoration_color: Option<DecorationColor>,
+    pub decoration_style: Option<TextDecorationStyle>,
+    pub decoration_thickness: Option<TextDecorationThickness>,
+    pub underline_offset: Option<TextUnderlineOffset>,
+    pub text_transform: Option<TextTransform>,
+    pub text_overflow: Option<TextOverflow>,
+    pub text_wrap: Option<TextWrap>,
+    pub text_indent: OptF32,
+    pub tab_size: Option<u8>,
+    pub vertical_align: Option<VerticalAlign>,
+    pub word_break: Option<WordBreak>,
+    pub overflow_wrap: Option<OverflowWrap>,
+    pub hyphens: Option<Hyphens>,
+    pub content: Option<ContentValue>,
+    pub font_family_custom: InlineStr<48>,
+    pub font_feature_settings: InlineStr<48>,
+    pub list_style_type_custom: InlineStr<32>,
+    pub list_style_image_custom: InlineStr<64>,
+    pub content_str: InlineStr<64>,
+}
+
+impl Default for ColdTypography {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdTypography {
+    pub const EMPTY: Self = Self {
+        font_weight_custom: None,
+        font_smoothing: None,
+        font_stretch: None,
+        font_variant_numeric: FontVariantNumeric::EMPTY,
+        letter_spacing: None,
+        line_clamp: None,
+        list_style_type: None,
+        list_style_position: None,
+        list_style_image: None,
+        text_color_keyword: None,
+        decoration_line: TextDecorationLine::EMPTY,
+        decoration_color: None,
+        decoration_style: None,
+        decoration_thickness: None,
+        underline_offset: None,
+        text_transform: None,
+        text_overflow: None,
+        text_wrap: None,
+        text_indent: OptF32::NONE,
+        tab_size: None,
+        vertical_align: None,
+        word_break: None,
+        overflow_wrap: None,
+        hyphens: None,
+        content: None,
+        font_family_custom: InlineStr::EMPTY,
+        font_feature_settings: InlineStr::EMPTY,
+        list_style_type_custom: InlineStr::EMPTY,
+        list_style_image_custom: InlineStr::EMPTY,
+        content_str: InlineStr::EMPTY,
+    };
+
+    pub const fn is_empty(&self) -> bool {
+        self.font_weight_custom.is_none()
+            && self.font_smoothing.is_none()
+            && self.font_stretch.is_none()
+            && self.font_variant_numeric.is_empty()
+            && self.letter_spacing.is_none()
+            && self.line_clamp.is_none()
+            && self.list_style_type.is_none()
+            && self.list_style_position.is_none()
+            && self.list_style_image.is_none()
+            && self.text_color_keyword.is_none()
+            && self.decoration_line.is_empty()
+            && self.decoration_color.is_none()
+            && self.decoration_style.is_none()
+            && self.decoration_thickness.is_none()
+            && self.underline_offset.is_none()
+            && self.text_transform.is_none()
+            && self.text_overflow.is_none()
+            && self.text_wrap.is_none()
+            && self.text_indent.is_none()
+            && self.tab_size.is_none()
+            && self.vertical_align.is_none()
+            && self.word_break.is_none()
+            && self.overflow_wrap.is_none()
+            && self.hyphens.is_none()
+            && self.content.is_none()
+            && self.font_family_custom.is_empty()
+            && self.font_feature_settings.is_empty()
+            && self.list_style_type_custom.is_empty()
+            && self.list_style_image_custom.is_empty()
+            && self.content_str.is_empty()
+    }
+
+    /// Returns `true` if any feature requires the extended `IssText` rendering path
+    /// instead of the zero-overhead native Iced `Text` fast path.
+    pub const fn needs_extended_text(&self) -> bool {
+        self.decoration_line.has_any_line()
+            || self.letter_spacing.is_some()
+            || matches!(self.line_clamp, Some(LineClamp::Lines(_)))
+            || self.text_indent.is_some()
+            || self.tab_size.is_some()
+            || matches!(
+                self.text_transform,
+                Some(TextTransform::Uppercase | TextTransform::Lowercase | TextTransform::Capitalize)
+            )
+            || self.vertical_align.is_some()
+            || self.font_variant_numeric.contains(FontVariantNumeric::TABULAR_NUMS)
+            || matches!(self.text_overflow, Some(TextOverflow::Ellipsis | TextOverflow::Clip))
+            || matches!(self.text_wrap, Some(TextWrap::Balance | TextWrap::Pretty))
+            || matches!(self.hyphens, Some(Hyphens::Manual | Hyphens::Auto))
+            || self.content.is_some()
+    }
+}
+
 /// Out-of-line cold layout & decoration storage (0 bytes on simple widgets).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdLayout {
@@ -1791,6 +2490,16 @@ pub struct ColdLayout {
     pub max_width: Option<IssLength>,
     pub min_height: Option<IssLength>,
     pub max_height: Option<IssLength>,
+    pub inline_size: Option<IssLength>,
+    pub min_inline_size: Option<IssLength>,
+    pub max_inline_size: Option<IssLength>,
+    pub block_size: Option<IssLength>,
+    pub min_block_size: Option<IssLength>,
+    pub max_block_size: Option<IssLength>,
+    pub space_x: OptF32,
+    pub space_y: OptF32,
+    pub space_x_reverse: bool,
+    pub space_y_reverse: bool,
     pub aspect_ratio: Option<AspectRatio>,
     pub columns: Option<Columns>,
     pub break_before: Option<BreakEdge>,
@@ -1819,6 +2528,7 @@ pub struct ColdLayout {
     pub divide_x: OptF32,
     pub divide_y: OptF32,
     pub divide_color: Option<IssColor>,
+    pub typo: ColdTypography,
 }
 
 impl Default for ColdLayout {
@@ -1834,6 +2544,16 @@ impl ColdLayout {
         max_width: None,
         min_height: None,
         max_height: None,
+        inline_size: None,
+        min_inline_size: None,
+        max_inline_size: None,
+        block_size: None,
+        min_block_size: None,
+        max_block_size: None,
+        space_x: OptF32::NONE,
+        space_y: OptF32::NONE,
+        space_x_reverse: false,
+        space_y_reverse: false,
         aspect_ratio: None,
         columns: None,
         break_before: None,
@@ -1862,6 +2582,7 @@ impl ColdLayout {
         divide_x: OptF32::NONE,
         divide_y: OptF32::NONE,
         divide_color: None,
+        typo: ColdTypography::EMPTY,
     };
 
     pub const fn is_empty(&self) -> bool {
@@ -1869,6 +2590,16 @@ impl ColdLayout {
             && self.max_width.is_none()
             && self.min_height.is_none()
             && self.max_height.is_none()
+            && self.inline_size.is_none()
+            && self.min_inline_size.is_none()
+            && self.max_inline_size.is_none()
+            && self.block_size.is_none()
+            && self.min_block_size.is_none()
+            && self.max_block_size.is_none()
+            && self.space_x.is_none()
+            && self.space_y.is_none()
+            && !self.space_x_reverse
+            && !self.space_y_reverse
             && self.aspect_ratio.is_none()
             && self.columns.is_none()
             && self.break_before.is_none()
@@ -1897,6 +2628,7 @@ impl ColdLayout {
             && self.divide_x.is_none()
             && self.divide_y.is_none()
             && self.divide_color.is_none()
+            && self.typo.is_empty()
     }
 }
 
@@ -1904,7 +2636,7 @@ impl ColdLayout {
 pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> FeatureFlags {
     let mut bits: u32 = 0;
 
-    if hot.has_margin() || hot.flags.margin_x_auto() {
+    if hot.has_margin() || hot.flags.margin_auto_mask() != 0 {
         bits |= FeatureFlags::HAS_MARGIN.0;
     }
     if hot.is_clipped() || hot.is_scrollable() {
@@ -1931,6 +2663,12 @@ pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> Feat
                 || c.min_width.is_some()
                 || c.min_height.is_some()
                 || c.max_height.is_some()
+                || c.inline_size.is_some()
+                || c.min_inline_size.is_some()
+                || c.max_inline_size.is_some()
+                || c.block_size.is_some()
+                || c.min_block_size.is_some()
+                || c.max_block_size.is_some()
                 || matches!(
                     c.max_width,
                     Some(IssLength::Full | IssLength::Fraction(_, _) | IssLength::Percent(_))
@@ -1945,6 +2683,15 @@ pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> Feat
     if let Some(c) = cold {
         if c.ring_width.is_some() && c.ring_width.unwrap_or(0.0) > 0.0 {
             bits |= FeatureFlags::HAS_RING.0;
+        }
+        if c.space_x.is_some() || c.space_y.is_some() || c.space_x_reverse || c.space_y_reverse {
+            bits |= FeatureFlags::HAS_SPACE_BETWEEN.0;
+        }
+        if c.typo.list_style_type.is_some()
+            || c.typo.list_style_position.is_some()
+            || c.typo.list_style_image.is_some()
+        {
+            bits |= FeatureFlags::HAS_LIST_STYLE.0;
         }
     }
 
@@ -1985,6 +2732,14 @@ pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> Feat
                 || c.grid_col_end.is_some()
                 || c.grid_row_start.is_some()
                 || c.grid_row_end.is_some()
+                || c.min_width.is_some()
+                || c.min_height.is_some()
+                || c.max_height.is_some()
+                || c.min_inline_size.is_some()
+                || c.max_inline_size.is_some()
+                || c.min_block_size.is_some()
+                || c.max_block_size.is_some()
+                || c.typo.vertical_align.is_some()
         }
         None => false,
     };
@@ -2024,6 +2779,24 @@ pub const fn compute_features(hot: &HotStyle, cold: Option<&ColdLayout>) -> Feat
         Some(AlignItems::Center | AlignItems::End)
     ) {
         bits |= FeatureFlags::HAS_ALIGN_SNAP.0;
+    }
+
+    let hot_ext_typo = matches!(
+        hot.flags.white_space(),
+        Some(
+            WhiteSpace::Normal
+                | WhiteSpace::Pre
+                | WhiteSpace::PreLine
+                | WhiteSpace::PreWrap
+                | WhiteSpace::BreakSpaces
+        )
+    ) || matches!(hot.flags.text_align(), Some(TextAlign::Justify));
+    let cold_ext_typo = match cold {
+        Some(c) => c.typo.needs_extended_text(),
+        None => false,
+    };
+    if hot_ext_typo || cold_ext_typo {
+        bits |= FeatureFlags::HAS_EXTENDED_TYPOGRAPHY.0;
     }
 
     FeatureFlags(bits)
@@ -2178,19 +2951,32 @@ impl VariantKey {
 pub enum StyleOp {
     /// Padding sides (`mask`: bit0=top, bit1=right, bit2=bottom, bit3=left).
     Pad { mask: u8, px: f32 },
-    /// Margin sides (`mask`: bit0=top, bit1=right, bit2=bottom, bit3=left, bit4=clear_x_auto).
+    /// Margin sides (`mask`: bit0=top, bit1=right, bit2=bottom, bit3=left, bit4=clear_auto).
     Margin { mask: u8, px: f32 },
+    /// Auto margin sides (`mask`: bit0=top, bit1=right, bit2=bottom, bit3=left).
+    MarginAuto(u8),
     MarginXAuto,
+    /// Space-between utilities (`space-x-*`, `space-y-*`, `space-x-reverse`, `space-y-reverse`).
+    SpaceX(f32),
+    SpaceY(f32),
+    SpaceXReverse,
+    SpaceYReverse,
     /// Gap axes (`mask`: bit0=x, bit1=y).
     Gap { mask: u8, px: f32 },
 
-    // Sizing
+    // Sizing (physical + logical)
     Width(IssLength),
     Height(IssLength),
     MinWidth(IssLength),
     MaxWidth(IssLength),
     MinHeight(IssLength),
     MaxHeight(IssLength),
+    InlineSize(IssLength),
+    MinInlineSize(IssLength),
+    MaxInlineSize(IssLength),
+    BlockSize(IssLength),
+    MinBlockSize(IssLength),
+    MaxBlockSize(IssLength),
     AspectRatio(AspectRatio),
 
     // Multi-Column & Breaks
@@ -2278,10 +3064,40 @@ pub enum StyleOp {
     LineHeight(LineHeight),
     FontWeight(FontWeight),
     FontFamily(FontFamily),
+    FontStyle(FontStyle),
+    FontSmoothing(FontSmoothing),
+    FontStretch(FontStretch),
+    FontVariantNumeric(FontVariantNumeric),
+    LetterSpacing(LetterSpacing),
+    LineClamp(LineClamp),
+    ListStyleType(ListStyleType),
+    ListStylePosition(ListStylePosition),
+    ListStyleImage(ListStyleImage),
     TextColor(IssColor),
+    TextColorKeyword(TextColorKeyword),
     TextAlign(TextAlign),
+    TextDecorationLine(TextDecorationLine),
+    TextDecorationColor(DecorationColor),
+    TextDecorationStyle(TextDecorationStyle),
+    TextDecorationThickness(TextDecorationThickness),
+    TextUnderlineOffset(TextUnderlineOffset),
+    TextTransform(TextTransform),
+    TextOverflow(TextOverflow),
+    TextWrap(TextWrap),
+    TextIndent(f32),
+    TabSize(u8),
+    VerticalAlign(VerticalAlign),
+    WhiteSpace(WhiteSpace),
     WhitespaceNowrap,
     Truncate,
+    WordBreak(WordBreak),
+    OverflowWrap(OverflowWrap),
+    Hyphens(Hyphens),
+    ContentValue(ContentValue),
+    /// Resets a cold inline string slot before chunked writes (`<= 16 B`).
+    TextStrReset(TextStrSlot),
+    /// Appends up to 10 UTF-8 bytes into a cold inline string slot (`<= 16 B`).
+    TextStrChunk { slot: TextStrSlot, len: u8, bytes: [u8; 10] },
 
     // Shadow
     Shadow(ShadowPreset),
@@ -2907,7 +3723,19 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn margin_left(&self) -> Option<f32> { self.hot().margin[3].get() }
     #[inline]
+    pub fn margin_auto_mask(&self) -> u8 { self.hot().flags.margin_auto_mask() }
+    #[inline]
     pub fn margin_x_auto(&self) -> bool { self.hot().flags.margin_x_auto() }
+    #[inline]
+    pub fn margin_y_auto(&self) -> bool { (self.hot().flags.margin_auto_mask() & 0b0101) == 0b0101 }
+    #[inline]
+    pub fn space_x(&self) -> Option<f32> { self.cold().and_then(|c| c.space_x.get()) }
+    #[inline]
+    pub fn space_y(&self) -> Option<f32> { self.cold().and_then(|c| c.space_y.get()) }
+    #[inline]
+    pub fn space_x_reverse(&self) -> bool { self.cold().is_some_and(|c| c.space_x_reverse) }
+    #[inline]
+    pub fn space_y_reverse(&self) -> bool { self.cold().is_some_and(|c| c.space_y_reverse) }
     #[inline]
     pub fn gap_x(&self) -> Option<f32> { self.hot().gap[0].get() }
     #[inline]
@@ -2924,6 +3752,36 @@ impl<'a> StyleRef<'a> {
     pub fn min_height(&self) -> Option<IssLength> { self.cold().and_then(|c| c.min_height) }
     #[inline]
     pub fn max_height(&self) -> Option<IssLength> { self.cold().and_then(|c| c.max_height) }
+    #[inline]
+    pub fn inline_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.inline_size) }
+    #[inline]
+    pub fn min_inline_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.min_inline_size) }
+    #[inline]
+    pub fn max_inline_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.max_inline_size) }
+    #[inline]
+    pub fn block_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.block_size) }
+    #[inline]
+    pub fn min_block_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.min_block_size) }
+    #[inline]
+    pub fn max_block_size(&self) -> Option<IssLength> { self.cold().and_then(|c| c.max_block_size) }
+    /// Effective horizontal size (logical `inline-size` falls back to physical `width`).
+    #[inline]
+    pub fn effective_width(&self) -> Option<IssLength> { self.inline_size().or_else(|| self.width()) }
+    /// Effective minimum horizontal size (`min-inline-size` falls back to `min-width`).
+    #[inline]
+    pub fn effective_min_width(&self) -> Option<IssLength> { self.min_inline_size().or_else(|| self.min_width()) }
+    /// Effective maximum horizontal size (`max-inline-size` falls back to `max-width`).
+    #[inline]
+    pub fn effective_max_width(&self) -> Option<IssLength> { self.max_inline_size().or_else(|| self.max_width()) }
+    /// Effective vertical size (logical `block-size` falls back to physical `height`).
+    #[inline]
+    pub fn effective_height(&self) -> Option<IssLength> { self.block_size().or_else(|| self.height()) }
+    /// Effective minimum vertical size (`min-block-size` falls back to `min-height`).
+    #[inline]
+    pub fn effective_min_height(&self) -> Option<IssLength> { self.min_block_size().or_else(|| self.min_height()) }
+    /// Effective maximum vertical size (`max-block-size` falls back to `max-height`).
+    #[inline]
+    pub fn effective_max_height(&self) -> Option<IssLength> { self.max_block_size().or_else(|| self.max_height()) }
     #[inline]
     pub fn aspect_ratio(&self) -> Option<AspectRatio> { self.cold().and_then(|c| c.aspect_ratio) }
     #[inline]
@@ -3043,17 +3901,109 @@ impl<'a> StyleRef<'a> {
     #[inline]
     pub fn resolved_line_height(&self) -> Option<LineHeight> { self.hot().resolved_line_height() }
     #[inline]
-    pub fn font_weight(&self) -> Option<FontWeight> { self.hot().flags.font_weight() }
+    pub fn font_weight(&self) -> Option<FontWeight> {
+        if self.hot().flags.font_weight_code() == 10 {
+            self.cold().and_then(|c| c.typo.font_weight_custom).map(FontWeight::Custom)
+        } else {
+            self.hot().flags.font_weight()
+        }
+    }
     #[inline]
     pub fn font_family(&self) -> Option<FontFamily> { self.hot().flags.font_family() }
     #[inline]
+    pub fn font_family_custom(&self) -> Option<&str> {
+        self.cold()
+            .filter(|c| !c.typo.font_family_custom.is_empty())
+            .map(|c| c.typo.font_family_custom.as_str())
+    }
+    #[inline]
+    pub fn font_style(&self) -> Option<FontStyle> { self.hot().flags.font_style() }
+    #[inline]
+    pub fn font_smoothing(&self) -> Option<FontSmoothing> { self.cold().and_then(|c| c.typo.font_smoothing) }
+    #[inline]
+    pub fn font_stretch(&self) -> Option<FontStretch> { self.cold().and_then(|c| c.typo.font_stretch) }
+    #[inline]
+    pub fn font_variant_numeric(&self) -> FontVariantNumeric {
+        self.cold().map_or(FontVariantNumeric::EMPTY, |c| c.typo.font_variant_numeric)
+    }
+    #[inline]
+    pub fn font_feature_settings(&self) -> Option<&str> {
+        self.cold()
+            .filter(|c| !c.typo.font_feature_settings.is_empty())
+            .map(|c| c.typo.font_feature_settings.as_str())
+    }
+    #[inline]
+    pub fn letter_spacing(&self) -> Option<LetterSpacing> { self.cold().and_then(|c| c.typo.letter_spacing) }
+    #[inline]
+    pub fn line_clamp(&self) -> Option<LineClamp> { self.cold().and_then(|c| c.typo.line_clamp) }
+    #[inline]
+    pub fn list_style_type(&self) -> Option<ListStyleType> { self.cold().and_then(|c| c.typo.list_style_type) }
+    #[inline]
+    pub fn list_style_type_custom(&self) -> Option<&str> {
+        self.cold()
+            .filter(|c| !c.typo.list_style_type_custom.is_empty())
+            .map(|c| c.typo.list_style_type_custom.as_str())
+    }
+    #[inline]
+    pub fn list_style_position(&self) -> Option<ListStylePosition> { self.cold().and_then(|c| c.typo.list_style_position) }
+    #[inline]
+    pub fn list_style_image(&self) -> Option<ListStyleImage> { self.cold().and_then(|c| c.typo.list_style_image) }
+    #[inline]
+    pub fn list_style_image_custom(&self) -> Option<&str> {
+        self.cold()
+            .filter(|c| !c.typo.list_style_image_custom.is_empty())
+            .map(|c| c.typo.list_style_image_custom.as_str())
+    }
+    #[inline]
     pub fn text_color(&self) -> Option<IssColor> { self.hot().text_color_opt() }
     #[inline]
+    pub fn text_color_keyword(&self) -> Option<TextColorKeyword> { self.cold().and_then(|c| c.typo.text_color_keyword) }
+    #[inline]
     pub fn text_align(&self) -> Option<TextAlign> { self.hot().flags.text_align() }
+    #[inline]
+    pub fn decoration_line(&self) -> TextDecorationLine {
+        self.cold().map_or(TextDecorationLine::EMPTY, |c| c.typo.decoration_line)
+    }
+    #[inline]
+    pub fn decoration_color(&self) -> Option<DecorationColor> { self.cold().and_then(|c| c.typo.decoration_color) }
+    #[inline]
+    pub fn decoration_style(&self) -> Option<TextDecorationStyle> { self.cold().and_then(|c| c.typo.decoration_style) }
+    #[inline]
+    pub fn decoration_thickness(&self) -> Option<TextDecorationThickness> { self.cold().and_then(|c| c.typo.decoration_thickness) }
+    #[inline]
+    pub fn underline_offset(&self) -> Option<TextUnderlineOffset> { self.cold().and_then(|c| c.typo.underline_offset) }
+    #[inline]
+    pub fn text_transform(&self) -> Option<TextTransform> { self.cold().and_then(|c| c.typo.text_transform) }
+    #[inline]
+    pub fn text_overflow(&self) -> Option<TextOverflow> { self.cold().and_then(|c| c.typo.text_overflow) }
+    #[inline]
+    pub fn text_wrap(&self) -> Option<TextWrap> { self.cold().and_then(|c| c.typo.text_wrap) }
+    #[inline]
+    pub fn text_indent(&self) -> Option<f32> { self.cold().and_then(|c| c.typo.text_indent.get()) }
+    #[inline]
+    pub fn tab_size(&self) -> Option<u8> { self.cold().and_then(|c| c.typo.tab_size) }
+    #[inline]
+    pub fn vertical_align(&self) -> Option<VerticalAlign> { self.cold().and_then(|c| c.typo.vertical_align) }
+    #[inline]
+    pub fn white_space(&self) -> Option<WhiteSpace> { self.hot().flags.white_space() }
     #[inline]
     pub fn whitespace_nowrap(&self) -> bool { self.hot().flags.whitespace_nowrap() }
     #[inline]
     pub fn truncate(&self) -> bool { self.hot().flags.truncate() }
+    #[inline]
+    pub fn word_break(&self) -> Option<WordBreak> { self.cold().and_then(|c| c.typo.word_break) }
+    #[inline]
+    pub fn overflow_wrap(&self) -> Option<OverflowWrap> { self.cold().and_then(|c| c.typo.overflow_wrap) }
+    #[inline]
+    pub fn hyphens(&self) -> Option<Hyphens> { self.cold().and_then(|c| c.typo.hyphens) }
+    #[inline]
+    pub fn content_value(&self) -> Option<ContentValue> { self.cold().and_then(|c| c.typo.content) }
+    #[inline]
+    pub fn content_str(&self) -> Option<&str> {
+        self.cold()
+            .filter(|c| matches!(c.typo.content, Some(ContentValue::Text)))
+            .map(|c| c.typo.content_str.as_str())
+    }
     #[inline]
     pub fn shadow(&self) -> Option<ShadowPreset> { self.hot().flags.shadow() }
 
@@ -3187,17 +4137,31 @@ impl IssStyle {
             }
             StyleOp::Margin { mask, px } => {
                 let v = OptF32::some(px);
-                if (mask & 1) != 0 { self.hot.margin[0] = v; }
-                if (mask & 2) != 0 { self.hot.margin[1] = v; }
-                if (mask & 4) != 0 { self.hot.margin[2] = v; }
-                if (mask & 8) != 0 { self.hot.margin[3] = v; }
-                if (mask & 16) != 0 { self.hot.flags.set_margin_x_auto(false); }
+                let mut auto_mask = self.hot.flags.margin_auto_mask();
+                if (mask & 1) != 0 { self.hot.margin[0] = v; auto_mask &= !1; }
+                if (mask & 2) != 0 { self.hot.margin[1] = v; auto_mask &= !2; }
+                if (mask & 4) != 0 { self.hot.margin[2] = v; auto_mask &= !4; }
+                if (mask & 8) != 0 { self.hot.margin[3] = v; auto_mask &= !8; }
+                if (mask & 16) != 0 { auto_mask &= !0b1010; }
+                self.hot.flags.set_margin_auto_mask(auto_mask);
+            }
+            StyleOp::MarginAuto(mask) => {
+                let next = self.hot.flags.margin_auto_mask() | (mask & 0xF);
+                self.hot.flags.set_margin_auto_mask(next);
+                if (mask & 1) != 0 { self.hot.margin[0] = OptF32::NONE; }
+                if (mask & 2) != 0 { self.hot.margin[1] = OptF32::NONE; }
+                if (mask & 4) != 0 { self.hot.margin[2] = OptF32::NONE; }
+                if (mask & 8) != 0 { self.hot.margin[3] = OptF32::NONE; }
             }
             StyleOp::MarginXAuto => {
                 self.hot.flags.set_margin_x_auto(true);
                 self.hot.margin[1] = OptF32::NONE;
                 self.hot.margin[3] = OptF32::NONE;
             }
+            StyleOp::SpaceX(px) => self.cold.make_mut().space_x = OptF32::some(px),
+            StyleOp::SpaceY(px) => self.cold.make_mut().space_y = OptF32::some(px),
+            StyleOp::SpaceXReverse => self.cold.make_mut().space_x_reverse = true,
+            StyleOp::SpaceYReverse => self.cold.make_mut().space_y_reverse = true,
             StyleOp::Gap { mask, px } => {
                 let v = OptF32::some(px);
                 if (mask & 1) != 0 { self.hot.gap[0] = v; }
@@ -3210,6 +4174,12 @@ impl IssStyle {
             StyleOp::MaxWidth(l) => self.cold.make_mut().max_width = Some(l),
             StyleOp::MinHeight(l) => self.cold.make_mut().min_height = Some(l),
             StyleOp::MaxHeight(l) => self.cold.make_mut().max_height = Some(l),
+            StyleOp::InlineSize(l) => self.cold.make_mut().inline_size = Some(l),
+            StyleOp::MinInlineSize(l) => self.cold.make_mut().min_inline_size = Some(l),
+            StyleOp::MaxInlineSize(l) => self.cold.make_mut().max_inline_size = Some(l),
+            StyleOp::BlockSize(l) => self.cold.make_mut().block_size = Some(l),
+            StyleOp::MinBlockSize(l) => self.cold.make_mut().min_block_size = Some(l),
+            StyleOp::MaxBlockSize(l) => self.cold.make_mut().max_block_size = Some(l),
             StyleOp::AspectRatio(ar) => self.cold.make_mut().aspect_ratio = Some(ar),
 
             StyleOp::Columns(c) => self.cold.make_mut().columns = Some(c),
@@ -3380,17 +4350,126 @@ impl IssStyle {
                     self.hot.flags.set_line_height_is_relative(false);
                 }
             },
-            StyleOp::FontWeight(fw) => self.hot.flags.set_font_weight(Some(fw)),
-            StyleOp::FontFamily(ff) => self.hot.flags.set_font_family(Some(ff)),
+            StyleOp::FontWeight(fw) => {
+                self.hot.flags.set_font_weight(Some(fw));
+                match fw {
+                    FontWeight::Custom(w) => {
+                        self.cold.make_mut().typo.font_weight_custom = Some(w);
+                    }
+                    _ => {
+                        if let ColdStorage::Owned(ref mut b) = self.cold {
+                            b.typo.font_weight_custom = None;
+                        } else if matches!(self.cold, ColdStorage::Static(s) if s.typo.font_weight_custom.is_some()) {
+                            self.cold.make_mut().typo.font_weight_custom = None;
+                        }
+                    }
+                }
+            }
+            StyleOp::FontFamily(ff) => {
+                self.hot.flags.set_font_family(Some(ff));
+                if self.cold.as_ref().is_some_and(|c| !c.typo.font_family_custom.is_empty()) {
+                    self.cold.make_mut().typo.font_family_custom.clear();
+                }
+            }
+            StyleOp::FontStyle(fs) => self.hot.flags.set_font_style(Some(fs)),
+            StyleOp::FontSmoothing(fs) => self.cold.make_mut().typo.font_smoothing = Some(fs),
+            StyleOp::FontStretch(fs) => self.cold.make_mut().typo.font_stretch = Some(fs),
+            StyleOp::FontVariantNumeric(fvn) => {
+                let c = self.cold.make_mut();
+                c.typo.font_variant_numeric = c.typo.font_variant_numeric.apply(fvn);
+            }
+            StyleOp::LetterSpacing(ls) => self.cold.make_mut().typo.letter_spacing = Some(ls),
+            StyleOp::LineClamp(lc) => self.cold.make_mut().typo.line_clamp = Some(lc),
+            StyleOp::ListStyleType(lst) => {
+                let c = self.cold.make_mut();
+                c.typo.list_style_type = Some(lst);
+                if lst != ListStyleType::Custom {
+                    c.typo.list_style_type_custom.clear();
+                }
+            }
+            StyleOp::ListStylePosition(lsp) => self.cold.make_mut().typo.list_style_position = Some(lsp),
+            StyleOp::ListStyleImage(lsi) => {
+                let c = self.cold.make_mut();
+                c.typo.list_style_image = Some(lsi);
+                if lsi != ListStyleImage::Custom {
+                    c.typo.list_style_image_custom.clear();
+                }
+            }
             StyleOp::TextColor(c) => {
                 self.hot.text_color = c;
                 self.hot.flags.set_has_text_color(true);
+                if self.cold.as_ref().is_some_and(|cl| cl.typo.text_color_keyword.is_some()) {
+                    self.cold.make_mut().typo.text_color_keyword = None;
+                }
+            }
+            StyleOp::TextColorKeyword(kw) => {
+                self.hot.flags.set_has_text_color(false);
+                self.hot.text_color = IssColor::TRANSPARENT;
+                self.cold.make_mut().typo.text_color_keyword = Some(kw);
             }
             StyleOp::TextAlign(ta) => self.hot.flags.set_text_align(Some(ta)),
-            StyleOp::WhitespaceNowrap => self.hot.flags.set_whitespace_nowrap(true),
+            StyleOp::TextDecorationLine(line) => {
+                let c = self.cold.make_mut();
+                c.typo.decoration_line = c.typo.decoration_line.apply(line);
+            }
+            StyleOp::TextDecorationColor(dc) => self.cold.make_mut().typo.decoration_color = Some(dc),
+            StyleOp::TextDecorationStyle(ds) => self.cold.make_mut().typo.decoration_style = Some(ds),
+            StyleOp::TextDecorationThickness(dt) => self.cold.make_mut().typo.decoration_thickness = Some(dt),
+            StyleOp::TextUnderlineOffset(uo) => self.cold.make_mut().typo.underline_offset = Some(uo),
+            StyleOp::TextTransform(tt) => self.cold.make_mut().typo.text_transform = Some(tt),
+            StyleOp::TextOverflow(to) => self.cold.make_mut().typo.text_overflow = Some(to),
+            StyleOp::TextWrap(tw) => self.cold.make_mut().typo.text_wrap = Some(tw),
+            StyleOp::TextIndent(px) => self.cold.make_mut().typo.text_indent = OptF32::some(px),
+            StyleOp::TabSize(n) => self.cold.make_mut().typo.tab_size = Some(n),
+            StyleOp::VerticalAlign(va) => self.cold.make_mut().typo.vertical_align = Some(va),
+            StyleOp::WhiteSpace(ws) => self.hot.flags.set_white_space(Some(ws)),
+            StyleOp::WhitespaceNowrap => self.hot.flags.set_white_space(Some(WhiteSpace::Nowrap)),
             StyleOp::Truncate => {
                 self.hot.flags.set_truncate(true);
-                self.hot.flags.set_whitespace_nowrap(true);
+                self.hot.flags.set_white_space(Some(WhiteSpace::Nowrap));
+            }
+            StyleOp::WordBreak(wb) => self.cold.make_mut().typo.word_break = Some(wb),
+            StyleOp::OverflowWrap(ow) => self.cold.make_mut().typo.overflow_wrap = Some(ow),
+            StyleOp::Hyphens(h) => self.cold.make_mut().typo.hyphens = Some(h),
+            StyleOp::ContentValue(cv) => {
+                let c = self.cold.make_mut();
+                c.typo.content = Some(cv);
+                if cv == ContentValue::None {
+                    c.typo.content_str.clear();
+                }
+            }
+            StyleOp::TextStrReset(slot) => {
+                let c = self.cold.make_mut();
+                match slot {
+                    TextStrSlot::FontFamilyCustom => {
+                        self.hot.flags.set_font_family(None);
+                        c.typo.font_family_custom.clear();
+                    }
+                    TextStrSlot::FontFeatureSettings => c.typo.font_feature_settings.clear(),
+                    TextStrSlot::ListStyleTypeCustom => {
+                        c.typo.list_style_type = Some(ListStyleType::Custom);
+                        c.typo.list_style_type_custom.clear();
+                    }
+                    TextStrSlot::ListStyleImage => {
+                        c.typo.list_style_image = Some(ListStyleImage::Custom);
+                        c.typo.list_style_image_custom.clear();
+                    }
+                    TextStrSlot::Content => {
+                        c.typo.content = Some(ContentValue::Text);
+                        c.typo.content_str.clear();
+                    }
+                }
+            }
+            StyleOp::TextStrChunk { slot, len, bytes } => {
+                let slice = &bytes[..(len as usize).min(bytes.len())];
+                let c = self.cold.make_mut();
+                match slot {
+                    TextStrSlot::FontFamilyCustom => c.typo.font_family_custom.push_bytes(slice),
+                    TextStrSlot::FontFeatureSettings => c.typo.font_feature_settings.push_bytes(slice),
+                    TextStrSlot::ListStyleTypeCustom => c.typo.list_style_type_custom.push_bytes(slice),
+                    TextStrSlot::ListStyleImage => c.typo.list_style_image_custom.push_bytes(slice),
+                    TextStrSlot::Content => c.typo.content_str.push_bytes(slice),
+                }
             }
             StyleOp::Shadow(sh) => self.hot.flags.set_shadow(Some(sh)),
         }
@@ -3407,10 +4486,13 @@ impl IssStyle {
             if oh.margin[i].is_some() { self.hot.margin[i] = oh.margin[i]; }
             if oh.border_width[i].is_some() { self.hot.border_width[i] = oh.border_width[i]; }
         }
-        if oh.flags.margin_x_auto() {
-            self.hot.flags.set_margin_x_auto(true);
-            self.hot.margin[1] = OptF32::NONE;
-            self.hot.margin[3] = OptF32::NONE;
+        if oh.flags.margin_auto_mask() != 0 {
+            let am = oh.flags.margin_auto_mask();
+            self.hot.flags.set_margin_auto_mask(self.hot.flags.margin_auto_mask() | am);
+            if (am & 1) != 0 { self.hot.margin[0] = OptF32::NONE; }
+            if (am & 2) != 0 { self.hot.margin[1] = OptF32::NONE; }
+            if (am & 4) != 0 { self.hot.margin[2] = OptF32::NONE; }
+            if (am & 8) != 0 { self.hot.margin[3] = OptF32::NONE; }
         }
         if oh.gap[0].is_some() { self.hot.gap[0] = oh.gap[0]; }
         if oh.gap[1].is_some() { self.hot.gap[1] = oh.gap[1]; }
@@ -3468,12 +4550,18 @@ impl IssStyle {
         if let Some(v) = oh.flags.clear() { self.hot.flags.set_clear(Some(v)); }
         if let Some(v) = oh.flags.object_fit() { self.hot.flags.set_object_fit(Some(v)); }
         if let Some(v) = oh.flags.object_position() { self.hot.flags.set_object_position(Some(v)); }
-        if let Some(v) = oh.flags.font_family() { self.hot.flags.set_font_family(Some(v)); }
-        if let Some(v) = oh.flags.font_weight() { self.hot.flags.set_font_weight(Some(v)); }
+        if let Some(v) = oh.flags.font_family() {
+            self.hot.flags.set_font_family(Some(v));
+            if self.cold.as_ref().is_some_and(|c| !c.typo.font_family_custom.is_empty()) {
+                self.cold.make_mut().typo.font_family_custom.clear();
+            }
+        }
+        if let Some(v) = other.font_weight() { self.apply_op(StyleOp::FontWeight(v)); }
+        if let Some(v) = oh.flags.font_style() { self.hot.flags.set_font_style(Some(v)); }
         if let Some(v) = oh.flags.text_align() { self.hot.flags.set_text_align(Some(v)); }
         if let Some(v) = oh.flags.box_decoration_break() { self.hot.flags.set_box_decoration_break(Some(v)); }
         if let Some(v) = oh.flags.shadow() { self.hot.flags.set_shadow(Some(v)); }
-        if oh.flags.whitespace_nowrap() { self.hot.flags.set_whitespace_nowrap(true); }
+        if let Some(v) = oh.flags.white_space() { self.hot.flags.set_white_space(Some(v)); }
         if oh.flags.truncate() { self.hot.flags.set_truncate(true); }
         if oh.flags.display_flex() { self.hot.flags.set_display_flex(true); }
         if oh.flags.display_grid() { self.hot.flags.set_display_grid(true); }
@@ -3484,6 +4572,16 @@ impl IssStyle {
             if oc.max_width.is_some() { c.max_width = oc.max_width; }
             if oc.min_height.is_some() { c.min_height = oc.min_height; }
             if oc.max_height.is_some() { c.max_height = oc.max_height; }
+            if oc.inline_size.is_some() { c.inline_size = oc.inline_size; }
+            if oc.min_inline_size.is_some() { c.min_inline_size = oc.min_inline_size; }
+            if oc.max_inline_size.is_some() { c.max_inline_size = oc.max_inline_size; }
+            if oc.block_size.is_some() { c.block_size = oc.block_size; }
+            if oc.min_block_size.is_some() { c.min_block_size = oc.min_block_size; }
+            if oc.max_block_size.is_some() { c.max_block_size = oc.max_block_size; }
+            if oc.space_x.is_some() { c.space_x = oc.space_x; }
+            if oc.space_y.is_some() { c.space_y = oc.space_y; }
+            if oc.space_x_reverse { c.space_x_reverse = true; }
+            if oc.space_y_reverse { c.space_y_reverse = true; }
             if oc.aspect_ratio.is_some() { c.aspect_ratio = oc.aspect_ratio; }
             if oc.columns.is_some() { c.columns = oc.columns; }
             if oc.break_before.is_some() { c.break_before = oc.break_before; }
@@ -3512,6 +4610,48 @@ impl IssStyle {
             if oc.divide_x.is_some() { c.divide_x = oc.divide_x; }
             if oc.divide_y.is_some() { c.divide_y = oc.divide_y; }
             if oc.divide_color.is_some() { c.divide_color = oc.divide_color; }
+
+            let ot = &oc.typo;
+            if ot.font_weight_custom.is_some() { c.typo.font_weight_custom = ot.font_weight_custom; }
+            if ot.font_smoothing.is_some() { c.typo.font_smoothing = ot.font_smoothing; }
+            if ot.font_stretch.is_some() { c.typo.font_stretch = ot.font_stretch; }
+            if !ot.font_variant_numeric.is_empty() {
+                c.typo.font_variant_numeric = c.typo.font_variant_numeric.merge(ot.font_variant_numeric);
+            }
+            if ot.letter_spacing.is_some() { c.typo.letter_spacing = ot.letter_spacing; }
+            if ot.line_clamp.is_some() { c.typo.line_clamp = ot.line_clamp; }
+            if ot.list_style_type.is_some() { c.typo.list_style_type = ot.list_style_type; }
+            if ot.list_style_position.is_some() { c.typo.list_style_position = ot.list_style_position; }
+            if ot.list_style_image.is_some() { c.typo.list_style_image = ot.list_style_image; }
+            if ot.text_color_keyword.is_some() {
+                c.typo.text_color_keyword = ot.text_color_keyword;
+                self.hot.flags.set_has_text_color(false);
+            }
+            if !ot.decoration_line.is_empty() {
+                c.typo.decoration_line = c.typo.decoration_line.apply(ot.decoration_line);
+            }
+            if ot.decoration_color.is_some() { c.typo.decoration_color = ot.decoration_color; }
+            if ot.decoration_style.is_some() { c.typo.decoration_style = ot.decoration_style; }
+            if ot.decoration_thickness.is_some() { c.typo.decoration_thickness = ot.decoration_thickness; }
+            if ot.underline_offset.is_some() { c.typo.underline_offset = ot.underline_offset; }
+            if ot.text_transform.is_some() { c.typo.text_transform = ot.text_transform; }
+            if ot.text_overflow.is_some() { c.typo.text_overflow = ot.text_overflow; }
+            if ot.text_wrap.is_some() { c.typo.text_wrap = ot.text_wrap; }
+            if ot.text_indent.is_some() { c.typo.text_indent = ot.text_indent; }
+            if ot.tab_size.is_some() { c.typo.tab_size = ot.tab_size; }
+            if ot.vertical_align.is_some() { c.typo.vertical_align = ot.vertical_align; }
+            if ot.word_break.is_some() { c.typo.word_break = ot.word_break; }
+            if ot.overflow_wrap.is_some() { c.typo.overflow_wrap = ot.overflow_wrap; }
+            if ot.hyphens.is_some() { c.typo.hyphens = ot.hyphens; }
+            if ot.content.is_some() { c.typo.content = ot.content; }
+            if !ot.font_family_custom.is_empty() {
+                c.typo.font_family_custom = ot.font_family_custom;
+                self.hot.flags.set_font_family(None);
+            }
+            if !ot.font_feature_settings.is_empty() { c.typo.font_feature_settings = ot.font_feature_settings; }
+            if !ot.list_style_type_custom.is_empty() { c.typo.list_style_type_custom = ot.list_style_type_custom; }
+            if !ot.list_style_image_custom.is_empty() { c.typo.list_style_image_custom = ot.list_style_image_custom; }
+            if !ot.content_str.is_empty() { c.typo.content_str = ot.content_str; }
         }
 
         self.variants.extend_from_slice(other.variants());
@@ -3581,7 +4721,11 @@ impl IssStyle {
     #[inline] pub fn margin_right(&self) -> Option<f32> { self.as_style_ref().margin_right() }
     #[inline] pub fn margin_bottom(&self) -> Option<f32> { self.as_style_ref().margin_bottom() }
     #[inline] pub fn margin_left(&self) -> Option<f32> { self.as_style_ref().margin_left() }
+    #[inline] pub fn margin_auto_mask(&self) -> u8 { self.as_style_ref().margin_auto_mask() }
     #[inline] pub fn margin_x_auto(&self) -> bool { self.as_style_ref().margin_x_auto() }
+    #[inline] pub fn margin_y_auto(&self) -> bool { self.as_style_ref().margin_y_auto() }
+    #[inline] pub fn get_space_x(&self) -> Option<f32> { self.as_style_ref().space_x() }
+    #[inline] pub fn get_space_y(&self) -> Option<f32> { self.as_style_ref().space_y() }
     #[inline] pub fn get_gap_x(&self) -> Option<f32> { self.as_style_ref().gap_x() }
     #[inline] pub fn get_gap_y(&self) -> Option<f32> { self.as_style_ref().gap_y() }
     #[inline] pub fn width(&self) -> Option<IssLength> { self.as_style_ref().width() }
@@ -3590,6 +4734,14 @@ impl IssStyle {
     #[inline] pub fn max_width(&self) -> Option<IssLength> { self.as_style_ref().max_width() }
     #[inline] pub fn min_height(&self) -> Option<IssLength> { self.as_style_ref().min_height() }
     #[inline] pub fn max_height(&self) -> Option<IssLength> { self.as_style_ref().max_height() }
+    #[inline] pub fn get_inline_size(&self) -> Option<IssLength> { self.as_style_ref().inline_size() }
+    #[inline] pub fn get_min_inline_size(&self) -> Option<IssLength> { self.as_style_ref().min_inline_size() }
+    #[inline] pub fn get_max_inline_size(&self) -> Option<IssLength> { self.as_style_ref().max_inline_size() }
+    #[inline] pub fn get_block_size(&self) -> Option<IssLength> { self.as_style_ref().block_size() }
+    #[inline] pub fn get_min_block_size(&self) -> Option<IssLength> { self.as_style_ref().min_block_size() }
+    #[inline] pub fn get_max_block_size(&self) -> Option<IssLength> { self.as_style_ref().max_block_size() }
+    #[inline] pub fn effective_width(&self) -> Option<IssLength> { self.as_style_ref().effective_width() }
+    #[inline] pub fn effective_height(&self) -> Option<IssLength> { self.as_style_ref().effective_height() }
     #[inline] pub fn get_aspect_ratio(&self) -> Option<AspectRatio> { self.as_style_ref().aspect_ratio() }
     #[inline] pub fn get_columns(&self) -> Option<Columns> { self.as_style_ref().columns() }
     #[inline] pub fn box_sizing(&self) -> Option<BoxSizing> { self.as_style_ref().box_sizing() }
@@ -3626,10 +4778,36 @@ impl IssStyle {
     #[inline] pub fn resolved_line_height(&self) -> Option<LineHeight> { self.as_style_ref().resolved_line_height() }
     #[inline] pub fn font_weight(&self) -> Option<FontWeight> { self.as_style_ref().font_weight() }
     #[inline] pub fn font_family(&self) -> Option<FontFamily> { self.as_style_ref().font_family() }
+    #[inline] pub fn get_font_family_custom(&self) -> Option<&str> { self.cold.as_ref().filter(|c| !c.typo.font_family_custom.is_empty()).map(|c| c.typo.font_family_custom.as_str()) }
+    #[inline] pub fn get_font_style(&self) -> Option<FontStyle> { self.as_style_ref().font_style() }
+    #[inline] pub fn get_font_smoothing(&self) -> Option<FontSmoothing> { self.as_style_ref().font_smoothing() }
+    #[inline] pub fn get_font_stretch(&self) -> Option<FontStretch> { self.as_style_ref().font_stretch() }
+    #[inline] pub fn get_font_variant_numeric(&self) -> FontVariantNumeric { self.as_style_ref().font_variant_numeric() }
+    #[inline] pub fn get_letter_spacing(&self) -> Option<LetterSpacing> { self.as_style_ref().letter_spacing() }
+    #[inline] pub fn get_line_clamp(&self) -> Option<LineClamp> { self.as_style_ref().line_clamp() }
+    #[inline] pub fn get_list_style_type(&self) -> Option<ListStyleType> { self.as_style_ref().list_style_type() }
+    #[inline] pub fn get_list_style_position(&self) -> Option<ListStylePosition> { self.as_style_ref().list_style_position() }
+    #[inline] pub fn get_list_style_image(&self) -> Option<ListStyleImage> { self.as_style_ref().list_style_image() }
     #[inline] pub fn get_text_color(&self) -> Option<IssColor> { self.as_style_ref().text_color() }
     #[inline] pub fn text_align(&self) -> Option<TextAlign> { self.as_style_ref().text_align() }
+    #[inline] pub fn get_decoration_line(&self) -> TextDecorationLine { self.as_style_ref().decoration_line() }
+    #[inline] pub fn get_decoration_color(&self) -> Option<DecorationColor> { self.as_style_ref().decoration_color() }
+    #[inline] pub fn get_decoration_style(&self) -> Option<TextDecorationStyle> { self.as_style_ref().decoration_style() }
+    #[inline] pub fn get_decoration_thickness(&self) -> Option<TextDecorationThickness> { self.as_style_ref().decoration_thickness() }
+    #[inline] pub fn get_underline_offset(&self) -> Option<TextUnderlineOffset> { self.as_style_ref().underline_offset() }
+    #[inline] pub fn get_text_transform(&self) -> Option<TextTransform> { self.as_style_ref().text_transform() }
+    #[inline] pub fn get_text_overflow(&self) -> Option<TextOverflow> { self.as_style_ref().text_overflow() }
+    #[inline] pub fn get_text_wrap(&self) -> Option<TextWrap> { self.as_style_ref().text_wrap() }
+    #[inline] pub fn get_text_indent(&self) -> Option<f32> { self.as_style_ref().text_indent() }
+    #[inline] pub fn get_tab_size(&self) -> Option<u8> { self.as_style_ref().tab_size() }
+    #[inline] pub fn get_vertical_align(&self) -> Option<VerticalAlign> { self.as_style_ref().vertical_align() }
+    #[inline] pub fn get_white_space(&self) -> Option<WhiteSpace> { self.as_style_ref().white_space() }
     #[inline] pub fn is_whitespace_nowrap(&self) -> bool { self.as_style_ref().whitespace_nowrap() }
     #[inline] pub fn is_truncate(&self) -> bool { self.as_style_ref().truncate() }
+    #[inline] pub fn get_word_break(&self) -> Option<WordBreak> { self.as_style_ref().word_break() }
+    #[inline] pub fn get_overflow_wrap(&self) -> Option<OverflowWrap> { self.as_style_ref().overflow_wrap() }
+    #[inline] pub fn get_hyphens(&self) -> Option<Hyphens> { self.as_style_ref().hyphens() }
+    #[inline] pub fn get_content_value(&self) -> Option<ContentValue> { self.as_style_ref().content_value() }
     #[inline] pub fn shadow(&self) -> Option<ShadowPreset> { self.as_style_ref().shadow() }
     #[inline] pub fn resolved_padding(&self) -> [f32; 4] { self.hot.resolved_padding() }
     #[inline] pub fn has_padding(&self) -> bool { self.hot.has_padding() }

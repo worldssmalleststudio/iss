@@ -7,9 +7,11 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AspectRatio, ColdLayout, Columns, CompactGridTrack, GridLine, GridTemplate,
-    GridTrack, GridTrackBound, HotStyle, IssColor, IssLength, IssOffset, IssStyle, LineHeight,
-    OptF32, StyleOp, VariantEntry, ZIndex,
+    parse_classes, AspectRatio, ColdLayout, ColdTypography, Columns, CompactGridTrack,
+    DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack, GridTrackBound,
+    HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp, LineHeight,
+    OptF32, StyleOp, TextDecorationThickness, TextUnderlineOffset, VariantEntry, VerticalAlign,
+    ZIndex,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -148,6 +150,75 @@ fn emit_length(len: IssLength) -> String {
         IssLength::Auto => String::from("_i::IssLength::Auto"),
         IssLength::Fraction(n, d) => format!("_i::IssLength::Fraction({n},{d})"),
         IssLength::Percent(p) => format!("_i::IssLength::Percent({p:?})"),
+        IssLength::MinContent => String::from("_i::IssLength::MinContent"),
+        IssLength::MaxContent => String::from("_i::IssLength::MaxContent"),
+        IssLength::FitContent => String::from("_i::IssLength::FitContent"),
+        IssLength::Screen => String::from("_i::IssLength::Screen"),
+        IssLength::Svw => String::from("_i::IssLength::Svw"),
+        IssLength::Lvw => String::from("_i::IssLength::Lvw"),
+        IssLength::Dvw => String::from("_i::IssLength::Dvw"),
+        IssLength::Svh => String::from("_i::IssLength::Svh"),
+        IssLength::Lvh => String::from("_i::IssLength::Lvh"),
+        IssLength::Dvh => String::from("_i::IssLength::Dvh"),
+        IssLength::Ch(c) => format!("_i::IssLength::Ch({c:?})"),
+    }
+}
+
+fn emit_font_weight(fw: FontWeight) -> String {
+    match fw {
+        FontWeight::Custom(w) => format!("_i::FontWeight::Custom({w})"),
+        other => format!("_i::FontWeight::{other:?}"),
+    }
+}
+
+fn emit_font_stretch(fs: FontStretch) -> String {
+    match fs {
+        FontStretch::Percent(p) => format!("_i::FontStretch::Percent({p})"),
+        other => format!("_i::FontStretch::{other:?}"),
+    }
+}
+
+fn emit_letter_spacing(ls: LetterSpacing) -> String {
+    match ls {
+        LetterSpacing::Em(e) => format!("_i::LetterSpacing::Em({e:?})"),
+        LetterSpacing::Px(px) => format!("_i::LetterSpacing::Px({px:?})"),
+    }
+}
+
+fn emit_line_clamp(lc: LineClamp) -> String {
+    match lc {
+        LineClamp::None => String::from("_i::LineClamp::None"),
+        LineClamp::Lines(n) => format!("_i::LineClamp::Lines({n})"),
+    }
+}
+
+fn emit_decoration_color(dc: DecorationColor) -> String {
+    match dc {
+        DecorationColor::Color(c) => format!("_i::DecorationColor::Color({})", emit_color(c)),
+        DecorationColor::Inherit => String::from("_i::DecorationColor::Inherit"),
+        DecorationColor::Current => String::from("_i::DecorationColor::Current"),
+    }
+}
+
+fn emit_decoration_thickness(dt: TextDecorationThickness) -> String {
+    match dt {
+        TextDecorationThickness::Auto => String::from("_i::TextDecorationThickness::Auto"),
+        TextDecorationThickness::FromFont => String::from("_i::TextDecorationThickness::FromFont"),
+        TextDecorationThickness::Px(px) => format!("_i::TextDecorationThickness::Px({px:?})"),
+    }
+}
+
+fn emit_underline_offset(uo: TextUnderlineOffset) -> String {
+    match uo {
+        TextUnderlineOffset::Auto => String::from("_i::TextUnderlineOffset::Auto"),
+        TextUnderlineOffset::Px(px) => format!("_i::TextUnderlineOffset::Px({px:?})"),
+    }
+}
+
+fn emit_vertical_align(va: VerticalAlign) -> String {
+    match va {
+        VerticalAlign::Px(px) => format!("_i::VerticalAlign::Px({px:?})"),
+        other => format!("_i::VerticalAlign::{other:?}"),
     }
 }
 
@@ -303,12 +374,58 @@ fn emit_hot(hot: &HotStyle) -> String {
     }
 }
 
+fn emit_cold_typo(t: &ColdTypography) -> String {
+    let mut f: Vec<String> = Vec::new();
+    if let Some(v) = t.font_weight_custom { f.push(format!("font_weight_custom:Some({v})")); }
+    if let Some(v) = t.font_smoothing { f.push(format!("font_smoothing:Some(_i::FontSmoothing::{v:?})")); }
+    if let Some(v) = t.font_stretch { f.push(format!("font_stretch:Some({})", emit_font_stretch(v))); }
+    if !t.font_variant_numeric.is_empty() { f.push(format!("font_variant_numeric:_i::FontVariantNumeric({})", t.font_variant_numeric.0)); }
+    if let Some(v) = t.letter_spacing { f.push(format!("letter_spacing:Some({})", emit_letter_spacing(v))); }
+    if let Some(v) = t.line_clamp { f.push(format!("line_clamp:Some({})", emit_line_clamp(v))); }
+    if let Some(v) = t.list_style_type { f.push(format!("list_style_type:Some(_i::ListStyleType::{v:?})")); }
+    if let Some(v) = t.list_style_position { f.push(format!("list_style_position:Some(_i::ListStylePosition::{v:?})")); }
+    if let Some(v) = t.list_style_image { f.push(format!("list_style_image:Some(_i::ListStyleImage::{v:?})")); }
+    if let Some(v) = t.text_color_keyword { f.push(format!("text_color_keyword:Some(_i::TextColorKeyword::{v:?})")); }
+    if !t.decoration_line.is_empty() { f.push(format!("decoration_line:_i::TextDecorationLine({})", t.decoration_line.0)); }
+    if let Some(v) = t.decoration_color { f.push(format!("decoration_color:Some({})", emit_decoration_color(v))); }
+    if let Some(v) = t.decoration_style { f.push(format!("decoration_style:Some(_i::TextDecorationStyle::{v:?})")); }
+    if let Some(v) = t.decoration_thickness { f.push(format!("decoration_thickness:Some({})", emit_decoration_thickness(v))); }
+    if let Some(v) = t.underline_offset { f.push(format!("underline_offset:Some({})", emit_underline_offset(v))); }
+    if let Some(v) = t.text_transform { f.push(format!("text_transform:Some(_i::TextTransform::{v:?})")); }
+    if let Some(v) = t.text_overflow { f.push(format!("text_overflow:Some(_i::TextOverflow::{v:?})")); }
+    if let Some(v) = t.text_wrap { f.push(format!("text_wrap:Some(_i::TextWrap::{v:?})")); }
+    if t.text_indent.is_some() { f.push(format!("text_indent:{}", emit_opt_f32(t.text_indent))); }
+    if let Some(v) = t.tab_size { f.push(format!("tab_size:Some({v})")); }
+    if let Some(v) = t.vertical_align { f.push(format!("vertical_align:Some({})", emit_vertical_align(v))); }
+    if let Some(v) = t.word_break { f.push(format!("word_break:Some(_i::WordBreak::{v:?})")); }
+    if let Some(v) = t.overflow_wrap { f.push(format!("overflow_wrap:Some(_i::OverflowWrap::{v:?})")); }
+    if let Some(v) = t.hyphens { f.push(format!("hyphens:Some(_i::Hyphens::{v:?})")); }
+    if let Some(v) = t.content { f.push(format!("content:Some(_i::ContentValue::{v:?})")); }
+    if !t.font_family_custom.is_empty() { f.push(format!("font_family_custom:_i::InlineStr::from_str({:?})", t.font_family_custom.as_str())); }
+    if !t.font_feature_settings.is_empty() { f.push(format!("font_feature_settings:_i::InlineStr::from_str({:?})", t.font_feature_settings.as_str())); }
+    if !t.list_style_type_custom.is_empty() { f.push(format!("list_style_type_custom:_i::InlineStr::from_str({:?})", t.list_style_type_custom.as_str())); }
+    if !t.list_style_image_custom.is_empty() { f.push(format!("list_style_image_custom:_i::InlineStr::from_str({:?})", t.list_style_image_custom.as_str())); }
+    if !t.content_str.is_empty() { f.push(format!("content_str:_i::InlineStr::from_str({:?})", t.content_str.as_str())); }
+
+    format!("_i::ColdTypography{{{},.._i::ColdTypography::EMPTY}}", f.join(","))
+}
+
 fn emit_cold(c: &ColdLayout) -> String {
     let mut f: Vec<String> = Vec::new();
     if let Some(v) = c.min_width { f.push(format!("min_width:Some({})", emit_length(v))); }
     if let Some(v) = c.max_width { f.push(format!("max_width:Some({})", emit_length(v))); }
     if let Some(v) = c.min_height { f.push(format!("min_height:Some({})", emit_length(v))); }
     if let Some(v) = c.max_height { f.push(format!("max_height:Some({})", emit_length(v))); }
+    if let Some(v) = c.inline_size { f.push(format!("inline_size:Some({})", emit_length(v))); }
+    if let Some(v) = c.min_inline_size { f.push(format!("min_inline_size:Some({})", emit_length(v))); }
+    if let Some(v) = c.max_inline_size { f.push(format!("max_inline_size:Some({})", emit_length(v))); }
+    if let Some(v) = c.block_size { f.push(format!("block_size:Some({})", emit_length(v))); }
+    if let Some(v) = c.min_block_size { f.push(format!("min_block_size:Some({})", emit_length(v))); }
+    if let Some(v) = c.max_block_size { f.push(format!("max_block_size:Some({})", emit_length(v))); }
+    if c.space_x.is_some() { f.push(format!("space_x:{}", emit_opt_f32(c.space_x))); }
+    if c.space_y.is_some() { f.push(format!("space_y:{}", emit_opt_f32(c.space_y))); }
+    if c.space_x_reverse { f.push(String::from("space_x_reverse:true")); }
+    if c.space_y_reverse { f.push(String::from("space_y_reverse:true")); }
     if let Some(v) = c.aspect_ratio { f.push(format!("aspect_ratio:Some({})", emit_aspect_ratio(v))); }
     if let Some(v) = c.columns { f.push(format!("columns:Some({})", emit_columns(v))); }
     if let Some(v) = c.break_before { f.push(format!("break_before:Some(_i::BreakEdge::{v:?})")); }
@@ -337,6 +454,7 @@ fn emit_cold(c: &ColdLayout) -> String {
     if c.divide_x.is_some() { f.push(format!("divide_x:{}", emit_opt_f32(c.divide_x))); }
     if c.divide_y.is_some() { f.push(format!("divide_y:{}", emit_opt_f32(c.divide_y))); }
     if let Some(v) = c.divide_color { f.push(format!("divide_color:Some({})", emit_color(v))); }
+    if !c.typo.is_empty() { f.push(format!("typo:{}", emit_cold_typo(&c.typo))); }
 
     format!("&_i::ColdLayout{{{},.._i::ColdLayout::EMPTY}}", f.join(","))
 }
@@ -345,7 +463,12 @@ fn emit_op(op: StyleOp) -> String {
     match op {
         StyleOp::Pad { mask, px } => format!("_i::StyleOp::Pad{{mask:{mask},px:{px:?}}}"),
         StyleOp::Margin { mask, px } => format!("_i::StyleOp::Margin{{mask:{mask},px:{px:?}}}"),
+        StyleOp::MarginAuto(m) => format!("_i::StyleOp::MarginAuto({m})"),
         StyleOp::MarginXAuto => String::from("_i::StyleOp::MarginXAuto"),
+        StyleOp::SpaceX(px) => format!("_i::StyleOp::SpaceX({px:?})"),
+        StyleOp::SpaceY(px) => format!("_i::StyleOp::SpaceY({px:?})"),
+        StyleOp::SpaceXReverse => String::from("_i::StyleOp::SpaceXReverse"),
+        StyleOp::SpaceYReverse => String::from("_i::StyleOp::SpaceYReverse"),
         StyleOp::Gap { mask, px } => format!("_i::StyleOp::Gap{{mask:{mask},px:{px:?}}}"),
         StyleOp::Width(l) => format!("_i::StyleOp::Width({})", emit_length(l)),
         StyleOp::Height(l) => format!("_i::StyleOp::Height({})", emit_length(l)),
@@ -353,6 +476,12 @@ fn emit_op(op: StyleOp) -> String {
         StyleOp::MaxWidth(l) => format!("_i::StyleOp::MaxWidth({})", emit_length(l)),
         StyleOp::MinHeight(l) => format!("_i::StyleOp::MinHeight({})", emit_length(l)),
         StyleOp::MaxHeight(l) => format!("_i::StyleOp::MaxHeight({})", emit_length(l)),
+        StyleOp::InlineSize(l) => format!("_i::StyleOp::InlineSize({})", emit_length(l)),
+        StyleOp::MinInlineSize(l) => format!("_i::StyleOp::MinInlineSize({})", emit_length(l)),
+        StyleOp::MaxInlineSize(l) => format!("_i::StyleOp::MaxInlineSize({})", emit_length(l)),
+        StyleOp::BlockSize(l) => format!("_i::StyleOp::BlockSize({})", emit_length(l)),
+        StyleOp::MinBlockSize(l) => format!("_i::StyleOp::MinBlockSize({})", emit_length(l)),
+        StyleOp::MaxBlockSize(l) => format!("_i::StyleOp::MaxBlockSize({})", emit_length(l)),
         StyleOp::AspectRatio(ar) => format!("_i::StyleOp::AspectRatio({})", emit_aspect_ratio(ar)),
         StyleOp::Columns(c) => format!("_i::StyleOp::Columns({})", emit_columns(c)),
         StyleOp::BreakBefore(v) => format!("_i::StyleOp::BreakBefore(_i::BreakEdge::{v:?})"),
@@ -418,12 +547,42 @@ fn emit_op(op: StyleOp) -> String {
         StyleOp::DivideColor(c) => format!("_i::StyleOp::DivideColor({})", emit_color(c)),
         StyleOp::FontSize { px, paired_lh_idx } => format!("_i::StyleOp::FontSize{{px:{px:?},paired_lh_idx:{paired_lh_idx}}}"),
         StyleOp::LineHeight(lh) => format!("_i::StyleOp::LineHeight({})", emit_line_height(lh)),
-        StyleOp::FontWeight(v) => format!("_i::StyleOp::FontWeight(_i::FontWeight::{v:?})"),
+        StyleOp::FontWeight(v) => format!("_i::StyleOp::FontWeight({})", emit_font_weight(v)),
         StyleOp::FontFamily(v) => format!("_i::StyleOp::FontFamily(_i::FontFamily::{v:?})"),
+        StyleOp::FontStyle(v) => format!("_i::StyleOp::FontStyle(_i::FontStyle::{v:?})"),
+        StyleOp::FontSmoothing(v) => format!("_i::StyleOp::FontSmoothing(_i::FontSmoothing::{v:?})"),
+        StyleOp::FontStretch(v) => format!("_i::StyleOp::FontStretch({})", emit_font_stretch(v)),
+        StyleOp::FontVariantNumeric(v) => format!("_i::StyleOp::FontVariantNumeric(_i::FontVariantNumeric({}))", v.0),
+        StyleOp::LetterSpacing(v) => format!("_i::StyleOp::LetterSpacing({})", emit_letter_spacing(v)),
+        StyleOp::LineClamp(v) => format!("_i::StyleOp::LineClamp({})", emit_line_clamp(v)),
+        StyleOp::ListStyleType(v) => format!("_i::StyleOp::ListStyleType(_i::ListStyleType::{v:?})"),
+        StyleOp::ListStylePosition(v) => format!("_i::StyleOp::ListStylePosition(_i::ListStylePosition::{v:?})"),
+        StyleOp::ListStyleImage(v) => format!("_i::StyleOp::ListStyleImage(_i::ListStyleImage::{v:?})"),
         StyleOp::TextColor(c) => format!("_i::StyleOp::TextColor({})", emit_color(c)),
+        StyleOp::TextColorKeyword(v) => format!("_i::StyleOp::TextColorKeyword(_i::TextColorKeyword::{v:?})"),
         StyleOp::TextAlign(v) => format!("_i::StyleOp::TextAlign(_i::TextAlign::{v:?})"),
+        StyleOp::TextDecorationLine(v) => format!("_i::StyleOp::TextDecorationLine(_i::TextDecorationLine({}))", v.0),
+        StyleOp::TextDecorationColor(v) => format!("_i::StyleOp::TextDecorationColor({})", emit_decoration_color(v)),
+        StyleOp::TextDecorationStyle(v) => format!("_i::StyleOp::TextDecorationStyle(_i::TextDecorationStyle::{v:?})"),
+        StyleOp::TextDecorationThickness(v) => format!("_i::StyleOp::TextDecorationThickness({})", emit_decoration_thickness(v)),
+        StyleOp::TextUnderlineOffset(v) => format!("_i::StyleOp::TextUnderlineOffset({})", emit_underline_offset(v)),
+        StyleOp::TextTransform(v) => format!("_i::StyleOp::TextTransform(_i::TextTransform::{v:?})"),
+        StyleOp::TextOverflow(v) => format!("_i::StyleOp::TextOverflow(_i::TextOverflow::{v:?})"),
+        StyleOp::TextWrap(v) => format!("_i::StyleOp::TextWrap(_i::TextWrap::{v:?})"),
+        StyleOp::TextIndent(px) => format!("_i::StyleOp::TextIndent({px:?})"),
+        StyleOp::TabSize(n) => format!("_i::StyleOp::TabSize({n})"),
+        StyleOp::VerticalAlign(v) => format!("_i::StyleOp::VerticalAlign({})", emit_vertical_align(v)),
+        StyleOp::WhiteSpace(v) => format!("_i::StyleOp::WhiteSpace(_i::WhiteSpace::{v:?})"),
         StyleOp::WhitespaceNowrap => String::from("_i::StyleOp::WhitespaceNowrap"),
         StyleOp::Truncate => String::from("_i::StyleOp::Truncate"),
+        StyleOp::WordBreak(v) => format!("_i::StyleOp::WordBreak(_i::WordBreak::{v:?})"),
+        StyleOp::OverflowWrap(v) => format!("_i::StyleOp::OverflowWrap(_i::OverflowWrap::{v:?})"),
+        StyleOp::Hyphens(v) => format!("_i::StyleOp::Hyphens(_i::Hyphens::{v:?})"),
+        StyleOp::ContentValue(v) => format!("_i::StyleOp::ContentValue(_i::ContentValue::{v:?})"),
+        StyleOp::TextStrReset(s) => format!("_i::StyleOp::TextStrReset(_i::TextStrSlot::{s:?})"),
+        StyleOp::TextStrChunk { slot, len, bytes } => format!(
+            "_i::StyleOp::TextStrChunk{{slot:_i::TextStrSlot::{slot:?},len:{len},bytes:{bytes:?}}}"
+        ),
         StyleOp::Shadow(v) => format!("_i::StyleOp::Shadow(_i::ShadowPreset::{v:?})"),
     }
 }

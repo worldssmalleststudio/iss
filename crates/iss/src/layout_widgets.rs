@@ -1000,9 +1000,9 @@ where
             let (pl, _pr, bl, _br, _) = self.fragment_edges(i, total);
             let fw = frag_widths[i];
             let box_x = match self.text_align {
-                TextAlign::Left => 0.0,
+                TextAlign::Left | TextAlign::Start | TextAlign::Justify => 0.0,
                 TextAlign::Center => ((resolved.width - fw) * 0.5).round().max(0.0),
-                TextAlign::Right => (resolved.width - fw).round().max(0.0),
+                TextAlign::Right | TextAlign::End => (resolved.width - fw).round().max(0.0),
             };
             let y = (i as f32) * self.line_height;
             positioned.push(node.move_to(Point::new(box_x + bl + pl, y)));

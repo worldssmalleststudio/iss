@@ -105,7 +105,7 @@ pub(crate) struct IssBoxConfig {
     // Outer Margin
     pub(crate) margin: [f32; 4],
     pub(crate) has_margin: bool,
-    pub(crate) margin_x_auto: bool,
+    pub(crate) margin_auto_mask: u8,
 
     // Positioning
     pub(crate) pos_mode: PosMode,
@@ -133,13 +133,25 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     fn resolve_axis(len: Option<IssLength>, parent_max: f32, extra: f32) -> Option<f32> {
         match len? {
             IssLength::Px(px) => Some(px + extra),
-            IssLength::Full if parent_max.is_finite() => Some(parent_max + extra),
+            IssLength::Full
+            | IssLength::Screen
+            | IssLength::Svw
+            | IssLength::Lvw
+            | IssLength::Dvw
+            | IssLength::Svh
+            | IssLength::Lvh
+            | IssLength::Dvh
+                if parent_max.is_finite() =>
+            {
+                Some(parent_max + extra)
+            }
             IssLength::Fraction(n, d) if parent_max.is_finite() && d > 0 => {
                 Some(parent_max * (f32::from(n) / f32::from(d)) + extra)
             }
             IssLength::Percent(p) if parent_max.is_finite() => {
                 Some(parent_max * (p / 100.0) + extra)
             }
+            IssLength::Ch(c) => Some(c * 8.0 + extra),
             _ => None,
         }
     }
@@ -173,10 +185,16 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     #[inline]
     fn box_size_hint(&self) -> Size<Length> {
         let inner = self.surface_size_hint();
-        if self.cfg.margin_x_auto {
+        let auto_h = (self.cfg.margin_auto_mask & 0b1010) != 0;
+        let auto_v = (self.cfg.margin_auto_mask & 0b0101) != 0;
+        if auto_h || auto_v {
             Size::new(
-                Length::Fill,
-                if inner.height.is_fill() {
+                if auto_h || inner.width.is_fill() {
+                    Length::Fill
+                } else {
+                    Length::Shrink
+                },
+                if auto_v || inner.height.is_fill() {
                     Length::Fill
                 } else {
                     Length::Shrink
@@ -646,7 +664,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     where
         Renderer: iced::advanced::Renderer,
     {
-        if !self.cfg.has_margin && !self.cfg.margin_x_auto {
+        if !self.cfg.has_margin && self.cfg.margin_auto_mask == 0 {
             let snode = self.layout_surface(child_tree, renderer, limits);
             let sz = snode.size();
             return (snode, sz);
@@ -654,31 +672,68 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
 
         let [mt, mr, mb, ml] = self.cfg.margin;
         let inner_hint = self.surface_size_hint();
+        let am = self.cfg.margin_auto_mask;
+        let auto_t = (am & 1) != 0;
+        let auto_r = (am & 2) != 0;
+        let auto_b = (am & 4) != 0;
+        let auto_l = (am & 8) != 0;
 
-        if self.cfg.margin_x_auto {
-            let outer_h = if inner_hint.height.is_fill() {
+        if am != 0 {
+            let outer_w = if auto_l || auto_r || inner_hint.width.is_fill() || self.cfg.is_flex_1 {
                 Length::Fill
             } else {
                 Length::Shrink
             };
-            let outer_limits = limits.width(Length::Fill).height(outer_h);
-            let avail_inner = outer_limits.shrink(Size::new(0.0, mt + mb));
-            let loose = avail_inner.loose();
+            let outer_h = if auto_t || auto_b || inner_hint.height.is_fill() {
+                Length::Fill
+            } else {
+                Length::Shrink
+            };
+            let outer_limits = limits.width(outer_w).height(outer_h);
+            let fixed_h_margin = (if auto_l { 0.0 } else { ml }) + (if auto_r { 0.0 } else { mr });
+            let fixed_v_margin = (if auto_t { 0.0 } else { mt }) + (if auto_b { 0.0 } else { mb });
+            let avail_w = if outer_limits.max().width.is_finite() {
+                (outer_limits.max().width - fixed_h_margin).max(0.0)
+            } else {
+                f32::INFINITY
+            };
+            let avail_h = if outer_limits.max().height.is_finite() {
+                (outer_limits.max().height - fixed_v_margin).max(0.0)
+            } else {
+                f32::INFINITY
+            };
+            let loose = layout::Limits::new(Size::ZERO, Size::new(avail_w, avail_h));
             let snode = self.layout_surface(child_tree, renderer, &loose);
             let ssz = snode.size();
-            let aligned_w = if avail_inner.max().width.is_finite() {
-                avail_inner.max().width.max(ssz.width)
+
+            let aligned_w = if (auto_l || auto_r) && outer_limits.max().width.is_finite() {
+                outer_limits.max().width.max(ssz.width + fixed_h_margin)
             } else {
-                ssz.width
-                    .clamp(avail_inner.min().width, avail_inner.max().width)
+                (ssz.width + fixed_h_margin)
+                    .clamp(outer_limits.min().width, outer_limits.max().width)
             };
-            let dx = ((aligned_w - ssz.width) * 0.5).round().max(0.0);
-            let outer_size = outer_limits.resolve(
-                Length::Fill,
-                outer_h,
-                Size::new(aligned_w, ssz.height + mt + mb),
-            );
-            (snode.move_to(Point::new(dx, mt)), outer_size)
+            let aligned_h = if (auto_t || auto_b) && outer_limits.max().height.is_finite() {
+                outer_limits.max().height.max(ssz.height + fixed_v_margin)
+            } else {
+                (ssz.height + fixed_v_margin)
+                    .clamp(outer_limits.min().height, outer_limits.max().height)
+            };
+
+            let dx = match (auto_l, auto_r) {
+                (true, true) => ((aligned_w - ssz.width) * 0.5).round().max(0.0),
+                (true, false) => (aligned_w - ssz.width - mr).round().max(0.0),
+                (false, true) => ml,
+                (false, false) => ml,
+            };
+            let dy = match (auto_t, auto_b) {
+                (true, true) => ((aligned_h - ssz.height) * 0.5).round().max(0.0),
+                (true, false) => (aligned_h - ssz.height - mb).round().max(0.0),
+                (false, true) => mt,
+                (false, false) => mt,
+            };
+
+            let outer_size = outer_limits.resolve(outer_w, outer_h, Size::new(aligned_w, aligned_h));
+            (snode.move_to(Point::new(dx, dy)), outer_size)
         } else {
             let outer_w = if inner_hint.width.is_fill() || self.cfg.is_flex_1 {
                 Length::Fill
@@ -691,13 +746,59 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 Length::Shrink
             };
             let outer_limits = limits.width(outer_w).height(outer_h);
-            let inner_limits = outer_limits.shrink(Size::new(ml + mr, mt + mb));
+            let sum_h = ml + mr;
+            let sum_v = mt + mb;
+            let inner_limits = if sum_h >= 0.0 && sum_v >= 0.0 {
+                outer_limits.shrink(Size::new(sum_h, sum_v))
+            } else {
+                // Support negative margins cleanly:
+                // - For `w-full` / definite percentage width, CSS keeps the box width equal to
+                //   parent width and shifts via margin;
+                // - For `block` / `w-auto` fill boxes, negative horizontal margins expand the box!
+                let explicit_full_w = matches!(
+                    self.cfg.style_width,
+                    Some(IssLength::Full | IssLength::Percent(_) | IssLength::Fraction(_, _))
+                );
+                let explicit_full_h = matches!(
+                    self.cfg.style_height,
+                    Some(IssLength::Full | IssLength::Percent(_) | IssLength::Fraction(_, _))
+                );
+                let max_w = if outer_limits.max().width.is_finite() {
+                    if explicit_full_w && sum_h < 0.0 {
+                        outer_limits.max().width
+                    } else {
+                        (outer_limits.max().width - sum_h).max(0.0)
+                    }
+                } else {
+                    f32::INFINITY
+                };
+                let max_h = if outer_limits.max().height.is_finite() {
+                    if explicit_full_h && sum_v < 0.0 {
+                        outer_limits.max().height
+                    } else {
+                        (outer_limits.max().height - sum_v).max(0.0)
+                    }
+                } else {
+                    f32::INFINITY
+                };
+                let min_w = if outer_w.is_fill() && max_w.is_finite() {
+                    max_w
+                } else {
+                    (outer_limits.min().width - sum_h.max(0.0)).max(0.0).min(max_w)
+                };
+                let min_h = if outer_h.is_fill() && max_h.is_finite() {
+                    max_h
+                } else {
+                    (outer_limits.min().height - sum_v.max(0.0)).max(0.0).min(max_h)
+                };
+                layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h))
+            };
             let snode = self.layout_surface(child_tree, renderer, &inner_limits);
             let ssz = snode.size();
             let outer_size = outer_limits.resolve(
                 outer_w,
                 outer_h,
-                Size::new(ssz.width + ml + mr, ssz.height + mt + mb),
+                Size::new((ssz.width + sum_h).max(0.0), (ssz.height + sum_v).max(0.0)),
             );
             (snode.move_to(Point::new(ml, mt)), outer_size)
         }
@@ -797,6 +898,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_surface_and_ring(
         &self,
         child_tree: &Tree,

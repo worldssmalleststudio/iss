@@ -11,7 +11,7 @@ use iced::widget::{image as iced_image, Space};
 use iced::{Element, Theme};
 use iss::{
     box_tw, button_tw, col_tw, columns_tw, flex_tw, flow_tw, grid_tw, image_tw, inline_box_tw,
-    row_tw, stack_tw, text_tw, IssColor,
+    list_item_tw, list_tw, row_tw, stack_tw, text_tw, IssColor,
 };
 
 pub type ParityElement = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
@@ -85,6 +85,16 @@ pub enum ParityNode {
         classes: &'static str,
         child: Box<ParityNode>,
     },
+    /// Styled HTML/ISS list (`list_tw`: `<ul>` or `<ol>`).
+    List {
+        classes: &'static str,
+        children: Vec<ParityNode>,
+    },
+    /// Styled list item (`list_item_tw`: `<li>`).
+    ListItem {
+        content: &'static str,
+        classes: &'static str,
+    },
     /// Scopes `dark:` resolution for its subtree without altering layout geometry.
     ThemeScope {
         is_dark: bool,
@@ -152,6 +162,14 @@ impl ParityNode {
             classes,
             child: Box::new(child),
         }
+    }
+
+    pub fn list(classes: &'static str, children: Vec<ParityNode>) -> Self {
+        Self::List { classes, children }
+    }
+
+    pub fn list_item(content: &'static str, classes: &'static str) -> Self {
+        Self::ListItem { content, classes }
     }
 
     pub fn theme_scope(is_dark: bool, child: ParityNode) -> Self {
@@ -233,7 +251,7 @@ impl ParityNode {
                 let style = iss_core::parse_classes(classes)
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
-                inline_box_tw(*content, style)
+                inline_box_tw(content, style)
             }
             Self::Stack { classes, children } => {
                 let style = iss_core::parse_classes(classes)
@@ -274,6 +292,22 @@ impl ParityNode {
                 button_tw(child.to_iced_with(viewport_width, is_dark), style)
                     .on_press(())
                     .into()
+            }
+            Self::List { classes, children } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let elems: Vec<ParityElement> = children
+                    .iter()
+                    .map(|c| c.to_iced_with(viewport_width, is_dark))
+                    .collect();
+                list_tw(elems, style)
+            }
+            Self::ListItem { content, classes } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                list_item_tw(*content, style)
             }
             Self::ThemeScope { is_dark: d, child } => child.to_iced_with(viewport_width, *d),
         }
@@ -344,12 +378,13 @@ impl ParityNode {
                         && matches!(style.hot.flags.align_self(), None | Some(iss_core::AlignSelf::Auto)));
                 let flex_1_like = style.is_flex_grow()
                     && style.flex_basis() == Some(iss_core::IssLength::Percent(0.0));
-                let has_definite_w = style.width().is_some()
+                let has_definite_w = style.effective_width().is_some()
                     || flex_1_like
                     || abs_stretch_x
                     || is_block_fill
                     || self_stretch_x;
-                let has_definite_h = style.height().is_some() || abs_stretch_y || self_stretch_y;
+                let has_definite_h =
+                    style.effective_height().is_some() || abs_stretch_y || self_stretch_y;
                 if !has_definite_w && !(has_ratio && has_definite_h) {
                     css.push_str(" width: fit-content;");
                 }
@@ -379,7 +414,7 @@ impl ParityNode {
                 let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
                     || (parent_stretch_x
                         && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
-                if style.width().is_none()
+                if style.effective_width().is_none()
                     && !style.is_flex_grow()
                     && !abs_stretch_x
                     && !self_stretch_x
@@ -416,7 +451,7 @@ impl ParityNode {
                 let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
                     || (parent_stretch_x
                         && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
-                if style.width().is_none()
+                if style.effective_width().is_none()
                     && !style.is_flex_grow()
                     && !abs_stretch_x
                     && !self_stretch_x
@@ -460,7 +495,7 @@ impl ParityNode {
                 let self_stretch_x = style.hot.flags.justify_self() == Some(iss_core::JustifySelf::Stretch)
                     || (parent_stretch_x
                         && matches!(style.hot.flags.justify_self(), None | Some(iss_core::JustifySelf::Auto)));
-                if style.width().is_none()
+                if style.effective_width().is_none()
                     && !style.is_flex_grow()
                     && !abs_stretch_x
                     && !self_stretch_x
@@ -539,12 +574,17 @@ impl ParityNode {
                 );
                 if let Some(ta) = style.text_align() {
                     wrap_css.push_str(match ta {
-                        iss_core::TextAlign::Left => " text-align: left;",
+                        iss_core::TextAlign::Left | iss_core::TextAlign::Start => {
+                            " text-align: left;"
+                        }
                         iss_core::TextAlign::Center => " text-align: center;",
-                        iss_core::TextAlign::Right => " text-align: right;",
+                        iss_core::TextAlign::Right | iss_core::TextAlign::End => {
+                            " text-align: right;"
+                        }
+                        iss_core::TextAlign::Justify => " text-align: justify;",
                     });
                 }
-                if let Some(w) = style.width() {
+                if let Some(w) = style.effective_width() {
                     match w {
                         iss_core::IssLength::Full => wrap_css.push_str(" width: 100%;"),
                         iss_core::IssLength::Px(px) => {
@@ -567,10 +607,10 @@ impl ParityNode {
                     .expect("valid fixture classes")
                     .resolve(viewport_width, is_dark);
                 let mut css = String::from("position: relative;");
-                if style.width().is_none() && !style.is_flex_grow() {
+                if style.effective_width().is_none() && !style.is_flex_grow() {
                     css.push_str(" width: fit-content;");
                 }
-                if style.height().is_none() {
+                if style.effective_height().is_none() {
                     css.push_str(" height: fit-content;");
                 }
                 let inline = style.to_inline_css();
@@ -627,7 +667,15 @@ impl ParityNode {
                     css.push_str(&inline);
                     css.push(';');
                 }
-                format!(r#"<span style="{css}">{content}</span>"#)
+                let sref = style.as_style_ref();
+                let text_body: &str = match sref.content_value() {
+                    Some(iss_core::ContentValue::None) => "",
+                    Some(iss_core::ContentValue::Text) => {
+                        sref.content_str().unwrap_or(*content)
+                    }
+                    None => content,
+                };
+                format!(r#"<span style="{css}">{text_body}</span>"#)
             }
             Self::Button { classes, child } => {
                 let style = iss_core::parse_classes(classes)
@@ -645,6 +693,44 @@ impl ParityNode {
                 }
                 let inner = child.to_html_with(viewport_width, is_dark);
                 format!(r#"<button type="button" style="{css}">{inner}</button>"#)
+            }
+            Self::List { classes, children } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let tag = if matches!(
+                    style.as_style_ref().list_style_type(),
+                    Some(iss_core::ListStyleType::Decimal)
+                ) {
+                    "ol"
+                } else {
+                    "ul"
+                };
+                let mut css = String::from("display: flex; flex-direction: column;");
+                let inline = style.to_inline_css();
+                if !inline.is_empty() {
+                    css.push(' ');
+                    css.push_str(&inline);
+                    css.push(';');
+                }
+                let inner: String = children
+                    .iter()
+                    .map(|c| c.to_html_with(viewport_width, is_dark))
+                    .collect();
+                format!(r#"<{tag} style="{css}">{inner}</{tag}>"#)
+            }
+            Self::ListItem { content, classes } => {
+                let style = iss_core::parse_classes(classes)
+                    .expect("valid fixture classes")
+                    .resolve(viewport_width, is_dark);
+                let mut css = String::from("display: list-item;");
+                let inline = style.to_inline_css();
+                if !inline.is_empty() {
+                    css.push(' ');
+                    css.push_str(&inline);
+                    css.push(';');
+                }
+                format!(r#"<li style="{css}">{content}</li>"#)
             }
             Self::ThemeScope { is_dark: d, child } => child.to_html_with(viewport_width, *d),
         }
@@ -697,6 +783,30 @@ impl ParityNode {
   font-weight: 700;
   font-style: normal;
 }}
+@font-face {{
+  font-family: 'Liberation Mono';
+  src: url('LiberationMono-Italic.ttf') format('truetype');
+  font-weight: 400;
+  font-style: italic;
+}}
+@font-face {{
+  font-family: 'Liberation Serif';
+  src: url('LiberationSerif-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+}}
+@font-face {{
+  font-family: 'Liberation Serif';
+  src: url('LiberationSerif-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+}}
+@font-face {{
+  font-family: 'Liberation Serif';
+  src: url('LiberationSerif-Italic.ttf') format('truetype');
+  font-weight: 400;
+  font-style: italic;
+}}
 *, *::before, *::after {{
   box-sizing: border-box;
   margin: 0;
@@ -727,6 +837,20 @@ html, body {{
     }
 }
 
+fn inject_inline_style(html: String, extra: &str) -> String {
+    if let Some(idx) = html.find("style=\"") {
+        let insert_at = idx + "style=\"".len();
+        let mut out = String::with_capacity(html.len() + extra.len() + 2);
+        out.push_str(&html[..insert_at]);
+        out.push_str(extra);
+        out.push(' ');
+        out.push_str(&html[insert_at..]);
+        out
+    } else {
+        html
+    }
+}
+
 fn render_children_with_dividers_ctx(
     children: &[ParityNode],
     style: &iss_core::IssStyle,
@@ -749,9 +873,34 @@ fn render_children_with_dividers_ctx(
             return out;
         }
     }
+    let sref = style.as_style_ref();
+    let space_px = if vertical_stack {
+        sref.space_y()
+    } else {
+        sref.space_x()
+    };
+    let space_rev = if vertical_stack {
+        sref.space_y_reverse()
+    } else {
+        sref.space_x_reverse()
+    };
+    let last = children.len().saturating_sub(1);
     children
         .iter()
-        .map(|c| c.to_html_ctx(viewport_width, is_dark, stretch_x, stretch_y))
+        .enumerate()
+        .map(|(idx, c)| {
+            let rendered = c.to_html_ctx(viewport_width, is_dark, stretch_x, stretch_y);
+            if let Some(px) = space_px {
+                if !space_rev && idx > 0 {
+                    let prop = if vertical_stack { "margin-top" } else { "margin-left" };
+                    return inject_inline_style(rendered, &format!("{prop}: {px}px;"));
+                } else if space_rev && idx < last {
+                    let prop = if vertical_stack { "margin-bottom" } else { "margin-right" };
+                    return inject_inline_style(rendered, &format!("{prop}: {px}px;"));
+                }
+            }
+            rendered
+        })
         .collect()
 }
 
@@ -785,7 +934,7 @@ impl ParityFixture {
     }
 }
 
-/// Returns all 27 Tailwind CSS v4 Docs parity fixtures (Pages 1-27, with Page 13 tested at both 360px and 720px).
+/// Returns all 32 Tailwind CSS v4 Docs parity fixtures (Pages 1-32, with Page 13 tested at both 360px and 720px: 33 runs).
 pub fn all_fixtures() -> Vec<ParityFixture> {
     vec![
         page_01_spacing(),
@@ -816,6 +965,11 @@ pub fn all_fixtures() -> Vec<ParityFixture> {
         page_25_flex_grow_shrink_align(),
         page_26_grid_spans_rows_flow(),
         page_27_place_alignment(),
+        page_28_sizing_spacing_logical(),
+        page_29_font_style_tracking_transform(),
+        page_30_text_decoration(),
+        page_31_clamp_whitespace_wrap(),
+        page_32_lists_indent_align(),
     ]
 }
 
@@ -3043,6 +3197,478 @@ pub fn page_27_place_alignment() -> ParityFixture {
                         ParityNode::empty_box("bg-rose-500 rounded-md"),
                         ParityNode::empty_box("bg-amber-400 rounded-md"),
                         ParityNode::empty_box("bg-teal-500 rounded-md"),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 28: Logical Sizing (`inline-*`, `min-inline-*`, `max-inline-*`, `block-*`,
+/// `min-block-*`, `max-block-*`), Container Width Stops (`w-3xs`, `max-w-xs`, `size-*`),
+/// Logical Spacing (`ps-*`, `pe-*`, `ms-*`, `me-*`), `space-x-*`, and Negative Margins.
+pub fn page_28_sizing_spacing_logical() -> ParityFixture {
+    ParityFixture::standard(
+        "page_28_sizing_spacing_logical",
+        "Page 28: Logical Sizing, Container Stops, Logical Spacing & Negative Margins",
+        98.5,
+        ParityNode::col(
+            "w-full h-full p-3 gap-2.5 bg-zinc-950",
+            vec![
+                // Top row: logical inline/block sizing + container width stops (`w-3xs`, `max-w-xs`)
+                ParityNode::row(
+                    "w-full gap-2.5 items-stretch",
+                    vec![
+                        ParityNode::col(
+                            "flex-1 p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                            vec![
+                                ParityNode::text(
+                                    "inline / block",
+                                    "text-xs font-semibold text-zinc-400",
+                                ),
+                                ParityNode::row(
+                                    "gap-1.5 items-end",
+                                    vec![
+                                        ParityNode::box_with(
+                                            "inline-14 block-10 bg-sky-500 rounded-md items-center justify-center",
+                                            ParityNode::text("i-14", "text-xs font-bold text-white"),
+                                        ),
+                                        ParityNode::box_with(
+                                            "min-inline-12 max-inline-14 inline-32 min-block-8 max-block-10 block-16 bg-emerald-500 rounded-md items-center justify-center",
+                                            ParityNode::text("clamp", "text-xs font-bold text-white"),
+                                        ),
+                                        ParityNode::box_with(
+                                            "size-10 bg-[#F5E027] rounded-md items-center justify-center",
+                                            ParityNode::text("sz", "text-xs font-bold text-[#141416]"),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-3xs p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                            vec![
+                                ParityNode::text(
+                                    "w-3xs / max-w-xs",
+                                    "text-xs font-semibold text-zinc-400",
+                                ),
+                                ParityNode::box_with(
+                                    "w-full max-w-xs block-5 bg-violet-500 rounded-md items-center justify-center",
+                                    ParityNode::text("max-w-xs", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::empty_box("w-2/3 h-4 bg-indigo-500 rounded-md mx-auto"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Bottom row: logical padding/margin + space-x + negative margins
+                ParityNode::row(
+                    "w-full flex-1 gap-2.5 items-stretch",
+                    vec![
+                        ParityNode::col(
+                            "flex-1 p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                            vec![
+                                ParityNode::text(
+                                    "ps/pe/ms/me",
+                                    "text-xs font-semibold text-zinc-400",
+                                ),
+                                ParityNode::box_with(
+                                    "w-full ps-5 pe-2 py-1.5 bg-zinc-800 rounded-lg",
+                                    ParityNode::box_with(
+                                        "w-full h-5 bg-sky-500 rounded-sm items-center justify-center",
+                                        ParityNode::text("ps-5 pe-2", "text-xs font-bold text-white"),
+                                    ),
+                                ),
+                                ParityNode::row(
+                                    "w-full space-x-2",
+                                    vec![
+                                        ParityNode::empty_box("flex-1 h-6 bg-emerald-500 rounded-md"),
+                                        ParityNode::empty_box("flex-1 h-6 bg-teal-500 rounded-md"),
+                                        ParityNode::empty_box("flex-1 h-6 bg-cyan-500 rounded-md"),
+                                    ],
+                                ),
+                                ParityNode::row(
+                                    "w-full bg-zinc-800 rounded-lg py-1.5",
+                                    vec![
+                                        ParityNode::empty_box("w-16 h-5 ms-3 me-2 bg-amber-400 rounded-sm"),
+                                        ParityNode::empty_box("w-16 h-5 bg-rose-500 rounded-sm"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        ParityNode::col(
+                            "w-48 p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                            vec![
+                                ParityNode::text(
+                                    "negative margins",
+                                    "text-xs font-semibold text-zinc-400",
+                                ),
+                                ParityNode::col(
+                                    "w-full px-3 pt-2 pb-1.5 bg-zinc-800 rounded-lg",
+                                    vec![
+                                        ParityNode::empty_box("w-full h-6 bg-sky-500 rounded-md"),
+                                        ParityNode::box_with(
+                                            "w-full h-6 -mt-2 -mx-2 bg-rose-500 rounded-md items-center justify-center",
+                                            ParityNode::text("-mt-2 -mx-2", "text-xs font-bold text-white"),
+                                        ),
+                                    ],
+                                ),
+                                ParityNode::row(
+                                    "w-full px-3 py-1.5 bg-zinc-800 rounded-lg items-center",
+                                    vec![
+                                        ParityNode::empty_box("size-7 bg-violet-500 rounded-full border-2 border-zinc-900"),
+                                        ParityNode::empty_box("size-7 -ml-2 bg-emerald-500 rounded-full border-2 border-zinc-900"),
+                                        ParityNode::empty_box("size-7 -ml-2 bg-[#F5E027] rounded-full border-2 border-zinc-900"),
+                                        ParityNode::empty_box("size-7 -ml-2 bg-sky-500 rounded-full border-2 border-zinc-900"),
+                                    ],
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 29: Font Families, Style, Weights, Stretch, Letter Spacing, Text Transform & `tabular-nums`.
+pub fn page_29_font_style_tracking_transform() -> ParityFixture {
+    ParityFixture::standard(
+        "page_29_font_style_tracking_transform",
+        "Page 29: Font Family, Style, Weight, Stretch, Tracking, Transform & Tabular Nums",
+        97.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: font-sans, font-serif, font-mono, italic, not-italic
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Family & Style", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text("Sans", "text-xs font-sans text-zinc-100"),
+                        ParityNode::text("Serif", "text-xs font-serif text-sky-300"),
+                        ParityNode::text("Serif Italic", "text-xs font-serif italic text-amber-300"),
+                        ParityNode::text("Not Italic", "text-xs font-serif not-italic text-zinc-300"),
+                        ParityNode::text("Mono Italic", "text-xs font-mono italic text-emerald-300"),
+                    ],
+                ),
+                // Q2: weights + font-stretch + smoothing
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Weight & Stretch", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text("Light", "text-xs font-light antialiased text-zinc-300"),
+                        ParityNode::text("Normal", "text-xs font-normal text-zinc-200"),
+                        ParityNode::text("Medium", "text-xs font-medium text-zinc-100"),
+                        ParityNode::text("Semibold", "text-xs font-semibold text-white"),
+                        ParityNode::text("Bold", "text-xs font-bold font-stretch-normal text-[#F5E027]"),
+                    ],
+                ),
+                // Q3: tracking-tighter .. tracking-widest
+                ParityNode::col(
+                    "w-full h-full p-2 gap-0.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Tracking", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text("tighter", "text-xs tracking-tighter text-zinc-200"),
+                        ParityNode::text("tight", "text-xs tracking-tight text-zinc-200"),
+                        ParityNode::text("normal", "text-xs tracking-normal text-zinc-200"),
+                        ParityNode::text("wide", "text-xs tracking-wide text-sky-300"),
+                        ParityNode::text("wider", "text-xs tracking-wider text-emerald-300"),
+                        ParityNode::text("widest", "text-xs tracking-widest text-amber-300"),
+                    ],
+                ),
+                // Q4: uppercase, lowercase, capitalize, normal-case, tabular-nums
+                ParityNode::col(
+                    "w-full h-full p-2 gap-0.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Transform & Nums", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text("upper", "text-xs uppercase font-semibold text-sky-400"),
+                        ParityNode::text("LOWER", "text-xs lowercase text-emerald-400"),
+                        ParityNode::text("title case", "text-xs capitalize text-violet-300"),
+                        ParityNode::text("Normal", "text-xs normal-case text-zinc-300"),
+                        ParityNode::text("1,111.11", "text-xs font-semibold tabular-nums text-[#F5E027]"),
+                        ParityNode::text("8,888.88", "text-xs font-semibold tabular-nums text-[#F5E027]"),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 30: Text Decoration Lines, Colors, Styles (`solid/double/dotted/dashed/wavy`),
+/// Thickness (`decoration-1/2/4`), and Underline Offsets (`underline-offset-2/4/8`).
+pub fn page_30_text_decoration() -> ParityFixture {
+    ParityFixture::standard(
+        "page_30_text_decoration",
+        "Page 30: Text Decoration Line, Color, Style, Thickness & Underline Offset",
+        97.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: decoration lines
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Lines", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text("Underline", "text-sm underline text-zinc-100"),
+                        ParityNode::text("Overline", "text-sm overline text-sky-300"),
+                        ParityNode::text("Strike", "text-sm line-through text-rose-400"),
+                        ParityNode::text("None", "text-sm no-underline text-zinc-300"),
+                    ],
+                ),
+                // Q2: decoration colors
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Colors", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text("Sky line", "text-sm underline decoration-sky-400 decoration-2 text-zinc-100"),
+                        ParityNode::text("Emerald", "text-sm underline decoration-emerald-400 decoration-2 text-zinc-100"),
+                        ParityNode::text("Rose cut", "text-sm line-through decoration-rose-500 decoration-2 text-zinc-100"),
+                        ParityNode::text("Yellow", "text-sm overline decoration-[#F5E027] decoration-2 text-zinc-100"),
+                    ],
+                ),
+                // Q3: decoration styles
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Styles", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text("Solid", "text-xs underline decoration-solid decoration-sky-400 decoration-2 text-zinc-100"),
+                        ParityNode::text("Double", "text-xs underline decoration-double decoration-emerald-400 text-zinc-100"),
+                        ParityNode::text("Dotted", "text-xs underline decoration-dotted decoration-amber-400 decoration-2 text-zinc-100"),
+                        ParityNode::text("Dashed", "text-xs underline decoration-dashed decoration-violet-400 decoration-2 text-zinc-100"),
+                        ParityNode::text("Wavy", "text-xs underline decoration-wavy decoration-rose-400 text-zinc-100"),
+                    ],
+                ),
+                // Q4: thickness & underline offset
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Thickness & Offset", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text("1px off-2", "text-xs underline decoration-1 underline-offset-2 decoration-sky-400 text-zinc-100"),
+                        ParityNode::text("2px off-4", "text-xs underline decoration-2 underline-offset-4 decoration-emerald-400 text-zinc-100"),
+                        ParityNode::text("4px off-4", "text-xs underline decoration-4 underline-offset-4 decoration-[#F5E027] text-zinc-100"),
+                        ParityNode::text("2px off-8", "text-xs underline decoration-2 underline-offset-8 decoration-rose-400 text-zinc-100"),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 31: `line-clamp-*`, `truncate`, `text-ellipsis`, `text-clip`, `whitespace-*`,
+/// `break-all`, `wrap-break-word`, `text-nowrap`, and `tab-size`.
+pub fn page_31_clamp_whitespace_wrap() -> ParityFixture {
+    ParityFixture::standard(
+        "page_31_clamp_whitespace_wrap",
+        "Page 31: Line Clamp, Truncate, Overflow, Whitespace, Word Break & Tab Size",
+        97.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: line-clamp-2 and line-clamp-3
+                ParityNode::col(
+                    "w-full h-full p-2 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Line Clamp", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text(
+                            "Clamp two lines of text cleanly with ellipsis overflow here.",
+                            "w-40 text-xs leading-4 line-clamp-2 text-zinc-100",
+                        ),
+                        ParityNode::text(
+                            "Clamp three lines of concise copy before adding an ellipsis mark cleanly at end.",
+                            "w-40 text-xs leading-4 line-clamp-3 text-sky-300",
+                        ),
+                    ],
+                ),
+                // Q2: truncate, text-ellipsis, text-clip, text-nowrap
+                ParityNode::col(
+                    "w-full h-full p-2 gap-1 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Overflow", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::box_with(
+                            "w-32 bg-zinc-800 px-2 py-1 rounded-md",
+                            ParityNode::text(
+                                "Truncate clips long single line",
+                                "w-full text-xs truncate text-zinc-100",
+                            ),
+                        ),
+                        ParityNode::box_with(
+                            "w-32 bg-zinc-800 px-2 py-1 rounded-md",
+                            ParityNode::text(
+                                "Ellipsis clips at the box edge",
+                                "w-full text-xs overflow-hidden whitespace-nowrap text-ellipsis text-emerald-300",
+                            ),
+                        ),
+                        ParityNode::box_with(
+                            "w-32 bg-zinc-800 px-2 py-1 rounded-md",
+                            ParityNode::text(
+                                "Text clip cuts characters cleanly",
+                                "w-full text-xs overflow-hidden whitespace-nowrap text-clip text-amber-300",
+                            ),
+                        ),
+                        ParityNode::text(
+                            "text-nowrap",
+                            "text-xs text-nowrap text-violet-300",
+                        ),
+                    ],
+                ),
+                // Q3: whitespace-pre + tab-size-4, whitespace-pre-line, whitespace-pre-wrap
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Whitespace", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::box_with(
+                            "w-36 bg-zinc-800 px-2 py-0.5 rounded-md",
+                            ParityNode::text(
+                                "A\tB\n  pre",
+                                "w-full text-xs font-mono leading-4 whitespace-pre tab-size-4 text-sky-300",
+                            ),
+                        ),
+                        ParityNode::text(
+                            "pre   line\nnext",
+                            "w-full text-xs leading-4 whitespace-pre-line text-emerald-300",
+                        ),
+                        ParityNode::text(
+                            "pre   wrap text",
+                            "w-full text-xs leading-4 whitespace-pre-wrap text-zinc-200",
+                        ),
+                    ],
+                ),
+                // Q4: break-all & wrap-break-word
+                ParityNode::col(
+                    "w-full h-full p-2 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Word Break", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::box_with(
+                            "w-32 bg-zinc-800 px-2 py-1 rounded-md",
+                            ParityNode::text(
+                                "breakalltoken1234567890",
+                                "w-full text-xs leading-4 break-all text-amber-300",
+                            ),
+                        ),
+                        ParityNode::box_with(
+                            "w-32 bg-zinc-800 px-2 py-1 rounded-md",
+                            ParityNode::text(
+                                "Go superlongtokenname",
+                                "w-full text-xs leading-4 wrap-break-word text-rose-300",
+                            ),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+}
+
+/// Page 32: Lists (`list-disc`, `list-decimal`, `list-none`, `list-inside`, `list-outside`),
+/// `indent-*`, `vertical-align`, `content-[...]`, and `hyphens-manual`.
+pub fn page_32_lists_indent_align() -> ParityFixture {
+    ParityFixture::standard(
+        "page_32_lists_indent_align",
+        "Page 32: Lists, Text Indent, Vertical Align, Content & Hyphens",
+        97.5,
+        ParityNode::grid(
+            "w-full h-full p-3 grid-cols-2 grid-rows-2 gap-2.5 bg-zinc-950 items-stretch",
+            vec![
+                // Q1: list-disc + list-decimal (list-outside)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Lists Outside", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::list(
+                            "list-disc list-outside pl-5 gap-1 text-xs text-zinc-100",
+                            vec![
+                                ParityNode::list_item("Alpha", "text-xs text-zinc-100"),
+                                ParityNode::list_item("Beta", "text-xs text-zinc-100"),
+                            ],
+                        ),
+                        ParityNode::list(
+                            "list-decimal list-outside pl-5 gap-1 text-xs text-sky-300",
+                            vec![
+                                ParityNode::list_item("First", "text-xs text-sky-300"),
+                                ParityNode::list_item("Second", "text-xs text-sky-300"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q2: list-inside + list-none
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Inside & None", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::list(
+                            "list-disc list-inside gap-1 text-xs text-emerald-300",
+                            vec![
+                                ParityNode::list_item("Inside A", "text-xs text-emerald-300"),
+                                ParityNode::list_item("Inside B", "text-xs text-emerald-300"),
+                            ],
+                        ),
+                        ParityNode::list(
+                            "list-none gap-1 text-xs text-zinc-300",
+                            vec![
+                                ParityNode::list_item("None A", "text-xs text-zinc-300"),
+                                ParityNode::list_item("None B", "text-xs text-zinc-300"),
+                            ],
+                        ),
+                    ],
+                ),
+                // Q3: indent-6, hyphens-manual, content-['...']
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Indent & Hyphens", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::text(
+                            "Indented first line wraps here.",
+                            "w-36 text-xs leading-4 indent-6 text-zinc-100",
+                        ),
+                        ParityNode::box_with(
+                            "w-24 bg-zinc-800 px-1.5 py-0.5 rounded-sm",
+                            ParityNode::text(
+                                "super\u{00AD}califragilistic",
+                                "w-full text-xs leading-4 hyphens-manual text-amber-300",
+                            ),
+                        ),
+                        ParityNode::text(
+                            "ignored",
+                            "text-xs font-semibold content-['ISS_v8'] text-[#F5E027]",
+                        ),
+                    ],
+                ),
+                // Q4: vertical-align (`align-top/middle/bottom/baseline/sub/super`)
+                ParityNode::col(
+                    "w-full h-full p-2.5 gap-2 bg-zinc-900 border border-zinc-800 rounded-xl",
+                    vec![
+                        ParityNode::text("Vertical Align", "text-xs font-semibold text-zinc-400"),
+                        ParityNode::row(
+                            "w-full h-16 px-2 bg-zinc-800 rounded-lg block",
+                            vec![
+                                ParityNode::empty_box("w-1 h-14 inline-flex bg-zinc-700 align-baseline mr-1"),
+                                ParityNode::box_with(
+                                    "w-6 h-5 inline-flex bg-sky-500 rounded-sm align-top mr-1 items-center justify-center",
+                                    ParityNode::text("T", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-6 h-5 inline-flex bg-emerald-500 rounded-sm align-middle mr-1 items-center justify-center",
+                                    ParityNode::text("M", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-6 h-5 inline-flex bg-violet-500 rounded-sm align-bottom mr-1 items-center justify-center",
+                                    ParityNode::text("B", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-6 h-5 inline-flex text-xs bg-[#F5E027] rounded-sm align-baseline mr-1 items-center justify-center",
+                                    ParityNode::text("L", "text-xs font-bold text-[#141416]"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-6 h-5 inline-flex text-xs bg-rose-500 rounded-sm align-sub mr-1 items-center justify-center",
+                                    ParityNode::text("s", "text-xs font-bold text-white"),
+                                ),
+                                ParityNode::box_with(
+                                    "w-6 h-5 inline-flex text-xs bg-amber-400 rounded-sm align-super items-center justify-center",
+                                    ParityNode::text("S", "text-xs font-bold text-[#141416]"),
+                                ),
+                            ],
+                        ),
                     ],
                 ),
             ],

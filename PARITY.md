@@ -3,7 +3,7 @@
 - **Viewport:** `480x320` (`1x` device scale factor; Page 13 verified at both `360x320` and `720x320`)
 - **HTML Reference:** Headless Chromium (`/usr/bin/helium-browser --headless=new`)
 - **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.13`)
-- **Pinned Fonts:** Exact identical SIL OFL `Inter` (`400/500/600/700`) + `Liberation Mono` (`400/700`) bytes loaded into both HTML `@font-face` and `iced_tiny_skia` `font_system`
+- **Pinned Fonts:** Exact identical SIL OFL `Inter` (`400/500/600/700`) + `Liberation Serif` (`400/700/italic`) + `Liberation Mono` (`400/700/italic`) bytes loaded into both HTML `@font-face` and `iced_tiny_skia` `font_system`
 - **Pixel Tolerance:** `<= 8/255` per RGB channel (strict geometric + color fidelity)
 
 | Fixture | Tailwind Docs Page | Viewport | Match % (<=8 tol) | Exact Match % | RGB MAE | Threshold | Status |
@@ -15,7 +15,7 @@
 | `page_05_borders_radius` | Page 5: Borders & Radius (`border-*`, `rounded-*`, `rounded-full`, arbitrary) | `480x320` | **99.40%** | 98.91% | 0.128 | >= 98.5% | PASS |
 | `page_06_card_component` | Page 6: Mini Vault Card (pinned Inter + paired line-height + shadow + buttons) | `480x320` | **98.93%** | 85.24% | 0.390 | >= 98.0% | PASS |
 | `page_07_margins` | Page 7: Margins (`m-*`, `mx-*`, `my-*`, `mt/mr/mb/ml-*`, `mx-auto`, `m-[12px]`) | `480x320` | **99.82%** | 99.48% | 0.039 | >= 99.0% | PASS |
-| `page_08_typography` | Page 8: Typography (`leading-*`, weights, `font-mono`, align, `truncate`) | `480x320` | **97.56%** | 94.39% | 0.610 | >= 97.5% | PASS |
+| `page_08_typography` | Page 8: Typography (`leading-*`, weights, `font-mono`, align, `truncate`) | `480x320` | **97.63%** | 94.46% | 0.543 | >= 97.5% | PASS |
 | `page_09_overflow` | Page 9: Overflow & Clipping (`overflow-hidden`, `overflow-y-auto`, `overflow-x-auto`) | `480x320` | **99.69%** | 99.30% | 0.062 | >= 98.5% | PASS |
 | `page_10_grid_dividers` | Page 10: Grid, Rings & Dividers (`grid-cols-*`, `divide-y`, `ring-*`) | `480x320` | **98.77%** | 97.45% | 0.257 | >= 98.5% | PASS |
 | `page_11_app_shell` | Page 11: Desktop Multi-Pane App Shell (true rounded clip + sidebar + list + grid) | `480x320` | **97.99%** | 91.58% | 0.698 | >= 97.5% | PASS |
@@ -36,8 +36,13 @@
 | `page_25_flex_grow_shrink_align` | Page 25: Flex Grow, Shrink & Alignment (`flex-auto/initial/none`, `grow-*`, `shrink-*`, `justify-around/evenly`, `content-*`, `self-*`) | `480x320` | **98.55%** | 97.55% | 0.355 | >= 98.5% | PASS |
 | `page_26_grid_spans_rows_flow` | Page 26: 2D Grid Spans, Rows & Dense Flow (`grid-cols-4 grid-rows-3`, `col-span-*`, `col-start/end`, `row-span-2`, `grid-flow-dense`, `auto-rows-[48px]`) | `480x320` | **99.48%** | 98.92% | 0.107 | >= 98.5% | PASS |
 | `page_27_place_alignment` | Page 27: 2D Alignment & Place Shorthands (`justify-items-*`, `justify-self-*`, `place-content-*`, `place-items-*`, `place-self-*`) | `480x320` | **98.91%** | 98.26% | 0.228 | >= 98.5% | PASS |
+| `page_28_sizing_spacing_logical` | Page 28: Logical Sizing, Container Stops, Logical Spacing & Negative Margins | `480x320` | **98.62%** | 96.88% | 0.292 | >= 98.5% | PASS |
+| `page_29_font_style_tracking_transform` | Page 29: Font Family, Style, Weight, Stretch, Tracking, Transform & Tabular Nums | `480x320` | **98.08%** | 95.49% | 0.519 | >= 97.5% | PASS |
+| `page_30_text_decoration` | Page 30: Text Decoration Line, Color, Style, Thickness & Underline Offset | `480x320` | **97.87%** | 95.90% | 0.822 | >= 97.5% | PASS |
+| `page_31_clamp_whitespace_wrap` | Page 31: Line Clamp, Truncate, Overflow, Whitespace, Word Break & Tab Size | `480x320` | **97.52%** | 93.71% | 0.469 | >= 97.5% | PASS |
+| `page_32_lists_indent_align` | Page 32: Lists, Text Indent, Vertical Align, Content & Hyphens | `480x320` | **98.04%** | 95.68% | 0.816 | >= 97.5% | PASS |
 
-**Overall Mean Parity:** `99.01%` (tolerance match) / `94.73%` (exact 0-diff match) / `0.339` RGB MAE across all 28 fixture runs (Pages 1-27).
+**Overall Mean Parity:** `98.87%` (tolerance match) / `94.85%` (exact 0-diff match) / `0.374` RGB MAE across all 33 fixture runs (Pages 1-32).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -87,3 +92,55 @@
 - [x] `place-content` (`page_27_place_alignment`) - **98.91%** (DONE)
 - [x] `place-items` (`page_27_place_alignment`) - **98.91%** (DONE)
 - [x] `place-self` (`page_27_place_alignment`) - **98.91%** (DONE)
+
+## Tailwind CSS v4 Spacing & Sizing Docs Sidebar Progress (14/14 DONE)
+
+- [x] `padding` (`page_01_spacing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
+- [x] `margin` (`page_07_margins` + `page_28_sizing_spacing_logical`) - **99.82%** / **98.62%** (DONE)
+- [x] `width` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
+- [x] `min-width` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
+- [x] `max-width` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
+- [x] `height` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
+- [x] `min-height` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
+- [x] `max-height` (`page_02_sizing` + `page_28_sizing_spacing_logical`) - **100.00%** / **98.62%** (DONE)
+- [x] `inline-size` (`page_28_sizing_spacing_logical`) - **98.62%** (DONE)
+- [x] `min-inline-size` (`page_28_sizing_spacing_logical`) - **98.62%** (DONE)
+- [x] `max-inline-size` (`page_28_sizing_spacing_logical`) - **98.62%** (DONE)
+- [x] `block-size` (`page_28_sizing_spacing_logical`) - **98.62%** (DONE)
+- [x] `min-block-size` (`page_28_sizing_spacing_logical`) - **98.62%** (DONE)
+- [x] `max-block-size` (`page_28_sizing_spacing_logical`) - **98.62%** (DONE)
+
+## Tailwind CSS v4 Typography Docs Sidebar Progress (32/32 DONE)
+
+- [x] `font-family` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
+- [x] `font-size` (`page_08_typography`) - **97.63%** (DONE)
+- [x] `font-smoothing` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
+- [x] `font-style` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
+- [x] `font-weight` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
+- [x] `font-stretch` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
+- [x] `font-variant-numeric` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
+- [x] `font-feature-settings` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
+- [x] `letter-spacing` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
+- [x] `line-clamp` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
+- [x] `line-height` (`page_08_typography`) - **97.63%** (DONE)
+- [x] `list-style-image` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `list-style-position` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `list-style-type` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `text-align` (`page_08_typography`) - **97.63%** (DONE)
+- [x] `color` (`page_08_typography`) - **97.63%** (DONE)
+- [x] `text-decoration-line` (`page_30_text_decoration`) - **97.87%** (DONE)
+- [x] `text-decoration-color` (`page_30_text_decoration`) - **97.87%** (DONE)
+- [x] `text-decoration-style` (`page_30_text_decoration`) - **97.87%** (DONE)
+- [x] `text-decoration-thickness` (`page_30_text_decoration`) - **97.87%** (DONE)
+- [x] `text-underline-offset` (`page_30_text_decoration`) - **97.87%** (DONE)
+- [x] `text-transform` (`page_29_font_style_tracking_transform`) - **98.08%** (DONE)
+- [x] `text-overflow` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
+- [x] `text-wrap` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
+- [x] `text-indent` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `tab-size` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
+- [x] `vertical-align` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `white-space` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
+- [x] `word-break` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
+- [x] `overflow-wrap` (`page_31_clamp_whitespace_wrap`) - **97.52%** (DONE)
+- [x] `hyphens` (`page_32_lists_indent_align`) - **98.04%** (DONE)
+- [x] `content` (`page_32_lists_indent_align`) - **98.04%** (DONE)

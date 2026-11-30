@@ -8,11 +8,16 @@ use crate::color::IssColor;
 use crate::parser::{apply_glass_preset_sink, StyleSink};
 use crate::style::{
     AlignContent, AlignItems, AlignSelf, AspectRatio, BoxDecorationBreak, BoxSizing, BreakEdge,
-    BreakInside, Clear, Columns, CompactGridTrack, Display, FlexDirection, FlexWrap, Float,
-    FontFamily, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack, GridTrackBound,
-    Isolation, IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf,
-    LineHeight, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, Position, ShadowPreset,
-    StyleOp, TextAlign, VariantEntry, VariantKey, Visibility, ZIndex,
+    BreakInside, Clear, Columns, CompactGridTrack, ContentValue, DecorationColor, Display,
+    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    FontVariantNumeric, FontWeight, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, Hyphens, Isolation, IssLength, IssOffset, IssStyle, JustifyContent,
+    JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage,
+    ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, Overflow, OverflowWrap,
+    OverscrollBehavior, Position, ShadowPreset, StyleOp, TextAlign, TextColorKeyword,
+    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow, TextStrSlot,
+    TextTransform, TextUnderlineOffset, TextWrap, VariantEntry, VariantKey, VerticalAlign,
+    Visibility, WhiteSpace, WordBreak, ZIndex,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -198,13 +203,25 @@ macro_rules! impl_style_builders {
             #[inline] pub fn pb_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Pad { mask: 0b0100, px: px.to_px_raw() }); self }
             #[inline] pub fn pl(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Pad { mask: 0b1000, px: u.to_px() }); self }
             #[inline] pub fn pl_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Pad { mask: 0b1000, px: px.to_px_raw() }); self }
+            #[inline] pub fn ps(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Pad { mask: 0b1000, px: u.to_px() }); self }
+            #[inline] pub fn ps_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Pad { mask: 0b1000, px: px.to_px_raw() }); self }
+            #[inline] pub fn pe(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Pad { mask: 0b0010, px: u.to_px() }); self }
+            #[inline] pub fn pe_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Pad { mask: 0b0010, px: px.to_px_raw() }); self }
 
-            // --- Spacing: Margin ---
+            // --- Spacing: Margin (physical + logical, positive + negative, auto) ---
             #[inline] pub fn m(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b11111, px: u.to_px() }); self }
             #[inline] pub fn m_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b11111, px: px.to_px_raw() }); self }
             #[inline] pub fn mx(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b11010, px: u.to_px() }); self }
             #[inline] pub fn mx_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b11010, px: px.to_px_raw() }); self }
+            #[inline] pub fn m_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b1111)); self }
             #[inline] pub fn mx_auto(mut self) -> Self { self.push_op(StyleOp::MarginXAuto); self }
+            #[inline] pub fn my_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b0101)); self }
+            #[inline] pub fn mt_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b0001)); self }
+            #[inline] pub fn mr_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b0010)); self }
+            #[inline] pub fn mb_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b0100)); self }
+            #[inline] pub fn ml_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b1000)); self }
+            #[inline] pub fn ms_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b1000)); self }
+            #[inline] pub fn me_auto(mut self) -> Self { self.push_op(StyleOp::MarginAuto(0b0010)); self }
             #[inline] pub fn my(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b00101, px: u.to_px() }); self }
             #[inline] pub fn my_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b00101, px: px.to_px_raw() }); self }
             #[inline] pub fn mt(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b00001, px: u.to_px() }); self }
@@ -215,6 +232,16 @@ macro_rules! impl_style_builders {
             #[inline] pub fn mb_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b00100, px: px.to_px_raw() }); self }
             #[inline] pub fn ml(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: u.to_px() }); self }
             #[inline] pub fn ml_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: px.to_px_raw() }); self }
+            #[inline] pub fn ms(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: u.to_px() }); self }
+            #[inline] pub fn ms_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b11000, px: px.to_px_raw() }); self }
+            #[inline] pub fn me(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Margin { mask: 0b10010, px: u.to_px() }); self }
+            #[inline] pub fn me_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Margin { mask: 0b10010, px: px.to_px_raw() }); self }
+            #[inline] pub fn space_x(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::SpaceX(u.to_px())); self }
+            #[inline] pub fn space_x_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::SpaceX(px.to_px_raw())); self }
+            #[inline] pub fn space_y(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::SpaceY(u.to_px())); self }
+            #[inline] pub fn space_y_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::SpaceY(px.to_px_raw())); self }
+            #[inline] pub fn space_x_reverse(mut self) -> Self { self.push_op(StyleOp::SpaceXReverse); self }
+            #[inline] pub fn space_y_reverse(mut self) -> Self { self.push_op(StyleOp::SpaceYReverse); self }
 
             // --- Spacing: Gap ---
             #[inline] pub fn gap(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Gap { mask: 0b11, px: u.to_px() }); self }
@@ -224,27 +251,73 @@ macro_rules! impl_style_builders {
             #[inline] pub fn gap_y(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Gap { mask: 0b10, px: u.to_px() }); self }
             #[inline] pub fn gap_y_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Gap { mask: 0b10, px: px.to_px_raw() }); self }
 
-            // --- Sizing ---
+            // --- Sizing (physical + logical) ---
             #[inline] pub fn w(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Width(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn w_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::Width(len)); self }
             #[inline] pub fn w_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Width(IssLength::Px(px.to_px_raw()))); self }
             #[inline] pub fn w_frac(mut self, n: u16, d: u16) -> Self { self.push_op(StyleOp::Width(IssLength::Fraction(n, d))); self }
             #[inline] pub fn h(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Height(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn h_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::Height(len)); self }
             #[inline] pub fn h_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Height(IssLength::Px(px.to_px_raw()))); self }
             #[inline] pub fn h_frac(mut self, n: u16, d: u16) -> Self { self.push_op(StyleOp::Height(IssLength::Fraction(n, d))); self }
             #[inline] pub fn size(mut self, u: impl TwUnit) -> Self { let l = IssLength::Px(u.to_px()); self.push_op(StyleOp::Width(l)); self.push_op(StyleOp::Height(l)); self }
+            #[inline] pub fn size_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::Width(len)); self.push_op(StyleOp::Height(len)); self }
             #[inline] pub fn size_px(mut self, px: impl Px) -> Self { let l = IssLength::Px(px.to_px_raw()); self.push_op(StyleOp::Width(l)); self.push_op(StyleOp::Height(l)); self }
             #[inline] pub fn min_w(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MinWidth(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn min_w_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::MinWidth(len)); self }
             #[inline] pub fn min_w_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MinWidth(IssLength::Px(px.to_px_raw()))); self }
             #[inline] pub fn max_w(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MaxWidth(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn max_w_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::MaxWidth(len)); self }
             #[inline] pub fn max_w_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaxWidth(IssLength::Px(px.to_px_raw()))); self }
             #[inline] pub fn min_h(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MinHeight(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn min_h_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::MinHeight(len)); self }
             #[inline] pub fn min_h_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MinHeight(IssLength::Px(px.to_px_raw()))); self }
             #[inline] pub fn max_h(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MaxHeight(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn max_h_len(mut self, len: IssLength) -> Self { self.push_op(StyleOp::MaxHeight(len)); self }
             #[inline] pub fn max_h_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaxHeight(IssLength::Px(px.to_px_raw()))); self }
+
+            // Logical Sizing (#52..#57)
+            #[inline] pub fn inline_size(mut self, len: IssLength) -> Self { self.push_op(StyleOp::InlineSize(len)); self }
+            #[inline] pub fn inline_u(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::InlineSize(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn inline_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::InlineSize(IssLength::Px(px.to_px_raw()))); self }
+            #[inline] pub fn inline_frac(mut self, n: u16, d: u16) -> Self { self.push_op(StyleOp::InlineSize(IssLength::Fraction(n, d))); self }
+            #[inline] pub fn min_inline_size(mut self, len: IssLength) -> Self { self.push_op(StyleOp::MinInlineSize(len)); self }
+            #[inline] pub fn min_inline_u(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MinInlineSize(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn min_inline_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MinInlineSize(IssLength::Px(px.to_px_raw()))); self }
+            #[inline] pub fn max_inline_size(mut self, len: IssLength) -> Self { self.push_op(StyleOp::MaxInlineSize(len)); self }
+            #[inline] pub fn max_inline_u(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MaxInlineSize(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn max_inline_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaxInlineSize(IssLength::Px(px.to_px_raw()))); self }
+            #[inline] pub fn block_size(mut self, len: IssLength) -> Self { self.push_op(StyleOp::BlockSize(len)); self }
+            #[inline] pub fn block_u(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::BlockSize(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn block_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::BlockSize(IssLength::Px(px.to_px_raw()))); self }
+            #[inline] pub fn block_frac(mut self, n: u16, d: u16) -> Self { self.push_op(StyleOp::BlockSize(IssLength::Fraction(n, d))); self }
+            #[inline] pub fn min_block_size(mut self, len: IssLength) -> Self { self.push_op(StyleOp::MinBlockSize(len)); self }
+            #[inline] pub fn min_block_u(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MinBlockSize(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn min_block_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MinBlockSize(IssLength::Px(px.to_px_raw()))); self }
+            #[inline] pub fn max_block_size(mut self, len: IssLength) -> Self { self.push_op(StyleOp::MaxBlockSize(len)); self }
+            #[inline] pub fn max_block_u(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::MaxBlockSize(IssLength::Px(u.to_px()))); self }
+            #[inline] pub fn max_block_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaxBlockSize(IssLength::Px(px.to_px_raw()))); self }
 
             op_fns! {
                 w_full => StyleOp::Width(IssLength::Full);
                 w_auto => StyleOp::Width(IssLength::Auto);
+                w_min => StyleOp::Width(IssLength::MinContent);
+                w_max => StyleOp::Width(IssLength::MaxContent);
+                w_fit => StyleOp::Width(IssLength::FitContent);
+                w_screen => StyleOp::Width(IssLength::Screen);
+                w_3xs => StyleOp::Width(IssLength::Px(256.0));
+                w_2xs => StyleOp::Width(IssLength::Px(288.0));
+                w_xs => StyleOp::Width(IssLength::Px(320.0));
+                w_sm => StyleOp::Width(IssLength::Px(384.0));
+                w_md => StyleOp::Width(IssLength::Px(448.0));
+                w_lg => StyleOp::Width(IssLength::Px(512.0));
+                w_xl => StyleOp::Width(IssLength::Px(576.0));
+                w_2xl => StyleOp::Width(IssLength::Px(672.0));
+                w_3xl => StyleOp::Width(IssLength::Px(768.0));
+                w_4xl => StyleOp::Width(IssLength::Px(896.0));
+                w_5xl => StyleOp::Width(IssLength::Px(1024.0));
+                w_6xl => StyleOp::Width(IssLength::Px(1152.0));
+                w_7xl => StyleOp::Width(IssLength::Px(1280.0));
                 w_half => StyleOp::Width(IssLength::Fraction(1, 2));
                 w_third => StyleOp::Width(IssLength::Fraction(1, 3));
                 w_two_thirds => StyleOp::Width(IssLength::Fraction(2, 3));
@@ -252,12 +325,47 @@ macro_rules! impl_style_builders {
                 w_three_quarters => StyleOp::Width(IssLength::Fraction(3, 4));
                 h_full => StyleOp::Height(IssLength::Full);
                 h_auto => StyleOp::Height(IssLength::Auto);
+                h_min => StyleOp::Height(IssLength::MinContent);
+                h_max => StyleOp::Height(IssLength::MaxContent);
+                h_fit => StyleOp::Height(IssLength::FitContent);
+                h_screen => StyleOp::Height(IssLength::Screen);
                 min_w_full => StyleOp::MinWidth(IssLength::Full);
                 max_w_full => StyleOp::MaxWidth(IssLength::Full);
                 max_w_none => StyleOp::MaxWidth(IssLength::Auto);
+                max_w_3xs => StyleOp::MaxWidth(IssLength::Px(256.0));
+                max_w_2xs => StyleOp::MaxWidth(IssLength::Px(288.0));
+                max_w_xs => StyleOp::MaxWidth(IssLength::Px(320.0));
+                max_w_sm => StyleOp::MaxWidth(IssLength::Px(384.0));
+                max_w_md => StyleOp::MaxWidth(IssLength::Px(448.0));
+                max_w_lg => StyleOp::MaxWidth(IssLength::Px(512.0));
+                max_w_xl => StyleOp::MaxWidth(IssLength::Px(576.0));
+                max_w_2xl => StyleOp::MaxWidth(IssLength::Px(672.0));
+                max_w_3xl => StyleOp::MaxWidth(IssLength::Px(768.0));
+                max_w_4xl => StyleOp::MaxWidth(IssLength::Px(896.0));
+                max_w_5xl => StyleOp::MaxWidth(IssLength::Px(1024.0));
+                max_w_6xl => StyleOp::MaxWidth(IssLength::Px(1152.0));
+                max_w_7xl => StyleOp::MaxWidth(IssLength::Px(1280.0));
+                max_w_prose => StyleOp::MaxWidth(IssLength::Ch(65.0));
                 min_h_full => StyleOp::MinHeight(IssLength::Full);
                 max_h_full => StyleOp::MaxHeight(IssLength::Full);
                 max_h_none => StyleOp::MaxHeight(IssLength::Auto);
+                inline_full => StyleOp::InlineSize(IssLength::Full);
+                inline_auto => StyleOp::InlineSize(IssLength::Auto);
+                inline_half => StyleOp::InlineSize(IssLength::Fraction(1, 2));
+                inline_min => StyleOp::InlineSize(IssLength::MinContent);
+                inline_max => StyleOp::InlineSize(IssLength::MaxContent);
+                inline_fit => StyleOp::InlineSize(IssLength::FitContent);
+                min_inline_full => StyleOp::MinInlineSize(IssLength::Full);
+                max_inline_full => StyleOp::MaxInlineSize(IssLength::Full);
+                max_inline_none => StyleOp::MaxInlineSize(IssLength::Auto);
+                block_full => StyleOp::BlockSize(IssLength::Full);
+                block_auto => StyleOp::BlockSize(IssLength::Auto);
+                block_min => StyleOp::BlockSize(IssLength::MinContent);
+                block_max => StyleOp::BlockSize(IssLength::MaxContent);
+                block_fit => StyleOp::BlockSize(IssLength::FitContent);
+                min_block_full => StyleOp::MinBlockSize(IssLength::Full);
+                max_block_full => StyleOp::MaxBlockSize(IssLength::Full);
+                max_block_none => StyleOp::MaxBlockSize(IssLength::Auto);
 
                 // Aspect Ratio
                 aspect_square => StyleOp::AspectRatio(AspectRatio::Ratio(1.0, 1.0));
@@ -512,7 +620,7 @@ macro_rules! impl_style_builders {
                 divide_x_2 => StyleOp::DivideX(2.0);
                 divide_x_4 => StyleOp::DivideX(4.0);
 
-                // Typography
+                // Typography (#58..#89)
                 text_xs => StyleOp::FontSize { px: 12.0, paired_lh_idx: 1 };
                 text_sm => StyleOp::FontSize { px: 14.0, paired_lh_idx: 2 };
                 text_base => StyleOp::FontSize { px: 16.0, paired_lh_idx: 3 };
@@ -520,23 +628,145 @@ macro_rules! impl_style_builders {
                 text_xl => StyleOp::FontSize { px: 20.0, paired_lh_idx: 4 };
                 text_2xl => StyleOp::FontSize { px: 24.0, paired_lh_idx: 5 };
                 text_3xl => StyleOp::FontSize { px: 30.0, paired_lh_idx: 6 };
+                text_4xl => StyleOp::FontSize { px: 36.0, paired_lh_idx: 7 };
+                text_5xl => StyleOp::FontSize { px: 48.0, paired_lh_idx: 8 };
+                text_6xl => StyleOp::FontSize { px: 60.0, paired_lh_idx: 8 };
+                text_7xl => StyleOp::FontSize { px: 72.0, paired_lh_idx: 8 };
+                text_8xl => StyleOp::FontSize { px: 96.0, paired_lh_idx: 8 };
+                text_9xl => StyleOp::FontSize { px: 128.0, paired_lh_idx: 8 };
                 leading_none => StyleOp::LineHeight(LineHeight::Relative(1.0));
                 leading_tight => StyleOp::LineHeight(LineHeight::Relative(1.25));
                 leading_snug => StyleOp::LineHeight(LineHeight::Relative(1.375));
                 leading_normal => StyleOp::LineHeight(LineHeight::Relative(1.5));
                 leading_relaxed => StyleOp::LineHeight(LineHeight::Relative(1.625));
                 leading_loose => StyleOp::LineHeight(LineHeight::Relative(2.0));
+                font_thin => StyleOp::FontWeight(FontWeight::Thin);
+                font_extralight => StyleOp::FontWeight(FontWeight::ExtraLight);
+                font_light => StyleOp::FontWeight(FontWeight::Light);
                 font_normal => StyleOp::FontWeight(FontWeight::Normal);
                 font_medium => StyleOp::FontWeight(FontWeight::Medium);
                 font_semibold => StyleOp::FontWeight(FontWeight::Semibold);
                 font_bold => StyleOp::FontWeight(FontWeight::Bold);
+                font_extrabold => StyleOp::FontWeight(FontWeight::ExtraBold);
+                font_black => StyleOp::FontWeight(FontWeight::Black);
                 font_sans => StyleOp::FontFamily(FontFamily::Sans);
+                font_serif => StyleOp::FontFamily(FontFamily::Serif);
                 font_mono => StyleOp::FontFamily(FontFamily::Mono);
+                antialiased => StyleOp::FontSmoothing(FontSmoothing::Antialiased);
+                subpixel_antialiased => StyleOp::FontSmoothing(FontSmoothing::Subpixel);
+                italic => StyleOp::FontStyle(FontStyle::Italic);
+                not_italic => StyleOp::FontStyle(FontStyle::Normal);
+                font_stretch_ultra_condensed => StyleOp::FontStretch(FontStretch::UltraCondensed);
+                font_stretch_extra_condensed => StyleOp::FontStretch(FontStretch::ExtraCondensed);
+                font_stretch_condensed => StyleOp::FontStretch(FontStretch::Condensed);
+                font_stretch_semi_condensed => StyleOp::FontStretch(FontStretch::SemiCondensed);
+                font_stretch_normal => StyleOp::FontStretch(FontStretch::Normal);
+                font_stretch_semi_expanded => StyleOp::FontStretch(FontStretch::SemiExpanded);
+                font_stretch_expanded => StyleOp::FontStretch(FontStretch::Expanded);
+                font_stretch_extra_expanded => StyleOp::FontStretch(FontStretch::ExtraExpanded);
+                font_stretch_ultra_expanded => StyleOp::FontStretch(FontStretch::UltraExpanded);
+                normal_nums => StyleOp::FontVariantNumeric(FontVariantNumeric::NORMAL);
+                ordinal => StyleOp::FontVariantNumeric(FontVariantNumeric::ORDINAL);
+                slashed_zero => StyleOp::FontVariantNumeric(FontVariantNumeric::SLASHED_ZERO);
+                lining_nums => StyleOp::FontVariantNumeric(FontVariantNumeric::LINING_NUMS);
+                oldstyle_nums => StyleOp::FontVariantNumeric(FontVariantNumeric::OLDSTYLE_NUMS);
+                proportional_nums => StyleOp::FontVariantNumeric(FontVariantNumeric::PROPORTIONAL_NUMS);
+                tabular_nums => StyleOp::FontVariantNumeric(FontVariantNumeric::TABULAR_NUMS);
+                diagonal_fractions => StyleOp::FontVariantNumeric(FontVariantNumeric::DIAGONAL_FRACTIONS);
+                stacked_fractions => StyleOp::FontVariantNumeric(FontVariantNumeric::STACKED_FRACTIONS);
+                tracking_tighter => StyleOp::LetterSpacing(LetterSpacing::Em(-0.05));
+                tracking_tight => StyleOp::LetterSpacing(LetterSpacing::Em(-0.025));
+                tracking_normal => StyleOp::LetterSpacing(LetterSpacing::Em(0.0));
+                tracking_wide => StyleOp::LetterSpacing(LetterSpacing::Em(0.025));
+                tracking_wider => StyleOp::LetterSpacing(LetterSpacing::Em(0.05));
+                tracking_widest => StyleOp::LetterSpacing(LetterSpacing::Em(0.1));
+                line_clamp_1 => StyleOp::LineClamp(LineClamp::Lines(1));
+                line_clamp_2 => StyleOp::LineClamp(LineClamp::Lines(2));
+                line_clamp_3 => StyleOp::LineClamp(LineClamp::Lines(3));
+                line_clamp_4 => StyleOp::LineClamp(LineClamp::Lines(4));
+                line_clamp_5 => StyleOp::LineClamp(LineClamp::Lines(5));
+                line_clamp_6 => StyleOp::LineClamp(LineClamp::Lines(6));
+                line_clamp_none => StyleOp::LineClamp(LineClamp::None);
+                list_none => StyleOp::ListStyleType(ListStyleType::None);
+                list_disc => StyleOp::ListStyleType(ListStyleType::Disc);
+                list_decimal => StyleOp::ListStyleType(ListStyleType::Decimal);
+                list_inside => StyleOp::ListStylePosition(ListStylePosition::Inside);
+                list_outside => StyleOp::ListStylePosition(ListStylePosition::Outside);
+                list_image_none => StyleOp::ListStyleImage(ListStyleImage::None);
                 text_left => StyleOp::TextAlign(TextAlign::Left);
                 text_center => StyleOp::TextAlign(TextAlign::Center);
                 text_right => StyleOp::TextAlign(TextAlign::Right);
-                whitespace_nowrap => StyleOp::WhitespaceNowrap;
+                text_justify => StyleOp::TextAlign(TextAlign::Justify);
+                text_start => StyleOp::TextAlign(TextAlign::Start);
+                text_end => StyleOp::TextAlign(TextAlign::End);
+                text_inherit => StyleOp::TextColorKeyword(TextColorKeyword::Inherit);
+                text_current => StyleOp::TextColorKeyword(TextColorKeyword::Current);
+                text_transparent => StyleOp::TextColor(IssColor::TRANSPARENT);
+                underline => StyleOp::TextDecorationLine(TextDecorationLine::UNDERLINE);
+                overline => StyleOp::TextDecorationLine(TextDecorationLine::OVERLINE);
+                line_through => StyleOp::TextDecorationLine(TextDecorationLine::LINE_THROUGH);
+                no_underline => StyleOp::TextDecorationLine(TextDecorationLine::NONE);
+                decoration_inherit => StyleOp::TextDecorationColor(DecorationColor::Inherit);
+                decoration_current => StyleOp::TextDecorationColor(DecorationColor::Current);
+                decoration_transparent => StyleOp::TextDecorationColor(DecorationColor::Color(IssColor::TRANSPARENT));
+                decoration_solid => StyleOp::TextDecorationStyle(TextDecorationStyle::Solid);
+                decoration_double => StyleOp::TextDecorationStyle(TextDecorationStyle::Double);
+                decoration_dotted => StyleOp::TextDecorationStyle(TextDecorationStyle::Dotted);
+                decoration_dashed => StyleOp::TextDecorationStyle(TextDecorationStyle::Dashed);
+                decoration_wavy => StyleOp::TextDecorationStyle(TextDecorationStyle::Wavy);
+                decoration_auto => StyleOp::TextDecorationThickness(TextDecorationThickness::Auto);
+                decoration_from_font => StyleOp::TextDecorationThickness(TextDecorationThickness::FromFont);
+                decoration_0 => StyleOp::TextDecorationThickness(TextDecorationThickness::Px(0.0));
+                decoration_1 => StyleOp::TextDecorationThickness(TextDecorationThickness::Px(1.0));
+                decoration_2 => StyleOp::TextDecorationThickness(TextDecorationThickness::Px(2.0));
+                decoration_4 => StyleOp::TextDecorationThickness(TextDecorationThickness::Px(4.0));
+                decoration_8 => StyleOp::TextDecorationThickness(TextDecorationThickness::Px(8.0));
+                underline_offset_auto => StyleOp::TextUnderlineOffset(TextUnderlineOffset::Auto);
+                underline_offset_0 => StyleOp::TextUnderlineOffset(TextUnderlineOffset::Px(0.0));
+                underline_offset_1 => StyleOp::TextUnderlineOffset(TextUnderlineOffset::Px(1.0));
+                underline_offset_2 => StyleOp::TextUnderlineOffset(TextUnderlineOffset::Px(2.0));
+                underline_offset_4 => StyleOp::TextUnderlineOffset(TextUnderlineOffset::Px(4.0));
+                underline_offset_8 => StyleOp::TextUnderlineOffset(TextUnderlineOffset::Px(8.0));
+                uppercase => StyleOp::TextTransform(TextTransform::Uppercase);
+                lowercase => StyleOp::TextTransform(TextTransform::Lowercase);
+                capitalize => StyleOp::TextTransform(TextTransform::Capitalize);
+                normal_case => StyleOp::TextTransform(TextTransform::None);
+                text_ellipsis => StyleOp::TextOverflow(TextOverflow::Ellipsis);
+                text_clip => StyleOp::TextOverflow(TextOverflow::Clip);
+                text_wrap => StyleOp::TextWrap(TextWrap::Wrap);
+                text_nowrap => StyleOp::TextWrap(TextWrap::Nowrap);
+                text_balance => StyleOp::TextWrap(TextWrap::Balance);
+                text_pretty => StyleOp::TextWrap(TextWrap::Pretty);
+                tab_size_0 => StyleOp::TabSize(0);
+                tab_size_2 => StyleOp::TabSize(2);
+                tab_size_4 => StyleOp::TabSize(4);
+                tab_size_8 => StyleOp::TabSize(8);
+                align_baseline => StyleOp::VerticalAlign(VerticalAlign::Baseline);
+                align_top => StyleOp::VerticalAlign(VerticalAlign::Top);
+                align_middle => StyleOp::VerticalAlign(VerticalAlign::Middle);
+                align_bottom => StyleOp::VerticalAlign(VerticalAlign::Bottom);
+                align_text_top => StyleOp::VerticalAlign(VerticalAlign::TextTop);
+                align_text_bottom => StyleOp::VerticalAlign(VerticalAlign::TextBottom);
+                align_sub => StyleOp::VerticalAlign(VerticalAlign::Sub);
+                align_super => StyleOp::VerticalAlign(VerticalAlign::Super);
+                whitespace_normal => StyleOp::WhiteSpace(WhiteSpace::Normal);
+                whitespace_nowrap => StyleOp::WhiteSpace(WhiteSpace::Nowrap);
+                whitespace_pre => StyleOp::WhiteSpace(WhiteSpace::Pre);
+                whitespace_pre_line => StyleOp::WhiteSpace(WhiteSpace::PreLine);
+                whitespace_pre_wrap => StyleOp::WhiteSpace(WhiteSpace::PreWrap);
+                whitespace_break_spaces => StyleOp::WhiteSpace(WhiteSpace::BreakSpaces);
                 truncate => StyleOp::Truncate;
+                break_normal => StyleOp::WordBreak(WordBreak::Normal);
+                break_all => StyleOp::WordBreak(WordBreak::All);
+                break_keep => StyleOp::WordBreak(WordBreak::Keep);
+                wrap_normal => StyleOp::OverflowWrap(OverflowWrap::Normal);
+                wrap_break_word => StyleOp::OverflowWrap(OverflowWrap::BreakWord);
+                break_words => StyleOp::OverflowWrap(OverflowWrap::BreakWord);
+                wrap_anywhere => StyleOp::OverflowWrap(OverflowWrap::Anywhere);
+                hyphens_none => StyleOp::Hyphens(Hyphens::None);
+                hyphens_manual => StyleOp::Hyphens(Hyphens::Manual);
+                hyphens_auto => StyleOp::Hyphens(Hyphens::Auto);
+                content_none => StyleOp::ContentValue(ContentValue::None);
 
                 // Shadows
                 shadow_none => StyleOp::Shadow(ShadowPreset::None);
@@ -733,6 +963,23 @@ macro_rules! impl_style_builders {
             #[inline] pub fn leading_rel(mut self, factor: f32) -> Self { self.push_op(StyleOp::LineHeight(LineHeight::Relative(factor))); self }
             #[inline] pub fn text_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::TextColor(c)); self }
             #[inline] pub fn color(self, c: IssColor) -> Self { self.text_color(c) }
+            #[inline] pub fn font_weight_num(mut self, weight: u16) -> Self { self.push_op(StyleOp::FontWeight(FontWeight::Custom(weight))); self }
+            #[inline] pub fn font_stretch_pct(mut self, pct: u16) -> Self { self.push_op(StyleOp::FontStretch(FontStretch::Percent(pct))); self }
+            #[inline] pub fn font_family_custom(mut self, family: &str) -> Self { self.set_text_str(TextStrSlot::FontFamilyCustom, family); self }
+            #[inline] pub fn font_feature_settings(mut self, features: &str) -> Self { self.set_text_str(TextStrSlot::FontFeatureSettings, features); self }
+            #[inline] pub fn tracking_em(mut self, em: f32) -> Self { self.push_op(StyleOp::LetterSpacing(LetterSpacing::Em(em))); self }
+            #[inline] pub fn tracking_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::LetterSpacing(LetterSpacing::Px(px.to_px_raw()))); self }
+            #[inline] pub fn line_clamp(mut self, lines: u16) -> Self { self.push_op(StyleOp::LineClamp(LineClamp::Lines(lines.max(1)))); self }
+            #[inline] pub fn list_type_custom(mut self, marker: &str) -> Self { self.set_text_str(TextStrSlot::ListStyleTypeCustom, marker); self }
+            #[inline] pub fn list_image(mut self, image: &str) -> Self { self.set_text_str(TextStrSlot::ListStyleImage, image); self }
+            #[inline] pub fn decoration_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::TextDecorationColor(DecorationColor::Color(c))); self }
+            #[inline] pub fn decoration_thickness_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::TextDecorationThickness(TextDecorationThickness::Px(px.to_px_raw()))); self }
+            #[inline] pub fn underline_offset_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::TextUnderlineOffset(TextUnderlineOffset::Px(px.to_px_raw()))); self }
+            #[inline] pub fn indent(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::TextIndent(u.to_px())); self }
+            #[inline] pub fn indent_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::TextIndent(px.to_px_raw())); self }
+            #[inline] pub fn tab_size(mut self, n: u8) -> Self { self.push_op(StyleOp::TabSize(n)); self }
+            #[inline] pub fn align_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::VerticalAlign(VerticalAlign::Px(px.to_px_raw()))); self }
+            #[inline] pub fn content_str(mut self, s: &str) -> Self { self.set_text_str(TextStrSlot::Content, s); self }
 
             // Glass presets
             #[inline] pub fn glass_sheet_dark(mut self) -> Self { let _ = apply_glass_preset_sink(&mut self, "glass-sheet-dark"); self }

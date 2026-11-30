@@ -20,6 +20,7 @@ use iced::{event, mouse, Element, Event, Length, Point, Rectangle, Size, Vector}
 use iss_core::{
     AlignContent, AlignItems, AlignSelf, FlexDirection, FlexWrap, GridAutoFlow, GridLine,
     GridTemplate, GridTrack, GridTrackBound, IssLength, JustifyContent, JustifyItems, JustifySelf,
+    VerticalAlign,
 };
 
 use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
@@ -45,6 +46,8 @@ pub(crate) struct FlexGridItemMeta {
     pub(crate) min_height: Option<IssLength>,
     pub(crate) max_height: Option<IssLength>,
     pub(crate) baseline_hint: Option<f32>,
+    pub(crate) vertical_align: Option<VerticalAlign>,
+    pub(crate) font_size: f32,
 }
 
 fn read_child_meta<Message, Theme, Renderer>(
@@ -71,15 +74,25 @@ where
 fn resolve_iss_length(len: Option<IssLength>, container_axis: f32) -> Option<f32> {
     match len? {
         IssLength::Px(px) => Some(px),
-        IssLength::Full if container_axis.is_finite() => Some(container_axis),
+        IssLength::Full
+        | IssLength::Screen
+        | IssLength::Svw
+        | IssLength::Lvw
+        | IssLength::Dvw
+        | IssLength::Svh
+        | IssLength::Lvh
+        | IssLength::Dvh
+            if container_axis.is_finite() =>
+        {
+            Some(container_axis)
+        }
         IssLength::Percent(p) if container_axis.is_finite() => Some(container_axis * (p / 100.0)),
-        IssLength::Percent(p) if p == 0.0 => Some(0.0),
+        IssLength::Percent(0.0) => Some(0.0),
         IssLength::Fraction(n, d) if container_axis.is_finite() && d > 0 => {
             Some(container_axis * (f32::from(n) / f32::from(d)))
         }
-        IssLength::Auto | IssLength::Full | IssLength::Percent(_) | IssLength::Fraction(_, _) => {
-            None
-        }
+        IssLength::Ch(c) => Some(c * 8.0),
+        _ => None,
     }
 }
 
@@ -185,8 +198,8 @@ impl<'a, Message, Theme, Renderer> IssFlex<'a, Message, Theme, Renderer> {
             children,
             direction,
             wrap,
-            gap_x: gap_x.max(0.0),
-            gap_y: gap_y.max(0.0),
+            gap_x,
+            gap_y,
             justify_content,
             align_content,
             align_items,
@@ -742,12 +755,13 @@ where
             let lc = line_cross[l_idx];
             let lpos = line_cross_pos[l_idx];
 
-            // Compute line baseline for `items-baseline` / `self-baseline` in row flex.
+            // Compute line baseline for `items-baseline` / `self-baseline` / `vertical-align` in row flex.
             let line_max_baseline: f32 = if is_row {
                 line.iter()
                     .filter(|&&i| {
                         effective_align_items(self.align_items, metas[i].align_self)
                             == AlignItems::Baseline
+                            || matches!(metas[i].vertical_align, Some(VerticalAlign::Baseline))
                     })
                     .map(|&i| item_baseline[i])
                     .fold(0.0_f32, f32::max)
@@ -800,27 +814,51 @@ where
                     node.size().width
                 };
 
-                let cross_off = match eff_align {
-                    AlignItems::Start | AlignItems::Stretch => {
-                        if self.wrap == FlexWrap::WrapReverse {
-                            (lc - actual_cross).max(0.0)
-                        } else {
-                            0.0
+                let cross_off = if let (true, Some(va)) = (is_row, m.vertical_align) {
+                    let ref_fs = if m.font_size > 0.0 { m.font_size } else { 16.0 };
+                    let base_y = if line_max_baseline > 0.0 {
+                        line_max_baseline
+                    } else {
+                        lc * 0.72
+                    };
+                    match va {
+                        VerticalAlign::Top | VerticalAlign::TextTop => 0.0,
+                        VerticalAlign::Middle => {
+                            if line_max_baseline > 0.0 {
+                                (base_y - ref_fs * 0.25 - actual_cross * 0.5).round().max(0.0)
+                            } else {
+                                ((lc - actual_cross) * 0.5).round()
+                            }
                         }
+                        VerticalAlign::Bottom | VerticalAlign::TextBottom => (lc - actual_cross).max(0.0),
+                        VerticalAlign::Baseline => (base_y - item_baseline[i]).max(0.0),
+                        VerticalAlign::Sub => (base_y - item_baseline[i] + ref_fs * 0.25).round(),
+                        VerticalAlign::Super => (base_y - item_baseline[i] - ref_fs * 0.35).round(),
+                        VerticalAlign::Px(px) => (base_y - item_baseline[i] - px).round(),
                     }
-                    AlignItems::End => {
-                        if self.wrap == FlexWrap::WrapReverse {
-                            0.0
-                        } else {
-                            (lc - actual_cross).max(0.0)
+                } else {
+                    match eff_align {
+                        AlignItems::Start | AlignItems::Stretch => {
+                            if self.wrap == FlexWrap::WrapReverse {
+                                (lc - actual_cross).max(0.0)
+                            } else {
+                                0.0
+                            }
                         }
-                    }
-                    AlignItems::Center => ((lc - actual_cross) * 0.5).max(0.0),
-                    AlignItems::Baseline => {
-                        if is_row {
-                            (line_max_baseline - item_baseline[i]).max(0.0)
-                        } else {
-                            0.0
+                        AlignItems::End => {
+                            if self.wrap == FlexWrap::WrapReverse {
+                                0.0
+                            } else {
+                                (lc - actual_cross).max(0.0)
+                            }
+                        }
+                        AlignItems::Center => ((lc - actual_cross) * 0.5).max(0.0),
+                        AlignItems::Baseline => {
+                            if is_row {
+                                (line_max_baseline - item_baseline[i]).max(0.0)
+                            } else {
+                                0.0
+                            }
                         }
                     }
                 };

@@ -10,11 +10,15 @@ use crate::color::{parse_color_token, IssColor};
 use crate::style::{
     encode_paired_line_height, AlignContent, AlignItems, AlignSelf, AspectRatio,
     BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns, CompactGridTrack,
-    Display, FlexDirection, FlexWrap, Float, FontFamily, FontWeight, GridAutoFlow, GridLine,
-    GridTemplate, GridTrack, GridTrackBound, Isolation, IssLength, IssOffset, IssStyle,
-    JustifyContent, JustifyItems, JustifySelf, LineHeight, ObjectFit, ObjectPosition, Overflow,
-    OverscrollBehavior, Position, ShadowPreset, StyleOp, TextAlign, VariantEntry, VariantKey,
-    Visibility, ZIndex, MAX_GRID_TRACKS,
+    ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float, FontFamily,
+    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, GridAutoFlow, GridLine,
+    GridTemplate, GridTrack, GridTrackBound, Hyphens, Isolation, IssLength, IssOffset, IssStyle,
+    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, Overflow,
+    OverflowWrap, OverscrollBehavior, Position, ShadowPreset, StyleOp, TextAlign, TextColorKeyword,
+    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow, TextStrSlot,
+    TextTransform, TextUnderlineOffset, TextWrap, VariantEntry, VariantKey, VerticalAlign,
+    Visibility, WhiteSpace, WordBreak, ZIndex, MAX_GRID_TRACKS,
 };
 
 /// Error returned when parsing a Tailwind utility class list fails.
@@ -114,6 +118,11 @@ pub(crate) trait StyleSink {
     }
 
     #[inline] fn set_margin_x_auto(&mut self) { self.push_op(StyleOp::MarginXAuto); }
+    #[inline] fn set_margin_auto(&mut self, mask: u8) { self.push_op(StyleOp::MarginAuto(mask)); }
+    #[inline] fn set_space_x(&mut self, px: f32) { self.push_op(StyleOp::SpaceX(px)); }
+    #[inline] fn set_space_y(&mut self, px: f32) { self.push_op(StyleOp::SpaceY(px)); }
+    #[inline] fn set_space_x_reverse(&mut self) { self.push_op(StyleOp::SpaceXReverse); }
+    #[inline] fn set_space_y_reverse(&mut self) { self.push_op(StyleOp::SpaceYReverse); }
     #[inline]
     fn set_gap(&mut self, x: Option<f32>, y: Option<f32>) {
         match (x, y) {
@@ -130,6 +139,12 @@ pub(crate) trait StyleSink {
     #[inline] fn set_max_width(&mut self, len: IssLength) { self.push_op(StyleOp::MaxWidth(len)); }
     #[inline] fn set_min_height(&mut self, len: IssLength) { self.push_op(StyleOp::MinHeight(len)); }
     #[inline] fn set_max_height(&mut self, len: IssLength) { self.push_op(StyleOp::MaxHeight(len)); }
+    #[inline] fn set_inline_size(&mut self, len: IssLength) { self.push_op(StyleOp::InlineSize(len)); }
+    #[inline] fn set_min_inline_size(&mut self, len: IssLength) { self.push_op(StyleOp::MinInlineSize(len)); }
+    #[inline] fn set_max_inline_size(&mut self, len: IssLength) { self.push_op(StyleOp::MaxInlineSize(len)); }
+    #[inline] fn set_block_size(&mut self, len: IssLength) { self.push_op(StyleOp::BlockSize(len)); }
+    #[inline] fn set_min_block_size(&mut self, len: IssLength) { self.push_op(StyleOp::MinBlockSize(len)); }
+    #[inline] fn set_max_block_size(&mut self, len: IssLength) { self.push_op(StyleOp::MaxBlockSize(len)); }
     #[inline] fn set_aspect_ratio(&mut self, ar: AspectRatio) { self.push_op(StyleOp::AspectRatio(ar)); }
     #[inline] fn set_columns(&mut self, cols: Columns) { self.push_op(StyleOp::Columns(cols)); }
     #[inline] fn set_break_before(&mut self, b: BreakEdge) { self.push_op(StyleOp::BreakBefore(b)); }
@@ -289,10 +304,48 @@ pub(crate) trait StyleSink {
     #[inline] fn set_line_height(&mut self, lh: LineHeight) { self.push_op(StyleOp::LineHeight(lh)); }
     #[inline] fn set_font_weight(&mut self, fw: FontWeight) { self.push_op(StyleOp::FontWeight(fw)); }
     #[inline] fn set_font_family(&mut self, ff: FontFamily) { self.push_op(StyleOp::FontFamily(ff)); }
+    #[inline] fn set_font_style(&mut self, fs: FontStyle) { self.push_op(StyleOp::FontStyle(fs)); }
+    #[inline] fn set_font_smoothing(&mut self, fs: FontSmoothing) { self.push_op(StyleOp::FontSmoothing(fs)); }
+    #[inline] fn set_font_stretch(&mut self, fs: FontStretch) { self.push_op(StyleOp::FontStretch(fs)); }
+    #[inline] fn set_font_variant_numeric(&mut self, fvn: FontVariantNumeric) { self.push_op(StyleOp::FontVariantNumeric(fvn)); }
+    #[inline] fn set_letter_spacing(&mut self, ls: LetterSpacing) { self.push_op(StyleOp::LetterSpacing(ls)); }
+    #[inline] fn set_line_clamp(&mut self, lc: LineClamp) { self.push_op(StyleOp::LineClamp(lc)); }
+    #[inline] fn set_list_style_type(&mut self, lst: ListStyleType) { self.push_op(StyleOp::ListStyleType(lst)); }
+    #[inline] fn set_list_style_position(&mut self, lsp: ListStylePosition) { self.push_op(StyleOp::ListStylePosition(lsp)); }
+    #[inline] fn set_list_style_image(&mut self, lsi: ListStyleImage) { self.push_op(StyleOp::ListStyleImage(lsi)); }
     #[inline] fn set_text_color(&mut self, c: IssColor) { self.push_op(StyleOp::TextColor(c)); }
+    #[inline] fn set_text_color_keyword(&mut self, kw: TextColorKeyword) { self.push_op(StyleOp::TextColorKeyword(kw)); }
     #[inline] fn set_text_align(&mut self, ta: TextAlign) { self.push_op(StyleOp::TextAlign(ta)); }
-    #[inline] fn set_whitespace_nowrap(&mut self) { self.push_op(StyleOp::WhitespaceNowrap); }
+    #[inline] fn set_decoration_line(&mut self, line: TextDecorationLine) { self.push_op(StyleOp::TextDecorationLine(line)); }
+    #[inline] fn set_decoration_color(&mut self, c: DecorationColor) { self.push_op(StyleOp::TextDecorationColor(c)); }
+    #[inline] fn set_decoration_style(&mut self, s: TextDecorationStyle) { self.push_op(StyleOp::TextDecorationStyle(s)); }
+    #[inline] fn set_decoration_thickness(&mut self, t: TextDecorationThickness) { self.push_op(StyleOp::TextDecorationThickness(t)); }
+    #[inline] fn set_underline_offset(&mut self, uo: TextUnderlineOffset) { self.push_op(StyleOp::TextUnderlineOffset(uo)); }
+    #[inline] fn set_text_transform(&mut self, tt: TextTransform) { self.push_op(StyleOp::TextTransform(tt)); }
+    #[inline] fn set_text_overflow(&mut self, to: TextOverflow) { self.push_op(StyleOp::TextOverflow(to)); }
+    #[inline] fn set_text_wrap(&mut self, tw: TextWrap) { self.push_op(StyleOp::TextWrap(tw)); }
+    #[inline] fn set_text_indent(&mut self, px: f32) { self.push_op(StyleOp::TextIndent(px)); }
+    #[inline] fn set_tab_size(&mut self, n: u8) { self.push_op(StyleOp::TabSize(n)); }
+    #[inline] fn set_vertical_align(&mut self, va: VerticalAlign) { self.push_op(StyleOp::VerticalAlign(va)); }
+    #[inline] fn set_white_space(&mut self, ws: WhiteSpace) { self.push_op(StyleOp::WhiteSpace(ws)); }
     #[inline] fn set_truncate(&mut self) { self.push_op(StyleOp::Truncate); }
+    #[inline] fn set_word_break(&mut self, wb: WordBreak) { self.push_op(StyleOp::WordBreak(wb)); }
+    #[inline] fn set_overflow_wrap(&mut self, ow: OverflowWrap) { self.push_op(StyleOp::OverflowWrap(ow)); }
+    #[inline] fn set_hyphens(&mut self, h: Hyphens) { self.push_op(StyleOp::Hyphens(h)); }
+    #[inline] fn set_content_value(&mut self, cv: ContentValue) { self.push_op(StyleOp::ContentValue(cv)); }
+    #[inline]
+    fn set_text_str(&mut self, slot: TextStrSlot, value: &str) {
+        self.push_op(StyleOp::TextStrReset(slot));
+        for chunk in value.as_bytes().chunks(10) {
+            let mut bytes = [0u8; 10];
+            bytes[..chunk.len()].copy_from_slice(chunk);
+            self.push_op(StyleOp::TextStrChunk {
+                slot,
+                len: chunk.len() as u8,
+                bytes,
+            });
+        }
+    }
     #[inline] fn set_shadow(&mut self, sh: ShadowPreset) { self.push_op(StyleOp::Shadow(sh)); }
     #[inline]
     fn apply_glass(&mut self, preset: &str) -> bool {
@@ -1102,6 +1155,38 @@ fn apply_base_token<T: StyleSink>(
             style.set_margin_x_auto();
             return Ok(());
         }
+        "my-auto" => {
+            style.set_margin_auto(0b0101);
+            return Ok(());
+        }
+        "m-auto" => {
+            style.set_margin_auto(0b1111);
+            return Ok(());
+        }
+        "mt-auto" => {
+            style.set_margin_auto(0b0001);
+            return Ok(());
+        }
+        "mr-auto" | "me-auto" => {
+            style.set_margin_auto(0b0010);
+            return Ok(());
+        }
+        "mb-auto" => {
+            style.set_margin_auto(0b0100);
+            return Ok(());
+        }
+        "ml-auto" | "ms-auto" => {
+            style.set_margin_auto(0b1000);
+            return Ok(());
+        }
+        "space-x-reverse" => {
+            style.set_space_x_reverse();
+            return Ok(());
+        }
+        "space-y-reverse" => {
+            style.set_space_y_reverse();
+            return Ok(());
+        }
         "static" => {
             style.set_position(Position::Static);
             return Ok(());
@@ -1261,6 +1346,18 @@ fn apply_base_token<T: StyleSink>(
             style.set_divide_x(1.0);
             return Ok(());
         }
+        "font-thin" => {
+            style.set_font_weight(FontWeight::Thin);
+            return Ok(());
+        }
+        "font-extralight" => {
+            style.set_font_weight(FontWeight::ExtraLight);
+            return Ok(());
+        }
+        "font-light" => {
+            style.set_font_weight(FontWeight::Light);
+            return Ok(());
+        }
         "font-normal" => {
             style.set_font_weight(FontWeight::Normal);
             return Ok(());
@@ -1277,12 +1374,104 @@ fn apply_base_token<T: StyleSink>(
             style.set_font_weight(FontWeight::Bold);
             return Ok(());
         }
+        "font-extrabold" => {
+            style.set_font_weight(FontWeight::ExtraBold);
+            return Ok(());
+        }
+        "font-black" => {
+            style.set_font_weight(FontWeight::Black);
+            return Ok(());
+        }
         "font-sans" => {
             style.set_font_family(FontFamily::Sans);
             return Ok(());
         }
+        "font-serif" => {
+            style.set_font_family(FontFamily::Serif);
+            return Ok(());
+        }
         "font-mono" => {
             style.set_font_family(FontFamily::Mono);
+            return Ok(());
+        }
+        "antialiased" => {
+            style.set_font_smoothing(FontSmoothing::Antialiased);
+            return Ok(());
+        }
+        "subpixel-antialiased" => {
+            style.set_font_smoothing(FontSmoothing::Subpixel);
+            return Ok(());
+        }
+        "italic" => {
+            style.set_font_style(FontStyle::Italic);
+            return Ok(());
+        }
+        "not-italic" => {
+            style.set_font_style(FontStyle::Normal);
+            return Ok(());
+        }
+        "normal-nums" => {
+            style.set_font_variant_numeric(FontVariantNumeric::NORMAL);
+            return Ok(());
+        }
+        "ordinal" => {
+            style.set_font_variant_numeric(FontVariantNumeric::ORDINAL);
+            return Ok(());
+        }
+        "slashed-zero" => {
+            style.set_font_variant_numeric(FontVariantNumeric::SLASHED_ZERO);
+            return Ok(());
+        }
+        "lining-nums" => {
+            style.set_font_variant_numeric(FontVariantNumeric::LINING_NUMS);
+            return Ok(());
+        }
+        "oldstyle-nums" => {
+            style.set_font_variant_numeric(FontVariantNumeric::OLDSTYLE_NUMS);
+            return Ok(());
+        }
+        "proportional-nums" => {
+            style.set_font_variant_numeric(FontVariantNumeric::PROPORTIONAL_NUMS);
+            return Ok(());
+        }
+        "tabular-nums" => {
+            style.set_font_variant_numeric(FontVariantNumeric::TABULAR_NUMS);
+            return Ok(());
+        }
+        "diagonal-fractions" => {
+            style.set_font_variant_numeric(FontVariantNumeric::DIAGONAL_FRACTIONS);
+            return Ok(());
+        }
+        "stacked-fractions" => {
+            style.set_font_variant_numeric(FontVariantNumeric::STACKED_FRACTIONS);
+            return Ok(());
+        }
+        "line-clamp-none" => {
+            style.set_line_clamp(LineClamp::None);
+            return Ok(());
+        }
+        "list-none" => {
+            style.set_list_style_type(ListStyleType::None);
+            return Ok(());
+        }
+        "list-disc" => {
+            style.set_list_style_type(ListStyleType::Disc);
+            return Ok(());
+        }
+        "list-decimal" => {
+            style.set_list_style_type(ListStyleType::Decimal);
+            return Ok(());
+        }
+        "list-inside" => {
+            style.set_list_style_position(ListStylePosition::Inside);
+            return Ok(());
+        }
+        "list-outside" => {
+            style.set_list_style_position(ListStylePosition::Outside);
+            return Ok(());
+        }
+        "list-image-none" => {
+            style.set_list_style_image(ListStyleImage::None);
             return Ok(());
         }
         "text-left" => {
@@ -1297,12 +1486,220 @@ fn apply_base_token<T: StyleSink>(
             style.set_text_align(TextAlign::Right);
             return Ok(());
         }
+        "text-justify" => {
+            style.set_text_align(TextAlign::Justify);
+            return Ok(());
+        }
+        "text-start" => {
+            style.set_text_align(TextAlign::Start);
+            return Ok(());
+        }
+        "text-end" => {
+            style.set_text_align(TextAlign::End);
+            return Ok(());
+        }
+        "text-inherit" => {
+            style.set_text_color_keyword(TextColorKeyword::Inherit);
+            return Ok(());
+        }
+        "text-current" => {
+            style.set_text_color_keyword(TextColorKeyword::Current);
+            return Ok(());
+        }
+        "text-ellipsis" => {
+            style.set_text_overflow(TextOverflow::Ellipsis);
+            return Ok(());
+        }
+        "text-clip" => {
+            style.set_text_overflow(TextOverflow::Clip);
+            return Ok(());
+        }
+        "text-wrap" => {
+            style.set_text_wrap(TextWrap::Wrap);
+            return Ok(());
+        }
+        "text-nowrap" => {
+            style.set_text_wrap(TextWrap::Nowrap);
+            return Ok(());
+        }
+        "text-balance" => {
+            style.set_text_wrap(TextWrap::Balance);
+            return Ok(());
+        }
+        "text-pretty" => {
+            style.set_text_wrap(TextWrap::Pretty);
+            return Ok(());
+        }
+        "underline" => {
+            style.set_decoration_line(TextDecorationLine::UNDERLINE);
+            return Ok(());
+        }
+        "overline" => {
+            style.set_decoration_line(TextDecorationLine::OVERLINE);
+            return Ok(());
+        }
+        "line-through" => {
+            style.set_decoration_line(TextDecorationLine::LINE_THROUGH);
+            return Ok(());
+        }
+        "no-underline" => {
+            style.set_decoration_line(TextDecorationLine::NONE);
+            return Ok(());
+        }
+        "decoration-solid" => {
+            style.set_decoration_style(TextDecorationStyle::Solid);
+            return Ok(());
+        }
+        "decoration-double" => {
+            style.set_decoration_style(TextDecorationStyle::Double);
+            return Ok(());
+        }
+        "decoration-dotted" => {
+            style.set_decoration_style(TextDecorationStyle::Dotted);
+            return Ok(());
+        }
+        "decoration-dashed" => {
+            style.set_decoration_style(TextDecorationStyle::Dashed);
+            return Ok(());
+        }
+        "decoration-wavy" => {
+            style.set_decoration_style(TextDecorationStyle::Wavy);
+            return Ok(());
+        }
+        "decoration-auto" => {
+            style.set_decoration_thickness(TextDecorationThickness::Auto);
+            return Ok(());
+        }
+        "decoration-from-font" => {
+            style.set_decoration_thickness(TextDecorationThickness::FromFont);
+            return Ok(());
+        }
+        "decoration-inherit" => {
+            style.set_decoration_color(DecorationColor::Inherit);
+            return Ok(());
+        }
+        "decoration-current" => {
+            style.set_decoration_color(DecorationColor::Current);
+            return Ok(());
+        }
+        "underline-offset-auto" => {
+            style.set_underline_offset(TextUnderlineOffset::Auto);
+            return Ok(());
+        }
+        "uppercase" => {
+            style.set_text_transform(TextTransform::Uppercase);
+            return Ok(());
+        }
+        "lowercase" => {
+            style.set_text_transform(TextTransform::Lowercase);
+            return Ok(());
+        }
+        "capitalize" => {
+            style.set_text_transform(TextTransform::Capitalize);
+            return Ok(());
+        }
+        "normal-case" => {
+            style.set_text_transform(TextTransform::None);
+            return Ok(());
+        }
+        "align-baseline" => {
+            style.set_vertical_align(VerticalAlign::Baseline);
+            return Ok(());
+        }
+        "align-top" => {
+            style.set_vertical_align(VerticalAlign::Top);
+            return Ok(());
+        }
+        "align-middle" => {
+            style.set_vertical_align(VerticalAlign::Middle);
+            return Ok(());
+        }
+        "align-bottom" => {
+            style.set_vertical_align(VerticalAlign::Bottom);
+            return Ok(());
+        }
+        "align-text-top" => {
+            style.set_vertical_align(VerticalAlign::TextTop);
+            return Ok(());
+        }
+        "align-text-bottom" => {
+            style.set_vertical_align(VerticalAlign::TextBottom);
+            return Ok(());
+        }
+        "align-sub" => {
+            style.set_vertical_align(VerticalAlign::Sub);
+            return Ok(());
+        }
+        "align-super" => {
+            style.set_vertical_align(VerticalAlign::Super);
+            return Ok(());
+        }
+        "whitespace-normal" => {
+            style.set_white_space(WhiteSpace::Normal);
+            return Ok(());
+        }
         "whitespace-nowrap" => {
-            style.set_whitespace_nowrap();
+            style.set_white_space(WhiteSpace::Nowrap);
+            return Ok(());
+        }
+        "whitespace-pre" => {
+            style.set_white_space(WhiteSpace::Pre);
+            return Ok(());
+        }
+        "whitespace-pre-line" => {
+            style.set_white_space(WhiteSpace::PreLine);
+            return Ok(());
+        }
+        "whitespace-pre-wrap" => {
+            style.set_white_space(WhiteSpace::PreWrap);
+            return Ok(());
+        }
+        "whitespace-break-spaces" => {
+            style.set_white_space(WhiteSpace::BreakSpaces);
             return Ok(());
         }
         "truncate" => {
             style.set_truncate();
+            return Ok(());
+        }
+        "break-normal" => {
+            style.set_word_break(WordBreak::Normal);
+            return Ok(());
+        }
+        "break-all" => {
+            style.set_word_break(WordBreak::All);
+            return Ok(());
+        }
+        "break-keep" => {
+            style.set_word_break(WordBreak::Keep);
+            return Ok(());
+        }
+        "wrap-normal" => {
+            style.set_overflow_wrap(OverflowWrap::Normal);
+            return Ok(());
+        }
+        "wrap-break-word" | "break-words" => {
+            style.set_overflow_wrap(OverflowWrap::BreakWord);
+            return Ok(());
+        }
+        "wrap-anywhere" => {
+            style.set_overflow_wrap(OverflowWrap::Anywhere);
+            return Ok(());
+        }
+        "hyphens-none" => {
+            style.set_hyphens(Hyphens::None);
+            return Ok(());
+        }
+        "hyphens-manual" => {
+            style.set_hyphens(Hyphens::Manual);
+            return Ok(());
+        }
+        "hyphens-auto" => {
+            style.set_hyphens(Hyphens::Auto);
+            return Ok(());
+        }
+        "content-none" => {
+            style.set_content_value(ContentValue::None);
             return Ok(());
         }
         "box-decoration-clone" => {
@@ -1593,7 +1990,39 @@ fn apply_base_token<T: StyleSink>(
         return Ok(());
     }
 
-    // Padding: p-*, px-*, py-*, pt-*, pr-*, pb-*, pl-*
+    // Signed tracking, underline-offset, indent, space-x/y, negative margins:
+    if let Some(rest) = pos_tok.strip_prefix("tracking-") {
+        let ls = parse_letter_spacing(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_letter_spacing(ls);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("underline-offset-") {
+        let uo = parse_underline_offset(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_underline_offset(uo);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("indent-") {
+        let px = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_text_indent(px);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("space-x-") {
+        let px = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_space_x(px);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("space-y-") {
+        let px = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_space_y(px);
+        return Ok(());
+    }
+
+    // Padding: p-*, px-*, py-*, pt-*, pr-*, pb-*, pl-*, ps-*, pe-*
     if let Some(rest) = token.strip_prefix("p-") {
         let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_pad(Some(v), Some(v), Some(v), Some(v));
@@ -1629,41 +2058,71 @@ fn apply_base_token<T: StyleSink>(
         style.set_pad(None, None, None, Some(v));
         return Ok(());
     }
-
-    // Margin: m-*, mx-*, my-*, mt-*, mr-*, mb-*, ml-*
-    if let Some(rest) = token.strip_prefix("m-") {
+    if let Some(rest) = token.strip_prefix("ps-") {
         let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_pad(None, None, None, Some(v));
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("pe-") {
+        let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_pad(None, Some(v), None, None);
+        return Ok(());
+    }
+
+    // Margin (positive & negative, physical & logical):
+    // m-*, mx-*, my-*, mt-*, mr-*, mb-*, ml-*, ms-*, me-*
+    if let Some(rest) = pos_tok.strip_prefix("m-") {
+        let v = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_margin(Some(v), Some(v), Some(v), Some(v), true);
         return Ok(());
     }
-    if let Some(rest) = token.strip_prefix("mx-") {
-        let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+    if let Some(rest) = pos_tok.strip_prefix("mx-") {
+        let v = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_margin(None, Some(v), None, Some(v), true);
         return Ok(());
     }
-    if let Some(rest) = token.strip_prefix("my-") {
-        let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+    if let Some(rest) = pos_tok.strip_prefix("my-") {
+        let v = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_margin(Some(v), None, Some(v), None, false);
         return Ok(());
     }
-    if let Some(rest) = token.strip_prefix("mt-") {
-        let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+    if let Some(rest) = pos_tok.strip_prefix("mt-") {
+        let v = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_margin(Some(v), None, None, None, false);
         return Ok(());
     }
-    if let Some(rest) = token.strip_prefix("mr-") {
-        let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+    if let Some(rest) = pos_tok.strip_prefix("mr-") {
+        let v = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_margin(None, Some(v), None, None, true);
         return Ok(());
     }
-    if let Some(rest) = token.strip_prefix("mb-") {
-        let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+    if let Some(rest) = pos_tok.strip_prefix("mb-") {
+        let v = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_margin(None, None, Some(v), None, false);
         return Ok(());
     }
-    if let Some(rest) = token.strip_prefix("ml-") {
-        let v = parse_spacing_value(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+    if let Some(rest) = pos_tok.strip_prefix("ml-") {
+        let v = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_margin(None, None, None, Some(v), true);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("ms-") {
+        let v = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_margin(None, None, None, Some(v), true);
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("me-") {
+        let v = parse_signed_spacing_value(rest, neg_offset)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_margin(None, Some(v), None, None, true);
         return Ok(());
     }
 
@@ -1684,7 +2143,9 @@ fn apply_base_token<T: StyleSink>(
         return Ok(());
     }
 
-    // Sizing: min-w-*, max-w-*, min-h-*, max-h-*, w-*, h-*, size-*
+    // Sizing (physical + logical):
+    // min-w-*, max-w-*, min-h-*, max-h-*, w-*, h-*, size-*,
+    // min-inline-*, max-inline-*, inline-*, min-block-*, max-block-*, block-*
     if let Some(rest) = token.strip_prefix("min-w-") {
         let len = parse_size_length(rest, false).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_min_width(len);
@@ -1703,6 +2164,36 @@ fn apply_base_token<T: StyleSink>(
     if let Some(rest) = token.strip_prefix("max-h-") {
         let len = parse_size_length(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_max_height(len);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("min-inline-") {
+        let len = parse_size_length(rest, false).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_min_inline_size(len);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("max-inline-") {
+        let len = parse_size_length(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_max_inline_size(len);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("inline-") {
+        let len = parse_size_length(rest, false).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_inline_size(len);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("min-block-") {
+        let len = parse_size_length(rest, false).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_min_block_size(len);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("max-block-") {
+        let len = parse_size_length(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_max_block_size(len);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("block-") {
+        let len = parse_size_length(rest, false).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_block_size(len);
         return Ok(());
     }
     if let Some(rest) = token.strip_prefix("w-") {
@@ -1821,6 +2312,120 @@ fn apply_base_token<T: StyleSink>(
         return Ok(());
     }
 
+    // Font stretch: font-stretch-*
+    if let Some(rest) = token.strip_prefix("font-stretch-") {
+        let fs = parse_font_stretch(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_font_stretch(fs);
+        return Ok(());
+    }
+
+    // Font feature settings: font-features-[...]
+    if let Some(inner) = token
+        .strip_prefix("font-features-[")
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        if inner.is_empty() {
+            return Err(ParseError::unknown(raw_token));
+        }
+        let val = decode_tailwind_arbitrary_str(inner);
+        style.set_text_str(TextStrSlot::FontFeatureSettings, &val);
+        return Ok(());
+    }
+
+    // Arbitrary font weight `font-[550]` or arbitrary font family `font-['Inter']` / `font-[Georgia]`
+    if let Some(inner) = token
+        .strip_prefix("font-[")
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        if inner.is_empty() {
+            return Err(ParseError::unknown(raw_token));
+        }
+        if let Ok(w) = inner.parse::<u16>() {
+            if (1..=1000).contains(&w) {
+                style.set_font_weight(FontWeight::Custom(w));
+                return Ok(());
+            }
+            return Err(ParseError::unknown(raw_token));
+        }
+        let fam = decode_font_family_arbitrary(inner);
+        style.set_text_str(TextStrSlot::FontFamilyCustom, &fam);
+        return Ok(());
+    }
+
+    // Line clamp: line-clamp-1..6, line-clamp-<n>, line-clamp-[<n>]
+    if let Some(rest) = token.strip_prefix("line-clamp-") {
+        let n = parse_positive_u16_or_arbitrary(rest)
+            .ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_line_clamp(LineClamp::Lines(n));
+        return Ok(());
+    }
+
+    // List style image: list-image-[...]
+    if let Some(inner) = token
+        .strip_prefix("list-image-[")
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        if inner.is_empty() {
+            return Err(ParseError::unknown(raw_token));
+        }
+        let val = decode_tailwind_arbitrary_str(inner);
+        style.set_text_str(TextStrSlot::ListStyleImage, &val);
+        return Ok(());
+    }
+
+    // List style type arbitrary: list-[...]
+    if let Some(inner) = token
+        .strip_prefix("list-[")
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        if inner.is_empty() {
+            return Err(ParseError::unknown(raw_token));
+        }
+        let val = decode_tailwind_arbitrary_str(inner);
+        style.set_text_str(TextStrSlot::ListStyleTypeCustom, &val);
+        return Ok(());
+    }
+
+    // Text decoration thickness or color: decoration-*
+    if let Some(rest) = token.strip_prefix("decoration-") {
+        if let Some(th) = parse_decoration_thickness(rest) {
+            style.set_decoration_thickness(th);
+            return Ok(());
+        }
+        if let Some(color) = parse_color_token(rest) {
+            style.set_decoration_color(DecorationColor::Color(color));
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+
+    // Tab size: tab-size-0, tab-size-2, tab-size-4, tab-size-8, tab-size-<n>, tab-size-[<n>]
+    if let Some(rest) = token.strip_prefix("tab-size-") {
+        let n = parse_u8_or_arbitrary(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_tab_size(n);
+        return Ok(());
+    }
+
+    // Vertical align arbitrary: align-[...]
+    if let Some(inner) = token
+        .strip_prefix("align-[")
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        let px = parse_signed_css_px(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_vertical_align(VerticalAlign::Px(px));
+        return Ok(());
+    }
+
+    // Content arbitrary: content-['...'] / content-["..."]
+    if let Some(inner) = token
+        .strip_prefix("content-[")
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        let val = decode_quoted_content(inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_text_str(TextStrSlot::Content, &val);
+        return Ok(());
+    }
+
     // Line-height: leading-*
     if let Some(rest) = token.strip_prefix("leading-") {
         let lh = parse_line_height(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
@@ -1828,8 +2433,16 @@ fn apply_base_token<T: StyleSink>(
         return Ok(());
     }
 
-    // Typography: text-* (size+paired line-height or color)
+    // Typography: text-* (size+paired line-height, size/leading modifier, or color)
     if let Some(rest) = token.strip_prefix("text-") {
+        if let Some((lhs, rhs)) = rest.split_once('/') {
+            if let Some((sz, paired_lh)) = parse_font_size(lhs) {
+                let lh = parse_line_height(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_font_size(sz, paired_lh);
+                style.set_line_height(lh);
+                return Ok(());
+            }
+        }
         if let Some((sz, paired_lh)) = parse_font_size(rest) {
             style.set_font_size(sz, paired_lh);
             return Ok(());
@@ -1958,82 +2571,143 @@ fn parse_z_index(token: &str, negated: bool) -> Option<ZIndex> {
     Some(ZIndex::Value(if negated { -base } else { base }))
 }
 
-/// Parses a Tailwind spacing scale token or arbitrary `[Npx]` value into pixels (`1 = 4px`).
+/// Parses a Tailwind v4 spacing scale token (`px`, numeric multiplier `0`, `0.5`, `4`, `17`, ..., or arbitrary `[Npx]` / `[Nrem]`) into pixels (`1 = 4px`).
 pub fn parse_spacing_value(token: &str) -> Option<f32> {
+    if token == "px" {
+        return Some(1.0);
+    }
     if let Some(px) = parse_arbitrary_px(token) {
         return Some(px);
     }
-    let units: f32 = match token {
-        "0" => 0.0,
-        "0.5" => 0.5,
-        "1" => 1.0,
-        "1.5" => 1.5,
-        "2" => 2.0,
-        "2.5" => 2.5,
-        "3" => 3.0,
-        "3.5" => 3.5,
-        "4" => 4.0,
-        "5" => 5.0,
-        "6" => 6.0,
-        "7" => 7.0,
-        "8" => 8.0,
-        "9" => 9.0,
-        "10" => 10.0,
-        "11" => 11.0,
-        "12" => 12.0,
-        "14" => 14.0,
-        "16" => 16.0,
-        "20" => 20.0,
-        "24" => 24.0,
-        "28" => 28.0,
-        "32" => 32.0,
-        "36" => 36.0,
-        "40" => 40.0,
-        "44" => 44.0,
-        "48" => 48.0,
-        "52" => 52.0,
-        "56" => 56.0,
-        "60" => 60.0,
-        "64" => 64.0,
-        "72" => 72.0,
-        "80" => 80.0,
-        "96" => 96.0,
-        _ => return None,
-    };
+    if let Some(rem) = parse_arbitrary_rem(token) {
+        return Some(rem * 16.0);
+    }
+    let units = parse_nonneg_decimal_token(token)?;
     Some(units * 4.0)
 }
 
-fn parse_size_length(token: &str, allow_max_presets: bool) -> Option<IssLength> {
+fn parse_signed_spacing_value(token: &str, negated: bool) -> Option<f32> {
+    if let Some(px) = parse_signed_arbitrary_length_px(token) {
+        return Some(if negated { -px } else { px });
+    }
+    let px = parse_spacing_value(token)?;
+    Some(if negated { -px } else { px })
+}
+
+fn parse_nonneg_decimal_token(token: &str) -> Option<f32> {
+    if token.is_empty() {
+        return None;
+    }
+    let mut dot_count = 0usize;
+    let mut has_digit = false;
+    for b in token.bytes() {
+        if b.is_ascii_digit() {
+            has_digit = true;
+        } else if b == b'.' {
+            dot_count += 1;
+            if dot_count > 1 {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    }
+    if !has_digit {
+        return None;
+    }
+    let v: f32 = token.parse().ok()?;
+    (v.is_finite() && v >= 0.0).then_some(v)
+}
+
+fn parse_arbitrary_rem(token: &str) -> Option<f32> {
+    let inner = token.strip_prefix('[')?.strip_suffix(']')?;
+    let num_str = inner.strip_suffix("rem")?;
+    let v: f32 = num_str.parse().ok()?;
+    (v.is_finite() && v >= 0.0).then_some(v)
+}
+
+fn parse_signed_arbitrary_length_px(token: &str) -> Option<f32> {
+    let inner = token.strip_prefix('[')?.strip_suffix(']')?;
+    parse_signed_css_px(inner)
+}
+
+fn parse_signed_css_px(inner: &str) -> Option<f32> {
+    if let Some(num_str) = inner.strip_suffix("px") {
+        let v: f32 = num_str.parse().ok()?;
+        return v.is_finite().then_some(v);
+    }
+    if let Some(num_str) = inner.strip_suffix("rem") {
+        let v: f32 = num_str.parse().ok()?;
+        return v.is_finite().then_some(v * 16.0);
+    }
+    if inner == "0" {
+        return Some(0.0);
+    }
+    None
+}
+
+fn parse_size_length(token: &str, allow_none: bool) -> Option<IssLength> {
     match token {
         "full" => return Some(IssLength::Full),
         "auto" => return Some(IssLength::Auto),
-        "1/2" => return Some(IssLength::Fraction(1, 2)),
-        "1/3" => return Some(IssLength::Fraction(1, 3)),
-        "2/3" => return Some(IssLength::Fraction(2, 3)),
-        "1/4" => return Some(IssLength::Fraction(1, 4)),
-        "3/4" => return Some(IssLength::Fraction(3, 4)),
+        "none" if allow_none => return Some(IssLength::Auto),
+        "min" => return Some(IssLength::MinContent),
+        "max" => return Some(IssLength::MaxContent),
+        "fit" => return Some(IssLength::FitContent),
+        "screen" => return Some(IssLength::Screen),
+        "svw" => return Some(IssLength::Svw),
+        "lvw" => return Some(IssLength::Lvw),
+        "dvw" => return Some(IssLength::Dvw),
+        "svh" => return Some(IssLength::Svh),
+        "lvh" => return Some(IssLength::Lvh),
+        "dvh" => return Some(IssLength::Dvh),
+        "3xs" => return Some(IssLength::Px(256.0)),
+        "2xs" => return Some(IssLength::Px(288.0)),
+        "xs" => return Some(IssLength::Px(320.0)),
+        "sm" => return Some(IssLength::Px(384.0)),
+        "md" => return Some(IssLength::Px(448.0)),
+        "lg" => return Some(IssLength::Px(512.0)),
+        "xl" => return Some(IssLength::Px(576.0)),
+        "2xl" => return Some(IssLength::Px(672.0)),
+        "3xl" => return Some(IssLength::Px(768.0)),
+        "4xl" => return Some(IssLength::Px(896.0)),
+        "5xl" => return Some(IssLength::Px(1024.0)),
+        "6xl" => return Some(IssLength::Px(1152.0)),
+        "7xl" => return Some(IssLength::Px(1280.0)),
+        "prose" => return Some(IssLength::Ch(65.0)),
         _ => {}
     }
 
-    if allow_max_presets {
-        let preset_px = match token {
-            "none" => return Some(IssLength::Auto),
-            "xs" => Some(320.0),
-            "sm" => Some(384.0),
-            "md" => Some(448.0),
-            "lg" => Some(512.0),
-            "xl" => Some(576.0),
-            "2xl" => Some(672.0),
-            "3xl" => Some(768.0),
-            "4xl" => Some(896.0),
-            "5xl" => Some(1024.0),
-            "6xl" => Some(1152.0),
-            "7xl" => Some(1280.0),
-            _ => None,
-        };
-        if let Some(px) = preset_px {
-            return Some(IssLength::Px(px));
+    if let Some((n_str, d_str)) = token.split_once('/') {
+        let n: u16 = n_str.parse().ok()?;
+        let d: u16 = d_str.parse().ok()?;
+        if n > 0 && d > 0 {
+            return Some(IssLength::Fraction(n, d));
         }
+        return None;
+    }
+
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(pct_str) = inner.strip_suffix('%') {
+            let v: f32 = pct_str.parse().ok()?;
+            return (v.is_finite() && v >= 0.0).then_some(IssLength::Percent(v));
+        }
+        if let Some(ch_str) = inner.strip_suffix("ch") {
+            let v: f32 = ch_str.parse().ok()?;
+            return (v.is_finite() && v >= 0.0).then_some(IssLength::Ch(v));
+        }
+        if inner == "100vw" || inner == "100vh" {
+            return Some(IssLength::Screen);
+        }
+        if inner == "100svw" { return Some(IssLength::Svw); }
+        if inner == "100lvw" { return Some(IssLength::Lvw); }
+        if inner == "100dvw" { return Some(IssLength::Dvw); }
+        if inner == "100svh" { return Some(IssLength::Svh); }
+        if inner == "100lvh" { return Some(IssLength::Lvh); }
+        if inner == "100dvh" { return Some(IssLength::Dvh); }
+        if inner == "min-content" { return Some(IssLength::MinContent); }
+        if inner == "max-content" { return Some(IssLength::MaxContent); }
+        if inner == "fit-content" { return Some(IssLength::FitContent); }
     }
 
     parse_spacing_value(token).map(IssLength::Px)
@@ -2105,10 +2779,14 @@ fn parse_border_radius(token: &str) -> Option<f32> {
     }
 }
 
-/// Returns `(font_size_px, paired_line_height_px)` per official Tailwind CSS v4 typography scale.
+/// Returns `(font_size_px, paired_line_height_marker)` per official Tailwind CSS v4 typography scale.
+/// Positive paired values encode absolute px (`16..=40`); `-1.0` encodes relative `1.0` (`5xl..9xl`).
 fn parse_font_size(token: &str) -> Option<(f32, Option<f32>)> {
     if let Some(px) = parse_arbitrary_px(token) {
         return Some((px, None));
+    }
+    if let Some(rem) = parse_arbitrary_rem(token) {
+        return Some((rem * 16.0, None));
     }
     match token {
         "xs" => Some((12.0, Some(16.0))),
@@ -2118,6 +2796,12 @@ fn parse_font_size(token: &str) -> Option<(f32, Option<f32>)> {
         "xl" => Some((20.0, Some(28.0))),
         "2xl" => Some((24.0, Some(32.0))),
         "3xl" => Some((30.0, Some(36.0))),
+        "4xl" => Some((36.0, Some(40.0))),
+        "5xl" => Some((48.0, Some(-1.0))),
+        "6xl" => Some((60.0, Some(-1.0))),
+        "7xl" => Some((72.0, Some(-1.0))),
+        "8xl" => Some((96.0, Some(-1.0))),
+        "9xl" => Some((128.0, Some(-1.0))),
         _ => None,
     }
 }
@@ -2126,6 +2810,9 @@ fn parse_font_size(token: &str) -> Option<(f32, Option<f32>)> {
 fn parse_line_height(token: &str) -> Option<LineHeight> {
     if let Some(px) = parse_arbitrary_px(token) {
         return Some(LineHeight::Absolute(px));
+    }
+    if let Some(rem) = parse_arbitrary_rem(token) {
+        return Some(LineHeight::Absolute(rem * 16.0));
     }
     if let Some(rel) = parse_arbitrary_number(token) {
         return Some(LineHeight::Relative(rel));
@@ -2137,16 +2824,145 @@ fn parse_line_height(token: &str) -> Option<LineHeight> {
         "normal" => Some(LineHeight::Relative(1.5)),
         "relaxed" => Some(LineHeight::Relative(1.625)),
         "loose" => Some(LineHeight::Relative(2.0)),
-        "3" => Some(LineHeight::Absolute(12.0)),
-        "4" => Some(LineHeight::Absolute(16.0)),
-        "5" => Some(LineHeight::Absolute(20.0)),
-        "6" => Some(LineHeight::Absolute(24.0)),
-        "7" => Some(LineHeight::Absolute(28.0)),
-        "8" => Some(LineHeight::Absolute(32.0)),
-        "9" => Some(LineHeight::Absolute(36.0)),
-        "10" => Some(LineHeight::Absolute(40.0)),
+        _ => parse_nonneg_decimal_token(token).map(|u| LineHeight::Absolute(u * 4.0)),
+    }
+}
+
+fn parse_font_stretch(token: &str) -> Option<FontStretch> {
+    match token {
+        "ultra-condensed" => return Some(FontStretch::UltraCondensed),
+        "extra-condensed" => return Some(FontStretch::ExtraCondensed),
+        "condensed" => return Some(FontStretch::Condensed),
+        "semi-condensed" => return Some(FontStretch::SemiCondensed),
+        "normal" => return Some(FontStretch::Normal),
+        "semi-expanded" => return Some(FontStretch::SemiExpanded),
+        "expanded" => return Some(FontStretch::Expanded),
+        "extra-expanded" => return Some(FontStretch::ExtraExpanded),
+        "ultra-expanded" => return Some(FontStretch::UltraExpanded),
+        _ => {}
+    }
+    let inner = token
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(token);
+    if let Some(pct_str) = inner.strip_suffix('%') {
+        let pct: u16 = pct_str.parse().ok()?;
+        if (50..=200).contains(&pct) {
+            return Some(FontStretch::Percent(pct));
+        }
+    }
+    None
+}
+
+fn parse_letter_spacing(token: &str, negated: bool) -> Option<LetterSpacing> {
+    let base_em = match token {
+        "tighter" => Some(-0.05_f32),
+        "tight" => Some(-0.025_f32),
+        "normal" => Some(0.0_f32),
+        "wide" => Some(0.025_f32),
+        "wider" => Some(0.05_f32),
+        "widest" => Some(0.1_f32),
+        _ => None,
+    };
+    if let Some(em) = base_em {
+        return Some(LetterSpacing::Em(if negated { -em } else { em }));
+    }
+    let inner = token.strip_prefix('[')?.strip_suffix(']')?;
+    if let Some(em_str) = inner.strip_suffix("em") {
+        let v: f32 = em_str.parse().ok()?;
+        if v.is_finite() {
+            return Some(LetterSpacing::Em(if negated { -v } else { v }));
+        }
+    }
+    if let Some(px) = parse_signed_css_px(inner) {
+        return Some(LetterSpacing::Px(if negated { -px } else { px }));
+    }
+    None
+}
+
+fn parse_decoration_thickness(token: &str) -> Option<TextDecorationThickness> {
+    if let Some(px) = parse_arbitrary_px(token) {
+        return Some(TextDecorationThickness::Px(px));
+    }
+    match token {
+        "0" => Some(TextDecorationThickness::Px(0.0)),
+        "1" => Some(TextDecorationThickness::Px(1.0)),
+        "2" => Some(TextDecorationThickness::Px(2.0)),
+        "4" => Some(TextDecorationThickness::Px(4.0)),
+        "8" => Some(TextDecorationThickness::Px(8.0)),
         _ => None,
     }
+}
+
+fn parse_underline_offset(token: &str, negated: bool) -> Option<TextUnderlineOffset> {
+    if !negated && token == "auto" {
+        return Some(TextUnderlineOffset::Auto);
+    }
+    if let Some(px) = parse_signed_arbitrary_length_px(token) {
+        return Some(TextUnderlineOffset::Px(if negated { -px } else { px }));
+    }
+    let base = match token {
+        "0" => 0.0_f32,
+        "1" => 1.0_f32,
+        "2" => 2.0_f32,
+        "4" => 4.0_f32,
+        "8" => 8.0_f32,
+        _ => return None,
+    };
+    Some(TextUnderlineOffset::Px(if negated { -base } else { base }))
+}
+
+fn parse_u8_or_arbitrary(token: &str) -> Option<u8> {
+    let inner = token
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(token);
+    inner.parse::<u8>().ok()
+}
+
+fn decode_tailwind_arbitrary_str(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(&'_') = chars.peek() {
+                chars.next();
+                out.push('_');
+                continue;
+            }
+        }
+        if c == '_' {
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn decode_font_family_arbitrary(inner: &str) -> String {
+    let decoded = decode_tailwind_arbitrary_str(inner);
+    let trimmed = decoded.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
+            || (trimmed.starts_with('"') && trimmed.ends_with('"')))
+    {
+        return trimmed[1..trimmed.len() - 1].to_owned();
+    }
+    trimmed.to_owned()
+}
+
+fn decode_quoted_content(inner: &str) -> Option<String> {
+    let trimmed = inner.trim();
+    let unquoted = if trimmed.len() >= 2
+        && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
+            || (trimmed.starts_with('"') && trimmed.ends_with('"')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        return None;
+    };
+    Some(decode_tailwind_arbitrary_str(unquoted))
 }
 
 fn parse_shadow(token: &str) -> Option<ShadowPreset> {
