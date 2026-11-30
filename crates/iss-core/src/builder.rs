@@ -1566,7 +1566,7 @@ macro_rules! impl_style_builders {
             #[inline] pub fn skew_x(mut self, deg: impl Px) -> Self { self.push_op(StyleOp::SkewX(deg.to_px_raw())); self }
             #[inline] pub fn skew_y(mut self, deg: impl Px) -> Self { self.push_op(StyleOp::SkewY(deg.to_px_raw())); self }
             #[inline] pub fn transform_raw(mut self, raw: &str) -> Self { self.set_text_str(TextStrSlot::TransformCustom, raw); self }
-            #[inline] pub fn origin(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::TransformOriginX(x)); self.push_op(StyleOp::TransformOriginY(y)); self }
+            #[inline] pub fn origin(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::TransformOriginX(x)); self.push_op(StyleOp::TransformOriginY(y)); self.push_op(StyleOp::TransformOriginClearZ); self }
             #[inline] pub fn origin_3d(mut self, x: BgCoord, y: BgCoord, z: impl Px) -> Self { self.push_op(StyleOp::TransformOriginX(x)); self.push_op(StyleOp::TransformOriginY(y)); self.push_op(StyleOp::TransformOriginZ(z.to_px_raw())); self }
             #[inline] pub fn translate(mut self, u: impl TwUnit) -> Self { self.push_op(StyleOp::Translate(BgCoord::Px(u.to_px()))); self }
             #[inline] pub fn translate_px_val(mut self, px: impl Px) -> Self { self.push_op(StyleOp::Translate(BgCoord::Px(px.to_px_raw()))); self }

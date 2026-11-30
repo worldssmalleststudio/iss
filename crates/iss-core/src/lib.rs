@@ -1859,4 +1859,165 @@ mod tests {
         assert_eq!(mixed.as_style_ref().transform_arbitrary(), None);
         assert!(mixed.as_style_ref().zoom_normal());
     }
+
+    #[test]
+    fn milestone12_opt_discrepancies_resets_reapply_mix_and_budgets() {
+        // 1. Tightened ColdTransforms single-cache-line memory budget (64 B == 64 B)
+        const {
+            assert!(core::mem::size_of::<ColdTransforms>() == 64);
+            assert!(core::mem::size_of::<TwStyle>() == 8);
+            assert!(core::mem::size_of::<OptF32>() == 4);
+            assert!(core::mem::size_of::<StyleFlags>() == 12);
+            assert!(StyleFlags::FREE_BITS >= 20);
+            assert!(core::mem::size_of::<FeatureFlags>() == 4);
+            assert!(core::mem::size_of::<IssLength>() == 8);
+            assert!(core::mem::size_of::<StyleOp>() <= 16);
+            assert!(core::mem::size_of::<HotStyle>() <= 128);
+            assert!(core::mem::size_of::<IssStyle>() <= 192);
+            assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
+        }
+
+        // 2. Combining independent `rotate-12` + `transform: rotateX(30deg)` (`rotate-x-30`)
+        let combo = parse_classes("rotate-12 rotate-x-30 -scale-x-100 backface-hidden").unwrap();
+        let combo_typed = IssStyle::new()
+            .rotate(12)
+            .rotate_x(30)
+            .scale_x(-100)
+            .backface_hidden();
+        assert_eq!(combo, combo_typed);
+        let combo_css = combo.to_inline_css();
+        assert!(combo_css.contains("rotate: 12deg"), "{combo_css}");
+        assert!(combo_css.contains("transform: rotateX(30deg)"), "{combo_css}");
+        assert!(combo_css.contains("scale: -100% 100%"), "{combo_css}");
+        assert!(combo_css.contains("backface-visibility: hidden"), "{combo_css}");
+
+        // 3. Negative scales (`-scale-x-100`, `-scale-y-100`, `-scale-100`)
+        let neg_sc = parse_classes("-scale-100").unwrap();
+        assert_eq!(neg_sc.get_scale_x(), Some(-1.0));
+        assert_eq!(neg_sc.get_scale_y(), Some(-1.0));
+        assert!(neg_sc.to_inline_css().contains("scale: -100% -100%"));
+        let neg_sy = parse_classes("-scale-y-100").unwrap();
+        assert_eq!(neg_sy.get_scale_x(), None);
+        assert_eq!(neg_sy.get_scale_y(), Some(-1.0));
+        assert!(neg_sy.to_inline_css().contains("scale: 100% -100%"));
+
+        // 4. Arbitrary angle units (deg, rad, grad, turn) + negative + malformed rejection
+        let ang = parse_classes(
+            "-rotate-[0.25turn] -skew-x-[10grad] rotate-y-[1.5707963rad] skew-y-[15deg]",
+        )
+        .unwrap();
+        assert!((ang.get_rotate().unwrap() + 90.0).abs() < 0.1);
+        assert!((ang.get_skew_x().unwrap() + 9.0).abs() < 0.1);
+        assert!((ang.get_rotate_y().unwrap() - 90.0).abs() < 0.2);
+        assert!((ang.get_skew_y().unwrap() - 15.0).abs() < 0.1);
+        assert!(parse_classes("rotate--12").is_err(), "double-negative bare angle must error");
+        assert!(parse_classes("skew-x--6").is_err(), "double-negative bare skew must error");
+
+        // 5. Origin 2-value and 3-value arbitrary values + Z-reset on 2D override
+        let orig3d = parse_classes("origin-[10px_20px_5px] perspective-origin-[25%_50%]").unwrap();
+        assert_eq!(orig3d.as_style_ref().origin_x(), Some(BgCoord::Px(10.0)));
+        assert_eq!(orig3d.as_style_ref().origin_y(), Some(BgCoord::Px(20.0)));
+        assert_eq!(orig3d.as_style_ref().origin_z(), Some(5.0));
+        assert_eq!(orig3d.as_style_ref().perspective_origin_x(), Some(BgCoord::Percent(25.0)));
+        assert_eq!(orig3d.as_style_ref().perspective_origin_y(), Some(BgCoord::Percent(50.0)));
+        assert!(orig3d.to_inline_css().contains("transform-origin: 10px 20px 5px"));
+        assert!(orig3d.to_inline_css().contains("perspective-origin: 25% 50%"));
+
+        let orig_override = parse_classes("origin-[10px_20px_5px] md:origin-[33%_75%] dark:origin-center").unwrap();
+        let orig_md = orig_override.resolve(800.0, false);
+        assert_eq!(orig_md.as_style_ref().origin_x(), Some(BgCoord::Percent(33.0)));
+        assert_eq!(orig_md.as_style_ref().origin_y(), Some(BgCoord::Percent(75.0)));
+        assert_eq!(orig_md.as_style_ref().origin_z(), None, "2-value origin must clear prior Z");
+        let orig_dark = orig_override.resolve(800.0, true);
+        assert_eq!(orig_dark.as_style_ref().origin_x(), Some(BgCoord::Percent(50.0)));
+        assert_eq!(orig_dark.as_style_ref().origin_z(), None, "preset origin must clear prior Z");
+        let orig_mixed = orig3d.mix(IssStyle::new().origin(BgCoord::Percent(33.0), BgCoord::Percent(75.0)));
+        assert_eq!(orig_mixed.as_style_ref().origin_z(), None, "mix 2D origin must clear prior Z");
+
+        // 6. Tailwind v4.3 zoom utilities
+        let z_pct = parse_classes("zoom-[150%]").unwrap();
+        assert!((z_pct.get_zoom().unwrap() - 1.5).abs() < 0.002);
+        assert!(z_pct.to_inline_css().contains("zoom: 150%"));
+        let z_num = parse_classes("zoom-[1.1]").unwrap();
+        assert!((z_num.get_zoom().unwrap() - 1.1).abs() < 0.002);
+        let z_norm = parse_classes("zoom-125 md:zoom-normal").unwrap().resolve(800.0, false);
+        assert!(z_norm.as_style_ref().zoom_normal());
+        assert_eq!(z_norm.get_zoom(), None);
+        assert!(z_norm.to_inline_css().contains("zoom: normal"));
+
+        // 7. Tables: border-spacing-x-0, border-spacing-y-0, border-spacing-[10px], dark:border-separate
+        let tbl_sp = parse_classes("border-collapse border-spacing-[10px] border-spacing-x-0 dark:border-separate md:border-spacing-y-0").unwrap();
+        let tbl_sp_md_dark = tbl_sp.resolve(800.0, true);
+        assert_eq!(tbl_sp_md_dark.get_border_collapse(), Some(BorderCollapse::Separate));
+        assert_eq!(tbl_sp_md_dark.get_border_spacing_x(), Some(0.0));
+        assert_eq!(tbl_sp_md_dark.get_border_spacing_y(), Some(0.0));
+        assert!(tbl_sp_md_dark.to_inline_css().contains("border-spacing: 0px 0px"));
+
+        // 8. Resets AND re-applying after `*-none` across sm:/md:/dark:/md:dark: on BOTH parser & typed builders
+        let reapply_tw = parse_classes(
+            "rotate-none scale-none translate-none transform-none perspective-none zoom-normal \
+             sm:rotate-12 sm:scale-x-75 md:translate-y-2 md:rotate-y-45 \
+             dark:perspective-near dark:zoom-125 md:dark:rotate-none",
+        )
+        .unwrap();
+        let reapply_typed = IssStyle::new()
+            .rotate_none()
+            .scale_none()
+            .translate_none()
+            .transform_none()
+            .perspective_none()
+            .zoom_normal()
+            .sm(|s| s.rotate(12).scale_x(75))
+            .md(|s| s.translate_y(2).rotate_y(45))
+            .dark(|s| s.perspective_near().zoom(125))
+            .variant(VariantKey::MD.union(VariantKey::DARK), |s| s.rotate_none());
+        assert_eq!(reapply_tw, reapply_typed);
+
+        let r_sm = reapply_tw.resolve(680.0, false);
+        assert_eq!(r_sm.get_rotate(), Some(12.0));
+        assert!(!r_sm.as_style_ref().rotate_none());
+        assert_eq!(r_sm.get_scale_x(), Some(0.75));
+        assert!(!r_sm.as_style_ref().scale_none());
+        assert!(r_sm.as_style_ref().translate_none());
+        assert!(r_sm.as_style_ref().transform_none());
+
+        let r_md_light = reapply_tw.resolve(800.0, false);
+        assert_eq!(r_md_light.get_rotate(), Some(12.0));
+        assert_eq!(r_md_light.get_translate_y(), Some(BgCoord::Px(8.0)));
+        assert!(!r_md_light.as_style_ref().translate_none());
+        assert_eq!(r_md_light.get_rotate_y(), Some(45.0));
+        assert!(!r_md_light.as_style_ref().transform_none());
+
+        let r_md_dark = reapply_tw.resolve(800.0, true);
+        assert!(r_md_dark.as_style_ref().rotate_none());
+        assert_eq!(r_md_dark.get_rotate(), None);
+        assert_eq!(r_md_dark.get_perspective(), Some(300.0));
+        assert!(!r_md_dark.as_style_ref().perspective_none());
+        assert!((r_md_dark.get_zoom().unwrap() - 1.25).abs() < 0.002);
+        assert!(!r_md_dark.as_style_ref().zoom_normal());
+
+        // 9. `IssStyle::mix()` re-apply after `*-none` and arbitrary transform clearing
+        let base_none = parse_classes("rotate-none scale-none translate-none perspective-none transform-none zoom-normal").unwrap();
+        let mixed_active = base_none.mix(
+            IssStyle::new()
+                .rotate(15)
+                .scale(110)
+                .translate_x(3)
+                .perspective_normal()
+                .skew_x(12)
+                .zoom(75),
+        );
+        assert_eq!(mixed_active.get_rotate(), Some(15.0));
+        assert!(!mixed_active.as_style_ref().rotate_none());
+        assert_eq!(mixed_active.get_scale_x(), Some(1.1));
+        assert!(!mixed_active.as_style_ref().scale_none());
+        assert_eq!(mixed_active.get_translate_x(), Some(BgCoord::Px(12.0)));
+        assert!(!mixed_active.as_style_ref().translate_none());
+        assert_eq!(mixed_active.get_perspective(), Some(500.0));
+        assert!(!mixed_active.as_style_ref().perspective_none());
+        assert_eq!(mixed_active.get_skew_x(), Some(12.0));
+        assert!(!mixed_active.as_style_ref().transform_none());
+        assert!((mixed_active.get_zoom().unwrap() - 0.75).abs() < 0.002);
+        assert!(!mixed_active.as_style_ref().zoom_normal());
+    }
 }

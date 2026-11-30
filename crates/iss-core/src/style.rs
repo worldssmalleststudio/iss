@@ -5664,7 +5664,7 @@ impl TransformStyle {
     }
 }
 
-/// Compact out-of-line storage (`68 B`, hard budget `<= 96 B` / `<= 128 B`) for
+/// Compact out-of-line storage (`64 B`, single CPU cache line, hard budget `<= 64 B`) for
 /// Section 10 Tables (`#140..#143`) and Section 12 Transforms & Zoom (`#150..#160`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdTransforms {
@@ -5678,8 +5678,6 @@ pub struct ColdTransforms {
     pub translate_y: f32,
     /// Independent `translate` Z (px).
     pub translate_z: f32,
-    /// `perspective` distance in px (`perspective-dramatic`..`distant`, `perspective-[...]`).
-    pub perspective_px: f32,
     /// `transform-origin` X (% or px per `ORIGIN_X_IS_PX`, default 50%).
     pub origin_x: f32,
     /// `transform-origin` Y (% or px per `ORIGIN_Y_IS_PX`, default 50%).
@@ -5708,14 +5706,14 @@ pub struct ColdTransforms {
     pub skew_y_q: i16,
     /// `transform-origin` Z in 1/16 px.
     pub origin_z_q: i16,
+    /// `perspective` distance in 1/4 px (`0..16383.75 px`, exact for all Tailwind presets & 0.25px steps).
+    pub perspective_q: u16,
     /// Table `border-spacing` X in 1/16 px.
     pub border_spacing_x_q: u16,
     /// Table `border-spacing` Y in 1/16 px.
     pub border_spacing_y_q: u16,
     /// CSS `zoom` factor in 1/1000 (`1000` = 100% / `normal`).
     pub zoom_q: u16,
-    /// Explicit alignment padding.
-    pub _pad: u16,
 }
 
 impl Default for ColdTransforms {
@@ -5784,7 +5782,6 @@ impl ColdTransforms {
         translate_x: 0.0,
         translate_y: 0.0,
         translate_z: 0.0,
-        perspective_px: 0.0,
         origin_x: 50.0,
         origin_y: 50.0,
         persp_origin_x: 50.0,
@@ -5799,11 +5796,21 @@ impl ColdTransforms {
         skew_x_q: 0,
         skew_y_q: 0,
         origin_z_q: 0,
+        perspective_q: 0,
         border_spacing_x_q: 0,
         border_spacing_y_q: 0,
         zoom_q: 1000,
-        _pad: 0,
     };
+
+    #[inline]
+    pub fn encode_perspective_q4(px: f32) -> u16 {
+        (px.max(0.0) * 4.0).round().clamp(0.0, f32::from(u16::MAX)) as u16
+    }
+
+    #[inline]
+    pub const fn decode_perspective_q4(q: u16) -> f32 {
+        (q as f32) * 0.25
+    }
 
     #[inline]
     pub fn encode_q16_i16(v: f32) -> i16 {
@@ -5985,7 +5992,7 @@ impl ColdTransforms {
     #[inline]
     pub const fn perspective(&self) -> Option<f32> {
         if (self.flags & Self::HAS_PERSPECTIVE) != 0 {
-            Some(self.perspective_px)
+            Some(Self::decode_perspective_q4(self.perspective_q))
         } else {
             None
         }
@@ -5999,13 +6006,13 @@ impl ColdTransforms {
     #[inline]
     pub fn set_perspective(&mut self, px: f32) {
         self.flags = (self.flags & !Self::PERSPECTIVE_NONE) | Self::HAS_PERSPECTIVE;
-        self.perspective_px = px.max(0.0);
+        self.perspective_q = Self::encode_perspective_q4(px);
     }
 
     #[inline]
     pub fn set_perspective_none(&mut self) {
         self.flags = (self.flags & !Self::HAS_PERSPECTIVE) | Self::PERSPECTIVE_NONE;
-        self.perspective_px = 0.0;
+        self.perspective_q = 0;
     }
 
     #[inline]
@@ -6373,6 +6380,12 @@ impl ColdTransforms {
     }
 
     #[inline]
+    pub fn clear_origin_z(&mut self) {
+        self.flags2 &= !Self::HAS_ORIGIN_Z;
+        self.origin_z_q = 0;
+    }
+
+    #[inline]
     pub const fn translate_x(&self) -> Option<BgCoord> {
         if (self.flags2 & Self::HAS_TRANSLATE_X) != 0 {
             if (self.flags2 & Self::TRANSLATE_X_IS_PCT) != 0 {
@@ -6525,7 +6538,7 @@ impl ColdTransforms {
 
     #[inline]
     pub const fn has_active_perspective(&self) -> bool {
-        (self.flags & Self::HAS_PERSPECTIVE) != 0 && self.perspective_px > 0.0
+        (self.flags & Self::HAS_PERSPECTIVE) != 0 && self.perspective_q > 0
     }
 
     #[inline]
@@ -7654,6 +7667,7 @@ pub enum StyleOp {
     TransformOriginX(BgCoord),
     TransformOriginY(BgCoord),
     TransformOriginZ(f32),
+    TransformOriginClearZ,
     TransformStyle(TransformStyle),
     Translate(BgCoord),
     TranslateX(BgCoord),
@@ -10190,6 +10204,7 @@ impl IssStyle {
                 let tr = self.cold.make_mut_transforms();
                 tr.set_origin_x(x);
                 tr.set_origin_y(y);
+                tr.clear_origin_z();
             }
             StyleOp::TransformOriginX(x) => {
                 self.cold.make_mut_transforms().set_origin_x(x);
@@ -10199,6 +10214,9 @@ impl IssStyle {
             }
             StyleOp::TransformOriginZ(z) => {
                 self.cold.make_mut_transforms().set_origin_z(z);
+            }
+            StyleOp::TransformOriginClearZ => {
+                self.cold.make_mut_transforms().clear_origin_z();
             }
             StyleOp::TransformStyle(ts) => {
                 self.cold.make_mut_transforms().set_transform_style(Some(ts));
@@ -10623,9 +10641,14 @@ impl IssStyle {
                     if let Some(tz) = otr.translate_z() { tr.set_translate_z(tz); }
                     if otr.translate_3d() { tr.set_translate_3d(); }
                 }
+                let other_sets_origin_xy = otr.origin_x().is_some() || otr.origin_y().is_some();
                 if let Some(ox) = otr.origin_x() { tr.set_origin_x(ox); }
                 if let Some(oy) = otr.origin_y() { tr.set_origin_y(oy); }
-                if let Some(oz) = otr.origin_z() { tr.set_origin_z(oz); }
+                if let Some(oz) = otr.origin_z() {
+                    tr.set_origin_z(oz);
+                } else if other_sets_origin_xy {
+                    tr.clear_origin_z();
+                }
                 if otr.zoom_normal() { tr.set_zoom_normal(); }
                 else if let Some(z) = otr.zoom() { tr.set_zoom(z); }
 
@@ -10956,6 +10979,6 @@ const _: () = assert!(core::mem::size_of::<ColdBackground>() <= 72);
 const _: () = assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
 const _: () = assert!(core::mem::size_of::<ColdEffects>() <= 128);
 const _: () = assert!(core::mem::size_of::<ColdFilters>() <= 64);
-const _: () = assert!(core::mem::size_of::<ColdTransforms>() <= 96);
+const _: () = assert!(core::mem::size_of::<ColdTransforms>() <= 64);
 const _: () = assert!(core::mem::size_of::<ColdTextStrings>() <= 160);
 const _: () = assert!(core::mem::size_of::<IssStyle>() <= 192);

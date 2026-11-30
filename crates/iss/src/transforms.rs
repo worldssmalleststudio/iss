@@ -162,6 +162,16 @@ impl Mat4 {
             m[12], m[13], m[15],
         ])
     }
+
+    /// Determinant of the upper-left 3x3 linear submatrix (positive for proper 3D rotations/scales,
+    /// negative for mirror reflections such as `scaleX(-1)` / `-scale-x-100`).
+    #[inline]
+    pub fn linear_det3(self) -> f32 {
+        let m = self.0;
+        m[0] * (m[5] * m[10] - m[6] * m[9])
+            - m[1] * (m[4] * m[10] - m[6] * m[8])
+            + m[2] * (m[4] * m[9] - m[5] * m[8])
+    }
 }
 
 /// Row-major 3x3 2D projective homography matrix.
@@ -169,6 +179,24 @@ impl Mat4 {
 pub(crate) struct Mat3(pub [f32; 9]);
 
 impl Mat3 {
+    #[cfg(feature = "tiny-skia")]
+    #[inline]
+    pub fn mul(self, rhs: Self) -> Self {
+        let a = self.0;
+        let b = rhs.0;
+        Self([
+            a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+            a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+            a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+            a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+            a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+            a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+            a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+            a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+            a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
+        ])
+    }
+
     #[inline]
     pub fn project(self, x: f32, y: f32) -> Option<(f32, f32, f32)> {
         let m = self.0;
@@ -206,9 +234,15 @@ impl Mat3 {
     }
 
     /// Returns `true` if the transformed quad at center `(cx, cy)` faces away from the viewer
-    /// (negative signed screen-space area / backface).
+    /// per W3C CSS Transforms Level 2 & Blink `IsBackFaceVisible`:
+    /// accounts for both 3D perspective foreshortening and 2D mirror reflections (`scaleX(-1)`
+    /// flips screen chirality without turning the backface toward the viewer, whereas
+    /// `rotateY(180deg)` or `scaleX(-1) rotateY(180deg)` does).
     #[inline]
-    pub fn is_backface_at(self, cx: f32, cy: f32) -> bool {
+    pub fn is_backface_at(self, cx: f32, cy: f32, local_det3: f32) -> bool {
+        if local_det3.abs() < 1e-8 {
+            return true;
+        }
         let Some((x0, y0, w0)) = self.project(cx, cy) else {
             return true;
         };
@@ -222,7 +256,32 @@ impl Mat3 {
             return true;
         }
         let cross = (xx - x0) * (yy - y0) - (xy - y0) * (yx - x0);
-        cross <= 1e-6
+        // Divide out chirality sign of the pre-perspective 3x3 linear transform so 2D mirror
+        // reflections (`-scale-x-100`) remain visible while true 3D backfaces (`rotate-y-180`)
+        // are culled, matching Chromium/Blink 1:1.
+        let oriented = if local_det3 < 0.0 { -cross } else { cross };
+        oriented <= 1e-6
+    }
+
+    /// Returns `Some([a00, a01, a02, a10, a11, a12])` when this homography is purely 2D affine
+    /// (`m[6] == 0`, `m[7] == 0`), normalized by `m[8]` so warp inner loops are division-free.
+    #[cfg(feature = "tiny-skia")]
+    #[inline]
+    pub fn as_affine_2d(self) -> Option<[f32; 6]> {
+        let m = self.0;
+        if m[6].abs() < 1e-6 && m[7].abs() < 1e-6 && m[8].abs() >= 1e-6 {
+            let inv_w = 1.0 / m[8];
+            Some([
+                m[0] * inv_w,
+                m[1] * inv_w,
+                m[2] * inv_w,
+                m[3] * inv_w,
+                m[4] * inv_w,
+                m[5] * inv_w,
+            ])
+        } else {
+            None
+        }
     }
 
     /// Returns `Some((dx, dy))` when this homography is a pure 2D translation (no rotation/scale/skew/perspective).
@@ -378,7 +437,15 @@ fn parse_arbitrary_transform_matrix(raw: &str, bounds: Rectangle) -> Mat4 {
         if i < bytes.len() && bytes[i] == b')' {
             i += 1;
         }
-        let args: Vec<&str> = args_str.split(',').map(str::trim).collect();
+        let mut args_buf = [""; 16];
+        let mut arg_len = 0usize;
+        for part in args_str.split(',') {
+            if arg_len < args_buf.len() {
+                args_buf[arg_len] = part.trim();
+                arg_len += 1;
+            }
+        }
+        let args = &args_buf[..arg_len];
         let step = match name {
             "translate" => {
                 let tx = args.first().and_then(|a| parse_css_len(a, bounds.width)).unwrap_or(0.0);
@@ -456,8 +523,17 @@ fn parse_arbitrary_transform_matrix(raw: &str, bounds: Rectangle) -> Mat4 {
                 Mat4::perspective(d)
             }
             "matrix" if args.len() == 6 => {
-                let v: Vec<f32> = args.iter().filter_map(|a| a.parse::<f32>().ok()).collect();
-                if v.len() == 6 {
+                let mut v = [0.0f32; 6];
+                let mut ok = true;
+                for (slot, a) in v.iter_mut().zip(args.iter()) {
+                    if let Ok(x) = a.parse::<f32>() {
+                        *slot = x;
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
                     Mat4([
                         v[0], v[2], 0.0, v[4], //
                         v[1], v[3], 0.0, v[5], //
@@ -469,8 +545,17 @@ fn parse_arbitrary_transform_matrix(raw: &str, bounds: Rectangle) -> Mat4 {
                 }
             }
             "matrix3d" if args.len() == 16 => {
-                let v: Vec<f32> = args.iter().filter_map(|a| a.parse::<f32>().ok()).collect();
-                if v.len() == 16 {
+                let mut v = [0.0f32; 16];
+                let mut ok = true;
+                for (slot, a) in v.iter_mut().zip(args.iter()) {
+                    if let Ok(x) = a.parse::<f32>() {
+                        *slot = x;
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
                     // CSS matrix3d is column-major -> transpose to row-major
                     Mat4([
                         v[0], v[4], v[8], v[12], //
@@ -490,13 +575,14 @@ fn parse_arbitrary_transform_matrix(raw: &str, bounds: Rectangle) -> Mat4 {
 }
 
 /// Composes the exact CSS Transforms Level 2 screen-space 4x4 matrix for an element:
-/// `M_parent_perspective * T(origin) * translate * rotate * scale * transform * T(-origin)`.
+/// `M_parent_perspective * T(origin) * translate * rotate * scale * transform * T(-origin)`,
+/// returning `(full_matrix, pre_perspective_linear_det3)`.
 pub(crate) fn compose_screen_matrix(
     tr: &ColdTransforms,
     arbitrary_raw: Option<&str>,
     bounds: Rectangle,
     parent_persp: Option<PerspectiveCtx>,
-) -> Mat4 {
+) -> (Mat4, f32) {
     let ox = bounds.x
         + resolve_bg_coord(tr.origin_x().unwrap_or(BgCoord::Percent(50.0)), bounds.width);
     let oy = bounds.y
@@ -565,18 +651,20 @@ pub(crate) fn compose_screen_matrix(
         }
     }
 
-    // 5. Reverse origin shift
+    // 5. Reverse origin shift (pre-perspective local 4x4 matrix)
     m = m.mul(Mat4::translate(-ox, -oy, -oz));
+    let local_det3 = m.linear_det3();
 
     // 6. Apply parent `perspective` around parent's `perspective-origin`
-    if let Some(p) = parent_persp {
+    let full = if let Some(p) = parent_persp {
         let p_mat = Mat4::translate(p.ox, p.oy, 0.0)
             .mul(Mat4::perspective(p.d))
             .mul(Mat4::translate(-p.ox, -p.oy, 0.0));
         p_mat.mul(m)
     } else {
         m
-    }
+    };
+    (full, local_det3)
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -584,6 +672,7 @@ pub(crate) fn compose_screen_matrix(
 struct TransformsScratch {
     pm_bytes: Vec<u8>,
     clip_mask_cache: Vec<tiny_skia::Mask>,
+    renderer_pool: Vec<iced_tiny_skia::Renderer>,
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -617,6 +706,28 @@ impl TransformsScratch {
         }
         self.clip_mask_cache.push(mask);
     }
+
+    fn take_renderer(
+        &mut self,
+        default_font: iced::Font,
+        default_size: iced::Pixels,
+    ) -> iced_tiny_skia::Renderer {
+        use iced::advanced::Renderer as _;
+        if let Some(mut r) = self.renderer_pool.pop() {
+            r.clear();
+            r
+        } else {
+            iced_tiny_skia::Renderer::new(default_font, default_size)
+        }
+    }
+
+    fn recycle_renderer(&mut self, mut r: iced_tiny_skia::Renderer) {
+        use iced::advanced::Renderer as _;
+        r.clear();
+        if self.renderer_pool.len() < 4 {
+            self.renderer_pool.push(r);
+        }
+    }
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -635,19 +746,51 @@ fn sample_bilinear_bgra_premul(src: &[u8], w: isize, h: isize, fx: f32, fy: f32)
     let y0 = gy.floor() as isize;
     let tx = gx - (x0 as f32);
     let ty = gy - (y0 as f32);
+    let inv_tx = 1.0 - tx;
+    let inv_ty = 1.0 - ty;
+    let w00 = inv_tx * inv_ty;
+    let w10 = tx * inv_ty;
+    let w01 = inv_tx * ty;
+    let w11 = tx * ty;
+
+    const INV255: f32 = 1.0 / 255.0;
+
+    // Fast interior path: all 4 neighbors strictly in-bounds (1 branch instead of 4).
+    if x0 >= 0 && y0 >= 0 && x0 + 1 < w && y0 + 1 < h {
+        let wu = w as usize;
+        let row0 = (y0 as usize * wu + x0 as usize) * 4;
+        let row1 = row0 + wu * 4;
+        let r = f32::from(src[row0 + 2]) * w00
+            + f32::from(src[row0 + 6]) * w10
+            + f32::from(src[row1 + 2]) * w01
+            + f32::from(src[row1 + 6]) * w11;
+        let g = f32::from(src[row0 + 1]) * w00
+            + f32::from(src[row0 + 5]) * w10
+            + f32::from(src[row1 + 1]) * w01
+            + f32::from(src[row1 + 5]) * w11;
+        let b = f32::from(src[row0]) * w00
+            + f32::from(src[row0 + 4]) * w10
+            + f32::from(src[row1]) * w01
+            + f32::from(src[row1 + 4]) * w11;
+        let a = f32::from(src[row0 + 3]) * w00
+            + f32::from(src[row0 + 7]) * w10
+            + f32::from(src[row1 + 3]) * w01
+            + f32::from(src[row1 + 7]) * w11;
+        return [r * INV255, g * INV255, b * INV255, a * INV255];
+    }
+
     let x1 = x0 + 1;
     let y1 = y0 + 1;
-
     let fetch = |x: isize, y: isize| -> [f32; 4] {
         if x < 0 || y < 0 || x >= w || y >= h {
             return [0.0; 4];
         }
         let base = ((y * w + x) as usize) * 4;
         [
-            f32::from(src[base + 2]) * (1.0 / 255.0), // R
-            f32::from(src[base + 1]) * (1.0 / 255.0), // G
-            f32::from(src[base]) * (1.0 / 255.0),     // B
-            f32::from(src[base + 3]) * (1.0 / 255.0), // A
+            f32::from(src[base + 2]) * INV255,
+            f32::from(src[base + 1]) * INV255,
+            f32::from(src[base]) * INV255,
+            f32::from(src[base + 3]) * INV255,
         ]
     };
 
@@ -655,11 +798,6 @@ fn sample_bilinear_bgra_premul(src: &[u8], w: isize, h: isize, fx: f32, fy: f32)
     let c10 = fetch(x1, y0);
     let c01 = fetch(x0, y1);
     let c11 = fetch(x1, y1);
-
-    let w00 = (1.0 - tx) * (1.0 - ty);
-    let w10 = tx * (1.0 - ty);
-    let w01 = (1.0 - tx) * ty;
-    let w11 = tx * ty;
 
     [
         c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11,
@@ -669,9 +807,177 @@ fn sample_bilinear_bgra_premul(src: &[u8], w: isize, h: isize, fx: f32, fy: f32)
     ]
 }
 
+/// Unpremultiplies and writes one RGBA8 destination pixel.
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn write_unpremul_pixel(out: &mut [u8], base: usize, acc: [f32; 4]) {
+    let a = acc[3].clamp(0.0, 1.0);
+    let out_a = (a * 255.0).round() as u8;
+    if out_a == 0 {
+        return;
+    }
+    let scale = 255.0 / a;
+    out[base] = (acc[0] * scale).round().clamp(0.0, 255.0) as u8;
+    out[base + 1] = (acc[1] * scale).round().clamp(0.0, 255.0) as u8;
+    out[base + 2] = (acc[2] * scale).round().clamp(0.0, 255.0) as u8;
+    out[base + 3] = out_a;
+}
+
+/// Warps premultiplied BGRA8 source pixmap `(cap_w, cap_h)` into RGBA8 destination `(dst_w, dst_h)`
+/// using pre-folded `h_pix = S(ss) * T(-src_x0, -src_y0) * H_inv`:
+/// - Uses a **division-free 2D affine fast path** with hoisted incremental stepping when `w == const`
+/// - Uses **hoisted incremental homogeneous stepping** (`u += du_dx, v += dv_dx, w += dw_dx`) for 3D perspective.
+#[cfg(feature = "tiny-skia")]
+#[allow(clippy::too_many_arguments)]
+fn warp_pixmap_into_rgba(
+    src: &[u8],
+    cap_w: u32,
+    cap_h: u32,
+    dst_x0: f32,
+    dst_y0: f32,
+    dst_w: u32,
+    dst_h: u32,
+    ss: u32,
+    h_pix: Mat3,
+) -> Vec<u8> {
+    let cw_i = cap_w as isize;
+    let ch_i = cap_h as isize;
+    let max_fx = (cw_i as f32) + 1.0;
+    let max_fy = (ch_i as f32) + 1.0;
+    let dw = dst_w as usize;
+    let dh = dst_h as usize;
+    let mut out = vec![0u8; dw * dh * 4];
+
+    if let Some([a00, a01, a02, a10, a11, a12]) = h_pix.as_affine_2d() {
+        // 2D Affine division-free fast path: zero divisions & zero matrix multiplies inside the scanline loop.
+        if ss == 2 {
+            let hx_fx = a00 * 0.5;
+            let hx_fy = a10 * 0.5;
+            let hy_fx = a01 * 0.5;
+            let hy_fy = a11 * 0.5;
+            let sx0 = dst_x0 + 0.25;
+            for py in 0..dh {
+                let sy = dst_y0 + (py as f32) + 0.25;
+                let mut fx = a00 * sx0 + a01 * sy + a02;
+                let mut fy = a10 * sx0 + a11 * sy + a12;
+                let row_off = py * dw;
+                for px in 0..dw {
+                    let mut acc = [0.0f32; 4];
+                    let pts = [
+                        (fx, fy),
+                        (fx + hx_fx, fy + hx_fy),
+                        (fx + hy_fx, fy + hy_fy),
+                        (fx + hx_fx + hy_fx, fy + hx_fy + hy_fy),
+                    ];
+                    for (px_f, py_f) in pts {
+                        if px_f >= -1.0 && py_f >= -1.0 && px_f <= max_fx && py_f <= max_fy {
+                            let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, px_f, py_f);
+                            acc[0] += c[0] * 0.25;
+                            acc[1] += c[1] * 0.25;
+                            acc[2] += c[2] * 0.25;
+                            acc[3] += c[3] * 0.25;
+                        }
+                    }
+                    write_unpremul_pixel(&mut out, (row_off + px) * 4, acc);
+                    fx += a00;
+                    fy += a10;
+                }
+            }
+        } else {
+            let sx0 = dst_x0 + 0.5;
+            for py in 0..dh {
+                let sy = dst_y0 + (py as f32) + 0.5;
+                let mut fx = a00 * sx0 + a01 * sy + a02;
+                let mut fy = a10 * sx0 + a11 * sy + a12;
+                let row_off = py * dw;
+                for px in 0..dw {
+                    if fx >= -1.0 && fy >= -1.0 && fx <= max_fx && fy <= max_fy {
+                        let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, fx, fy);
+                        write_unpremul_pixel(&mut out, (row_off + px) * 4, c);
+                    }
+                    fx += a00;
+                    fy += a10;
+                }
+            }
+        }
+        return out;
+    }
+
+    // 3D Projective path: hoisted incremental homogeneous scanline stepping (`u += du_dx, v += dv_dx, w += dw_dx`).
+    let hm = h_pix.0;
+    let (du_dx, du_dy, u_c) = (hm[0], hm[1], hm[2]);
+    let (dv_dx, dv_dy, v_c) = (hm[3], hm[4], hm[5]);
+    let (dw_dx, dw_dy, w_c) = (hm[6], hm[7], hm[8]);
+
+    if ss == 2 {
+        let (hx_u, hx_v, hx_w) = (du_dx * 0.5, dv_dx * 0.5, dw_dx * 0.5);
+        let (hy_u, hy_v, hy_w) = (du_dy * 0.5, dv_dy * 0.5, dw_dy * 0.5);
+        let sx0 = dst_x0 + 0.25;
+        for py in 0..dh {
+            let sy = dst_y0 + (py as f32) + 0.25;
+            let mut u = du_dx * sx0 + du_dy * sy + u_c;
+            let mut v = dv_dx * sx0 + dv_dy * sy + v_c;
+            let mut w = dw_dx * sx0 + dw_dy * sy + w_c;
+            let row_off = py * dw;
+            for px in 0..dw {
+                let mut acc = [0.0f32; 4];
+                let samples = [
+                    (u, v, w),
+                    (u + hx_u, v + hx_v, w + hx_w),
+                    (u + hy_u, v + hy_v, w + hy_w),
+                    (u + hx_u + hy_u, v + hx_v + hy_v, w + hx_w + hy_w),
+                ];
+                for (su, sv, sw) in samples {
+                    if sw.abs() < 1e-6 {
+                        continue;
+                    }
+                    let inv_w = 1.0 / sw;
+                    let fx = su * inv_w;
+                    let fy = sv * inv_w;
+                    if fx >= -1.0 && fy >= -1.0 && fx <= max_fx && fy <= max_fy {
+                        let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, fx, fy);
+                        acc[0] += c[0] * 0.25;
+                        acc[1] += c[1] * 0.25;
+                        acc[2] += c[2] * 0.25;
+                        acc[3] += c[3] * 0.25;
+                    }
+                }
+                write_unpremul_pixel(&mut out, (row_off + px) * 4, acc);
+                u += du_dx;
+                v += dv_dx;
+                w += dw_dx;
+            }
+        }
+    } else {
+        let sx0 = dst_x0 + 0.5;
+        for py in 0..dh {
+            let sy = dst_y0 + (py as f32) + 0.5;
+            let mut u = du_dx * sx0 + du_dy * sy + u_c;
+            let mut v = dv_dx * sx0 + dv_dy * sy + v_c;
+            let mut w = dw_dx * sx0 + dw_dy * sy + w_c;
+            let row_off = py * dw;
+            for px in 0..dw {
+                if w.abs() >= 1e-6 {
+                    let inv_w = 1.0 / w;
+                    let fx = u * inv_w;
+                    let fy = v * inv_w;
+                    if fx >= -1.0 && fy >= -1.0 && fx <= max_fx && fy <= max_fy {
+                        let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, fx, fy);
+                        write_unpremul_pixel(&mut out, (row_off + px) * 4, c);
+                    }
+                }
+                u += du_dx;
+                v += dv_dx;
+                w += dw_dx;
+            }
+        }
+    }
+    out
+}
+
 /// Captures an element subtree and renders it through its composed 2D/3D projective transform
-/// matrix (with `backface-hidden` culling, bilinear inverse projective warp, and 2x supersampling
-/// for rotated/scaled/3D elements).
+/// matrix (with `backface-hidden` culling, division-free affine fast path + incremental projective
+/// warp, and 2x supersampling for rotated/scaled/3D elements).
 ///
 /// Returns `true` when handled (either culled or rendered); returns `false` on non-`tiny-skia`
 /// (`wgpu`) backends when the caller should fall back to normal drawing.
@@ -688,12 +994,17 @@ where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     let parent_persp = current_perspective();
-    let m = compose_screen_matrix(tr, arbitrary_raw, bounds, parent_persp);
+    let (m, local_det3) = compose_screen_matrix(tr, arbitrary_raw, bounds, parent_persp);
     let h = m.planar_homography();
 
-    // `backface-hidden` culling works on ALL backends (tiny-skia AND wgpu)!
+    // `backface-hidden` culling works on ALL backends (tiny-skia AND wgpu), matching Chromium
+    // for both 3D flips (`rotate-y-180` -> hidden) and 2D mirror scales (`-scale-x-100` -> visible).
     if tr.backface_visibility() == Some(BackfaceVisibility::Hidden)
-        && h.is_backface_at(bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5)
+        && h.is_backface_at(
+            bounds.x + bounds.width * 0.5,
+            bounds.y + bounds.height * 0.5,
+            local_det3,
+        )
     {
         return true;
     }
@@ -718,9 +1029,13 @@ where
             return true;
         }
 
-        if crate::effects::downcast_skia_mut(renderer).is_none() {
-            return false;
-        }
+        let (default_font, default_size) = {
+            use iced::advanced::text::Renderer as _;
+            let Some(skia) = crate::effects::downcast_skia_mut(renderer) else {
+                return false;
+            };
+            (skia.default_font(), skia.default_size())
+        };
 
         let Some(h_inv) = h.inverse() else {
             return true;
@@ -783,8 +1098,8 @@ where
         let cap_w = src_w * ss;
         let cap_h = src_h * ss;
 
-        let mut offscreen =
-            iced_tiny_skia::Renderer::new(iced::Font::with_name("Inter"), iced::Pixels(16.0));
+        let mut offscreen = TRANSFORMS_SCRATCH
+            .with(|sc_cell| sc_cell.borrow_mut().take_renderer(default_font, default_size));
         let local_vp = Rectangle {
             x: 0.0,
             y: 0.0,
@@ -821,6 +1136,15 @@ where
             std::mem::swap(skia, &mut offscreen);
         }
 
+        // Pre-fold `S(ss) * T(-src_x0, -src_y0)` directly into `h_inv` once before scanlines.
+        let ss_f = ss as f32;
+        let src_to_pix = Mat3([
+            ss_f, 0.0, -src_x0 * ss_f, //
+            0.0, ss_f, -src_y0 * ss_f, //
+            0.0, 0.0, 1.0,
+        ]);
+        let h_pix = src_to_pix.mul(h_inv);
+
         let rgba = TRANSFORMS_SCRATCH.with(|sc_cell| {
             let mut sc = sc_cell.borrow_mut();
             let mut clip_mask = sc.take_clip_mask(cap_w, cap_h)?;
@@ -840,81 +1164,12 @@ where
                 &[] as &[&str],
             );
             sc.recycle_clip_mask(clip_mask);
+            sc.recycle_renderer(offscreen);
 
             let src = &sc.pm_bytes[..byte_len];
-            let cw_i = cap_w as isize;
-            let ch_i = cap_h as isize;
-            let ss_f = ss as f32;
-            let dw = dst_w as usize;
-            let dh = dst_h as usize;
-            let mut out = vec![0u8; dw * dh * 4];
-
-            // 2x2 subpixel supersampling inside each destination pixel when `ss == 2` for smooth
-            // anti-aliased edges matching Chromium's vector/quad rasterizer.
-            let hm = h_inv.0;
-            for py in 0..dh {
-                let sy_base = dst_y0 + py as f32;
-                let row_off = py * dw;
-                for px in 0..dw {
-                    let sx_base = dst_x0 + px as f32;
-                    let mut acc = [0.0f32; 4];
-                    if ss == 2 {
-                        const OFFSETS: [(f32, f32); 4] = [
-                            (0.25, 0.25),
-                            (0.75, 0.25),
-                            (0.25, 0.75),
-                            (0.75, 0.75),
-                        ];
-                        for (ox, oy) in OFFSETS {
-                            let sx = sx_base + ox;
-                            let sy = sy_base + oy;
-                            let w = hm[6] * sx + hm[7] * sy + hm[8];
-                            if w.abs() < 1e-6 {
-                                continue;
-                            }
-                            let inv_w = 1.0 / w;
-                            let ux = (hm[0] * sx + hm[1] * sy + hm[2]) * inv_w;
-                            let uy = (hm[3] * sx + hm[4] * sy + hm[5]) * inv_w;
-                            let fx = (ux - src_x0) * ss_f;
-                            let fy = (uy - src_y0) * ss_f;
-                            if fx < -1.0 || fy < -1.0 || fx > (cw_i as f32) + 1.0 || fy > (ch_i as f32) + 1.0 {
-                                continue;
-                            }
-                            let c = sample_bilinear_bgra_premul(src, cw_i, ch_i, fx, fy);
-                            acc[0] += c[0] * 0.25;
-                            acc[1] += c[1] * 0.25;
-                            acc[2] += c[2] * 0.25;
-                            acc[3] += c[3] * 0.25;
-                        }
-                    } else {
-                        let sx = sx_base + 0.5;
-                        let sy = sy_base + 0.5;
-                        let w = hm[6] * sx + hm[7] * sy + hm[8];
-                        if w.abs() >= 1e-6 {
-                            let inv_w = 1.0 / w;
-                            let ux = (hm[0] * sx + hm[1] * sy + hm[2]) * inv_w;
-                            let uy = (hm[3] * sx + hm[4] * sy + hm[5]) * inv_w;
-                            let fx = ux - src_x0;
-                            let fy = uy - src_y0;
-                            if fx >= -1.0 && fy >= -1.0 && fx <= (cw_i as f32) + 1.0 && fy <= (ch_i as f32) + 1.0 {
-                                acc = sample_bilinear_bgra_premul(src, cw_i, ch_i, fx, fy);
-                            }
-                        }
-                    }
-                    let a = acc[3].clamp(0.0, 1.0);
-                    let out_a = (a * 255.0).round() as u8;
-                    if out_a == 0 {
-                        continue;
-                    }
-                    let inv_a = 1.0 / a;
-                    let base = (row_off + px) * 4;
-                    out[base] = (acc[0] * inv_a * 255.0).round().clamp(0.0, 255.0) as u8;
-                    out[base + 1] = (acc[1] * inv_a * 255.0).round().clamp(0.0, 255.0) as u8;
-                    out[base + 2] = (acc[2] * inv_a * 255.0).round().clamp(0.0, 255.0) as u8;
-                    out[base + 3] = out_a;
-                }
-            }
-            Some(out)
+            Some(warp_pixmap_into_rgba(
+                src, cap_w, cap_h, dst_x0, dst_y0, dst_w, dst_h, ss, h_pix,
+            ))
         });
 
         if let Some(rgba) = rgba {
@@ -957,17 +1212,21 @@ where
     }
     #[cfg(feature = "tiny-skia")]
     {
-        if crate::effects::downcast_skia_mut(renderer).is_none() {
-            return false;
-        }
+        let (default_font, default_size) = {
+            use iced::advanced::text::Renderer as _;
+            let Some(skia) = crate::effects::downcast_skia_mut(renderer) else {
+                return false;
+            };
+            (skia.default_font(), skia.default_size())
+        };
         let phys_w = (unzoomed_bounds.width * zoom).round().clamp(0.0, 2048.0) as u32;
         let phys_h = (unzoomed_bounds.height * zoom).round().clamp(0.0, 2048.0) as u32;
         if phys_w == 0 || phys_h == 0 {
             return true;
         }
 
-        let mut offscreen =
-            iced_tiny_skia::Renderer::new(iced::Font::with_name("Inter"), iced::Pixels(16.0));
+        let mut offscreen = TRANSFORMS_SCRATCH
+            .with(|sc_cell| sc_cell.borrow_mut().take_renderer(default_font, default_size));
         let local_vp = Rectangle {
             x: 0.0,
             y: 0.0,
@@ -1015,6 +1274,7 @@ where
                 &[] as &[&str],
             );
             sc.recycle_clip_mask(clip_mask);
+            sc.recycle_renderer(offscreen);
 
             let src = &sc.pm_bytes[..byte_len];
             let mut out = vec![0u8; byte_len];
@@ -1059,5 +1319,100 @@ where
     {
         let _ = (renderer, unzoomed_bounds, zoom, draw_fn);
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backface_visibility_handles_negative_scales_and_3d_flips() {
+        let bounds = Rectangle {
+            x: 10.0,
+            y: 20.0,
+            width: 80.0,
+            height: 60.0,
+        };
+        let cx = bounds.x + bounds.width * 0.5;
+        let cy = bounds.y + bounds.height * 0.5;
+        let persp = Some(PerspectiveCtx {
+            ox: cx,
+            oy: cy,
+            d: 500.0,
+        });
+
+        // 1. Identity -> front-facing (visible)
+        let tr_id = ColdTransforms::EMPTY;
+        let (m, d) = compose_screen_matrix(&tr_id, None, bounds, persp);
+        assert!(!m.planar_homography().is_backface_at(cx, cy, d));
+
+        // 2. 2D negative scale mirror flip (`-scale-x-100`) -> visible (matches Chromium!)
+        let mut tr_flip_x = ColdTransforms::EMPTY;
+        tr_flip_x.set_scale_x(-1.0);
+        let (m, d) = compose_screen_matrix(&tr_flip_x, None, bounds, persp);
+        assert!(d < 0.0);
+        assert!(
+            !m.planar_homography().is_backface_at(cx, cy, d),
+            "-scale-x-100 must stay visible under backface-hidden"
+        );
+
+        // 3. Double negative scale (`-scale-100`) -> visible
+        let mut tr_flip_xy = ColdTransforms::EMPTY;
+        tr_flip_xy.set_scale(-1.0);
+        let (m, d) = compose_screen_matrix(&tr_flip_xy, None, bounds, persp);
+        assert!(d > 0.0);
+        assert!(!m.planar_homography().is_backface_at(cx, cy, d));
+
+        // 4. 3D `rotate-y-180` -> backface (culled)
+        let mut tr_ry = ColdTransforms::EMPTY;
+        tr_ry.set_rotate_y(180.0);
+        let (m, d) = compose_screen_matrix(&tr_ry, None, bounds, persp);
+        assert!(
+            m.planar_homography().is_backface_at(cx, cy, d),
+            "rotate-y-180 must be culled under backface-hidden"
+        );
+
+        // 5. Combined `-scale-x-100 rotate-y-180` -> backface (culled, matches Chromium!)
+        let mut tr_both = ColdTransforms::EMPTY;
+        tr_both.set_scale_x(-1.0);
+        tr_both.set_rotate_y(180.0);
+        let (m, d) = compose_screen_matrix(&tr_both, None, bounds, persp);
+        assert!(
+            m.planar_homography().is_backface_at(cx, cy, d),
+            "-scale-x-100 + rotate-y-180 must be culled under backface-hidden"
+        );
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    #[test]
+    fn transforms_scratch_reuses_buffers_zero_alloc_after_warmup() {
+        let mut sc = TransformsScratch::default();
+        // Warmup
+        {
+            let m = sc.take_clip_mask(64, 64).unwrap();
+            let _ = sc.borrow_pixmap_bytes(64, 64).unwrap();
+            let r = sc.take_renderer(iced::Font::DEFAULT, iced::Pixels(16.0));
+            sc.recycle_clip_mask(m);
+            sc.recycle_renderer(r);
+        }
+        let pm_cap = sc.pm_bytes.capacity();
+        let pm_ptr = sc.pm_bytes.as_ptr();
+        let mask_cap = sc.clip_mask_cache.capacity();
+        let rend_cap = sc.renderer_pool.capacity();
+
+        // Repeated frames perform 0 reallocations
+        for _ in 0..8 {
+            let m = sc.take_clip_mask(64, 64).unwrap();
+            let slice = sc.borrow_pixmap_bytes(64, 64).unwrap();
+            assert_eq!(slice.len(), 64 * 64 * 4);
+            let r = sc.take_renderer(iced::Font::DEFAULT, iced::Pixels(16.0));
+            sc.recycle_clip_mask(m);
+            sc.recycle_renderer(r);
+        }
+        assert_eq!(sc.pm_bytes.capacity(), pm_cap);
+        assert_eq!(sc.pm_bytes.as_ptr(), pm_ptr);
+        assert_eq!(sc.clip_mask_cache.capacity(), mask_cap);
+        assert_eq!(sc.renderer_pool.capacity(), rend_cap);
     }
 }

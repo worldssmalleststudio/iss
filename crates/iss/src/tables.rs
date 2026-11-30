@@ -110,6 +110,7 @@ pub struct IssTableRow<'a, Message, Theme, Renderer> {
     text_color: Option<Color>,
     border_widths: [f32; 4],
     border_colors: [Color; 4],
+    border_style: BorderStyle,
 }
 
 impl<'a, Message, Theme, Renderer> IssTableRow<'a, Message, Theme, Renderer> {
@@ -142,6 +143,88 @@ impl<'a, Message, Theme, Renderer> IssTableRow<'a, Message, Theme, Renderer> {
             text_color: style.text_color().map(to_iced_color),
             border_widths,
             border_colors,
+            border_style,
+        }
+    }
+}
+
+/// Resolved collapsed border segment per CSS 2.1 Section 17.6.2.1 conflict resolution.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CollapsedBorder {
+    width: f32,
+    color: Color,
+    style: BorderStyle,
+}
+
+impl Default for CollapsedBorder {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl CollapsedBorder {
+    const NONE: Self = Self {
+        width: 0.0,
+        color: Color::TRANSPARENT,
+        style: BorderStyle::None,
+    };
+
+    const HIDDEN: Self = Self {
+        width: 0.0,
+        color: Color::TRANSPARENT,
+        style: BorderStyle::Hidden,
+    };
+
+    #[inline]
+    const fn style_rank(s: BorderStyle) -> u8 {
+        match s {
+            BorderStyle::Double => 4,
+            BorderStyle::Solid => 3,
+            BorderStyle::Dashed => 2,
+            BorderStyle::Dotted => 1,
+            BorderStyle::None | BorderStyle::Hidden => 0,
+        }
+    }
+
+    /// Resolves two competing borders on a shared collapsed seam per CSS 2.1 Section 17.6.2.1:
+    /// 1. `hidden` suppresses the seam unconditionally.
+    /// 2. `none` has lowest priority.
+    /// 3. Wider border wins.
+    /// 4. On equal width: `double > solid > dashed > dotted`.
+    /// 5. On equal width and style: `a` (earlier / higher-origin element: cell > row > table) wins.
+    #[inline]
+    fn resolve(a: Self, b: Self) -> Self {
+        if a.style == BorderStyle::Hidden || b.style == BorderStyle::Hidden {
+            return Self::HIDDEN;
+        }
+        let a_active = a.style != BorderStyle::None && a.width > 0.0;
+        let b_active = b.style != BorderStyle::None && b.width > 0.0;
+        match (a_active, b_active) {
+            (false, false) => Self::NONE,
+            (true, false) => a,
+            (false, true) => b,
+            (true, true) => {
+                if b.width > a.width + 1e-4 {
+                    b
+                } else if a.width > b.width + 1e-4 {
+                    a
+                } else if Self::style_rank(b.style) > Self::style_rank(a.style) {
+                    b
+                } else {
+                    a
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn from_edge(width: f32, color: Color, style: BorderStyle) -> Self {
+        if style == BorderStyle::Hidden {
+            Self::HIDDEN
+        } else if style == BorderStyle::None || width <= 0.0 {
+            Self::NONE
+        } else {
+            Self { width, color, style }
         }
     }
 }
@@ -175,7 +258,8 @@ impl<'a, Message, Theme, Renderer> IssTableCaption<'a, Message, Theme, Renderer>
     }
 }
 
-/// Cached per-layout solved table geometry stored inside the widget `Tree` state.
+/// Cached per-layout solved table geometry & reusable scratch buffers stored inside the widget `Tree` state
+/// so `draw()` performs zero heap allocations and repeated `layout()` passes reuse existing capacities.
 #[derive(Debug, Clone, Default)]
 struct TableLayoutState {
     num_cols: usize,
@@ -190,12 +274,20 @@ struct TableLayoutState {
     col_widths: Vec<f32>,
     /// Solved row heights.
     row_heights: Vec<f32>,
-    /// Vertical collapsed border widths & colors (`len = num_cols + 1`, collapse mode only).
-    v_borders: Vec<(f32, Color)>,
-    /// Horizontal collapsed border widths & colors (`len = num_rows + 1`, collapse mode only).
-    h_borders: Vec<(f32, Color)>,
+    /// Grid-relative column x offsets (`len = num_cols`), cached for zero-alloc `draw()`.
+    col_x: Vec<f32>,
+    /// Grid-relative row y offsets (`len = num_rows`), cached for zero-alloc `draw()`.
+    row_y: Vec<f32>,
+    /// Vertical collapsed borders (`len = num_cols + 1`, collapse mode only).
+    v_borders: Vec<CollapsedBorder>,
+    /// Horizontal collapsed borders (`len = num_rows + 1`, collapse mode only).
+    h_borders: Vec<CollapsedBorder>,
     /// Caption box rect relative to `IssTable` bounds (if caption present).
     caption_rect: Option<Rectangle>,
+    /// Reusable layout scratch buffers (zero realloc after warmup).
+    scratch_explicit: Vec<Option<f32>>,
+    scratch_max_w: Vec<f32>,
+    scratch_min_w: Vec<f32>,
 }
 
 /// Real Iced HTML-parity table widget (`<table>`) supporting `table-auto`, `table-fixed`,
@@ -292,80 +384,127 @@ impl<'a, Message, Theme, Renderer> IssTable<'a, Message, Theme, Renderer> {
         self.rows.iter().map(|r| r.cells.len()).max().unwrap_or(0)
     }
 
-    /// Resolves a conflicting collapsed border pair `(w_a, col_a)` vs `(w_b, col_b)`:
-    /// wider border wins; on equal width, the first (higher-precedence) border wins.
-    #[inline]
-    fn pick_border(a: (f32, Color), b: (f32, Color)) -> (f32, Color) {
-        if b.0 > a.0 + 1e-4 {
-            b
-        } else if a.0 > 0.0 {
-            a
-        } else {
-            b
-        }
-    }
+    fn resolve_collapsed_borders_into(
+        &self,
+        num_rows: usize,
+        num_cols: usize,
+        v_borders: &mut Vec<CollapsedBorder>,
+        h_borders: &mut Vec<CollapsedBorder>,
+    ) {
+        v_borders.clear();
+        v_borders.resize(num_cols + 1, CollapsedBorder::NONE);
+        h_borders.clear();
+        h_borders.resize(num_rows + 1, CollapsedBorder::NONE);
 
-    #[allow(clippy::type_complexity)]
-    fn resolve_collapsed_borders(&self, num_rows: usize, num_cols: usize) -> (Vec<(f32, Color)>, Vec<(f32, Color)>) {
-        let mut v_borders = vec![(0.0f32, Color::TRANSPARENT); num_cols + 1];
-        let mut h_borders = vec![(0.0f32, Color::TRANSPARENT); num_rows + 1];
-
+        // 1. Cells have highest origin precedence in CSS 2.1 Section 17.6.2.1
         for (r_idx, row) in self.rows.iter().enumerate() {
             for (c_idx, cell) in row.cells.iter().enumerate() {
+                let st = cell.cfg.border_style;
                 let [bt, br, bb, bl] = cell.cfg.border_widths;
                 let [ct, cr, cb, cl] = cell.cfg.border_colors;
-                if bl > 0.0 {
-                    v_borders[c_idx] = Self::pick_border(v_borders[c_idx], (bl, cl));
+                let el = CollapsedBorder::from_edge(bl, cl, st);
+                let er = CollapsedBorder::from_edge(br, cr, st);
+                let et = CollapsedBorder::from_edge(bt, ct, st);
+                let eb = CollapsedBorder::from_edge(bb, cb, st);
+                if el != CollapsedBorder::NONE {
+                    v_borders[c_idx] = CollapsedBorder::resolve(v_borders[c_idx], el);
                 }
-                if br > 0.0 {
-                    v_borders[c_idx + 1] = Self::pick_border(v_borders[c_idx + 1], (br, cr));
+                if er != CollapsedBorder::NONE {
+                    v_borders[c_idx + 1] = CollapsedBorder::resolve(v_borders[c_idx + 1], er);
                 }
-                if bt > 0.0 {
-                    h_borders[r_idx] = Self::pick_border(h_borders[r_idx], (bt, ct));
+                if et != CollapsedBorder::NONE {
+                    h_borders[r_idx] = CollapsedBorder::resolve(h_borders[r_idx], et);
                 }
-                if bb > 0.0 {
-                    h_borders[r_idx + 1] = Self::pick_border(h_borders[r_idx + 1], (bb, cb));
+                if eb != CollapsedBorder::NONE {
+                    h_borders[r_idx + 1] = CollapsedBorder::resolve(h_borders[r_idx + 1], eb);
                 }
-            }
-            if row.border_widths[0] > 0.0 {
-                h_borders[r_idx] =
-                    Self::pick_border(h_borders[r_idx], (row.border_widths[0], row.border_colors[0]));
-            }
-            if row.border_widths[2] > 0.0 {
-                h_borders[r_idx + 1] = Self::pick_border(
-                    h_borders[r_idx + 1],
-                    (row.border_widths[2], row.border_colors[2]),
-                );
             }
         }
 
-        // Outer table borders participate on edges 0 and N
-        if num_cols > 0 {
-            if self.border_widths[3] > 0.0 {
-                v_borders[0] =
-                    Self::pick_border(v_borders[0], (self.border_widths[3], self.border_colors[3]));
+        // 2. Rows have second origin precedence
+        for (r_idx, row) in self.rows.iter().enumerate() {
+            let st = row.border_style;
+            let et = CollapsedBorder::from_edge(row.border_widths[0], row.border_colors[0], st);
+            let eb = CollapsedBorder::from_edge(row.border_widths[2], row.border_colors[2], st);
+            if et != CollapsedBorder::NONE {
+                h_borders[r_idx] = CollapsedBorder::resolve(h_borders[r_idx], et);
             }
-            if self.border_widths[1] > 0.0 {
-                v_borders[num_cols] = Self::pick_border(
-                    v_borders[num_cols],
-                    (self.border_widths[1], self.border_colors[1]),
-                );
+            if eb != CollapsedBorder::NONE {
+                h_borders[r_idx + 1] = CollapsedBorder::resolve(h_borders[r_idx + 1], eb);
+            }
+            if num_cols > 0 {
+                let el = CollapsedBorder::from_edge(row.border_widths[3], row.border_colors[3], st);
+                let er = CollapsedBorder::from_edge(row.border_widths[1], row.border_colors[1], st);
+                if el != CollapsedBorder::NONE {
+                    v_borders[0] = CollapsedBorder::resolve(v_borders[0], el);
+                }
+                if er != CollapsedBorder::NONE {
+                    v_borders[num_cols] = CollapsedBorder::resolve(v_borders[num_cols], er);
+                }
+            }
+        }
+
+        // 3. Outer table borders participate on edges 0 and N (lowest origin precedence)
+        let st = self.border_style;
+        if num_cols > 0 {
+            let el = CollapsedBorder::from_edge(self.border_widths[3], self.border_colors[3], st);
+            let er = CollapsedBorder::from_edge(self.border_widths[1], self.border_colors[1], st);
+            if el != CollapsedBorder::NONE {
+                v_borders[0] = CollapsedBorder::resolve(v_borders[0], el);
+            }
+            if er != CollapsedBorder::NONE {
+                v_borders[num_cols] = CollapsedBorder::resolve(v_borders[num_cols], er);
             }
         }
         if num_rows > 0 {
-            if self.border_widths[0] > 0.0 {
-                h_borders[0] =
-                    Self::pick_border(h_borders[0], (self.border_widths[0], self.border_colors[0]));
+            let et = CollapsedBorder::from_edge(self.border_widths[0], self.border_colors[0], st);
+            let eb = CollapsedBorder::from_edge(self.border_widths[2], self.border_colors[2], st);
+            if et != CollapsedBorder::NONE {
+                h_borders[0] = CollapsedBorder::resolve(h_borders[0], et);
             }
-            if self.border_widths[2] > 0.0 {
-                h_borders[num_rows] = Self::pick_border(
-                    h_borders[num_rows],
-                    (self.border_widths[2], self.border_colors[2]),
-                );
+            if eb != CollapsedBorder::NONE {
+                h_borders[num_rows] = CollapsedBorder::resolve(h_borders[num_rows], eb);
             }
         }
+    }
 
-        (v_borders, h_borders)
+    /// Snaps floating-point `table-auto` column widths to integer pixels summing to `target.round()`
+    /// via largest-remainder rounding (matching Blink `AutoTableLayout` pixel distribution).
+    fn snap_auto_columns_largest_remainder(col_widths: &mut [f32], target: f32) {
+        let n = col_widths.len();
+        if n == 0 {
+            return;
+        }
+        let target_i = target.round().max(0.0) as i32;
+        let mut sum_i = 0i32;
+        let mut fracs = [0.0f32; 64];
+        let mut used = [false; 64];
+        let cap = n.min(64);
+        for c in 0..n {
+            let fl = col_widths[c].floor().max(0.0);
+            if c < cap {
+                fracs[c] = col_widths[c] - fl;
+            }
+            col_widths[c] = fl;
+            sum_i += fl as i32;
+        }
+        let rem = (target_i - sum_i).max(0) as usize;
+        for _ in 0..rem.min(cap) {
+            let mut best_c = None;
+            let mut best_f = -1.0f32;
+            for c in 0..cap {
+                if !used[c] && fracs[c] > best_f {
+                    best_f = fracs[c];
+                    best_c = Some(c);
+                }
+            }
+            if let Some(c) = best_c {
+                col_widths[c] += 1.0;
+                used[c] = true;
+            } else {
+                break;
+            }
+        }
     }
 
     #[inline]
@@ -457,21 +596,30 @@ where
         let definite_table_w = Self::resolve_explicit_len(self.width, max_size.width);
         let collapse = self.border_collapse == BorderCollapse::Collapse;
 
-        let (v_borders, h_borders) = if collapse {
-            self.resolve_collapsed_borders(num_rows, num_cols)
+        // Reuse TableLayoutState scratch Vecs in-place (zero Vec heap allocs after first layout).
+        let mut st = std::mem::take(tree.state.downcast_mut::<TableLayoutState>());
+
+        if collapse {
+            self.resolve_collapsed_borders_into(
+                num_rows,
+                num_cols,
+                &mut st.v_borders,
+                &mut st.h_borders,
+            );
         } else {
-            (Vec::new(), Vec::new())
-        };
+            st.v_borders.clear();
+            st.h_borders.clear();
+        }
 
         let horiz_chrome: f32 = if collapse {
-            v_borders.iter().map(|b| b.0).sum()
+            st.v_borders.iter().map(|b| b.width).sum()
         } else {
             self.border_widths[3]
                 + self.border_widths[1]
                 + self.spacing_x * ((num_cols + 1) as f32)
         };
         let vert_chrome: f32 = if collapse {
-            h_borders.iter().map(|b| b.0).sum()
+            st.h_borders.iter().map(|b| b.width).sum()
         } else {
             self.border_widths[0]
                 + self.border_widths[2]
@@ -481,28 +629,31 @@ where
         let target_table_w = definite_table_w.unwrap_or(max_size.width);
         let avail_cols_w = (target_table_w - horiz_chrome).max(0.0);
 
-        let mut col_widths = vec![0.0f32; num_cols];
+        st.col_widths.clear();
+        st.col_widths.resize(num_cols, 0.0);
         let base_idx = self.child_offset();
 
         if num_cols > 0 {
             if self.table_layout == TableLayout::Fixed && target_table_w.is_finite() {
                 // `table-fixed`: explicit widths from first row, remaining space split equally.
-                let mut explicit: Vec<Option<f32>> = vec![None; num_cols];
+                st.scratch_explicit.clear();
+                st.scratch_explicit.resize(num_cols, None);
                 if let Some(first_row) = self.rows.first() {
                     for (c, cell) in first_row.cells.iter().enumerate() {
                         if let Some(ew) = Self::resolve_explicit_len(cell.cfg.width, avail_cols_w) {
                             let cw = if collapse {
-                                (ew - (v_borders[c].0 + v_borders[c + 1].0) * 0.5).max(0.0)
+                                (ew - (st.v_borders[c].width + st.v_borders[c + 1].width) * 0.5)
+                                    .max(0.0)
                             } else {
                                 ew
                             };
-                            explicit[c] = Some(cw);
+                            st.scratch_explicit[c] = Some(cw);
                         }
                     }
                 }
                 let mut used = 0.0f32;
                 let mut auto_count = 0usize;
-                for ew in &explicit {
+                for ew in &st.scratch_explicit {
                     if let Some(w) = ew {
                         used += *w;
                     } else {
@@ -516,12 +667,12 @@ where
                     0.0
                 };
                 for c in 0..num_cols {
-                    col_widths[c] = explicit[c].unwrap_or(each);
+                    st.col_widths[c] = st.scratch_explicit[c].unwrap_or(each);
                 }
                 // Snap columns cleanly to integer pixels via cumulative rounding matching Blink.
                 let mut prev_end = 0.0f32;
                 let mut running = 0.0f32;
-                for (c, w) in col_widths.iter_mut().enumerate() {
+                for (c, w) in st.col_widths.iter_mut().enumerate() {
                     running += *w;
                     let end = if c + 1 == num_cols {
                         avail_cols_w.round()
@@ -533,9 +684,12 @@ where
                 }
             } else {
                 // `table-auto`: measure natural max-content & min-content width of every column.
-                let mut max_w = vec![0.0f32; num_cols];
-                let mut min_w = vec![0.0f32; num_cols];
-                let mut explicit_w: Vec<Option<f32>> = vec![None; num_cols];
+                st.scratch_max_w.clear();
+                st.scratch_max_w.resize(num_cols, 0.0);
+                st.scratch_min_w.clear();
+                st.scratch_min_w.resize(num_cols, 0.0);
+                st.scratch_explicit.clear();
+                st.scratch_explicit.resize(num_cols, None);
                 let mut idx = base_idx;
                 for row in &self.rows {
                     for (c, cell) in row.cells.iter().enumerate() {
@@ -552,8 +706,8 @@ where
                             &probe_max,
                         );
                         let nat = n_max.size().width.ceil() + cell_pad_x + cell_bw_x;
-                        if nat > max_w[c] {
-                            max_w[c] = nat;
+                        if nat > st.scratch_max_w[c] {
+                            st.scratch_max_w[c] = nat;
                         }
                         let probe_min = layout::Limits::new(Size::ZERO, Size::new(1.0, 10000.0));
                         let n_min = cell.content.as_widget().layout(
@@ -562,28 +716,28 @@ where
                             &probe_min,
                         );
                         let mn = n_min.size().width.ceil() + cell_pad_x + cell_bw_x;
-                        if mn > min_w[c] {
-                            min_w[c] = mn;
+                        if mn > st.scratch_min_w[c] {
+                            st.scratch_min_w[c] = mn;
                         }
-                        if explicit_w[c].is_none() {
+                        if st.scratch_explicit[c].is_none() {
                             if let Some(ew) =
                                 Self::resolve_explicit_len(cell.cfg.width, avail_cols_w)
                             {
-                                explicit_w[c] = Some(ew);
+                                st.scratch_explicit[c] = Some(ew);
                             }
                         }
                         idx += 1;
                     }
                 }
                 for c in 0..num_cols {
-                    if let Some(ew) = explicit_w[c] {
-                        max_w[c] = max_w[c].max(ew);
-                        min_w[c] = min_w[c].min(max_w[c]);
+                    if let Some(ew) = st.scratch_explicit[c] {
+                        st.scratch_max_w[c] = st.scratch_max_w[c].max(ew);
+                        st.scratch_min_w[c] = st.scratch_min_w[c].min(st.scratch_max_w[c]);
                     }
                 }
 
-                let sum_max: f32 = max_w.iter().sum();
-                let sum_min: f32 = min_w.iter().sum();
+                let sum_max: f32 = st.scratch_max_w.iter().sum();
+                let sum_min: f32 = st.scratch_min_w.iter().sum();
 
                 if definite_table_w.is_some() && avail_cols_w.is_finite() {
                     if sum_max <= avail_cols_w && sum_max > 0.0 {
@@ -591,40 +745,30 @@ where
                         // (matching Blink AutoTableLayout).
                         let extra = avail_cols_w - sum_max;
                         for c in 0..num_cols {
-                            col_widths[c] = max_w[c] + extra * (max_w[c] / sum_max);
+                            st.col_widths[c] =
+                                st.scratch_max_w[c] + extra * (st.scratch_max_w[c] / sum_max);
                         }
                     } else if sum_max > avail_cols_w {
                         if sum_min < avail_cols_w && sum_max > sum_min {
                             let ratio = (avail_cols_w - sum_min) / (sum_max - sum_min);
                             for c in 0..num_cols {
-                                col_widths[c] = min_w[c] + (max_w[c] - min_w[c]) * ratio;
+                                st.col_widths[c] = st.scratch_min_w[c]
+                                    + (st.scratch_max_w[c] - st.scratch_min_w[c]) * ratio;
                             }
                         } else if sum_max > 0.0 {
                             let scale = avail_cols_w / sum_max;
                             for c in 0..num_cols {
-                                col_widths[c] = max_w[c] * scale;
+                                st.col_widths[c] = st.scratch_max_w[c] * scale;
                             }
                         }
                     } else {
                         let each = avail_cols_w / (num_cols as f32);
-                        col_widths.fill(each);
+                        st.col_widths.fill(each);
                     }
-                    // Snap columns to integer pixels via cumulative rounding matching Blink.
-                    let mut prev_end = 0.0f32;
-                    let mut running = 0.0f32;
-                    for (c, w) in col_widths.iter_mut().enumerate() {
-                        running += *w;
-                        let end = if c + 1 == num_cols {
-                            avail_cols_w.round()
-                        } else {
-                            running.round()
-                        };
-                        *w = (end - prev_end).max(0.0);
-                        prev_end = end;
-                    }
+                    Self::snap_auto_columns_largest_remainder(&mut st.col_widths, avail_cols_w);
                 } else {
                     for c in 0..num_cols {
-                        col_widths[c] = max_w[c].ceil();
+                        st.col_widths[c] = st.scratch_max_w[c].ceil();
                     }
                 }
             }
@@ -633,7 +777,7 @@ where
         let grid_w = if let Some(dw) = definite_table_w {
             dw.round()
         } else {
-            (col_widths.iter().sum::<f32>() + horiz_chrome).round()
+            (st.col_widths.iter().sum::<f32>() + horiz_chrome).round()
         };
 
         // Lay out caption (if present) at `grid_w`.
@@ -653,13 +797,14 @@ where
         }
 
         // Measure all cells at their resolved column widths to compute row heights.
-        let mut row_heights = vec![0.0f32; num_rows];
+        st.row_heights.clear();
+        st.row_heights.resize(num_rows, 0.0);
         let mut cell_nodes: Vec<layout::Node> = Vec::with_capacity(tree.children.len());
         let mut idx = base_idx;
         for (r_idx, row) in self.rows.iter().enumerate() {
             let mut rh = 0.0f32;
             for (c_idx, cell) in row.cells.iter().enumerate() {
-                let cw = col_widths[c_idx];
+                let cw = st.col_widths[c_idx];
                 let cell_bw_x = if collapse {
                     0.0
                 } else {
@@ -687,10 +832,10 @@ where
                 cell_nodes.push(node);
                 idx += 1;
             }
-            row_heights[r_idx] = rh;
+            st.row_heights[r_idx] = rh;
         }
 
-        let grid_h = (row_heights.iter().sum::<f32>() + vert_chrome).round();
+        let grid_h = (st.row_heights.iter().sum::<f32>() + vert_chrome).round();
         let cap_side = self.effective_caption_side();
         let (caption_rect, grid_y) = if let Some(cap) = &self.caption {
             match cap_side {
@@ -734,8 +879,9 @@ where
             positioned.push(cn.move_to(Point::new(cx.round(), cy.round())));
         }
 
-        // Precompute cell origins.
-        let mut col_x = vec![0.0f32; num_cols];
+        // Precompute & cache grid-relative column/row origins in `TableLayoutState` (zero-alloc `draw()`).
+        st.col_x.clear();
+        st.col_x.resize(num_cols, 0.0);
         let mut cx_acc = if collapse {
             0.0
         } else {
@@ -743,38 +889,38 @@ where
         };
         for c in 0..num_cols {
             if collapse {
-                cx_acc += v_borders[c].0;
-                col_x[c] = cx_acc;
-                cx_acc += col_widths[c];
+                cx_acc += st.v_borders[c].width;
+                st.col_x[c] = cx_acc;
+                cx_acc += st.col_widths[c];
             } else {
-                col_x[c] = cx_acc;
-                cx_acc += col_widths[c] + self.spacing_x;
+                st.col_x[c] = cx_acc;
+                cx_acc += st.col_widths[c] + self.spacing_x;
             }
         }
 
-        let mut row_y = vec![0.0f32; num_rows];
-        let mut ry_acc = grid_y
-            + if collapse {
-                0.0
-            } else {
-                self.border_widths[0] + self.spacing_y
-            };
+        st.row_y.clear();
+        st.row_y.resize(num_rows, 0.0);
+        let mut ry_acc = if collapse {
+            0.0
+        } else {
+            self.border_widths[0] + self.spacing_y
+        };
         for r in 0..num_rows {
             if collapse {
-                ry_acc += h_borders[r].0;
-                row_y[r] = ry_acc;
-                ry_acc += row_heights[r];
+                ry_acc += st.h_borders[r].width;
+                st.row_y[r] = ry_acc;
+                ry_acc += st.row_heights[r];
             } else {
-                row_y[r] = ry_acc;
-                ry_acc += row_heights[r] + self.spacing_y;
+                st.row_y[r] = ry_acc;
+                ry_acc += st.row_heights[r] + self.spacing_y;
             }
         }
 
         let mut node_iter = cell_nodes.into_iter();
         for (r_idx, row) in self.rows.iter().enumerate() {
-            let rh = row_heights[r_idx];
+            let rh = st.row_heights[r_idx];
             for (c_idx, cell) in row.cells.iter().enumerate() {
-                let cw = col_widths[c_idx];
+                let cw = st.col_widths[c_idx];
                 let node = node_iter.next().expect("cell node count matches");
                 let bl = if collapse { 0.0 } else { cell.cfg.border_widths[3] };
                 let br = if collapse { 0.0 } else { cell.cfg.border_widths[1] };
@@ -801,26 +947,20 @@ where
                     _ => ((inner_h - ns.height) * 0.5).max(0.0),
                 };
 
-                let px = col_x[c_idx] + bl + cell.cfg.pad[3] + ox;
-                let py = row_y[r_idx] + bt + cell.cfg.pad[0] + oy;
+                let px = st.col_x[c_idx] + bl + cell.cfg.pad[3] + ox;
+                let py = grid_y + st.row_y[r_idx] + bt + cell.cfg.pad[0] + oy;
                 positioned.push(node.move_to(Point::new(px.round(), py.round())));
             }
         }
 
-        let state = tree.state.downcast_mut::<TableLayoutState>();
-        *state = TableLayoutState {
-            num_cols,
-            num_rows,
-            grid_x: 0.0,
-            grid_y,
-            grid_w,
-            grid_h,
-            col_widths,
-            row_heights,
-            v_borders,
-            h_borders,
-            caption_rect,
-        };
+        st.num_cols = num_cols;
+        st.num_rows = num_rows;
+        st.grid_x = 0.0;
+        st.grid_y = grid_y;
+        st.grid_w = grid_w;
+        st.grid_h = grid_h;
+        st.caption_rect = caption_rect;
+        *tree.state.downcast_mut::<TableLayoutState>() = st;
 
         layout::Node::with_children(Size::new(grid_w, total_h), positioned)
     }
@@ -997,52 +1137,17 @@ where
             child_idx += 1;
         }
 
-        // Precompute column & row screen coordinates.
-        let mut col_x = vec![0.0f32; st.num_cols];
-        let mut cx_acc = grid_bounds.x
-            + if collapse {
-                0.0
-            } else {
-                self.border_widths[3] + self.spacing_x
-            };
-        for (c, slot) in col_x.iter_mut().enumerate().take(st.num_cols) {
-            if collapse {
-                cx_acc += st.v_borders[c].0;
-                *slot = cx_acc;
-                cx_acc += st.col_widths[c];
-            } else {
-                *slot = cx_acc;
-                cx_acc += st.col_widths[c] + self.spacing_x;
-            }
-        }
-
-        let mut row_y = vec![0.0f32; st.num_rows];
-        let mut ry_acc = grid_bounds.y
-            + if collapse {
-                0.0
-            } else {
-                self.border_widths[0] + self.spacing_y
-            };
-        for (r, slot) in row_y.iter_mut().enumerate().take(st.num_rows) {
-            if collapse {
-                ry_acc += st.h_borders[r].0;
-                *slot = ry_acc;
-                ry_acc += st.row_heights[r];
-            } else {
-                *slot = ry_acc;
-                ry_acc += st.row_heights[r] + self.spacing_y;
-            }
-        }
-
-        // 3. Cells (background, separate border, and content).
+        // 3. Cells (background, separate border, and content) using cached zero-alloc coordinates.
         for (r_idx, row) in self.rows.iter().enumerate() {
             let row_tc = row.text_color.unwrap_or(table_text_color);
+            let ry = grid_bounds.y + st.row_y[r_idx];
+            let rh = st.row_heights[r_idx];
             for (c_idx, cell) in row.cells.iter().enumerate() {
                 let cell_rect = Rectangle {
-                    x: col_x[c_idx],
-                    y: row_y[r_idx],
+                    x: grid_bounds.x + st.col_x[c_idx],
+                    y: ry,
                     width: st.col_widths[c_idx],
-                    height: st.row_heights[r_idx],
+                    height: rh,
                 };
                 let cell_bg = cell.cfg.bg.or(row.bg);
                 if let Some(bg) = cell_bg {
@@ -1095,28 +1200,105 @@ where
             }
         }
 
-        // 4. In `border-collapse` mode, paint shared 1x grid border lines cleanly (zero double seams).
+        // 4. In `border-collapse` mode, paint shared 1x grid border lines cleanly (zero double seams)
+        // honoring resolved CSS 2.1 Section 17.6.2.1 styles (`double > solid > dashed > dotted`, `hidden` omitted).
         if collapse && st.num_cols > 0 && st.num_rows > 0 {
+            let paint_collapsed_line =
+                |r: &mut Renderer, rect: Rectangle, horizontal: bool, b: CollapsedBorder| {
+                    if b.width <= 0.0 || b.color.a <= 0.0 || matches!(b.style, BorderStyle::None | BorderStyle::Hidden) {
+                        return;
+                    }
+                    match b.style {
+                        BorderStyle::Solid => {
+                            r.fill_quad(
+                                renderer::Quad {
+                                    bounds: rect,
+                                    border: Border::default(),
+                                    shadow: Shadow::default(),
+                                },
+                                Background::Color(b.color),
+                            );
+                        }
+                        BorderStyle::Double if b.width >= 3.0 => {
+                            let line_t = (b.width / 3.0).floor().max(1.0);
+                            let (r1, r2) = if horizontal {
+                                (
+                                    Rectangle { height: line_t, ..rect },
+                                    Rectangle { y: rect.y + b.width - line_t, height: line_t, ..rect },
+                                )
+                            } else {
+                                (
+                                    Rectangle { width: line_t, ..rect },
+                                    Rectangle { x: rect.x + b.width - line_t, width: line_t, ..rect },
+                                )
+                            };
+                            for seg in [r1, r2] {
+                                r.fill_quad(
+                                    renderer::Quad {
+                                        bounds: seg,
+                                        border: Border::default(),
+                                        shadow: Shadow::default(),
+                                    },
+                                    Background::Color(b.color),
+                                );
+                            }
+                        }
+                        BorderStyle::Dashed | BorderStyle::Dotted => {
+                            let (dash, gap) = if b.style == BorderStyle::Dotted {
+                                (b.width.max(1.0), b.width.max(1.0))
+                            } else {
+                                ((b.width * 3.0).max(3.0), (b.width * 2.0).max(2.0))
+                            };
+                            let step = dash + gap;
+                            let len = if horizontal { rect.width } else { rect.height };
+                            let mut pos = 0.0f32;
+                            while pos < len {
+                                let seg_len = dash.min(len - pos);
+                                let seg = if horizontal {
+                                    Rectangle { x: rect.x + pos, width: seg_len, ..rect }
+                                } else {
+                                    Rectangle { y: rect.y + pos, height: seg_len, ..rect }
+                                };
+                                r.fill_quad(
+                                    renderer::Quad {
+                                        bounds: seg,
+                                        border: Border::default(),
+                                        shadow: Shadow::default(),
+                                    },
+                                    Background::Color(b.color),
+                                );
+                                pos += step;
+                            }
+                        }
+                        _ => {
+                            r.fill_quad(
+                                renderer::Quad {
+                                    bounds: rect,
+                                    border: Border::default(),
+                                    shadow: Shadow::default(),
+                                },
+                                Background::Color(b.color),
+                            );
+                        }
+                    }
+                };
+
             // Horizontal grid lines (`0..=num_rows`)
             let mut hy = grid_bounds.y;
             for r in 0..=st.num_rows {
-                let (bw, col) = st.h_borders[r];
-                if bw > 0.0 && col.a > 0.0 {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds: Rectangle {
-                                x: grid_bounds.x,
-                                y: hy,
-                                width: grid_bounds.width,
-                                height: bw,
-                            },
-                            border: Border::default(),
-                            shadow: Shadow::default(),
-                        },
-                        Background::Color(col),
-                    );
-                }
-                hy += bw;
+                let b = st.h_borders[r];
+                paint_collapsed_line(
+                    renderer,
+                    Rectangle {
+                        x: grid_bounds.x,
+                        y: hy,
+                        width: grid_bounds.width,
+                        height: b.width,
+                    },
+                    true,
+                    b,
+                );
+                hy += b.width;
                 if r < st.num_rows {
                     hy += st.row_heights[r];
                 }
@@ -1125,23 +1307,19 @@ where
             // Vertical grid lines (`0..=num_cols`)
             let mut vx = grid_bounds.x;
             for c in 0..=st.num_cols {
-                let (bw, col) = st.v_borders[c];
-                if bw > 0.0 && col.a > 0.0 {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds: Rectangle {
-                                x: vx,
-                                y: grid_bounds.y,
-                                width: bw,
-                                height: grid_bounds.height,
-                            },
-                            border: Border::default(),
-                            shadow: Shadow::default(),
-                        },
-                        Background::Color(col),
-                    );
-                }
-                vx += bw;
+                let b = st.v_borders[c];
+                paint_collapsed_line(
+                    renderer,
+                    Rectangle {
+                        x: vx,
+                        y: grid_bounds.y,
+                        width: b.width,
+                        height: grid_bounds.height,
+                    },
+                    false,
+                    b,
+                );
+                vx += b.width;
                 if c < st.num_cols {
                     vx += st.col_widths[c];
                 }
@@ -1335,4 +1513,53 @@ where
         return crate::layout_m5::IssHidden::new().into();
     }
     IssTable::new(rows, &style).with_caption(caption).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn css_2_1_border_collapse_conflict_resolution_precedence() {
+        let red = Color::from_rgb(1.0, 0.0, 0.0);
+        let blue = Color::from_rgb(0.0, 0.0, 1.0);
+
+        let solid_1 = CollapsedBorder::from_edge(1.0, red, BorderStyle::Solid);
+        let solid_4 = CollapsedBorder::from_edge(4.0, blue, BorderStyle::Solid);
+        let double_2 = CollapsedBorder::from_edge(2.0, red, BorderStyle::Double);
+        let solid_2 = CollapsedBorder::from_edge(2.0, blue, BorderStyle::Solid);
+        let dashed_2 = CollapsedBorder::from_edge(2.0, red, BorderStyle::Dashed);
+        let dotted_2 = CollapsedBorder::from_edge(2.0, blue, BorderStyle::Dotted);
+        let hidden = CollapsedBorder::from_edge(0.0, Color::TRANSPARENT, BorderStyle::Hidden);
+        let none = CollapsedBorder::from_edge(0.0, Color::TRANSPARENT, BorderStyle::None);
+
+        // Rule 1: `hidden` suppresses even a thicker 4px solid border
+        assert_eq!(CollapsedBorder::resolve(solid_4, hidden), CollapsedBorder::HIDDEN);
+        assert_eq!(CollapsedBorder::resolve(hidden, solid_4), CollapsedBorder::HIDDEN);
+
+        // Rule 2: `none` loses to any active border
+        assert_eq!(CollapsedBorder::resolve(none, solid_1), solid_1);
+        assert_eq!(CollapsedBorder::resolve(solid_1, none), solid_1);
+
+        // Rule 3: Wider border wins regardless of style
+        assert_eq!(CollapsedBorder::resolve(double_2, solid_4), solid_4);
+        assert_eq!(CollapsedBorder::resolve(solid_4, double_2), solid_4);
+
+        // Rule 4: Equal width tie-break `double > solid > dashed > dotted`
+        assert_eq!(CollapsedBorder::resolve(solid_2, double_2), double_2);
+        assert_eq!(CollapsedBorder::resolve(dashed_2, solid_2), solid_2);
+        assert_eq!(CollapsedBorder::resolve(dotted_2, dashed_2), dashed_2);
+
+        // Rule 5: Equal width & style preserves higher-origin first argument (cell > row > table)
+        let cell_2 = CollapsedBorder::from_edge(2.0, red, BorderStyle::Solid);
+        let row_2 = CollapsedBorder::from_edge(2.0, blue, BorderStyle::Solid);
+        assert_eq!(CollapsedBorder::resolve(cell_2, row_2), cell_2);
+    }
+
+    #[test]
+    fn table_auto_largest_remainder_column_snapping_matches_blink() {
+        let mut cols = [36.29f32, 119.24f32, 41.47f32];
+        IssTable::<(), (), ()>::snap_auto_columns_largest_remainder(&mut cols, 197.0);
+        assert_eq!(cols, [36.0, 119.0, 42.0]);
+    }
 }

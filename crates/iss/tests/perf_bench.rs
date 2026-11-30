@@ -388,6 +388,6 @@ fn benchmark_core_style_and_view_construction() {
 
     assert!(size_of::<ColdEffects>() <= 128);
     assert!(size_of::<ColdFilters>() <= 64);
-    assert!(size_of::<ColdTransforms>() <= 96);
+    assert!(size_of::<ColdTransforms>() <= 64);
     assert!(size_of::<ColdTextStrings>() <= 160);
 }

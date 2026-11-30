@@ -2821,5 +2821,77 @@ mod tests {
             LONG_FILTER.as_style_ref().filter_arbitrary(),
             Some("url(#compile-time-rodata-svg-filter-name-exceeding-the-legacy-96-byte-inline-buffer-cap-for-m11-opt)")
         );
+
+        // 5. M12 transforms & zoom on non-tiny-skia (`wgpu`):
+        //    - `rotate-y-180 backface-hidden` culls cleanly to (0, 0) on ALL backends
+        //    - `-scale-x-100 backface-hidden` stays visible (Chromium/W3C 2D mirror behavior!)
+        //    - 2D/3D transforms + `zoom-125` degrade gracefully with 0 panics and visible content
+        assert_eq!(
+            draw_box(tw!("w-16 h-10 bg-sky-500 rounded-lg rotate-y-180 backface-hidden")),
+            (0, 0),
+            "rotate-y-180 backface-hidden must cull even on wgpu"
+        );
+        let (q_flip, i_flip) = draw_box(tw!(
+            "w-16 h-10 bg-sky-500 rounded-lg -scale-x-100 backface-hidden"
+        ));
+        assert!(
+            q_flip + i_flip > 0,
+            "-scale-x-100 backface-hidden must remain visible on wgpu"
+        );
+        let (q_tr, i_tr) = draw_box(tw!(
+            "w-16 h-10 bg-sky-500 rounded-lg rotate-12 scale-110 zoom-125"
+        ));
+        assert!(
+            q_tr + i_tr > 0,
+            "transforms + zoom fallback must remain visible on wgpu without panicking"
+        );
+    }
+
+    #[test]
+    fn milestone12_compile_time_macro_and_typed_builder_parity() {
+        const TW_M12: TwStyle = tw!(
+            "table-fixed border-separate border-spacing-x-3 border-spacing-y-1 caption-bottom \
+             perspective-near perspective-origin-[25%_50%] transform-3d backface-hidden \
+             translate-x-4 rotate-12 rotate-x-30 -scale-x-100 skew-x-6 origin-[10px_20px_5px] zoom-125 \
+             sm:origin-[33%_75%] md:rotate-none dark:scale-none md:dark:zoom-normal"
+        );
+        let runtime = parse_classes(
+            "table-fixed border-separate border-spacing-x-3 border-spacing-y-1 caption-bottom \
+             perspective-near perspective-origin-[25%_50%] transform-3d backface-hidden \
+             translate-x-4 rotate-12 rotate-x-30 -scale-x-100 skew-x-6 origin-[10px_20px_5px] zoom-125 \
+             sm:origin-[33%_75%] md:rotate-none dark:scale-none md:dark:zoom-normal",
+        )
+        .unwrap();
+        let typed_s = IssStyle::new()
+            .table_fixed()
+            .border_separate()
+            .border_spacing_x(3)
+            .border_spacing_y(1)
+            .caption_bottom()
+            .perspective_near()
+            .perspective_origin(BgCoord::Percent(25.0), BgCoord::Percent(50.0))
+            .transform_3d()
+            .backface_hidden()
+            .translate_x(4)
+            .rotate(12)
+            .rotate_x(30)
+            .scale_x(-100)
+            .skew_x(6)
+            .origin_3d(BgCoord::Px(10.0), BgCoord::Px(20.0), 5.0)
+            .zoom(125)
+            .sm(|s| s.origin(BgCoord::Percent(33.0), BgCoord::Percent(75.0)))
+            .md(|s| s.rotate_none())
+            .dark(|s| s.scale_none())
+            .variant(VariantKey::MD.union(VariantKey::DARK), |s| s.zoom_normal());
+
+        assert_eq!(TW_M12.into_iss().to_owned(), runtime);
+        assert_eq!(runtime, typed_s);
+        let r_md_dark_tw = TW_M12.resolve(800.0, true);
+        let r_md_dark_typed = typed_s.resolve(800.0, true);
+        assert_eq!(r_md_dark_tw.to_owned(), r_md_dark_typed);
+        assert_eq!(r_md_dark_tw.origin_z(), None);
+        assert!(r_md_dark_tw.rotate_none());
+        assert!(r_md_dark_tw.scale_none());
+        assert!(r_md_dark_tw.zoom_normal());
     }
 }

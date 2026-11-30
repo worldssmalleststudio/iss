@@ -553,7 +553,6 @@ fn emit_cold_transforms(tr: &ColdTransforms) -> String {
     if tr.translate_x != 0.0 { f.push(format!("translate_x:{:?}", tr.translate_x)); }
     if tr.translate_y != 0.0 { f.push(format!("translate_y:{:?}", tr.translate_y)); }
     if tr.translate_z != 0.0 { f.push(format!("translate_z:{:?}", tr.translate_z)); }
-    if tr.perspective_px != 0.0 { f.push(format!("perspective_px:{:?}", tr.perspective_px)); }
     if tr.origin_x != 50.0 { f.push(format!("origin_x:{:?}", tr.origin_x)); }
     if tr.origin_y != 50.0 { f.push(format!("origin_y:{:?}", tr.origin_y)); }
     if tr.persp_origin_x != 50.0 { f.push(format!("persp_origin_x:{:?}", tr.persp_origin_x)); }
@@ -568,6 +567,7 @@ fn emit_cold_transforms(tr: &ColdTransforms) -> String {
     if tr.skew_x_q != 0 { f.push(format!("skew_x_q:{}", tr.skew_x_q)); }
     if tr.skew_y_q != 0 { f.push(format!("skew_y_q:{}", tr.skew_y_q)); }
     if tr.origin_z_q != 0 { f.push(format!("origin_z_q:{}", tr.origin_z_q)); }
+    if tr.perspective_q != 0 { f.push(format!("perspective_q:{}", tr.perspective_q)); }
     if tr.border_spacing_x_q != 0 { f.push(format!("border_spacing_x_q:{}", tr.border_spacing_x_q)); }
     if tr.border_spacing_y_q != 0 { f.push(format!("border_spacing_y_q:{}", tr.border_spacing_y_q)); }
     if tr.zoom_q != 1000 { f.push(format!("zoom_q:{}", tr.zoom_q)); }
@@ -1023,6 +1023,7 @@ fn emit_op(op: StyleOp) -> String {
         StyleOp::TransformOriginX(c) => format!("_i::StyleOp::TransformOriginX({})", emit_bg_coord(c)),
         StyleOp::TransformOriginY(c) => format!("_i::StyleOp::TransformOriginY({})", emit_bg_coord(c)),
         StyleOp::TransformOriginZ(v) => format!("_i::StyleOp::TransformOriginZ({v:?})"),
+        StyleOp::TransformOriginClearZ => String::from("_i::StyleOp::TransformOriginClearZ"),
         StyleOp::TransformStyle(v) => format!("_i::StyleOp::TransformStyle(_i::TransformStyle::{v:?})"),
         StyleOp::Translate(c) => format!("_i::StyleOp::Translate({})", emit_bg_coord(c)),
         StyleOp::TranslateX(c) => format!("_i::StyleOp::TranslateX({})", emit_bg_coord(c)),

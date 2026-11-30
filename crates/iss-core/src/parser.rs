@@ -5849,7 +5849,7 @@ fn parse_transform_angle_deg(rest: &str, neg: bool) -> Option<f32> {
         parse_filter_angle_deg(inner)?
     } else {
         let v: f32 = rest.parse().ok()?;
-        if !v.is_finite() {
+        if !v.is_finite() || v < 0.0 {
             return None;
         }
         v
@@ -6217,6 +6217,8 @@ fn try_apply_table_transform_token<T: StyleSink>(
             sink.push_op(StyleOp::TransformOriginY(y));
             if let Some(zv) = z {
                 sink.push_op(StyleOp::TransformOriginZ(zv));
+            } else {
+                sink.push_op(StyleOp::TransformOriginClearZ);
             }
             return Ok(true);
         }
