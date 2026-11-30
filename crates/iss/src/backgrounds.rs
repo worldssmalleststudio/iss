@@ -19,8 +19,8 @@ use iced::widget::image as widget_image;
 use iced::{Background, Color, Gradient, Padding, Radians, Rectangle, Shadow};
 
 use iss_core::{
-    BgClip, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim, ColdBackground,
-    GradientDirection, GradientInterp, IssColor, RadialExtent, RadialShape,
+    BgBlendMode, BgClip, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim,
+    ColdBackground, GradientDirection, GradientInterp, IssColor, RadialExtent, RadialShape,
 };
 
 use crate::decorators::corners_to_radius;
@@ -173,7 +173,8 @@ fn box_for_area(
 }
 
 /// Draws box shadow, solid background color (honoring `bg-clip-*`), and any CSS gradient
-/// (`bg-linear-*`, `bg-radial*`, `bg-conic*`, `bg-size`, `bg-position`, `bg-repeat`, `bg-origin`).
+/// (`bg-linear-*`, `bg-radial*`, `bg-conic*`, `bg-size`, `bg-position`, `bg-repeat`, `bg-origin`,
+/// and `bg-blend-*`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_background<Renderer>(
     renderer: &mut Renderer,
@@ -184,17 +185,20 @@ pub(crate) fn draw_background<Renderer>(
     bg_color: Option<Color>,
     shadow: Shadow,
     cold_bg: Option<&ColdBackground>,
+    bg_blend: Option<BgBlendMode>,
     opacity: f32,
 ) where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
 {
     let has_shadow = shadow.color.a > 0.0;
     let clip_mode = cold_bg.and_then(|b| b.clip).unwrap_or(BgClip::Border);
+    let blend_mode = bg_blend.filter(|&m| m != BgBlendMode::Normal);
+    let has_grad = cold_bg.is_some_and(ColdBackground::has_gradient);
+    let blend_solid_with_grad = blend_mode.is_some() && bg_color.is_some() && has_grad;
 
     // Shadow is always cast from the border box regardless of background-clip.
     if has_shadow {
-        let paint_solid_together =
-            clip_mode == BgClip::Border && bg_color.is_some() && !cold_bg.is_some_and(ColdBackground::has_gradient);
+        let paint_solid_together = clip_mode == BgClip::Border && bg_color.is_some() && !has_grad;
         if paint_solid_together {
             renderer.fill_quad(
                 renderer::Quad {
@@ -242,20 +246,23 @@ pub(crate) fn draw_background<Renderer>(
     }
 
     // Solid background-color layer (underneath background-image per CSS spec).
-    if let Some(color) = bg_color {
-        if color.a > 0.0 {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: clip_rect,
-                    border: Border {
-                        color: Color::TRANSPARENT,
-                        width: 0.0,
-                        radius: corners_to_radius(clip_radii),
+    // When `bg-blend-*` blends a gradient over `bg_color`, both layers are composited together below.
+    if !blend_solid_with_grad {
+        if let Some(color) = bg_color {
+            if color.a > 0.0 {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: clip_rect,
+                        border: Border {
+                            color: Color::TRANSPARENT,
+                            width: 0.0,
+                            radius: corners_to_radius(clip_radii),
+                        },
+                        shadow: Shadow::default(),
                     },
-                    shadow: Shadow::default(),
-                },
-                Background::Color(color),
-            );
+                    Background::Color(color),
+                );
+            }
         }
     }
 
@@ -276,30 +283,47 @@ pub(crate) fn draw_background<Renderer>(
         origin_mode == BgOrigin::Content,
     );
 
-    // Fast path: cardinal linear gradient filling the exact clip box with no tiling/offset.
-    if let Some(linear) = try_native_cardinal_linear(cb, clip_rect, origin_rect, opacity) {
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds: clip_rect,
-                border: Border {
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: corners_to_radius(clip_radii),
+    // Fast path: cardinal linear gradient filling the exact clip box with no tiling/offset/blending.
+    if !blend_solid_with_grad {
+        if let Some(linear) = try_native_cardinal_linear(cb, clip_rect, origin_rect, opacity) {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: clip_rect,
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: corners_to_radius(clip_radii),
+                    },
+                    shadow: Shadow::default(),
                 },
-                shadow: Shadow::default(),
-            },
-            Background::Gradient(Gradient::Linear(linear)),
-        );
-        return;
+                Background::Gradient(Gradient::Linear(linear)),
+            );
+            return;
+        }
     }
 
+    let blend_base = if blend_solid_with_grad {
+        Some((bg_color.unwrap(), blend_mode.unwrap()))
+    } else {
+        None
+    };
+
     // Full analytical rasterized path with bounded thread-local handle cache.
-    let handle = get_or_rasterize_bg(cb, clip_rect, clip_radii, origin_rect, opacity);
+    let handle = get_or_rasterize_bg(cb, clip_rect, clip_radii, origin_rect, blend_base, opacity);
+    let snapped_x = clip_rect.x.round();
+    let snapped_y = clip_rect.y.round();
+    let snapped_w = (clip_rect.x + clip_rect.width).round() - snapped_x;
+    let snapped_h = (clip_rect.y + clip_rect.height).round() - snapped_y;
     renderer.draw_image(
         adv_image::Image::new(handle)
             .filter_method(adv_image::FilterMethod::Nearest)
             .snap(true),
-        clip_rect,
+        Rectangle {
+            x: snapped_x,
+            y: snapped_y,
+            width: snapped_w.max(1.0),
+            height: snapped_h.max(1.0),
+        },
     );
 }
 
@@ -377,12 +401,22 @@ fn get_or_rasterize_bg(
     clip_rect: Rectangle,
     clip_radii: [f32; 4],
     origin_rect: Rectangle,
+    blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
 ) -> widget_image::Handle {
     let w = clip_rect.width.round().max(1.0) as u32;
     let h = clip_rect.height.round().max(1.0) as u32;
     let origin_off_x = origin_rect.x - clip_rect.x;
     let origin_off_y = origin_rect.y - clip_rect.y;
+
+    let mut spec_hash = hash_cold_bg(cb);
+    if let Some((bc, bm)) = blend_base {
+        fnv1a_u64(&mut spec_hash, &[1, bm as u8]);
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.r).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.g).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.b).to_le_bytes());
+        fnv1a_u64(&mut spec_hash, &f32_q(bc.a).to_le_bytes());
+    }
 
     let key = BgCacheKey {
         w,
@@ -398,7 +432,7 @@ fn get_or_rasterize_bg(
         origin_w_bits: f32_q(origin_rect.width),
         origin_h_bits: f32_q(origin_rect.height),
         opacity_bits: f32_q(opacity),
-        spec_hash: hash_cold_bg(cb),
+        spec_hash,
     };
 
     BG_RASTER_CACHE.with(|cache| {
@@ -419,6 +453,7 @@ fn get_or_rasterize_bg(
             origin_off_y,
             origin_rect.width.max(1.0),
             origin_rect.height.max(1.0),
+            blend_base,
             opacity,
         );
         let handle = widget_image::Handle::from_rgba(w, h, pixels);
@@ -475,6 +510,7 @@ fn rasterize_gradient_rgba(
     origin_off_y: f32,
     origin_w: f32,
     origin_h: f32,
+    blend_base: Option<(Color, BgBlendMode)>,
     opacity: f32,
 ) -> Vec<u8> {
     let wf = w as f32;
@@ -691,6 +727,25 @@ fn rasterize_gradient_rgba(
         };
 
         let Some(ty) = ty_opt else {
+            if let Some((bc, _)) = blend_base {
+                let row_base = (py * w * 4) as usize;
+                for px in 0..w {
+                    let x = px as f32 + 0.5;
+                    let cov = if has_radii {
+                        (0.5 - rounded_rect_sdf(x, y, wf, hf, clip_radii)).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    if cov <= 0.0 {
+                        continue;
+                    }
+                    let off = row_base + (px * 4) as usize;
+                    out[off] = (bc.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    out[off + 1] = (bc.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    out[off + 2] = (bc.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    out[off + 3] = ((bc.a * cov * opacity).clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+            }
             continue;
         };
 
@@ -730,6 +785,13 @@ fn rasterize_gradient_rgba(
             };
 
             let Some(tx) = tx_opt else {
+                if let Some((bc, _)) = blend_base {
+                    let off = row_base + (px * 4) as usize;
+                    out[off] = (bc.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    out[off + 1] = (bc.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    out[off + 2] = (bc.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    out[off + 3] = ((bc.a * cov * opacity).clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
                 continue;
             };
 
@@ -764,10 +826,21 @@ fn rasterize_gradient_rgba(
             let frac = scaled - idx as f32;
             let c0 = lut[idx];
             let c1 = lut[idx + 1];
-            let r = c0[0] + (c1[0] - c0[0]) * frac;
-            let g = c0[1] + (c1[1] - c0[1]) * frac;
-            let b = c0[2] + (c1[2] - c0[2]) * frac;
-            let a = (c0[3] + (c1[3] - c0[3]) * frac) * cov * opacity;
+            let gr = c0[0] + (c1[0] - c0[0]) * frac;
+            let gg = c0[1] + (c1[1] - c0[1]) * frac;
+            let gb = c0[2] + (c1[2] - c0[2]) * frac;
+            let ga = c0[3] + (c1[3] - c0[3]) * frac;
+
+            let (r, g, b, a) = if let Some((bc, bm)) = blend_base {
+                let res = crate::effects::blend_rgba(
+                    crate::effects::bg_to_mix_blend(bm),
+                    [bc.r, bc.g, bc.b, bc.a],
+                    [gr, gg, gb, ga],
+                );
+                (res[0], res[1], res[2], res[3] * cov * opacity)
+            } else {
+                (gr, gg, gb, ga * cov * opacity)
+            };
 
             let off = row_base + (px * 4) as usize;
             out[off] = (r.clamp(0.0, 1.0) * 255.0).round() as u8;

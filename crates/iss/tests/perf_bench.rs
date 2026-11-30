@@ -5,9 +5,9 @@ use std::time::Instant;
 use iced::widget::Space;
 use iced::Element;
 use iss::{
-    box_tw, col_tw, row_tw, text_tw, tw, ColdBackground, ColdBorderOutline, ColdLayout,
-    ColdTextStrings, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport, OptF32,
-    ResolvedStyle, StyleFlags, StyleOp, TwStyle,
+    box_tw, col_tw, row_tw, text_tw, tw, ColdBackground, ColdBorderOutline, ColdEffects,
+    ColdLayout, ColdTextStrings, ColdTypography, FeatureFlags, HotStyle, IssStyle, IssViewport,
+    OptF32, ResolvedStyle, StyleFlags, StyleOp, TwStyle,
 };
 
 #[test]
@@ -29,6 +29,7 @@ fn benchmark_core_style_and_view_construction() {
     println!("size_of::<ColdLayout>() = {} B", size_of::<ColdLayout>());
     println!("size_of::<ColdBackground>() = {} B", size_of::<ColdBackground>());
     println!("size_of::<ColdBorderOutline>() = {} B", size_of::<ColdBorderOutline>());
+    println!("size_of::<ColdEffects>() = {} B", size_of::<ColdEffects>());
     println!("size_of::<ColdTypography>() = {} B", size_of::<ColdTypography>());
     println!("size_of::<ColdTextStrings>() = {} B", size_of::<ColdTextStrings>());
 
@@ -226,4 +227,28 @@ fn benchmark_core_style_and_view_construction() {
     }
     let m9_resp_resolve_us = t8.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
     println!("1000x M9 responsive+dark gradient+outline resolve() = {:.2} us", m9_resp_resolve_us);
+
+    // Benchmark 9: 1,000x Milestone 10 effects box_tw() view()
+    let m10_style = tw!(
+        "p-4 bg-sky-500 rounded-xl shadow-lg shadow-sky-500/50 \
+         inset-shadow-sm inset-ring-2 inset-ring-white/25 \
+         opacity-90 mask-b-from-60% mask-b-to-100%"
+    );
+    for _ in 0..10 {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m10_style));
+        }
+        black_box(nodes);
+    }
+    let t9 = Instant::now();
+    for _ in 0..iterations {
+        let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
+        for _ in 0..1000 {
+            nodes.push(box_tw(Space::new(0, 0), m10_style));
+        }
+        black_box(nodes);
+    }
+    let m10_box_us = t9.elapsed().as_secs_f64() * 1e6 / f64::from(iterations);
+    println!("1000-node M10 effects box_tw() = {:.2} us", m10_box_us);
 }

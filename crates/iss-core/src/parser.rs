@@ -9,19 +9,20 @@ use std::fmt;
 use crate::color::{parse_color_token, IssColor};
 use crate::style::{
     encode_paired_line_height, AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment,
-    BgClip, BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim, BgSizePreset,
-    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear,
-    Columns, CompactGridTrack, ContentValue, DecorationColor, Display, FlexDirection, FlexWrap,
-    Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
-    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, Hyphens, Isolation, IssLength, IssOffset, IssStyle, JustifyContent,
-    JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage,
-    ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OutlineColor, OutlineStyle,
-    Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape, ShadowPreset,
-    StyleOp, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextStrSlot, TextTransform, TextUnderlineOffset,
-    TextWrap, VariantEntry, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
-    MAX_GRID_TRACKS,
+    BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim,
+    BgSizePreset, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
+    BreakInside, Clear, Columns, CompactGridTrack, CompactShadow, ContentValue, DecorationColor,
+    Display, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
+    GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength,
+    IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
+    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite,
+    MaskMode, MaskOrigin, MaskRepeat, MaskType, MixBlendMode, ObjectFit, ObjectPosition,
+    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent,
+    RadialShape, ShadowColor, ShadowPreset, StyleOp, TextAlign, TextColorKeyword,
+    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
+    TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, VariantEntry,
+    VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, MAX_GRID_TRACKS,
 };
 
 /// Error returned when parsing a Tailwind utility class list fails.
@@ -411,6 +412,55 @@ pub(crate) trait StyleSink {
         }
     }
     #[inline] fn set_shadow(&mut self, sh: ShadowPreset) { self.push_op(StyleOp::Shadow(sh)); }
+    #[inline] fn set_shadow_color(&mut self, c: ShadowColor) { self.push_op(StyleOp::ShadowColor(c)); }
+    #[inline] fn set_shadow_alpha(&mut self, a: f32) { self.push_op(StyleOp::ShadowAlpha(a)); }
+    #[inline] fn set_shadow_custom(&mut self, s: CompactShadow) { self.push_op(StyleOp::ShadowCustom(s)); }
+    #[inline] fn set_inset_shadow(&mut self, sh: InsetShadowPreset) { self.push_op(StyleOp::InsetShadow(sh)); }
+    #[inline] fn set_inset_shadow_color(&mut self, c: ShadowColor) { self.push_op(StyleOp::InsetShadowColor(c)); }
+    #[inline] fn set_inset_shadow_alpha(&mut self, a: f32) { self.push_op(StyleOp::InsetShadowAlpha(a)); }
+    #[inline] fn set_inset_shadow_custom(&mut self, s: CompactShadow) { self.push_op(StyleOp::InsetShadowCustom(s)); }
+    #[inline] fn set_ring_inset(&mut self) { self.push_op(StyleOp::RingInset); }
+    #[inline] fn set_ring_color_keyword(&mut self, kw: BorderColorKeyword) { self.push_op(StyleOp::RingColorKeyword(kw)); }
+    #[inline] fn set_inset_ring_width(&mut self, w: f32) { self.push_op(StyleOp::InsetRingWidth(w)); }
+    #[inline] fn set_inset_ring_color(&mut self, c: ShadowColor) { self.push_op(StyleOp::InsetRingColor(c)); }
+    #[inline] fn set_text_shadow(&mut self, sh: TextShadowPreset) { self.push_op(StyleOp::TextShadow(sh)); }
+    #[inline] fn set_text_shadow_color(&mut self, c: ShadowColor) { self.push_op(StyleOp::TextShadowColor(c)); }
+    #[inline] fn set_text_shadow_alpha(&mut self, a: f32) { self.push_op(StyleOp::TextShadowAlpha(a)); }
+    #[inline] fn set_text_shadow_custom(&mut self, s: CompactShadow) { self.push_op(StyleOp::TextShadowCustom(s)); }
+    #[inline] fn set_mix_blend_mode(&mut self, m: MixBlendMode) { self.push_op(StyleOp::MixBlendMode(m)); }
+    #[inline] fn set_bg_blend_mode(&mut self, m: BgBlendMode) { self.push_op(StyleOp::BgBlendMode(m)); }
+    #[inline] fn set_mask_clip(&mut self, c: MaskClip) { self.push_op(StyleOp::MaskClip(c)); }
+    #[inline] fn set_mask_composite(&mut self, c: MaskComposite) { self.push_op(StyleOp::MaskComposite(c)); }
+    #[inline] fn set_mask_mode(&mut self, m: MaskMode) { self.push_op(StyleOp::MaskMode(m)); }
+    #[inline] fn set_mask_origin(&mut self, o: MaskOrigin) { self.push_op(StyleOp::MaskOrigin(o)); }
+    #[inline] fn set_mask_pos_preset(&mut self, p: BgPositionPreset) { self.push_op(StyleOp::MaskPosPreset(p)); }
+    #[inline] fn set_mask_pos_coords(&mut self, x: BgCoord, y: BgCoord) {
+        self.push_op(StyleOp::MaskPosX(x));
+        self.push_op(StyleOp::MaskPosY(y));
+    }
+    #[inline] fn set_mask_repeat(&mut self, r: MaskRepeat) { self.push_op(StyleOp::MaskRepeat(r)); }
+    #[inline] fn set_mask_size_preset(&mut self, p: BgSizePreset) { self.push_op(StyleOp::MaskSizePreset(p)); }
+    #[inline] fn set_mask_size_custom(&mut self, w: BgSizeDim, h: BgSizeDim) {
+        self.push_op(StyleOp::MaskSizeX(w));
+        self.push_op(StyleOp::MaskSizeY(h));
+    }
+    #[inline] fn set_mask_type(&mut self, t: MaskType) { self.push_op(StyleOp::MaskType(t)); }
+    #[inline] fn set_mask_none(&mut self) { self.push_op(StyleOp::MaskNone); }
+    #[inline] fn set_mask_linear_angle(&mut self, deg: f32) { self.push_op(StyleOp::MaskLinearAngle(deg)); }
+    #[inline] fn set_mask_radial(&mut self) { self.push_op(StyleOp::MaskRadial); }
+    #[inline] fn set_mask_radial_shape(&mut self, s: RadialShape) { self.push_op(StyleOp::MaskRadialShape(s)); }
+    #[inline] fn set_mask_radial_extent(&mut self, e: RadialExtent) { self.push_op(StyleOp::MaskRadialExtent(e)); }
+    #[inline] fn set_mask_radial_at(&mut self, x: BgCoord, y: BgCoord) {
+        self.push_op(StyleOp::MaskRadialAtX(x));
+        self.push_op(StyleOp::MaskRadialAtY(y));
+    }
+    #[inline] fn set_mask_conic_angle(&mut self, deg: f32) { self.push_op(StyleOp::MaskConicAngle(deg)); }
+    #[inline] fn set_mask_stop_color(&mut self, mask: u8, is_to: bool, color: IssColor) {
+        self.push_op(StyleOp::MaskStopColor { mask, is_to, color });
+    }
+    #[inline] fn set_mask_stop_pos(&mut self, mask: u8, is_to: bool, is_px: bool, val: f32) {
+        self.push_op(StyleOp::MaskStopPos { mask, is_to, is_px, val });
+    }
     #[inline]
     fn apply_glass(&mut self, preset: &str) -> bool {
         apply_glass_preset_sink(self, preset)
@@ -528,6 +578,10 @@ fn apply_state_token<T: StyleSink>(
         sink.set_bg(color);
         return Ok(());
     }
+    if let Some(rest) = token.strip_prefix("text-shadow-") {
+        apply_text_shadow_rest(sink, rest, raw_token)?;
+        return Ok(());
+    }
     if let Some(rest) = token.strip_prefix("text-") {
         if let Some(color) = parse_color_token(rest) {
             sink.set_text_color(color);
@@ -554,6 +608,18 @@ fn apply_state_token<T: StyleSink>(
         sink.set_ring_width(1.0);
         return Ok(());
     }
+    if token == "ring-inset" {
+        sink.set_ring_inset();
+        return Ok(());
+    }
+    if token == "ring-inherit" {
+        sink.set_ring_color_keyword(BorderColorKeyword::Inherit);
+        return Ok(());
+    }
+    if token == "ring-current" {
+        sink.set_ring_color_keyword(BorderColorKeyword::Current);
+        return Ok(());
+    }
     if let Some(rest) = token.strip_prefix("ring-") {
         if let Some(w) = parse_ring_width(rest) {
             sink.set_ring_width(w);
@@ -565,13 +631,24 @@ fn apply_state_token<T: StyleSink>(
         }
         return Err(ParseError::unknown(raw_token));
     }
+    if token == "inset-ring" {
+        sink.set_inset_ring_width(1.0);
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("inset-ring-") {
+        apply_inset_ring_rest(sink, rest, raw_token)?;
+        return Ok(());
+    }
+    if let Some(rest) = token.strip_prefix("inset-shadow-") {
+        apply_inset_shadow_rest(sink, rest, raw_token)?;
+        return Ok(());
+    }
     if let Some(corners) = parse_rounded_token(token) {
         sink.set_border_radius_corners(corners);
         return Ok(());
     }
     if let Some(rest) = token.strip_prefix("shadow-") {
-        let sh = parse_shadow(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        sink.set_shadow(sh);
+        apply_outer_shadow_rest(sink, rest, raw_token)?;
         return Ok(());
     }
     if let Some(rest) = token.strip_prefix("opacity-") {
@@ -2146,6 +2223,141 @@ fn apply_base_token<T: StyleSink>(
             style.set_break_inside(BreakInside::AvoidColumn);
             return Ok(());
         }
+        // Section 8: Effects standalone keywords (#106..#119)
+        "ring-inset" => {
+            style.set_ring_inset();
+            return Ok(());
+        }
+        "ring-inherit" => {
+            style.set_ring_color_keyword(BorderColorKeyword::Inherit);
+            return Ok(());
+        }
+        "ring-current" => {
+            style.set_ring_color_keyword(BorderColorKeyword::Current);
+            return Ok(());
+        }
+        "inset-ring" => {
+            style.set_inset_ring_width(1.0);
+            return Ok(());
+        }
+        "mix-blend-normal" => { style.set_mix_blend_mode(MixBlendMode::Normal); return Ok(()); }
+        "mix-blend-multiply" => { style.set_mix_blend_mode(MixBlendMode::Multiply); return Ok(()); }
+        "mix-blend-screen" => { style.set_mix_blend_mode(MixBlendMode::Screen); return Ok(()); }
+        "mix-blend-overlay" => { style.set_mix_blend_mode(MixBlendMode::Overlay); return Ok(()); }
+        "mix-blend-darken" => { style.set_mix_blend_mode(MixBlendMode::Darken); return Ok(()); }
+        "mix-blend-lighten" => { style.set_mix_blend_mode(MixBlendMode::Lighten); return Ok(()); }
+        "mix-blend-color-dodge" => { style.set_mix_blend_mode(MixBlendMode::ColorDodge); return Ok(()); }
+        "mix-blend-color-burn" => { style.set_mix_blend_mode(MixBlendMode::ColorBurn); return Ok(()); }
+        "mix-blend-hard-light" => { style.set_mix_blend_mode(MixBlendMode::HardLight); return Ok(()); }
+        "mix-blend-soft-light" => { style.set_mix_blend_mode(MixBlendMode::SoftLight); return Ok(()); }
+        "mix-blend-difference" => { style.set_mix_blend_mode(MixBlendMode::Difference); return Ok(()); }
+        "mix-blend-exclusion" => { style.set_mix_blend_mode(MixBlendMode::Exclusion); return Ok(()); }
+        "mix-blend-hue" => { style.set_mix_blend_mode(MixBlendMode::Hue); return Ok(()); }
+        "mix-blend-saturation" => { style.set_mix_blend_mode(MixBlendMode::Saturation); return Ok(()); }
+        "mix-blend-color" => { style.set_mix_blend_mode(MixBlendMode::Color); return Ok(()); }
+        "mix-blend-luminosity" => { style.set_mix_blend_mode(MixBlendMode::Luminosity); return Ok(()); }
+        "mix-blend-plus-darker" => { style.set_mix_blend_mode(MixBlendMode::PlusDarker); return Ok(()); }
+        "mix-blend-plus-lighter" => { style.set_mix_blend_mode(MixBlendMode::PlusLighter); return Ok(()); }
+        "bg-blend-normal" => { style.set_bg_blend_mode(BgBlendMode::Normal); return Ok(()); }
+        "bg-blend-multiply" => { style.set_bg_blend_mode(BgBlendMode::Multiply); return Ok(()); }
+        "bg-blend-screen" => { style.set_bg_blend_mode(BgBlendMode::Screen); return Ok(()); }
+        "bg-blend-overlay" => { style.set_bg_blend_mode(BgBlendMode::Overlay); return Ok(()); }
+        "bg-blend-darken" => { style.set_bg_blend_mode(BgBlendMode::Darken); return Ok(()); }
+        "bg-blend-lighten" => { style.set_bg_blend_mode(BgBlendMode::Lighten); return Ok(()); }
+        "bg-blend-color-dodge" => { style.set_bg_blend_mode(BgBlendMode::ColorDodge); return Ok(()); }
+        "bg-blend-color-burn" => { style.set_bg_blend_mode(BgBlendMode::ColorBurn); return Ok(()); }
+        "bg-blend-hard-light" => { style.set_bg_blend_mode(BgBlendMode::HardLight); return Ok(()); }
+        "bg-blend-soft-light" => { style.set_bg_blend_mode(BgBlendMode::SoftLight); return Ok(()); }
+        "bg-blend-difference" => { style.set_bg_blend_mode(BgBlendMode::Difference); return Ok(()); }
+        "bg-blend-exclusion" => { style.set_bg_blend_mode(BgBlendMode::Exclusion); return Ok(()); }
+        "bg-blend-hue" => { style.set_bg_blend_mode(BgBlendMode::Hue); return Ok(()); }
+        "bg-blend-saturation" => { style.set_bg_blend_mode(BgBlendMode::Saturation); return Ok(()); }
+        "bg-blend-color" => { style.set_bg_blend_mode(BgBlendMode::Color); return Ok(()); }
+        "bg-blend-luminosity" => { style.set_bg_blend_mode(BgBlendMode::Luminosity); return Ok(()); }
+        "mask-clip-border" => { style.set_mask_clip(MaskClip::Border); return Ok(()); }
+        "mask-clip-padding" => { style.set_mask_clip(MaskClip::Padding); return Ok(()); }
+        "mask-clip-content" => { style.set_mask_clip(MaskClip::Content); return Ok(()); }
+        "mask-clip-fill" => { style.set_mask_clip(MaskClip::Fill); return Ok(()); }
+        "mask-clip-stroke" => { style.set_mask_clip(MaskClip::Stroke); return Ok(()); }
+        "mask-clip-view" => { style.set_mask_clip(MaskClip::View); return Ok(()); }
+        "mask-no-clip" => { style.set_mask_clip(MaskClip::NoClip); return Ok(()); }
+        "mask-add" => { style.set_mask_composite(MaskComposite::Add); return Ok(()); }
+        "mask-subtract" => { style.set_mask_composite(MaskComposite::Subtract); return Ok(()); }
+        "mask-intersect" => { style.set_mask_composite(MaskComposite::Intersect); return Ok(()); }
+        "mask-exclude" => { style.set_mask_composite(MaskComposite::Exclude); return Ok(()); }
+        "mask-alpha" => { style.set_mask_mode(MaskMode::Alpha); return Ok(()); }
+        "mask-luminance" => { style.set_mask_mode(MaskMode::Luminance); return Ok(()); }
+        "mask-match" => { style.set_mask_mode(MaskMode::MatchSource); return Ok(()); }
+        "mask-origin-border" => { style.set_mask_origin(MaskOrigin::Border); return Ok(()); }
+        "mask-origin-padding" => { style.set_mask_origin(MaskOrigin::Padding); return Ok(()); }
+        "mask-origin-content" => { style.set_mask_origin(MaskOrigin::Content); return Ok(()); }
+        "mask-origin-fill" => { style.set_mask_origin(MaskOrigin::Fill); return Ok(()); }
+        "mask-origin-stroke" => { style.set_mask_origin(MaskOrigin::Stroke); return Ok(()); }
+        "mask-origin-view" => { style.set_mask_origin(MaskOrigin::View); return Ok(()); }
+        "mask-top-left" | "mask-left-top" => { style.set_mask_pos_preset(BgPositionPreset::TopLeft); return Ok(()); }
+        "mask-top" => { style.set_mask_pos_preset(BgPositionPreset::Top); return Ok(()); }
+        "mask-top-right" | "mask-right-top" => { style.set_mask_pos_preset(BgPositionPreset::TopRight); return Ok(()); }
+        "mask-left" => { style.set_mask_pos_preset(BgPositionPreset::Left); return Ok(()); }
+        "mask-center" => { style.set_mask_pos_preset(BgPositionPreset::Center); return Ok(()); }
+        "mask-right" => { style.set_mask_pos_preset(BgPositionPreset::Right); return Ok(()); }
+        "mask-bottom-left" | "mask-left-bottom" => { style.set_mask_pos_preset(BgPositionPreset::BottomLeft); return Ok(()); }
+        "mask-bottom" => { style.set_mask_pos_preset(BgPositionPreset::Bottom); return Ok(()); }
+        "mask-bottom-right" | "mask-right-bottom" => { style.set_mask_pos_preset(BgPositionPreset::BottomRight); return Ok(()); }
+        "mask-repeat" => { style.set_mask_repeat(MaskRepeat::Repeat); return Ok(()); }
+        "mask-no-repeat" => { style.set_mask_repeat(MaskRepeat::NoRepeat); return Ok(()); }
+        "mask-repeat-x" => { style.set_mask_repeat(MaskRepeat::RepeatX); return Ok(()); }
+        "mask-repeat-y" => { style.set_mask_repeat(MaskRepeat::RepeatY); return Ok(()); }
+        "mask-repeat-space" => { style.set_mask_repeat(MaskRepeat::Space); return Ok(()); }
+        "mask-repeat-round" => { style.set_mask_repeat(MaskRepeat::Round); return Ok(()); }
+        "mask-auto" => { style.set_mask_size_preset(BgSizePreset::Auto); return Ok(()); }
+        "mask-cover" => { style.set_mask_size_preset(BgSizePreset::Cover); return Ok(()); }
+        "mask-contain" => { style.set_mask_size_preset(BgSizePreset::Contain); return Ok(()); }
+        "mask-type-alpha" => { style.set_mask_type(MaskType::Alpha); return Ok(()); }
+        "mask-type-luminance" => { style.set_mask_type(MaskType::Luminance); return Ok(()); }
+        "mask-none" => { style.set_mask_none(); return Ok(()); }
+        "mask-radial" => { style.set_mask_radial(); return Ok(()); }
+        "mask-circle" | "mask-radial-circle" => { style.set_mask_radial_shape(RadialShape::Circle); return Ok(()); }
+        "mask-ellipse" | "mask-radial-ellipse" => { style.set_mask_radial_shape(RadialShape::Ellipse); return Ok(()); }
+        "mask-radial-closest-side" => { style.set_mask_radial_extent(RadialExtent::ClosestSide); return Ok(()); }
+        "mask-radial-farthest-side" => { style.set_mask_radial_extent(RadialExtent::FarthestSide); return Ok(()); }
+        "mask-radial-closest-corner" => { style.set_mask_radial_extent(RadialExtent::ClosestCorner); return Ok(()); }
+        "mask-radial-farthest-corner" => { style.set_mask_radial_extent(RadialExtent::FarthestCorner); return Ok(()); }
+        "mask-radial-at-top-left" | "mask-radial-at-left-top" => {
+            style.set_mask_radial_at(BgCoord::Percent(0.0), BgCoord::Percent(0.0));
+            return Ok(());
+        }
+        "mask-radial-at-top" => {
+            style.set_mask_radial_at(BgCoord::Percent(50.0), BgCoord::Percent(0.0));
+            return Ok(());
+        }
+        "mask-radial-at-top-right" | "mask-radial-at-right-top" => {
+            style.set_mask_radial_at(BgCoord::Percent(100.0), BgCoord::Percent(0.0));
+            return Ok(());
+        }
+        "mask-radial-at-left" => {
+            style.set_mask_radial_at(BgCoord::Percent(0.0), BgCoord::Percent(50.0));
+            return Ok(());
+        }
+        "mask-radial-at-center" => {
+            style.set_mask_radial_at(BgCoord::Percent(50.0), BgCoord::Percent(50.0));
+            return Ok(());
+        }
+        "mask-radial-at-right" => {
+            style.set_mask_radial_at(BgCoord::Percent(100.0), BgCoord::Percent(50.0));
+            return Ok(());
+        }
+        "mask-radial-at-bottom-left" | "mask-radial-at-left-bottom" => {
+            style.set_mask_radial_at(BgCoord::Percent(0.0), BgCoord::Percent(100.0));
+            return Ok(());
+        }
+        "mask-radial-at-bottom" => {
+            style.set_mask_radial_at(BgCoord::Percent(50.0), BgCoord::Percent(100.0));
+            return Ok(());
+        }
+        "mask-radial-at-bottom-right" | "mask-radial-at-right-bottom" => {
+            style.set_mask_radial_at(BgCoord::Percent(100.0), BgCoord::Percent(100.0));
+            return Ok(());
+        }
         _ => {}
     }
 
@@ -2295,6 +2507,183 @@ fn apply_base_token<T: StyleSink>(
         style.set_grid_row(None, Some(line));
         return Ok(());
     }
+    // Section 8 prefix-order-sensitive utilities BEFORE positioning `inset-*`:
+    if !neg_offset {
+        if let Some(rest) = token.strip_prefix("inset-shadow-") {
+            apply_inset_shadow_rest(style, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("inset-ring-") {
+            apply_inset_ring_rest(style, rest, raw_token)?;
+            return Ok(());
+        }
+    }
+
+    // Signed/unsigned mask-linear-* and mask-conic-*:
+    if let Some(rest) = pos_tok.strip_prefix("mask-linear-from-") {
+        if neg_offset {
+            return Err(ParseError::unknown(raw_token));
+        }
+        apply_mask_stop(style, 1 << 4, false, rest, raw_token)?;
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("mask-linear-to-") {
+        if neg_offset {
+            return Err(ParseError::unknown(raw_token));
+        }
+        apply_mask_stop(style, 1 << 4, true, rest, raw_token)?;
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("mask-linear-") {
+        if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let decoded = decode_tailwind_arbitrary_str(inner);
+            let deg = parse_css_angle_deg(decoded.trim())
+                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            style.set_mask_linear_angle(if neg_offset { -deg } else { deg });
+            return Ok(());
+        }
+        let deg = parse_nonneg_decimal_token(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_mask_linear_angle(if neg_offset { -deg } else { deg });
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("mask-conic-from-") {
+        if neg_offset {
+            return Err(ParseError::unknown(raw_token));
+        }
+        apply_mask_stop(style, 1 << 6, false, rest, raw_token)?;
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("mask-conic-to-") {
+        if neg_offset {
+            return Err(ParseError::unknown(raw_token));
+        }
+        apply_mask_stop(style, 1 << 6, true, rest, raw_token)?;
+        return Ok(());
+    }
+    if let Some(rest) = pos_tok.strip_prefix("mask-conic-") {
+        if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let decoded = decode_tailwind_arbitrary_str(inner);
+            let deg = parse_css_angle_deg(decoded.trim())
+                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            style.set_mask_conic_angle(if neg_offset { -deg } else { deg });
+            return Ok(());
+        }
+        let deg = parse_nonneg_decimal_token(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
+        style.set_mask_conic_angle(if neg_offset { -deg } else { deg });
+        return Ok(());
+    }
+
+    // Unsigned mask-* utilities (#111..#119)
+    if !neg_offset && token.starts_with("mask-") {
+        if let Some(inner) = token
+            .strip_prefix("mask-position-[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            let (x, y) = parse_bg_position_arbitrary(inner)
+                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            style.set_mask_pos_coords(x, y);
+            return Ok(());
+        }
+        if let Some(inner) = token
+            .strip_prefix("mask-size-[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            let (w, h) = parse_bg_size_arbitrary(inner)
+                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            style.set_mask_size_custom(w, h);
+            return Ok(());
+        }
+        if let Some(inner) = token
+            .strip_prefix("mask-radial-at-[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            let (x, y) = parse_bg_position_arbitrary(inner)
+                .ok_or_else(|| ParseError::unknown(raw_token))?;
+            style.set_mask_radial_at(x, y);
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-t-from-") {
+            apply_mask_stop(style, 1 << 0, false, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-t-to-") {
+            apply_mask_stop(style, 1 << 0, true, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-r-from-") {
+            apply_mask_stop(style, 1 << 1, false, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-r-to-") {
+            apply_mask_stop(style, 1 << 1, true, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-b-from-") {
+            apply_mask_stop(style, 1 << 2, false, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-b-to-") {
+            apply_mask_stop(style, 1 << 2, true, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-l-from-") {
+            apply_mask_stop(style, 1 << 3, false, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-l-to-") {
+            apply_mask_stop(style, 1 << 3, true, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-x-from-") {
+            apply_mask_stop(style, (1 << 1) | (1 << 3), false, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-x-to-") {
+            apply_mask_stop(style, (1 << 1) | (1 << 3), true, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-y-from-") {
+            apply_mask_stop(style, (1 << 0) | (1 << 2), false, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-y-to-") {
+            apply_mask_stop(style, (1 << 0) | (1 << 2), true, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-radial-from-") {
+            apply_mask_stop(style, 1 << 5, false, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(rest) = token.strip_prefix("mask-radial-to-") {
+            apply_mask_stop(style, 1 << 5, true, rest, raw_token)?;
+            return Ok(());
+        }
+        if let Some(inner) = token
+            .strip_prefix("mask-[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            if inner.is_empty() {
+                return Err(ParseError::unknown(raw_token));
+            }
+            if let Some(len_inner) = inner.strip_prefix("length:") {
+                let (w, h) = parse_bg_size_arbitrary(len_inner)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_mask_size_custom(w, h);
+                return Ok(());
+            }
+            if let Some(pos_inner) = inner.strip_prefix("position:") {
+                let (x, y) = parse_bg_position_arbitrary(pos_inner)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                style.set_mask_pos_coords(x, y);
+                return Ok(());
+            }
+            let decoded = decode_tailwind_arbitrary_str(inner);
+            style.set_text_str(TextStrSlot::MaskImageCustom, &decoded);
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+
     if let Some(rest) = pos_tok.strip_prefix("inset-x-") {
         let v = parse_signed_offset(rest, neg_offset).ok_or_else(|| ParseError::unknown(raw_token))?;
         style.set_pos(None, Some(v), None, Some(v));
@@ -3045,6 +3434,12 @@ fn apply_base_token<T: StyleSink>(
         return Ok(());
     }
 
+    // Text Shadow (#107) MUST be matched BEFORE `text-*`!
+    if let Some(rest) = token.strip_prefix("text-shadow-") {
+        apply_text_shadow_rest(style, rest, raw_token)?;
+        return Ok(());
+    }
+
     // Typography: text-* (size+paired line-height, size/leading modifier, or color)
     if let Some(rest) = token.strip_prefix("text-") {
         if let Some((lhs, rhs)) = rest.split_once('/') {
@@ -3066,10 +3461,9 @@ fn apply_base_token<T: StyleSink>(
         return Err(ParseError::unknown(raw_token));
     }
 
-    // Shadows: shadow-*
+    // Shadows (#106): shadow-* (presets, /alpha, colors, initial/inherit/current/transparent, arbitrary)
     if let Some(rest) = token.strip_prefix("shadow-") {
-        let sh = parse_shadow(rest).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_shadow(sh);
+        apply_outer_shadow_rest(style, rest, raw_token)?;
         return Ok(());
     }
 
@@ -3635,14 +4029,14 @@ fn parse_ring_width(token: &str) -> Option<f32> {
     if let Some(px) = parse_arbitrary_px(token) {
         return Some(px);
     }
-    match token {
-        "0" => Some(0.0),
-        "1" => Some(1.0),
-        "2" => Some(2.0),
-        "4" => Some(4.0),
-        "8" => Some(8.0),
-        _ => None,
+    if let Some(rem) = parse_arbitrary_rem(token) {
+        return Some(rem * 16.0);
     }
+    if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
+        let n: u16 = token.parse().ok()?;
+        return Some(f32::from(n));
+    }
+    None
 }
 
 fn parse_border_radius(token: &str) -> Option<f32> {
@@ -3862,22 +4256,449 @@ fn decode_quoted_content(inner: &str) -> Option<String> {
 fn parse_shadow(token: &str) -> Option<ShadowPreset> {
     match token {
         "none" => Some(ShadowPreset::None),
+        "2xs" => Some(ShadowPreset::TwoXs),
         "xs" => Some(ShadowPreset::Xs),
         "sm" => Some(ShadowPreset::Sm),
         "md" => Some(ShadowPreset::Md),
         "lg" => Some(ShadowPreset::Lg),
         "xl" => Some(ShadowPreset::Xl),
+        "2xl" => Some(ShadowPreset::TwoXl),
+        _ => None,
+    }
+}
+
+fn parse_inset_shadow_preset(token: &str) -> Option<InsetShadowPreset> {
+    match token {
+        "none" => Some(InsetShadowPreset::None),
+        "2xs" => Some(InsetShadowPreset::TwoXs),
+        "xs" => Some(InsetShadowPreset::Xs),
+        "sm" => Some(InsetShadowPreset::Sm),
+        _ => None,
+    }
+}
+
+fn parse_text_shadow_preset(token: &str) -> Option<TextShadowPreset> {
+    match token {
+        "none" => Some(TextShadowPreset::None),
+        "2xs" => Some(TextShadowPreset::TwoXs),
+        "xs" => Some(TextShadowPreset::Xs),
+        "sm" => Some(TextShadowPreset::Sm),
+        "md" => Some(TextShadowPreset::Md),
+        "lg" => Some(TextShadowPreset::Lg),
         _ => None,
     }
 }
 
 fn parse_opacity(token: &str) -> Option<f32> {
-    let pct: u8 = token.parse().ok()?;
-    if pct <= 100 {
-        Some((pct as f32) / 100.0)
-    } else {
-        None
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(pct_str) = inner.strip_suffix('%') {
+            let v: f32 = pct_str.parse().ok()?;
+            return (v.is_finite() && (0.0..=100.0).contains(&v)).then_some(v / 100.0);
+        }
+        let v: f32 = inner.parse().ok()?;
+        return (v.is_finite() && (0.0..=1.0).contains(&v)).then_some(v);
     }
+    let v = parse_nonneg_decimal_token(token)?;
+    (v <= 100.0).then_some(v / 100.0)
+}
+
+fn parse_alpha_modifier(rhs: &str) -> Option<f32> {
+    parse_opacity(rhs)
+}
+
+fn split_top_level_slash(rest: &str) -> Option<(&str, &str)> {
+    let mut depth: i32 = 0;
+    for (idx, b) in rest.bytes().enumerate() {
+        match b {
+            b'[' | b'(' => depth += 1,
+            b']' | b')' => depth = depth.saturating_sub(1),
+            b'/' if depth == 0 => return Some((&rest[..idx], &rest[idx + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn split_ws_respecting_parens(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth: i32 = 0;
+    let mut start: Option<usize> = None;
+    for (i, b) in s.bytes().enumerate() {
+        match b {
+            b'(' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+            }
+            b' ' | b'\t' | b'\n' | b'\r' if depth == 0 => {
+                if let Some(st) = start.take() {
+                    out.push(&s[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        out.push(&s[st..]);
+    }
+    out
+}
+
+fn parse_css_color_value(tok: &str) -> Option<IssColor> {
+    let t = tok.trim();
+    if t.starts_with('#') {
+        return parse_color_token(&format!("[{t}]"));
+    }
+    if let Some(inner) = t
+        .strip_prefix("rgba(")
+        .or_else(|| t.strip_prefix("rgb("))
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let normalized = inner.replace(',', " ").replace('/', " / ");
+        let parts: Vec<&str> = normalized.split_whitespace().collect();
+        let mut nums: Vec<f32> = Vec::new();
+        for p in parts {
+            if p == "/" {
+                continue;
+            }
+            if let Some(pct) = p.strip_suffix('%') {
+                let v: f32 = pct.parse().ok()?;
+                nums.push(if nums.len() < 3 {
+                    (v / 100.0) * 255.0
+                } else {
+                    v / 100.0
+                });
+            } else {
+                nums.push(p.parse::<f32>().ok()?);
+            }
+        }
+        if nums.len() == 3 || nums.len() == 4 {
+            let r = nums[0].round().clamp(0.0, 255.0) as u8;
+            let g = nums[1].round().clamp(0.0, 255.0) as u8;
+            let b = nums[2].round().clamp(0.0, 255.0) as u8;
+            let a = if nums.len() == 4 {
+                (nums[3].clamp(0.0, 1.0) * 255.0).round() as u8
+            } else {
+                255
+            };
+            return Some(IssColor::rgba(r, g, b, a));
+        }
+    }
+    parse_color_token(t)
+}
+
+fn parse_arbitrary_shadow(inner: &str, allow_spread: bool) -> Option<(bool, CompactShadow)> {
+    let decoded = decode_tailwind_arbitrary_str(inner);
+    let mut parts = split_ws_respecting_parens(decoded.trim());
+    if parts.len() < 2 {
+        return None;
+    }
+    let mut is_inset = false;
+    if parts.first() == Some(&"inset") {
+        is_inset = true;
+        parts.remove(0);
+    } else if parts.last() == Some(&"inset") {
+        is_inset = true;
+        parts.pop();
+    }
+    let mut lengths: Vec<f32> = Vec::new();
+    let mut color: Option<IssColor> = None;
+    for p in parts {
+        if let Some(px) = parse_signed_css_px(p) {
+            lengths.push(px);
+        } else if color.is_none() {
+            color = Some(parse_css_color_value(p)?);
+        } else {
+            return None;
+        }
+    }
+    let max_lens = if allow_spread { 4 } else { 3 };
+    if lengths.len() < 2 || lengths.len() > max_lens {
+        return None;
+    }
+    let dx = lengths[0];
+    let dy = lengths[1];
+    let blur = lengths.get(2).copied().unwrap_or(0.0).max(0.0);
+    let spread = if allow_spread {
+        lengths.get(3).copied().unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let col = color.unwrap_or(IssColor::rgba(0, 0, 0, 255));
+    Some((is_inset, CompactShadow::from_px(dx, dy, blur, spread, col)))
+}
+
+fn apply_outer_shadow_rest<T: StyleSink>(
+    sink: &mut T,
+    rest: &str,
+    raw_token: &str,
+) -> Result<(), ParseError> {
+    match rest {
+        "initial" => {
+            sink.set_shadow_color(ShadowColor::Initial);
+            return Ok(());
+        }
+        "inherit" => {
+            sink.set_shadow_color(ShadowColor::Inherit);
+            return Ok(());
+        }
+        "current" => {
+            sink.set_shadow_color(ShadowColor::Current);
+            return Ok(());
+        }
+        _ => {}
+    }
+    if let Some((lhs, rhs)) = split_top_level_slash(rest) {
+        if let Some(sh) = parse_shadow(lhs) {
+            let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+            sink.set_shadow(sh);
+            sink.set_shadow_alpha(a);
+            return Ok(());
+        }
+        if let Some(inner) = lhs.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some(col_inner) = inner.strip_prefix("color:") {
+                let c = parse_css_color_value(col_inner)
+                    .ok_or_else(|| ParseError::unknown(raw_token))?;
+                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+                sink.set_shadow_color(ShadowColor::Color(c.with_opacity(a)));
+                return Ok(());
+            }
+            if let Some((is_inset, cs)) = parse_arbitrary_shadow(inner, true) {
+                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+                if is_inset {
+                    sink.set_inset_shadow_custom(cs);
+                    sink.set_inset_shadow_alpha(a);
+                } else {
+                    sink.set_shadow_custom(cs);
+                    sink.set_shadow_alpha(a);
+                }
+                return Ok(());
+            }
+        }
+    }
+    if let Some(sh) = parse_shadow(rest) {
+        sink.set_shadow(sh);
+        return Ok(());
+    }
+    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(col_inner) = inner.strip_prefix("color:") {
+            let c =
+                parse_css_color_value(col_inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+            sink.set_shadow_color(ShadowColor::Color(c));
+            return Ok(());
+        }
+        if let Some(c) = parse_css_color_value(inner) {
+            sink.set_shadow_color(ShadowColor::Color(c));
+            return Ok(());
+        }
+        if let Some((is_inset, cs)) = parse_arbitrary_shadow(inner, true) {
+            if is_inset {
+                sink.set_inset_shadow_custom(cs);
+            } else {
+                sink.set_shadow_custom(cs);
+            }
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+    if let Some(c) = parse_color_token(rest) {
+        sink.set_shadow_color(ShadowColor::Color(c));
+        return Ok(());
+    }
+    Err(ParseError::unknown(raw_token))
+}
+
+fn apply_inset_shadow_rest<T: StyleSink>(
+    sink: &mut T,
+    rest: &str,
+    raw_token: &str,
+) -> Result<(), ParseError> {
+    match rest {
+        "initial" => {
+            sink.set_inset_shadow_color(ShadowColor::Initial);
+            return Ok(());
+        }
+        "inherit" => {
+            sink.set_inset_shadow_color(ShadowColor::Inherit);
+            return Ok(());
+        }
+        "current" => {
+            sink.set_inset_shadow_color(ShadowColor::Current);
+            return Ok(());
+        }
+        _ => {}
+    }
+    if let Some((lhs, rhs)) = split_top_level_slash(rest) {
+        if let Some(sh) = parse_inset_shadow_preset(lhs) {
+            let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+            sink.set_inset_shadow(sh);
+            sink.set_inset_shadow_alpha(a);
+            return Ok(());
+        }
+        if let Some(inner) = lhs.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some((_, cs)) = parse_arbitrary_shadow(inner, true) {
+                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+                sink.set_inset_shadow_custom(cs);
+                sink.set_inset_shadow_alpha(a);
+                return Ok(());
+            }
+        }
+    }
+    if let Some(sh) = parse_inset_shadow_preset(rest) {
+        sink.set_inset_shadow(sh);
+        return Ok(());
+    }
+    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(col_inner) = inner.strip_prefix("color:") {
+            let c =
+                parse_css_color_value(col_inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+            sink.set_inset_shadow_color(ShadowColor::Color(c));
+            return Ok(());
+        }
+        if let Some(c) = parse_css_color_value(inner) {
+            sink.set_inset_shadow_color(ShadowColor::Color(c));
+            return Ok(());
+        }
+        if let Some((_, cs)) = parse_arbitrary_shadow(inner, true) {
+            sink.set_inset_shadow_custom(cs);
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+    if let Some(c) = parse_color_token(rest) {
+        sink.set_inset_shadow_color(ShadowColor::Color(c));
+        return Ok(());
+    }
+    Err(ParseError::unknown(raw_token))
+}
+
+fn apply_inset_ring_rest<T: StyleSink>(
+    sink: &mut T,
+    rest: &str,
+    raw_token: &str,
+) -> Result<(), ParseError> {
+    match rest {
+        "inherit" => {
+            sink.set_inset_ring_color(ShadowColor::Inherit);
+            return Ok(());
+        }
+        "current" => {
+            sink.set_inset_ring_color(ShadowColor::Current);
+            return Ok(());
+        }
+        _ => {}
+    }
+    if let Some(w) = parse_ring_width(rest) {
+        sink.set_inset_ring_width(w);
+        return Ok(());
+    }
+    if let Some(c) = parse_color_token(rest) {
+        sink.set_inset_ring_color(ShadowColor::Color(c));
+        return Ok(());
+    }
+    Err(ParseError::unknown(raw_token))
+}
+
+fn apply_text_shadow_rest<T: StyleSink>(
+    sink: &mut T,
+    rest: &str,
+    raw_token: &str,
+) -> Result<(), ParseError> {
+    match rest {
+        "initial" => {
+            sink.set_text_shadow_color(ShadowColor::Initial);
+            return Ok(());
+        }
+        "inherit" => {
+            sink.set_text_shadow_color(ShadowColor::Inherit);
+            return Ok(());
+        }
+        "current" => {
+            sink.set_text_shadow_color(ShadowColor::Current);
+            return Ok(());
+        }
+        _ => {}
+    }
+    if let Some((lhs, rhs)) = split_top_level_slash(rest) {
+        if let Some(sh) = parse_text_shadow_preset(lhs) {
+            let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+            sink.set_text_shadow(sh);
+            sink.set_text_shadow_alpha(a);
+            return Ok(());
+        }
+        if let Some(inner) = lhs.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some((_, cs)) = parse_arbitrary_shadow(inner, false) {
+                let a = parse_alpha_modifier(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
+                sink.set_text_shadow_custom(cs);
+                sink.set_text_shadow_alpha(a);
+                return Ok(());
+            }
+        }
+    }
+    if let Some(sh) = parse_text_shadow_preset(rest) {
+        sink.set_text_shadow(sh);
+        return Ok(());
+    }
+    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(col_inner) = inner.strip_prefix("color:") {
+            let c =
+                parse_css_color_value(col_inner).ok_or_else(|| ParseError::unknown(raw_token))?;
+            sink.set_text_shadow_color(ShadowColor::Color(c));
+            return Ok(());
+        }
+        if let Some(c) = parse_css_color_value(inner) {
+            sink.set_text_shadow_color(ShadowColor::Color(c));
+            return Ok(());
+        }
+        if let Some((_, cs)) = parse_arbitrary_shadow(inner, false) {
+            sink.set_text_shadow_custom(cs);
+            return Ok(());
+        }
+        return Err(ParseError::unknown(raw_token));
+    }
+    if let Some(c) = parse_color_token(rest) {
+        sink.set_text_shadow_color(ShadowColor::Color(c));
+        return Ok(());
+    }
+    Err(ParseError::unknown(raw_token))
+}
+
+fn apply_mask_stop<T: StyleSink>(
+    sink: &mut T,
+    mask: u8,
+    is_to: bool,
+    rest: &str,
+    raw_token: &str,
+) -> Result<(), ParseError> {
+    if let Some(pct) = parse_grad_stop_pct(rest) {
+        sink.set_mask_stop_pos(mask, is_to, false, pct);
+        return Ok(());
+    }
+    if let Some(px) = parse_arbitrary_px(rest) {
+        sink.set_mask_stop_pos(mask, is_to, true, px);
+        return Ok(());
+    }
+    if let Some(rem) = parse_arbitrary_rem(rest) {
+        sink.set_mask_stop_pos(mask, is_to, true, rem * 16.0);
+        return Ok(());
+    }
+    if let Some(units) = parse_nonneg_decimal_token(rest) {
+        sink.set_mask_stop_pos(mask, is_to, true, units * 4.0);
+        return Ok(());
+    }
+    if let Some(color) = parse_color_token(rest) {
+        sink.set_mask_stop_color(mask, is_to, color);
+        return Ok(());
+    }
+    Err(ParseError::unknown(raw_token))
 }
 
 /// Parses Tailwind CSS v4 `aspect-*` values (`square`, `video`, `auto`, `<w>/<h>`, `[<value>]`).

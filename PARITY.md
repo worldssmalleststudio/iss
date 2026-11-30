@@ -11,9 +11,9 @@
 | `page_01_spacing` | Page 1: Spacing (`p-*`, `px-*`, `py-*`, `pt/pr/pb/pl-*`, `gap-*`) | `480x320` | **100.00%** | 100.00% | 0.000 | >= 98.5% | PASS |
 | `page_02_sizing` | Page 2: Sizing (`w-*`, `h-*`, `size-*`, `w-1/2`, `w-full`, arbitrary px) | `480x320` | **100.00%** | 100.00% | 0.000 | >= 98.5% | PASS |
 | `page_03_flexbox` | Page 3: Flexbox (`flex-row`, `flex-col`, `items-*`, `justify-*`, `flex-1`) | `480x320` | **100.00%** | 100.00% | 0.000 | >= 98.5% | PASS |
-| `page_04_backgrounds_colors` | Page 4: Backgrounds & Colors (palette, `/opacity`, arbitrary hex) | `480x320` | **100.00%** | 85.42% | 0.146 | >= 98.5% | PASS |
+| `page_04_backgrounds_colors` | Page 4: Backgrounds & Colors (palette, `/opacity`, arbitrary hex) | `480x320` | **100.00%** | 88.33% | 0.117 | >= 98.5% | PASS |
 | `page_05_borders_radius` | Page 5: Borders & Radius (`border-*`, `rounded-*`, `rounded-full`, arbitrary) | `480x320` | **99.40%** | 98.91% | 0.128 | >= 98.5% | PASS |
-| `page_06_card_component` | Page 6: Mini Vault Card (pinned Inter + paired line-height + shadow + buttons) | `480x320` | **98.93%** | 85.24% | 0.390 | >= 98.0% | PASS |
+| `page_06_card_component` | Page 6: Mini Vault Card (pinned Inter + paired line-height + shadow + buttons) | `480x320` | **98.93%** | 87.96% | 0.385 | >= 98.0% | PASS |
 | `page_07_margins` | Page 7: Margins (`m-*`, `mx-*`, `my-*`, `mt/mr/mb/ml-*`, `mx-auto`, `m-[12px]`) | `480x320` | **99.82%** | 99.48% | 0.039 | >= 99.0% | PASS |
 | `page_08_typography` | Page 8: Typography (`leading-*`, weights, `font-mono`, align, `truncate`) | `480x320` | **97.63%** | 94.46% | 0.543 | >= 97.5% | PASS |
 | `page_09_overflow` | Page 9: Overflow & Clipping (`overflow-hidden`, `overflow-y-auto`, `overflow-x-auto`) | `480x320` | **99.69%** | 99.30% | 0.062 | >= 98.5% | PASS |
@@ -22,8 +22,8 @@
 | `page_12_corners_sides` | Page 12: Per-Corner Radii & Per-Side Borders (`rounded-t/b/l/r-*`, `border-b`, `border-l-2`) | `480x320` | **98.75%** | 85.47% | 0.556 | >= 98.5% | PASS |
 | `page_13_responsive_narrow` | Page 13a: Responsive Breakpoints at 360px (`base` stacked) | `360x320` | **99.04%** | 96.45% | 0.203 | >= 98.5% | PASS |
 | `page_13_responsive_wide` | Page 13b: Responsive Breakpoints at 720px (`sm:` wide) | `720x320` | **98.76%** | 97.53% | 1.162 | >= 98.5% | PASS |
-| `page_14_dark_mode` | Page 14: Dark Mode (`dark:`) & `IssTheme` (Light vs Dark side-by-side) | `480x320` | **98.16%** | 89.53% | 0.809 | >= 98.0% | PASS |
-| `page_15_overlays` | Page 15: Position & Stack Overlays (`relative`, `absolute`, `inset-0`, `top/right/bottom/left`, `z-*`) | `480x320` | **98.15%** | 91.65% | 0.838 | >= 98.0% | PASS |
+| `page_14_dark_mode` | Page 14: Dark Mode (`dark:`) & `IssTheme` (Light vs Dark side-by-side) | `480x320` | **98.03%** | 90.32% | 0.843 | >= 98.0% | PASS |
+| `page_15_overlays` | Page 15: Position & Stack Overlays (`relative`, `absolute`, `inset-0`, `top/right/bottom/left`, `z-*`) | `480x320` | **98.15%** | 92.42% | 0.836 | >= 98.0% | PASS |
 | `page_16_aspect_ratio` | Page 16: Aspect Ratio (`aspect-square`, `aspect-video`, `aspect-4/3`, `aspect-[3/2]`, `aspect-auto`) | `480x320` | **99.34%** | 98.92% | 0.183 | >= 99.0% | PASS |
 | `page_17_columns` | Page 17: Columns (`columns-3 gap-3` masonry + `columns-[140px] gap-2` responsive auto-count) | `480x320` | **99.32%** | 99.10% | 0.173 | >= 98.5% | PASS |
 | `page_18_column_breaks` | Page 18: Column Breaks (`break-after-column`, `break-before-column`, `break-inside-avoid-column`) | `480x320` | **99.14%** | 83.83% | 0.363 | >= 98.5% | PASS |
@@ -44,9 +44,13 @@
 | `page_33_bg_linear_gradients` | Page 33: Linear Gradients, Color Stops & Background Clip | `480x320` | **98.93%** | 78.41% | 0.424 | >= 98.5% | PASS |
 | `page_34_bg_radial_conic_size_pos` | Page 34: Radial & Conic Gradients, Size, Position, Repeat & Origin | `480x320` | **99.29%** | 79.91% | 0.317 | >= 98.0% | PASS |
 | `page_35_border_styles_logical` | Page 35: Border Styles, Per-Side Colors, Logical Borders & Styled Dividers | `480x320` | **98.84%** | 97.26% | 0.413 | >= 98.5% | PASS |
-| `page_36_outlines` | Page 36: Outlines (Widths, Styles, Colors, Offsets & Zero Layout Shift) | `480x320` | **98.83%** | 96.83% | 0.331 | >= 98.5% | PASS |
+| `page_36_outlines` | Page 36: Outlines (Widths, Styles, Colors, Offsets & Zero Layout Shift) | `480x320` | **98.89%** | 96.86% | 0.303 | >= 98.5% | PASS |
+| `page_37_shadows_inset_rings` | Page 37: Box Shadows, Colored Shadows, Inset Shadows & Inset Rings | `480x320` | **98.78%** | 85.22% | 0.512 | >= 98.5% | PASS |
+| `page_38_text_shadow_opacity` | Page 38: Text Shadows & Subtree Opacity Compositing | `480x320` | **97.88%** | 78.07% | 0.648 | >= 97.5% | PASS |
+| `page_39_blend_modes` | Page 39: Background Blend Modes & Mix Blend Modes (Isolate) | `480x320` | **99.31%** | 87.31% | 0.211 | >= 98.0% | PASS |
+| `page_40_masks` | Page 40: CSS Masking (Edge/Linear/Radial/Conic, Luminance, Clip, Size & Repeat) | `480x320` | **98.96%** | 69.75% | 0.539 | >= 98.0% | PASS |
 
-**Overall Mean Parity:** `98.89%` (tolerance match) / `94.14%` (exact 0-diff match) / `0.354` RGB MAE across all 37 fixture runs (Pages 1-36).
+**Overall Mean Parity:** `98.88%` (tolerance match) / `92.94%` (exact 0-diff match) / `0.366` RGB MAE across all 41 fixture runs (Pages 1-40).
 
 ## Tailwind CSS v4 Layout Docs Sidebar Progress (19/19 DONE)
 
@@ -151,22 +155,39 @@
 
 ## Tailwind CSS v4 Backgrounds Docs Sidebar Progress (8/8 DONE)
 
-- [x] `background-attachment` (`bg-fixed/local/scroll`, `page_33_bg_linear_gradients`) - **98.93%** (DONE)
-- [x] `background-clip` (`bg-clip-border/padding/content/text`, `page_33_bg_linear_gradients`) - **98.93%** (DONE)
-- [x] `background-color` (`page_04_backgrounds_colors` + `bg-inherit/current`) - **100.00%** (DONE)
-- [x] `background-image` (`bg-linear-*`, `bg-radial*`, `bg-conic*`, `from/via/to-*`, `page_33` & `page_34`) - **98.93%** / **99.29%** (DONE)
-- [x] `background-origin` (`bg-origin-border/padding/content`, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
-- [x] `background-position` (`bg-top-left`..`bg-bottom-right` + arbitrary, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
-- [x] `background-repeat` (`bg-repeat/no-repeat/repeat-x/y/space/round`, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
-- [x] `background-size` (`bg-auto/cover/contain/size-[...]`, `page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
+- [x] `background-attachment` (`page_33_bg_linear_gradients`) - **98.93%** (DONE)
+- [x] `background-clip` (`page_33_bg_linear_gradients`) - **98.93%** (DONE)
+- [x] `background-color` (`page_04_backgrounds_colors`) - **100.00%** (DONE)
+- [x] `background-image` (`page_33_bg_linear_gradients`) - **98.93%** (DONE)
+- [x] `background-origin` (`page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
+- [x] `background-position` (`page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
+- [x] `background-repeat` (`page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
+- [x] `background-size` (`page_34_bg_radial_conic_size_pos`) - **99.29%** (DONE)
 
 ## Tailwind CSS v4 Borders Docs Sidebar Progress (8/8 DONE)
 
-- [x] `border-radius` (`page_05`, `page_12`, `rounded-4xl`, logical `rounded-s/e/ss/se/ee/es`, `page_35`) - **98.84%** (DONE)
-- [x] `border-width` (`page_05`, `page_12`, logical `border-s/e`, `divide-x/y-reverse`, `page_35`) - **98.84%** (DONE)
-- [x] `border-color` (`page_05`, per-side `border-t/r/b/l/x/y/s/e-<color>`, `page_35`) - **98.84%** (DONE)
-- [x] `border-style` (`border-solid/dashed/dotted/double/hidden/none`, `divide-*`, `page_35`) - **98.84%** (DONE)
-- [x] `outline-width` (`outline`, `outline-0/1/2/4/8/<N>/[...]`, `page_36_outlines`) - **98.83%** (DONE)
-- [x] `outline-color` (`outline-<color>`, `inherit/current/transparent`, `page_36_outlines`) - **98.83%** (DONE)
-- [x] `outline-style` (`outline-solid/dashed/dotted/double/none/hidden`, `page_36_outlines`) - **98.83%** (DONE)
-- [x] `outline-offset` (`outline-offset-0/1/2/4/8`, negative `-outline-offset-*`, `page_36_outlines`) - **98.83%** (DONE)
+- [x] `border-radius` (`page_35_border_styles_logical`) - **98.84%** (DONE)
+- [x] `border-width` (`page_35_border_styles_logical`) - **98.84%** (DONE)
+- [x] `border-color` (`page_35_border_styles_logical`) - **98.84%** (DONE)
+- [x] `border-style` (`page_35_border_styles_logical`) - **98.84%** (DONE)
+- [x] `outline-width` (`page_36_outlines`) - **98.89%** (DONE)
+- [x] `outline-color` (`page_36_outlines`) - **98.89%** (DONE)
+- [x] `outline-style` (`page_36_outlines`) - **98.89%** (DONE)
+- [x] `outline-offset` (`page_36_outlines`) - **98.89%** (DONE)
+
+## Tailwind CSS v4 Effects Docs Sidebar Progress (14/14 DONE)
+
+- [x] `box-shadow` (`page_37_shadows_inset_rings`) - **98.78%** (DONE)
+- [x] `text-shadow` (`page_38_text_shadow_opacity`) - **97.88%** (DONE)
+- [x] `opacity` (`page_38_text_shadow_opacity`) - **97.88%** (DONE)
+- [x] `mix-blend-mode` (`page_39_blend_modes`) - **99.31%** (DONE)
+- [x] `background-blend-mode` (`page_39_blend_modes`) - **99.31%** (DONE)
+- [x] `mask-clip` (`page_40_masks`) - **98.96%** (DONE)
+- [x] `mask-composite` (`page_40_masks`) - **98.96%** (DONE)
+- [x] `mask-image` (`page_40_masks`) - **98.96%** (DONE)
+- [x] `mask-mode` (`page_40_masks`) - **98.96%** (DONE)
+- [x] `mask-origin` (`page_40_masks`) - **98.96%** (DONE)
+- [x] `mask-position` (`page_40_masks`) - **98.96%** (DONE)
+- [x] `mask-repeat` (`page_40_masks`) - **98.96%** (DONE)
+- [x] `mask-size` (`page_40_masks`) - **98.96%** (DONE)
+- [x] `mask-type` (`page_40_masks`) - **98.96%** (DONE)

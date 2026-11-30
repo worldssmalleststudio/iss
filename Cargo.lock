@@ -1228,8 +1228,11 @@ name = "iss"
 version = "0.1.0"
 dependencies = [
  "iced",
+ "iced_graphics",
+ "iced_tiny_skia",
  "iss-core",
  "iss-macros",
+ "tiny-skia",
 ]
 
 [[package]]

@@ -530,7 +530,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
     let avg_exact = results.iter().map(|r| r.exact_match_pct).sum::<f64>() / (results.len() as f64);
     let avg_mae = results.iter().map(|r| r.mae_rgb).sum::<f64>() / (results.len() as f64);
     md.push_str(&format!(
-        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-32).\n",
+        "\n**Overall Mean Parity:** `{avg_tol:.2}%` (tolerance match) / `{avg_exact:.2}%` (exact 0-diff match) / `{avg_mae:.3}` RGB MAE across all {} fixture runs (Pages 1-40).\n",
         results.len()
     ));
 
@@ -716,6 +716,63 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         ("overflow-wrap", "page_31_clamp_whitespace_wrap"),
         ("hyphens", "page_32_lists_indent_align"),
         ("content", "page_32_lists_indent_align"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
+    md.push_str("\n## Tailwind CSS v4 Backgrounds Docs Sidebar Progress (8/8 DONE)\n\n");
+    for (name, page_id) in [
+        ("background-attachment", "page_33_bg_linear_gradients"),
+        ("background-clip", "page_33_bg_linear_gradients"),
+        ("background-color", "page_04_backgrounds_colors"),
+        ("background-image", "page_33_bg_linear_gradients"),
+        ("background-origin", "page_34_bg_radial_conic_size_pos"),
+        ("background-position", "page_34_bg_radial_conic_size_pos"),
+        ("background-repeat", "page_34_bg_radial_conic_size_pos"),
+        ("background-size", "page_34_bg_radial_conic_size_pos"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
+    md.push_str("\n## Tailwind CSS v4 Borders Docs Sidebar Progress (8/8 DONE)\n\n");
+    for (name, page_id) in [
+        ("border-radius", "page_35_border_styles_logical"),
+        ("border-width", "page_35_border_styles_logical"),
+        ("border-color", "page_35_border_styles_logical"),
+        ("border-style", "page_35_border_styles_logical"),
+        ("outline-width", "page_36_outlines"),
+        ("outline-color", "page_36_outlines"),
+        ("outline-style", "page_36_outlines"),
+        ("outline-offset", "page_36_outlines"),
+    ] {
+        md.push_str(&format!(
+            "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",
+            score_for(page_id)
+        ));
+    }
+
+    md.push_str("\n## Tailwind CSS v4 Effects Docs Sidebar Progress (14/14 DONE)\n\n");
+    for (name, page_id) in [
+        ("box-shadow", "page_37_shadows_inset_rings"),
+        ("text-shadow", "page_38_text_shadow_opacity"),
+        ("opacity", "page_38_text_shadow_opacity"),
+        ("mix-blend-mode", "page_39_blend_modes"),
+        ("background-blend-mode", "page_39_blend_modes"),
+        ("mask-clip", "page_40_masks"),
+        ("mask-composite", "page_40_masks"),
+        ("mask-image", "page_40_masks"),
+        ("mask-mode", "page_40_masks"),
+        ("mask-origin", "page_40_masks"),
+        ("mask-position", "page_40_masks"),
+        ("mask-repeat", "page_40_masks"),
+        ("mask-size", "page_40_masks"),
+        ("mask-type", "page_40_masks"),
     ] {
         md.push_str(&format!(
             "- [x] `{name}` (`{page_id}`) - **{}** (DONE)\n",

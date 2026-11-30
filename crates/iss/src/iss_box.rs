@@ -19,8 +19,8 @@ use iced::{
 };
 
 use iss_core::{
-    BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, Float, IssLength, IssOffset,
-    OutlineStyle, OverscrollBehavior, Visibility,
+    BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects, Float, IssLength,
+    IssOffset, MixBlendMode, OutlineStyle, OverscrollBehavior, ShadowPreset, Visibility,
 };
 
 use crate::decorators::{
@@ -39,6 +39,7 @@ pub(crate) struct IssItemMeta {
     pub(crate) z_index: i16,
     pub(crate) z_explicit: bool,
     pub(crate) isolated: bool,
+    pub(crate) has_mix_blend: bool,
     pub(crate) float: Option<Float>,
     pub(crate) clear: Option<Clear>,
     pub(crate) break_before: Option<BreakEdge>,
@@ -69,6 +70,8 @@ pub(crate) struct IssBoxConfig {
     pub(crate) align_y: Option<alignment::Vertical>,
     pub(crate) background: Option<Color>,
     pub(crate) cold_bg: Option<ColdBackground>,
+    pub(crate) cold_effects: Option<ColdEffects>,
+    pub(crate) shadow_preset: Option<ShadowPreset>,
     pub(crate) opacity: f32,
     pub(crate) border_widths: [f32; 4],
     pub(crate) border_colors: [Color; 4],
@@ -106,9 +109,12 @@ pub(crate) struct IssBoxConfig {
     pub(crate) abs_stretch_x: bool,
     pub(crate) abs_stretch_y: bool,
 
-    // Ring & Visibility
+    // Ring, Inset Ring & Visibility
     pub(crate) ring_width: f32,
     pub(crate) ring_color: Color,
+    pub(crate) ring_inset: bool,
+    pub(crate) inset_ring_width: f32,
+    pub(crate) inset_ring_color: Color,
     pub(crate) visibility: Visibility,
 
     // Outer Margin
@@ -125,6 +131,33 @@ pub(crate) struct IssBoxConfig {
 
     // Unified child metadata for parent containers
     pub(crate) meta: IssItemMeta,
+}
+
+#[inline]
+fn scale_color_alpha(mut c: Color, opacity: f32) -> Color {
+    if opacity < 0.999 {
+        c.a = (c.a * opacity).clamp(0.0, 1.0);
+    }
+    c
+}
+
+/// Returns `true` if any descendant within the current isolation boundary uses `mix-blend-mode != normal`.
+pub(crate) fn subtree_has_mix_blend(tree: &Tree) -> bool {
+    if tree.tag == tree::Tag::of::<IssItemMeta>() {
+        let meta = tree.state.downcast_ref::<IssItemMeta>();
+        if meta.has_mix_blend {
+            return true;
+        }
+        if meta.isolated {
+            return false;
+        }
+    }
+    for child in &tree.children {
+        if subtree_has_mix_blend(child) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Unified single-allocation ISS container widget.
@@ -850,8 +883,11 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) where
-        Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
     {
+        if self.cfg.opacity <= 0.001 {
+            return;
+        }
         let raw_bounds = surface_layout.bounds();
         let snap_for_outline_or_styled_border = self.cfg.outline.is_some()
             || matches!(
@@ -879,18 +915,268 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         {
             return;
         }
+
+        let mix_blend = self
+            .cfg
+            .cold_effects
+            .as_ref()
+            .and_then(|e| e.mix_blend_mode)
+            .filter(|&m| m != MixBlendMode::Normal);
+
+        if let Some(mode) = mix_blend {
+            if crate::effects::draw_with_mix_blend(renderer, bounds, mode, viewport, |r, vp| {
+                self.draw_surface_layered(
+                    child_tree,
+                    r,
+                    theme,
+                    style,
+                    surface_layout,
+                    bounds,
+                    cursor,
+                    vp,
+                );
+            }) {
+                return;
+            }
+        }
+
+        self.draw_surface_layered(
+            child_tree,
+            renderer,
+            theme,
+            style,
+            surface_layout,
+            bounds,
+            cursor,
+            viewport,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_surface_layered(
+        &self,
+        child_tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        surface_layout: Layout<'_>,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    {
+        let has_mask = self
+            .cfg
+            .cold_effects
+            .as_ref()
+            .is_some_and(ColdEffects::has_active_mask);
+        let needs_subtree_layer = self.cfg.opacity < 0.999 || has_mask;
+
+        if needs_subtree_layer
+            && crate::effects::draw_subtree_with_opacity_and_mask(
+                renderer,
+                bounds,
+                self.cfg.border_widths,
+                self.cfg.user_pad,
+                self.cfg.opacity,
+                self.cfg.cold_effects.as_ref(),
+                viewport,
+                |r, vp| {
+                    self.draw_surface_maybe_backdrop(
+                        child_tree,
+                        r,
+                        theme,
+                        style,
+                        surface_layout,
+                        bounds,
+                        cursor,
+                        vp,
+                        1.0,
+                    );
+                },
+            )
+        {
+            return;
+        }
+
+        let fallback_opacity = if needs_subtree_layer {
+            self.cfg.opacity
+        } else {
+            1.0
+        };
+        self.draw_surface_maybe_backdrop(
+            child_tree,
+            renderer,
+            theme,
+            style,
+            surface_layout,
+            bounds,
+            cursor,
+            viewport,
+            fallback_opacity,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_surface_maybe_backdrop(
+        &self,
+        child_tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        surface_layout: Layout<'_>,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        fallback_opacity: f32,
+    ) where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    {
+        let starts_backdrop = subtree_has_mix_blend(child_tree)
+            && (self.cfg.meta.isolated || !crate::effects::has_active_backdrop());
+
+        if starts_backdrop
+            && crate::effects::run_backdrop_group(renderer, bounds, viewport, |r, vp| {
+                self.draw_surface_raw(
+                    child_tree,
+                    r,
+                    theme,
+                    style,
+                    surface_layout,
+                    bounds,
+                    cursor,
+                    vp,
+                    fallback_opacity,
+                );
+            })
+        {
+            return;
+        }
+
+        self.draw_surface_raw(
+            child_tree,
+            renderer,
+            theme,
+            style,
+            surface_layout,
+            bounds,
+            cursor,
+            viewport,
+            fallback_opacity,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_surface_raw(
+        &self,
+        child_tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        surface_layout: Layout<'_>,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        fallback_opacity: f32,
+    ) where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    {
+        let resolved_text_color = self.cfg.text_color.unwrap_or(style.text_color);
         let child_style = renderer::Style {
-            text_color: self.cfg.text_color.unwrap_or(style.text_color),
+            text_color: scale_color_alpha(resolved_text_color, fallback_opacity),
         };
         let content_layout = surface_layout.children().next().unwrap();
         let eff_radius = clamp_radii_to_clip_stack(bounds, self.cfg.border_radius);
-        let has_shadow = self.cfg.shadow.color.a > 0.0;
         let [bt, br, bb, bl] = self.cfg.border_widths;
         let inner_bounds = Rectangle {
             x: bounds.x + bl,
             y: bounds.y + bt,
             width: (bounds.width - bl - br).max(0.0),
             height: (bounds.height - bt - bb).max(0.0),
+        };
+        let inner_radius = [
+            (eff_radius[0] - bt.max(bl)).max(0.0),
+            (eff_radius[1] - bt.max(br)).max(0.0),
+            (eff_radius[2] - bb.max(br)).max(0.0),
+            (eff_radius[3] - bb.max(bl)).max(0.0),
+        ];
+
+        // Custom / colored / multi-layer outer box shadows via `effects.rs`.
+        let custom_outer = crate::effects::needs_custom_outer_shadow(
+            self.cfg.shadow_preset,
+            self.cfg.cold_effects.as_ref(),
+        );
+        if custom_outer {
+            if let Some(preset) = self.cfg.shadow_preset {
+                let layers = crate::effects::resolve_outer_shadow_layers(
+                    preset,
+                    self.cfg.cold_effects.as_ref(),
+                    resolved_text_color,
+                    fallback_opacity,
+                );
+                crate::effects::draw_outer_shadows(renderer, bounds, eff_radius, &layers);
+            }
+        }
+        let quad_shadow = if custom_outer {
+            Shadow::default()
+        } else {
+            Shadow {
+                color: scale_color_alpha(self.cfg.shadow.color, fallback_opacity),
+                ..self.cfg.shadow
+            }
+        };
+        let has_shadow = quad_shadow.color.a > 0.0;
+        let bg_color = self
+            .cfg
+            .background
+            .map(|c| scale_color_alpha(c, fallback_opacity));
+        let border_colors = self
+            .cfg
+            .border_colors
+            .map(|c| scale_color_alpha(c, fallback_opacity));
+        let bg_blend = self.cfg.cold_effects.as_ref().and_then(|e| e.bg_blend_mode);
+
+        let inset_layers = self
+            .cfg
+            .cold_effects
+            .as_ref()
+            .map(|ef| {
+                crate::effects::resolve_inset_shadow_layers(ef, resolved_text_color, fallback_opacity)
+            })
+            .unwrap_or_default();
+        let has_inset_ring_or_shadow = !inset_layers.is_empty()
+            || (self.cfg.inset_ring_width > 0.0 && self.cfg.inset_ring_color.a > 0.0)
+            || (self.cfg.ring_inset && self.cfg.ring_width > 0.0 && self.cfg.ring_color.a > 0.0);
+
+        let draw_inset_effects = |renderer: &mut Renderer| {
+            if !inset_layers.is_empty() {
+                crate::effects::draw_inset_shadows(renderer, inner_bounds, inner_radius, &inset_layers);
+            }
+            if self.cfg.inset_ring_width > 0.0 {
+                let col = if self.cfg.inset_ring_color.a > 0.0 {
+                    scale_color_alpha(self.cfg.inset_ring_color, fallback_opacity)
+                } else {
+                    Color::TRANSPARENT
+                };
+                crate::effects::draw_inset_ring(
+                    renderer,
+                    inner_bounds,
+                    inner_radius,
+                    self.cfg.inset_ring_width,
+                    col,
+                );
+            }
+            if self.cfg.ring_inset && self.cfg.ring_width > 0.0 {
+                let col = scale_color_alpha(self.cfg.ring_color, fallback_opacity);
+                crate::effects::draw_inset_ring(
+                    renderer,
+                    inner_bounds,
+                    inner_radius,
+                    self.cfg.ring_width,
+                    col,
+                );
+            }
         };
 
         let draw_content = |renderer: &mut Renderer, vp: &Rectangle| {
@@ -913,9 +1199,10 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         let has_custom_bg = self.cfg.cold_bg.is_some();
 
         if !self.cfg.clip_rounded && !(self.cfg.clip_x || self.cfg.clip_y) {
-            if !has_custom_bg {
-                if let Some((bw, bcol)) = self.has_uniform_solid_border() {
-                    if self.cfg.background.is_some() || (bw > 0.0 && bcol.a > 0.0) || has_shadow {
+            if !has_custom_bg && !has_inset_ring_or_shadow {
+                if let Some((bw, _)) = self.has_uniform_solid_border() {
+                    let bcol = border_colors[0];
+                    if bg_color.is_some() || (bw > 0.0 && bcol.a > 0.0) || has_shadow {
                         renderer.fill_quad(
                             renderer::Quad {
                                 bounds,
@@ -924,17 +1211,16 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                                     width: bw,
                                     radius: corners_to_radius(eff_radius),
                                 },
-                                shadow: self.cfg.shadow,
+                                shadow: quad_shadow,
                             },
-                            self.cfg
-                                .background
+                            bg_color
                                 .map(Background::Color)
                                 .unwrap_or(Background::Color(Color::TRANSPARENT)),
                         );
                     }
                     draw_content(renderer, viewport);
                 } else {
-                    if self.cfg.background.is_some() || has_shadow {
+                    if bg_color.is_some() || has_shadow {
                         renderer.fill_quad(
                             renderer::Quad {
                                 bounds,
@@ -943,10 +1229,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                                     width: 0.0,
                                     radius: corners_to_radius(eff_radius),
                                 },
-                                shadow: self.cfg.shadow,
+                                shadow: quad_shadow,
                             },
-                            self.cfg
-                                .background
+                            bg_color
                                 .map(Background::Color)
                                 .unwrap_or(Background::Color(Color::TRANSPARENT)),
                         );
@@ -956,30 +1241,49 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         renderer,
                         bounds,
                         self.cfg.border_widths,
-                        self.cfg.border_colors,
+                        border_colors,
                         eff_radius,
                         self.cfg.border_style,
                         viewport,
                     );
                 }
             } else {
-                crate::backgrounds::draw_background(
-                    renderer,
-                    bounds,
-                    self.cfg.border_widths,
-                    self.cfg.user_pad,
-                    eff_radius,
-                    self.cfg.background,
-                    self.cfg.shadow,
-                    self.cfg.cold_bg.as_ref(),
-                    self.cfg.opacity,
-                );
+                if has_custom_bg {
+                    crate::backgrounds::draw_background(
+                        renderer,
+                        bounds,
+                        self.cfg.border_widths,
+                        self.cfg.user_pad,
+                        eff_radius,
+                        bg_color,
+                        quad_shadow,
+                        self.cfg.cold_bg.as_ref(),
+                        bg_blend,
+                        fallback_opacity,
+                    );
+                } else if bg_color.is_some() || has_shadow {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: Border {
+                                color: Color::TRANSPARENT,
+                                width: 0.0,
+                                radius: corners_to_radius(eff_radius),
+                            },
+                            shadow: quad_shadow,
+                        },
+                        bg_color
+                            .map(Background::Color)
+                            .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                    );
+                }
+                draw_inset_effects(renderer);
                 draw_content(renderer, viewport);
                 crate::borders::draw_borders(
                     renderer,
                     bounds,
                     self.cfg.border_widths,
-                    self.cfg.border_colors,
+                    border_colors,
                     eff_radius,
                     self.cfg.border_style,
                     viewport,
@@ -994,12 +1298,13 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     self.cfg.border_widths,
                     self.cfg.user_pad,
                     eff_radius,
-                    self.cfg.background,
-                    self.cfg.shadow,
+                    bg_color,
+                    quad_shadow,
                     self.cfg.cold_bg.as_ref(),
-                    self.cfg.opacity,
+                    bg_blend,
+                    fallback_opacity,
                 );
-            } else if self.cfg.background.is_some() || has_shadow {
+            } else if bg_color.is_some() || has_shadow {
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds,
@@ -1008,22 +1313,17 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                             width: 0.0,
                             radius: corners_to_radius(eff_radius),
                         },
-                        shadow: self.cfg.shadow,
+                        shadow: quad_shadow,
                     },
-                    self.cfg
-                        .background
+                    bg_color
                         .map(Background::Color)
                         .unwrap_or(Background::Color(Color::TRANSPARENT)),
                 );
             }
 
+            draw_inset_effects(renderer);
+
             if self.cfg.clip_rounded {
-                let inner_radius = [
-                    (eff_radius[0] - bt.max(bl)).max(0.0),
-                    (eff_radius[1] - bt.max(br)).max(0.0),
-                    (eff_radius[2] - bb.max(br)).max(0.0),
-                    (eff_radius[3] - bb.max(bl)).max(0.0),
-                ];
                 if let Some(clip_bounds) = inner_bounds.intersection(viewport) {
                     let _guard = RoundedClipGuard::push(RoundedClipRect {
                         bounds: inner_bounds,
@@ -1047,7 +1347,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 renderer,
                 bounds,
                 self.cfg.border_widths,
-                self.cfg.border_colors,
+                border_colors,
                 eff_radius,
                 self.cfg.border_style,
                 viewport,
@@ -1062,14 +1362,14 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 self.cfg.border_radius,
                 ow,
                 ostyle,
-                ocol,
+                scale_color_alpha(ocol, fallback_opacity),
                 ooffset,
                 viewport,
             );
         }
 
-        // Outer ring (`ring-*`) drawn outside border box with zero layout shift
-        if self.cfg.ring_width > 0.0 && self.cfg.ring_color.a > 0.0 {
+        // Outer ring (`ring-*` when not `ring-inset`) drawn outside border box with zero layout shift
+        if !self.cfg.ring_inset && self.cfg.ring_width > 0.0 && self.cfg.ring_color.a > 0.0 {
             let expanded = bounds.expand(self.cfg.ring_width);
             let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
             let outer_r = self.cfg.border_radius.map(|r| {
@@ -1084,7 +1384,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 renderer::Quad {
                     bounds: expanded,
                     border: Border {
-                        color: self.cfg.ring_color,
+                        color: scale_color_alpha(self.cfg.ring_color, fallback_opacity),
                         width: self.cfg.ring_width,
                         radius: corners_to_radius(outer_r),
                     },
@@ -1099,7 +1399,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssBox<'a, Message, Theme, Renderer>
 where
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<IssItemMeta>()
@@ -1470,7 +1770,7 @@ impl<'a, Message, Theme, Renderer> From<IssBox<'a, Message, Theme, Renderer>>
 where
     Message: 'a,
     Theme: 'a,
-    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'a,
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     fn from(b: IssBox<'a, Message, Theme, Renderer>) -> Self {
         Element::new(b)

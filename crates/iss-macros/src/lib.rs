@@ -7,11 +7,12 @@
 use proc_macro::{TokenStream, TokenTree};
 
 use iss_core::{
-    parse_classes, AspectRatio, BgCoord, BgSizeDim, ColdBackground, ColdBorderOutline,
-    ColdLayout, ColdTextStrings, ColdTypography, Columns, CompactGridTrack, DecorationColor,
-    FontStretch, FontWeight, GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle, IssColor,
-    IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp, LineHeight, OptF32, OutlineColor,
-    StyleOp, TextDecorationThickness, TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
+    parse_classes, AspectRatio, BgCoord, BgSizeDim, ColdBackground, ColdBorderOutline, ColdEffects,
+    ColdLayout, ColdTextStrings, ColdTypography, Columns, CompactGridTrack, CompactShadow,
+    DecorationColor, FontStretch, FontWeight, GridLine, GridTemplate, GridTrack, GridTrackBound,
+    HotStyle, IssColor, IssLength, IssOffset, IssStyle, LetterSpacing, LineClamp, LineHeight,
+    MaskStops, OptF32, OutlineColor, ShadowColor, StyleOp, TextDecorationThickness,
+    TextUnderlineOffset, VariantEntry, VerticalAlign, ZIndex,
 };
 
 /// Parses and validates Tailwind CSS v4 utility classes at **compile time**, expanding
@@ -417,8 +418,109 @@ fn emit_cold_text_strings(s: &ColdTextStrings) -> String {
     if !s.list_style_image_custom.is_empty() { f.push(format!("list_style_image_custom:_i::InlineStr::from_str({:?})", s.list_style_image_custom.as_str())); }
     if !s.content_str.is_empty() { f.push(format!("content_str:_i::InlineStr::from_str({:?})", s.content_str.as_str())); }
     if !s.bg_image_custom.is_empty() { f.push(format!("bg_image_custom:_i::InlineStr::from_str({:?})", s.bg_image_custom.as_str())); }
+    if !s.mask_image_custom.is_empty() { f.push(format!("mask_image_custom:_i::InlineStr::from_str({:?})", s.mask_image_custom.as_str())); }
 
     format!("_i::ColdTextStrings{{{},.._i::ColdTextStrings::EMPTY}}", f.join(","))
+}
+
+fn emit_compact_shadow(s: CompactShadow) -> String {
+    format!(
+        "_i::CompactShadow{{dx_q:{},dy_q:{},blur_q:{},spread_q:{},color:{}}}",
+        s.dx_q,
+        s.dy_q,
+        s.blur_q,
+        s.spread_q,
+        emit_color(s.color)
+    )
+}
+
+fn emit_shadow_color(c: ShadowColor) -> String {
+    match c {
+        ShadowColor::Color(col) => format!("_i::ShadowColor::Color({})", emit_color(col)),
+        ShadowColor::Inherit => String::from("_i::ShadowColor::Inherit"),
+        ShadowColor::Current => String::from("_i::ShadowColor::Current"),
+        ShadowColor::Initial => String::from("_i::ShadowColor::Initial"),
+    }
+}
+
+fn emit_mask_stops(ms: MaskStops) -> String {
+    if ms == MaskStops::EMPTY {
+        String::from("_i::MaskStops::EMPTY")
+    } else {
+        format!(
+            "_i::MaskStops{{from_color:{},to_color:{},from_pos_q:{},to_pos_q:{}}}",
+            emit_color(ms.from_color),
+            emit_color(ms.to_color),
+            ms.from_pos_q,
+            ms.to_pos_q
+        )
+    }
+}
+
+fn emit_cold_effects(e: &ColdEffects) -> String {
+    let mut f: Vec<String> = Vec::new();
+    if e.outer_shadow_custom != CompactShadow::ZERO {
+        f.push(format!("outer_shadow_custom:{}", emit_compact_shadow(e.outer_shadow_custom)));
+    }
+    if e.inset_shadow_custom != CompactShadow::ZERO {
+        f.push(format!("inset_shadow_custom:{}", emit_compact_shadow(e.inset_shadow_custom)));
+    }
+    if e.text_shadow_custom != CompactShadow::ZERO {
+        f.push(format!("text_shadow_custom:{}", emit_compact_shadow(e.text_shadow_custom)));
+    }
+    if e.shadow_color_raw != IssColor::TRANSPARENT {
+        f.push(format!("shadow_color_raw:{}", emit_color(e.shadow_color_raw)));
+    }
+    if e.inset_shadow_color_raw != IssColor::TRANSPARENT {
+        f.push(format!("inset_shadow_color_raw:{}", emit_color(e.inset_shadow_color_raw)));
+    }
+    if e.inset_ring_color_raw != IssColor::TRANSPARENT {
+        f.push(format!("inset_ring_color_raw:{}", emit_color(e.inset_ring_color_raw)));
+    }
+    if e.text_shadow_color_raw != IssColor::TRANSPARENT {
+        f.push(format!("text_shadow_color_raw:{}", emit_color(e.text_shadow_color_raw)));
+    }
+    if e.inset_ring_width.is_some() {
+        f.push(format!("inset_ring_width:{}", emit_opt_f32(e.inset_ring_width)));
+    }
+    if e.mask_stops != [MaskStops::EMPTY; 7] {
+        let items: Vec<String> = e.mask_stops.iter().copied().map(emit_mask_stops).collect();
+        f.push(format!("mask_stops:[{}]", items.join(",")));
+    }
+    if e.shadow_flags != 0 { f.push(format!("shadow_flags:{}", e.shadow_flags)); }
+    if e.shadow_alpha_q != ColdEffects::ALPHA_UNSET { f.push(format!("shadow_alpha_q:{}", e.shadow_alpha_q)); }
+    if e.inset_shadow_alpha_q != ColdEffects::ALPHA_UNSET { f.push(format!("inset_shadow_alpha_q:{}", e.inset_shadow_alpha_q)); }
+    if e.text_shadow_alpha_q != ColdEffects::ALPHA_UNSET { f.push(format!("text_shadow_alpha_q:{}", e.text_shadow_alpha_q)); }
+    if e.mask_flags != 0 { f.push(format!("mask_flags:{}", e.mask_flags)); }
+    if e.mask_stop_units != 0 { f.push(format!("mask_stop_units:{}", e.mask_stop_units)); }
+    if e.mask_stop_color_set != 0 { f.push(format!("mask_stop_color_set:{}", e.mask_stop_color_set)); }
+    if e.mask_linear_angle_q != ColdEffects::ANGLE_UNSET { f.push(format!("mask_linear_angle_q:{}", e.mask_linear_angle_q)); }
+    if e.mask_conic_angle_q != ColdEffects::ANGLE_UNSET { f.push(format!("mask_conic_angle_q:{}", e.mask_conic_angle_q)); }
+    if e.mask_pos_x_q != 0 { f.push(format!("mask_pos_x_q:{}", e.mask_pos_x_q)); }
+    if e.mask_pos_y_q != 0 { f.push(format!("mask_pos_y_q:{}", e.mask_pos_y_q)); }
+    if e.mask_size_x_q != 0 { f.push(format!("mask_size_x_q:{}", e.mask_size_x_q)); }
+    if e.mask_size_y_q != 0 { f.push(format!("mask_size_y_q:{}", e.mask_size_y_q)); }
+    if e.mask_radial_at_x_q != 0 { f.push(format!("mask_radial_at_x_q:{}", e.mask_radial_at_x_q)); }
+    if e.mask_radial_at_y_q != 0 { f.push(format!("mask_radial_at_y_q:{}", e.mask_radial_at_y_q)); }
+    if let Some(v) = e.inset_shadow { f.push(format!("inset_shadow:Some(_i::InsetShadowPreset::{v:?})")); }
+    if let Some(v) = e.text_shadow { f.push(format!("text_shadow:Some(_i::TextShadowPreset::{v:?})")); }
+    if let Some(v) = e.mix_blend_mode { f.push(format!("mix_blend_mode:Some(_i::MixBlendMode::{v:?})")); }
+    if let Some(v) = e.bg_blend_mode { f.push(format!("bg_blend_mode:Some(_i::BgBlendMode::{v:?})")); }
+    if let Some(v) = e.mask_clip { f.push(format!("mask_clip:Some(_i::MaskClip::{v:?})")); }
+    if let Some(v) = e.mask_composite { f.push(format!("mask_composite:Some(_i::MaskComposite::{v:?})")); }
+    if let Some(v) = e.mask_mode { f.push(format!("mask_mode:Some(_i::MaskMode::{v:?})")); }
+    if let Some(v) = e.mask_origin { f.push(format!("mask_origin:Some(_i::MaskOrigin::{v:?})")); }
+    if let Some(v) = e.mask_repeat { f.push(format!("mask_repeat:Some(_i::MaskRepeat::{v:?})")); }
+    if let Some(v) = e.mask_type { f.push(format!("mask_type:Some(_i::MaskType::{v:?})")); }
+    if e.mask_size_meta != 0 { f.push(format!("mask_size_meta:{}", e.mask_size_meta)); }
+    if let Some(v) = e.mask_radial_shape { f.push(format!("mask_radial_shape:Some(_i::RadialShape::{v:?})")); }
+    if let Some(v) = e.mask_radial_extent { f.push(format!("mask_radial_extent:Some(_i::RadialExtent::{v:?})")); }
+    if e.mask_extra_flags != 0 { f.push(format!("mask_extra_flags:{}", e.mask_extra_flags)); }
+    if f.is_empty() {
+        String::from("_i::ColdEffects::EMPTY")
+    } else {
+        format!("_i::ColdEffects{{{},.._i::ColdEffects::EMPTY}}", f.join(","))
+    }
 }
 
 fn emit_bg_coord(c: BgCoord) -> String {
@@ -764,6 +866,50 @@ fn emit_op(op: StyleOp) -> String {
             "_i::StyleOp::TextStrChunk{{slot:_i::TextStrSlot::{slot:?},len:{len},bytes:{bytes:?}}}"
         ),
         StyleOp::Shadow(v) => format!("_i::StyleOp::Shadow(_i::ShadowPreset::{v:?})"),
+        StyleOp::ShadowColor(c) => format!("_i::StyleOp::ShadowColor({})", emit_shadow_color(c)),
+        StyleOp::ShadowAlpha(a) => format!("_i::StyleOp::ShadowAlpha({a:?})"),
+        StyleOp::ShadowCustom(s) => format!("_i::StyleOp::ShadowCustom({})", emit_compact_shadow(s)),
+        StyleOp::InsetShadow(v) => format!("_i::StyleOp::InsetShadow(_i::InsetShadowPreset::{v:?})"),
+        StyleOp::InsetShadowColor(c) => format!("_i::StyleOp::InsetShadowColor({})", emit_shadow_color(c)),
+        StyleOp::InsetShadowAlpha(a) => format!("_i::StyleOp::InsetShadowAlpha({a:?})"),
+        StyleOp::InsetShadowCustom(s) => format!("_i::StyleOp::InsetShadowCustom({})", emit_compact_shadow(s)),
+        StyleOp::RingInset => String::from("_i::StyleOp::RingInset"),
+        StyleOp::RingColorKeyword(v) => format!("_i::StyleOp::RingColorKeyword(_i::BorderColorKeyword::{v:?})"),
+        StyleOp::InsetRingWidth(w) => format!("_i::StyleOp::InsetRingWidth({w:?})"),
+        StyleOp::InsetRingColor(c) => format!("_i::StyleOp::InsetRingColor({})", emit_shadow_color(c)),
+        StyleOp::TextShadow(v) => format!("_i::StyleOp::TextShadow(_i::TextShadowPreset::{v:?})"),
+        StyleOp::TextShadowColor(c) => format!("_i::StyleOp::TextShadowColor({})", emit_shadow_color(c)),
+        StyleOp::TextShadowAlpha(a) => format!("_i::StyleOp::TextShadowAlpha({a:?})"),
+        StyleOp::TextShadowCustom(s) => format!("_i::StyleOp::TextShadowCustom({})", emit_compact_shadow(s)),
+        StyleOp::MixBlendMode(v) => format!("_i::StyleOp::MixBlendMode(_i::MixBlendMode::{v:?})"),
+        StyleOp::BgBlendMode(v) => format!("_i::StyleOp::BgBlendMode(_i::BgBlendMode::{v:?})"),
+        StyleOp::MaskClip(v) => format!("_i::StyleOp::MaskClip(_i::MaskClip::{v:?})"),
+        StyleOp::MaskComposite(v) => format!("_i::StyleOp::MaskComposite(_i::MaskComposite::{v:?})"),
+        StyleOp::MaskMode(v) => format!("_i::StyleOp::MaskMode(_i::MaskMode::{v:?})"),
+        StyleOp::MaskOrigin(v) => format!("_i::StyleOp::MaskOrigin(_i::MaskOrigin::{v:?})"),
+        StyleOp::MaskPosPreset(v) => format!("_i::StyleOp::MaskPosPreset(_i::BgPositionPreset::{v:?})"),
+        StyleOp::MaskPosX(c) => format!("_i::StyleOp::MaskPosX({})", emit_bg_coord(c)),
+        StyleOp::MaskPosY(c) => format!("_i::StyleOp::MaskPosY({})", emit_bg_coord(c)),
+        StyleOp::MaskRepeat(v) => format!("_i::StyleOp::MaskRepeat(_i::MaskRepeat::{v:?})"),
+        StyleOp::MaskSizePreset(v) => format!("_i::StyleOp::MaskSizePreset(_i::BgSizePreset::{v:?})"),
+        StyleOp::MaskSizeX(d) => format!("_i::StyleOp::MaskSizeX({})", emit_bg_size_dim(d)),
+        StyleOp::MaskSizeY(d) => format!("_i::StyleOp::MaskSizeY({})", emit_bg_size_dim(d)),
+        StyleOp::MaskType(v) => format!("_i::StyleOp::MaskType(_i::MaskType::{v:?})"),
+        StyleOp::MaskNone => String::from("_i::StyleOp::MaskNone"),
+        StyleOp::MaskLinearAngle(deg) => format!("_i::StyleOp::MaskLinearAngle({deg:?})"),
+        StyleOp::MaskRadial => String::from("_i::StyleOp::MaskRadial"),
+        StyleOp::MaskRadialShape(v) => format!("_i::StyleOp::MaskRadialShape(_i::RadialShape::{v:?})"),
+        StyleOp::MaskRadialExtent(v) => format!("_i::StyleOp::MaskRadialExtent(_i::RadialExtent::{v:?})"),
+        StyleOp::MaskRadialAtX(c) => format!("_i::StyleOp::MaskRadialAtX({})", emit_bg_coord(c)),
+        StyleOp::MaskRadialAtY(c) => format!("_i::StyleOp::MaskRadialAtY({})", emit_bg_coord(c)),
+        StyleOp::MaskConicAngle(deg) => format!("_i::StyleOp::MaskConicAngle({deg:?})"),
+        StyleOp::MaskStopColor { mask, is_to, color } => format!(
+            "_i::StyleOp::MaskStopColor{{mask:{mask},is_to:{is_to},color:{}}}",
+            emit_color(color)
+        ),
+        StyleOp::MaskStopPos { mask, is_to, is_px, val } => format!(
+            "_i::StyleOp::MaskStopPos{{mask:{mask},is_to:{is_to},is_px:{is_px},val:{val:?}}}"
+        ),
     }
 }
 
@@ -779,6 +925,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     let cold_opt = s.cold.as_ref().filter(|c| !c.is_empty());
     let bg_opt = s.cold.bg_ref().filter(|b| !b.is_empty());
     let border_opt = s.cold.border_ref().filter(|b| !b.is_empty());
+    let effects_opt = s.cold.effects_ref().filter(|e| !e.is_empty());
     let typo_opt = s.typo.as_ref().filter(|t| !t.is_empty());
     let strs_opt = s.typo.strings_ref().filter(|st| !st.is_empty());
     let variants = s.variants.as_slice();
@@ -786,6 +933,7 @@ fn emit_compiled_style(s: &IssStyle) -> String {
         && cold_opt.is_none()
         && bg_opt.is_none()
         && border_opt.is_none()
+        && effects_opt.is_none()
         && typo_opt.is_none()
         && strs_opt.is_none()
         && variants.is_empty()
@@ -797,23 +945,27 @@ fn emit_compiled_style(s: &IssStyle) -> String {
     if s.hot != HotStyle::EMPTY {
         fields.push(format!("hot:{}", emit_hot(&s.hot)));
     }
-    match (cold_opt, bg_opt, border_opt) {
-        (None, None, None) => {}
-        (Some(c), None, None) => {
+    match (cold_opt, bg_opt, border_opt, effects_opt) {
+        (None, None, None, None) => {}
+        (Some(c), None, None, None) => {
             fields.push(format!("cold:_i::StaticCold::Layout(&{})", emit_cold_layout_val(c)));
         }
-        (None, Some(b), None) => {
+        (None, Some(b), None, None) => {
             fields.push(format!("cold:_i::StaticCold::Bg(&{})", emit_cold_bg(b)));
         }
-        (None, None, Some(bo)) => {
+        (None, None, Some(bo), None) => {
             fields.push(format!("cold:_i::StaticCold::Border(&{})", emit_cold_border(bo)));
         }
-        (l, b, bo) => {
+        (None, None, None, Some(e)) => {
+            fields.push(format!("cold:_i::StaticCold::Effects(&{})", emit_cold_effects(e)));
+        }
+        (l, b, bo, e) => {
             let l_expr = l.map_or_else(|| String::from("_i::ColdLayout::EMPTY"), emit_cold_layout_val);
             let b_expr = b.map_or_else(|| String::from("_i::ColdBackground::EMPTY"), emit_cold_bg);
             let bo_expr = bo.map_or_else(|| String::from("_i::ColdBorderOutline::EMPTY"), emit_cold_border);
+            let e_expr = e.map_or_else(|| String::from("_i::ColdEffects::EMPTY"), emit_cold_effects);
             fields.push(format!(
-                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr}}})"
+                "cold:_i::StaticCold::Full(&_i::ColdFull{{layout:{l_expr},bg:{b_expr},border:{bo_expr},effects:{e_expr}}})"
             ));
         }
     }

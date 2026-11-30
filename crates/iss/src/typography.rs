@@ -24,9 +24,9 @@ use iced::widget::{text, Text};
 use iced::{mouse, Background, Color, Element, Length, Pixels, Point, Rectangle, Shadow, Size};
 
 use iss_core::{
-    BgClip, ColdBackground, ContentValue, DecorationColor, FeatureFlags, FontFamily, FontStretch,
-    FontStyle, FontVariantNumeric, FontWeight, Hyphens, IssLength, LetterSpacing, LineClamp,
-    LineHeight, ListStylePosition, ListStyleType, OverflowWrap, StyleRef, TextAlign,
+    BgClip, ColdBackground, ColdEffects, ContentValue, DecorationColor, FeatureFlags, FontFamily,
+    FontStretch, FontStyle, FontVariantNumeric, FontWeight, Hyphens, IssLength, LetterSpacing,
+    LineClamp, LineHeight, ListStylePosition, ListStyleType, OverflowWrap, StyleRef, TextAlign,
     TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow, TextTransform,
     TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
 };
@@ -450,6 +450,7 @@ struct ExtendedConfig<'a> {
     clip_overflow: bool,
     fast_wrapping: text::Wrapping,
     bg_clip_gradient: Option<ColdBackground>,
+    text_shadow_effects: Option<Box<ColdEffects>>,
     opacity: f32,
 }
 
@@ -1038,6 +1039,8 @@ where
             && matches!(self.cfg.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
             && !self.cfg.clip_overflow
             && self.cfg.bg_clip_gradient.is_none()
+            && (self.cfg.text_shadow_effects.is_none()
+                || self.cfg.font_size.is_some_and(|s| s >= 15.5))
     }
 
     fn layout_lines(
@@ -1490,6 +1493,12 @@ where
             .downcast_ref::<ExtendedState<Renderer::Paragraph>>();
         let tstyle = theme.style(&self.class);
         let color = self.cfg.color.or(tstyle.color).unwrap_or(defaults.text_color);
+        let text_shadows = self
+            .cfg
+            .text_shadow_effects
+            .as_deref()
+            .map(|ef| crate::effects::resolve_text_shadow_layers(ef, color, self.cfg.opacity))
+            .unwrap_or_default();
 
         // Native single-paragraph fast mode (100.00% bit-identical to `iced::widget::Text::draw`).
         if let Some(ref para) = state.native_para {
@@ -1503,6 +1512,15 @@ where
                 alignment::Vertical::Center => bounds.center_y(),
                 alignment::Vertical::Bottom => bounds.y + bounds.height,
             };
+            if !text_shadows.is_empty() {
+                crate::effects::draw_paragraph_text_shadow(
+                    renderer,
+                    para,
+                    Point::new(x, y),
+                    *viewport,
+                    &text_shadows,
+                );
+            }
             renderer.fill_paragraph(para, Point::new(x, y), color, *viewport);
             return;
         }
@@ -1567,6 +1585,15 @@ where
                     } else {
                         color
                     };
+                    if !text_shadows.is_empty() {
+                        crate::effects::draw_paragraph_text_shadow(
+                            renderer,
+                            &span.para,
+                            Point::new(lx + span.x_offset, ty),
+                            clip,
+                            &text_shadows,
+                        );
+                    }
                     renderer.fill_paragraph(
                         &span.para,
                         Point::new(lx + span.x_offset, ty),
@@ -1789,6 +1816,11 @@ where
                 ),
             fast_wrapping,
             bg_clip_gradient,
+            text_shadow_effects: style
+                .cold_effects()
+                .filter(|e| e.has_active_text_shadow())
+                .copied()
+                .map(Box::new),
             opacity: style.opacity().unwrap_or(1.0),
         };
 

@@ -4,16 +4,17 @@ use crate::color::IssColor;
 use crate::style::{
     AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgClip, BgColorKeyword,
     BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim, BorderColorKeyword, BorderStyle,
-    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, ColdBackground, Columns,
-    ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float, FontFamily,
+    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects,
+    Columns, ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float, FontFamily,
     FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, GradientInterp, GridAutoFlow,
-    GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, Isolation, IssLength, IssOffset,
-    IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
-    ListStyleImage, ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OutlineColor,
-    OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape,
-    ShadowPreset, StyleRef, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextTransform, TextUnderlineOffset, TextWrap,
-    VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
+    GridLine, GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation,
+    IssLength, IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing,
+    LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType, ObjectFit,
+    ObjectPosition, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
+    Position, RadialExtent, RadialShape, ShadowColor, ShadowPreset, StyleRef, TextAlign,
+    TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, VerticalAlign,
+    Visibility, WhiteSpace, WordBreak, ZIndex, DEFAULT_BORDER_COLOR,
 };
 
 fn fmt_num(v: f32) -> String {
@@ -279,6 +280,119 @@ fn fmt_background_image(b: &ColdBackground, custom_image: Option<&str>) -> Optio
             Some(format!("conic-gradient({}, {stops})", head.join(" ")))
         }
         BgImageKind::Arbitrary => custom_image.map(str::to_owned),
+    }
+}
+
+fn fmt_shadow_color_css(
+    sc: Option<ShadowColor>,
+    alpha_override: Option<f32>,
+    default_alpha: f32,
+) -> String {
+    match sc {
+        Some(ShadowColor::Color(c)) => match alpha_override {
+            Some(a) => c.with_opacity(a).to_css(),
+            None => c.to_css(),
+        },
+        Some(ShadowColor::Current) => match alpha_override {
+            Some(a) => format!(
+                "color-mix(in oklab, currentColor {}%, transparent)",
+                fmt_num(a * 100.0)
+            ),
+            None => String::from("currentColor"),
+        },
+        Some(ShadowColor::Inherit) => String::from("inherit"),
+        None | Some(ShadowColor::Initial) => {
+            format!("rgb(0 0 0 / {})", fmt_num(alpha_override.unwrap_or(default_alpha)))
+        }
+    }
+}
+
+fn fmt_mask_stop_color_css(c: IssColor) -> String {
+    if c == IssColor::BLACK {
+        String::from("black")
+    } else if c == IssColor::WHITE {
+        String::from("white")
+    } else if c.a == 0 {
+        String::from("transparent")
+    } else {
+        c.to_css()
+    }
+}
+
+fn fmt_mask_stops_css(e: &ColdEffects, layer: usize) -> String {
+    let st = e.mask_stops[layer];
+    let from_c = fmt_mask_stop_color_css(st.from_color);
+    let to_c = fmt_mask_stop_color_css(st.to_color);
+    let from_p = e
+        .mask_stop_from_pos(layer)
+        .unwrap_or(BgCoord::Percent(0.0));
+    let to_p = e
+        .mask_stop_to_pos(layer)
+        .unwrap_or(BgCoord::Percent(100.0));
+    format!(
+        "{from_c} {}, {to_c} {}",
+        fmt_bg_coord(from_p),
+        fmt_bg_coord(to_p)
+    )
+}
+
+fn fmt_mask_image_layers(e: &ColdEffects, custom: Option<&str>) -> Option<(String, bool)> {
+    if (e.mask_flags & ColdEffects::MASK_NONE) != 0 {
+        return Some((String::from("none"), false));
+    }
+    if (e.mask_flags & ColdEffects::MASK_ARBITRARY) != 0 {
+        return custom.map(|s| (s.to_owned(), false));
+    }
+    let mut layers: Vec<String> = Vec::new();
+    if (e.mask_flags & ColdEffects::MASK_LINEAR) != 0 {
+        let deg = e.mask_linear_angle().unwrap_or(0.0);
+        layers.push(format!(
+            "linear-gradient({}deg, {})",
+            fmt_num(deg),
+            fmt_mask_stops_css(e, 4)
+        ));
+    } else {
+        for &(idx, dir) in &[(3usize, "left"), (1, "right"), (2, "bottom"), (0, "top")] {
+            if (e.mask_flags & (1u16 << idx)) != 0 {
+                layers.push(format!(
+                    "linear-gradient(to {dir}, {})",
+                    fmt_mask_stops_css(e, idx)
+                ));
+            }
+        }
+    }
+    if (e.mask_flags & ColdEffects::MASK_RADIAL) != 0 {
+        let sh = match e.mask_radial_shape.unwrap_or(RadialShape::Ellipse) {
+            RadialShape::Circle => "circle",
+            RadialShape::Ellipse => "ellipse",
+        };
+        let ex = match e.mask_radial_extent.unwrap_or(RadialExtent::FarthestCorner) {
+            RadialExtent::ClosestSide => "closest-side",
+            RadialExtent::FarthestSide => "farthest-side",
+            RadialExtent::ClosestCorner => "closest-corner",
+            RadialExtent::FarthestCorner => "farthest-corner",
+        };
+        let ax = e.mask_radial_at_x().unwrap_or(BgCoord::Percent(50.0));
+        let ay = e.mask_radial_at_y().unwrap_or(BgCoord::Percent(50.0));
+        layers.push(format!(
+            "radial-gradient({sh} {ex} at {} {}, {})",
+            fmt_bg_coord(ax),
+            fmt_bg_coord(ay),
+            fmt_mask_stops_css(e, 5)
+        ));
+    }
+    if (e.mask_flags & ColdEffects::MASK_CONIC) != 0 {
+        let deg = e.mask_conic_angle().unwrap_or(0.0);
+        layers.push(format!(
+            "conic-gradient(from {}deg, {})",
+            fmt_num(deg),
+            fmt_mask_stops_css(e, 6)
+        ));
+    }
+    if layers.is_empty() {
+        None
+    } else {
+        Some((layers.join(", "), true))
     }
 }
 
@@ -1242,23 +1356,245 @@ impl<'a> StyleRef<'a> {
             }
         }
 
-        // Ring + Shadow combined into CSS `box-shadow`
+        // Section 8: Effects (#106..#119)
+        // Inset Shadow + Inset Ring + Ring + Outer Shadow combined in Tailwind v4 canonical order
         let mut shadows: Vec<String> = Vec::new();
+        if let Some(ish) = self.inset_shadow() {
+            match ish {
+                InsetShadowPreset::None => {}
+                InsetShadowPreset::Custom => {
+                    if let Some(cs) = self.inset_shadow_custom() {
+                        let col = match self.inset_shadow_color() {
+                            Some(ShadowColor::Color(c)) => match self.inset_shadow_alpha() {
+                                Some(a) => c.with_opacity(a).to_css(),
+                                None => c.to_css(),
+                            },
+                            Some(ShadowColor::Current) => String::from("currentColor"),
+                            Some(ShadowColor::Inherit) => String::from("inherit"),
+                            None | Some(ShadowColor::Initial) => match self.inset_shadow_alpha() {
+                                Some(a) => cs.color.with_opacity(a).to_css(),
+                                None => cs.color.to_css(),
+                            },
+                        };
+                        shadows.push(format!(
+                            "inset {} {} {} {} {col}",
+                            fmt_px(cs.dx()),
+                            fmt_px(cs.dy()),
+                            fmt_px(cs.blur()),
+                            fmt_px(cs.spread()),
+                        ));
+                    }
+                }
+                preset => {
+                    let sc = self.inset_shadow_color();
+                    let sa = self.inset_shadow_alpha();
+                    for &(dx, dy, blur, spread, def_a) in preset.layers() {
+                        let col = fmt_shadow_color_css(sc, sa, def_a);
+                        shadows.push(format!(
+                            "inset {} {} {} {} {col}",
+                            fmt_px(dx),
+                            fmt_px(dy),
+                            fmt_px(blur),
+                            fmt_px(spread),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(irw) = self.inset_ring_width() {
+            if irw > 0.0 {
+                let col = match self.inset_ring_color() {
+                    Some(ShadowColor::Color(c)) => c.to_css(),
+                    Some(ShadowColor::Inherit) => String::from("inherit"),
+                    Some(ShadowColor::Current) | Some(ShadowColor::Initial) | None => {
+                        String::from("currentColor")
+                    }
+                };
+                shadows.push(format!("inset 0 0 0 {} {col}", fmt_px(irw)));
+            }
+        }
         if let Some(rw) = self.ring_width() {
             if rw > 0.0 {
-                let rc = self.resolved_ring_color(None);
-                shadows.push(format!("0 0 0 {} {}", fmt_px(rw), rc.to_css()));
+                let inset_prefix = if self.ring_inset() { "inset " } else { "" };
+                let rc = if let Some(c) = self.ring_color() {
+                    c.to_css()
+                } else if let Some(kw) = self.ring_color_keyword() {
+                    match kw {
+                        BorderColorKeyword::Inherit => String::from("inherit"),
+                        BorderColorKeyword::Current => String::from("currentColor"),
+                    }
+                } else {
+                    crate::style::DEFAULT_RING_COLOR.to_css()
+                };
+                shadows.push(format!("{inset_prefix}0 0 0 {} {rc}", fmt_px(rw)));
             }
         }
         if let Some(sh) = self.shadow() {
-            if sh != ShadowPreset::None {
-                shadows.push(sh.to_css().to_owned());
-            } else if shadows.is_empty() {
-                shadows.push(String::from("none"));
+            match sh {
+                ShadowPreset::None => {
+                    if shadows.is_empty() {
+                        shadows.push(String::from("none"));
+                    }
+                }
+                ShadowPreset::Custom => {
+                    if let Some(cs) = self.shadow_custom() {
+                        let col = match self.shadow_color() {
+                            Some(ShadowColor::Color(c)) => match self.shadow_alpha() {
+                                Some(a) => c.with_opacity(a).to_css(),
+                                None => c.to_css(),
+                            },
+                            Some(ShadowColor::Current) => String::from("currentColor"),
+                            Some(ShadowColor::Inherit) => String::from("inherit"),
+                            None | Some(ShadowColor::Initial) => match self.shadow_alpha() {
+                                Some(a) => cs.color.with_opacity(a).to_css(),
+                                None => cs.color.to_css(),
+                            },
+                        };
+                        shadows.push(format!(
+                            "{} {} {} {} {col}",
+                            fmt_px(cs.dx()),
+                            fmt_px(cs.dy()),
+                            fmt_px(cs.blur()),
+                            fmt_px(cs.spread()),
+                        ));
+                    }
+                }
+                preset => {
+                    let sc = self.shadow_color();
+                    let sa = self.shadow_alpha();
+                    if matches!(sc, None | Some(ShadowColor::Initial)) && sa.is_none() {
+                        shadows.push(preset.to_css().to_owned());
+                    } else {
+                        for &(dx, dy, blur, spread, def_a) in preset.layers() {
+                            let col = fmt_shadow_color_css(sc, sa, def_a);
+                            shadows.push(format!(
+                                "{} {} {} {} {col}",
+                                fmt_px(dx),
+                                fmt_px(dy),
+                                fmt_px(blur),
+                                fmt_px(spread),
+                            ));
+                        }
+                    }
+                }
             }
+        } else if self.inset_shadow() == Some(InsetShadowPreset::None) && shadows.is_empty() {
+            shadows.push(String::from("none"));
         }
         if !shadows.is_empty() {
             decls.push(format!("box-shadow: {}", shadows.join(", ")));
+        }
+
+        // Text Shadow (#107)
+        if let Some(tsh) = self.text_shadow() {
+            match tsh {
+                TextShadowPreset::None => decls.push(String::from("text-shadow: none")),
+                TextShadowPreset::Custom => {
+                    if let Some(cs) = self.text_shadow_custom() {
+                        let col = match self.text_shadow_color() {
+                            Some(ShadowColor::Color(c)) => match self.text_shadow_alpha() {
+                                Some(a) => c.with_opacity(a).to_css(),
+                                None => c.to_css(),
+                            },
+                            Some(ShadowColor::Current) => String::from("currentColor"),
+                            Some(ShadowColor::Inherit) => String::from("inherit"),
+                            None | Some(ShadowColor::Initial) => match self.text_shadow_alpha() {
+                                Some(a) => cs.color.with_opacity(a).to_css(),
+                                None => cs.color.to_css(),
+                            },
+                        };
+                        decls.push(format!(
+                            "text-shadow: {} {} {} {col}",
+                            fmt_px(cs.dx()),
+                            fmt_px(cs.dy()),
+                            fmt_px(cs.blur()),
+                        ));
+                    }
+                }
+                preset => {
+                    let sc = self.text_shadow_color();
+                    let sa = self.text_shadow_alpha();
+                    let layers: Vec<String> = preset
+                        .layers()
+                        .iter()
+                        .map(|&(dx, dy, blur, def_a)| {
+                            let col = fmt_shadow_color_css(sc, sa, def_a);
+                            format!("{} {} {} {col}", fmt_px(dx), fmt_px(dy), fmt_px(blur))
+                        })
+                        .collect();
+                    if !layers.is_empty() {
+                        decls.push(format!("text-shadow: {}", layers.join(", ")));
+                    }
+                }
+            }
+        }
+
+        // Blend Modes (#109..#110)
+        if let Some(mbm) = self.mix_blend_mode() {
+            decls.push(format!("mix-blend-mode: {}", mbm.to_css()));
+        }
+        if let Some(bbm) = self.bg_blend_mode() {
+            decls.push(format!("background-blend-mode: {}", bbm.to_css()));
+        }
+
+        // Masking (#111..#119)
+        if let Some(ef) = self.cold_effects() {
+            let mut emitted_composite = false;
+            if let Some((mask_img, is_grad_mask)) =
+                fmt_mask_image_layers(ef, self.mask_arbitrary_image())
+            {
+                decls.push(format!("mask-image: {mask_img}"));
+                if is_grad_mask {
+                    let comp = ef
+                        .mask_composite
+                        .unwrap_or(crate::style::MaskComposite::Intersect);
+                    decls.push(format!("mask-composite: {}", comp.to_css()));
+                    emitted_composite = true;
+                }
+            }
+            if !emitted_composite {
+                if let Some(mc) = ef.mask_composite {
+                    decls.push(format!("mask-composite: {}", mc.to_css()));
+                }
+            }
+            if let Some(mc) = ef.mask_clip {
+                decls.push(format!("mask-clip: {}", mc.to_css()));
+            }
+            if let Some(mm) = ef.mask_mode {
+                decls.push(format!("mask-mode: {}", mm.to_css()));
+            }
+            if let Some(mo) = ef.mask_origin {
+                decls.push(format!("mask-origin: {}", mo.to_css()));
+            }
+            let mpx = ef.mask_position_x();
+            let mpy = ef.mask_position_y();
+            if mpx.is_some() || mpy.is_some() {
+                let x = mpx.unwrap_or(BgCoord::Percent(50.0));
+                let y = mpy.unwrap_or(BgCoord::Percent(50.0));
+                decls.push(format!(
+                    "mask-position: {} {}",
+                    fmt_bg_coord(x),
+                    fmt_bg_coord(y)
+                ));
+            }
+            if let Some(mr) = ef.mask_repeat {
+                decls.push(format!("mask-repeat: {}", mr.to_css()));
+            }
+            if let Some(ms) = ef.mask_size() {
+                match ms {
+                    BgSize::Auto => decls.push(String::from("mask-size: auto")),
+                    BgSize::Cover => decls.push(String::from("mask-size: cover")),
+                    BgSize::Contain => decls.push(String::from("mask-size: contain")),
+                    BgSize::Custom(w, h) => decls.push(format!(
+                        "mask-size: {} {}",
+                        fmt_bg_size_dim(w),
+                        fmt_bg_size_dim(h)
+                    )),
+                }
+            }
+            if let Some(mt) = ef.mask_type {
+                decls.push(format!("mask-type: {}", mt.to_css()));
+            }
         }
 
         decls.join("; ")

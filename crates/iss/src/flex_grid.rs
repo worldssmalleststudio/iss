@@ -881,7 +881,10 @@ where
                                 (lc - actual_cross).max(0.0)
                             }
                         }
-                        AlignItems::Center => ((lc - actual_cross) * 0.5).max(0.0),
+                        AlignItems::Center => {
+                            let off = ((lc - actual_cross) * 0.5).max(0.0);
+                            if is_row { off.round() } else { off }
+                        }
                         AlignItems::Baseline => {
                             if is_row {
                                 (line_max_baseline - item_baseline[i]).max(0.0)

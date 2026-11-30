@@ -13,23 +13,25 @@ pub use color::IssColor;
 pub use parser::{parse_classes, ParseError};
 pub use style::{
     compute_features, compute_features_full, AlignContent, AlignItems, AlignSelf, AspectRatio,
-    BgAttachment, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin, BgPositionPreset,
-    BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle, BoxDecorationBreak,
-    BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdBackground, ColdBorderOutline,
-    ColdFull, ColdLayout, ColdStorage, ColdTextStrings, ColdTypoStorage, ColdTypoWithStrings,
-    ColdTypography, Columns, CompactGridTrack, CompiledStyle, ContentValue, DecorationColor,
-    Display, FeatureFlags, FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch,
-    FontStyle, FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow,
-    GridLine, GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, Isolation,
-    IssLength, IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf,
-    LetterSpacing, LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType,
-    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
-    OverscrollBehavior, Position, RadialExtent, RadialShape, ResolvedStyle, ShadowPreset,
-    StateStyle, StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef, TextAlign,
+    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
+    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderColorKeyword, BorderStyle,
+    BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Breakpoint, Clear, ColdBackground,
+    ColdBorderOutline, ColdEffects, ColdFull, ColdLayout, ColdStorage, ColdTextStrings,
+    ColdTypoStorage, ColdTypoWithStrings, ColdTypography, Columns, CompactGridTrack, CompactShadow,
+    CompiledStyle, ContentValue, DecorationColor, Display, FeatureFlags, FlexDirection, FlexWrap,
+    Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
+    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset, Isolation, IssLength,
+    IssOffset, IssStyle, IssTheme, JustifyContent, JustifyItems, JustifySelf, LetterSpacing,
+    LineClamp, LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip,
+    MaskComposite, MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MixBlendMode, ObjectFit,
+    ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+    OverscrollBehavior, Position, RadialExtent, RadialShape, ResolvedStyle, ShadowColor,
+    ShadowPreset, StateStyle, StaticCold, StaticTypo, StyleFlags, StyleOp, StyleRef, TextAlign,
     TextColorKeyword, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
-    TextOverflow, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, TwStyle, VariantEntry,
-    VariantKey, VariantStorage, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
-    DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    TextOverflow, TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap,
+    TwStyle, VariantEntry, VariantKey, VariantStorage, VerticalAlign, Visibility, WhiteSpace,
+    WordBreak, ZIndex, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 
 #[cfg(test)]
@@ -44,21 +46,28 @@ mod tests {
             assert!(core::mem::size_of::<StyleFlags>() == 12);
             assert!(StyleFlags::FREE_BITS >= 20);
             assert!(core::mem::size_of::<FeatureFlags>() == 4);
+            assert!(core::mem::size_of::<IssLength>() == 8);
             assert!(core::mem::size_of::<StyleOp>() <= 16);
             assert!(core::mem::size_of::<HotStyle>() <= 128);
             assert!(core::mem::size_of::<IssStyle>() <= 192);
             assert!(core::mem::size_of::<ColdLayout>() <= 480);
+            assert!(core::mem::size_of::<ColdBackground>() <= 72);
+            assert!(core::mem::size_of::<ColdBorderOutline>() <= 40);
+            assert!(core::mem::size_of::<ColdEffects>() <= 192);
             assert!(core::mem::size_of::<ColdTypography>() <= 96);
             assert!(core::mem::size_of::<ColdTypoStorage>() == 16);
         }
         println!(
-            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
+            "sizes: TwStyle={} HotStyle={} IssStyle={} StyleFlags={} (free={}b) ColdLayout={} ColdBackground={} ColdBorderOutline={} ColdEffects={} ColdTypography={} ColdTextStrings={} CompiledStyle={}",
             core::mem::size_of::<TwStyle>(),
             core::mem::size_of::<HotStyle>(),
             core::mem::size_of::<IssStyle>(),
             core::mem::size_of::<StyleFlags>(),
             StyleFlags::FREE_BITS,
             core::mem::size_of::<ColdLayout>(),
+            core::mem::size_of::<ColdBackground>(),
+            core::mem::size_of::<ColdBorderOutline>(),
+            core::mem::size_of::<ColdEffects>(),
             core::mem::size_of::<ColdTypography>(),
             core::mem::size_of::<ColdTextStrings>(),
             core::mem::size_of::<CompiledStyle>(),
@@ -959,8 +968,10 @@ mod tests {
 
     #[test]
     fn milestone8_opt_variant_overrides_resets_and_cold_storage_isolation() {
-        // 1. StyleFlags headroom and three-tier cold storage isolation
-        assert_eq!(StyleFlags::FREE_BITS, 26);
+        // 1. StyleFlags headroom (`>= 20` free bits) and three-tier cold storage isolation
+        const {
+            assert!(StyleFlags::FREE_BITS >= 20);
+        }
 
         // Simple hot-only widget allocates neither ColdLayout nor ColdTypography
         let hot_only = parse_classes("flex flex-row items-center justify-between p-4 bg-slate-800 rounded-lg text-sm font-bold text-white").unwrap();
@@ -1242,5 +1253,161 @@ mod tests {
         assert_eq!(dark_base.as_style_ref().border_color(), Some(palette::EMERALD_400));
         assert_eq!(dark_base.as_style_ref().border_side_colors(), [None; 4]);
         assert!(dark_base.as_style_ref().resolved_outline().is_none());
+    }
+
+    #[test]
+    fn milestone10_effects_complete_and_matches_typed_builders() {
+        // Hard const memory budgets for Milestone 10
+        const {
+            assert!(core::mem::size_of::<TwStyle>() == 8);
+            assert!(core::mem::size_of::<OptF32>() == 4);
+            assert!(core::mem::size_of::<StyleFlags>() == 12);
+            assert!(StyleFlags::FREE_BITS >= 20);
+            assert!(core::mem::size_of::<FeatureFlags>() == 4);
+            assert!(core::mem::size_of::<IssLength>() == 8);
+            assert!(core::mem::size_of::<StyleOp>() <= 16);
+            assert!(core::mem::size_of::<HotStyle>() <= 128);
+            assert!(core::mem::size_of::<IssStyle>() <= 192);
+            assert!(core::mem::size_of::<ColdEffects>() <= 192);
+        }
+
+        // 1. Plain black shadow stays hot-only (zero ColdEffects allocation)
+        let plain_shadow = parse_classes("p-4 bg-zinc-900 rounded-xl shadow-md").unwrap();
+        assert!(matches!(plain_shadow.cold, ColdStorage::None));
+        assert_eq!(plain_shadow.as_style_ref().features(), FeatureFlags::NONE);
+        assert_eq!(plain_shadow.as_style_ref().shadow(), Some(ShadowPreset::Md));
+
+        // 2. Effects-only style allocates compact ColdEffects only (0 bytes ColdLayout/ColdBackground)
+        let fx_only = parse_classes(
+            "shadow-lg shadow-sky-500/50 inset-shadow-sm inset-shadow-indigo-500/40 \
+             inset-ring-2 inset-ring-amber-400",
+        )
+        .unwrap();
+        assert!(matches!(fx_only.cold, ColdStorage::OwnedEffects(_)));
+        assert!(fx_only.as_style_ref().features().contains(FeatureFlags::HAS_EFFECTS));
+        let fx_typed = IssStyle::new()
+            .shadow_lg()
+            .shadow_color(palette::SKY_500.with_opacity(0.5))
+            .inset_shadow_sm()
+            .inset_shadow_color(palette::INDIGO_500.with_opacity(0.4))
+            .inset_ring_2()
+            .inset_ring_color(palette::AMBER_400);
+        assert_eq!(fx_only, fx_typed);
+
+        // Combined with ring-2 ring-inset upgrades cleanly to ColdFull
+        let fx_ring = parse_classes(
+            "shadow-lg shadow-sky-500/50 inset-shadow-sm inset-shadow-indigo-500/40 \
+             inset-ring-2 inset-ring-amber-400 ring-2 ring-inset ring-rose-500/60",
+        )
+        .unwrap();
+        let fx_ring_typed = fx_typed
+            .ring_2()
+            .ring_inset()
+            .ring_color(palette::ROSE_500.with_opacity(0.6));
+        assert_eq!(fx_ring, fx_ring_typed);
+        let fx_css = fx_ring.to_inline_css();
+        assert!(fx_css.contains("box-shadow:"));
+        assert!(fx_css.contains("inset 0px 2px 4px"));
+        assert!(fx_css.contains("inset 0 0 0 2px"));
+
+        // 3. Prefix disambiguation: inset-shadow/inset-ring vs inset-*, text-shadow vs text-*, bg-blend vs bg-*
+        let disambig = parse_classes(
+            "inset-4 inset-shadow-xs inset-ring-2 text-sm text-white text-shadow-md text-shadow-sky-500/50 \
+             bg-zinc-900 bg-blend-multiply mix-blend-difference opacity-75",
+        )
+        .unwrap();
+        assert_eq!(disambig.as_style_ref().pos_top(), Some(IssOffset::Px(16.0)));
+        assert_eq!(disambig.as_style_ref().font_size(), Some(14.0));
+        assert_eq!(disambig.as_style_ref().text_color(), Some(palette::WHITE));
+        assert_eq!(disambig.as_style_ref().bg(), Some(palette::ZINC_900));
+        assert_eq!(disambig.as_style_ref().opacity(), Some(0.75));
+        let dref = disambig.as_style_ref();
+        let ce = dref.cold_effects().expect("ColdEffects expected");
+        assert_eq!(ce.inset_shadow, Some(InsetShadowPreset::Xs));
+        assert_eq!(ce.inset_ring_width.get(), Some(2.0));
+        assert_eq!(ce.text_shadow, Some(TextShadowPreset::Md));
+        assert_eq!(ce.bg_blend_mode, Some(BgBlendMode::Multiply));
+        assert_eq!(ce.mix_blend_mode, Some(MixBlendMode::Difference));
+        assert!(disambig.as_style_ref().features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY));
+        let d_css = disambig.to_inline_css();
+        assert!(d_css.contains("text-shadow:"));
+        assert!(d_css.contains("background-blend-mode: multiply"));
+        assert!(d_css.contains("mix-blend-mode: difference"));
+        assert!(d_css.contains("opacity: 0.75"));
+
+        // 4. All 9 mask-* pages (#111..#119) parse == typed builder == CSS serialization
+        let masked = parse_classes(
+            "mask-x-from-70% mask-b-from-40% mask-b-to-95% mask-clip-padding mask-origin-content \
+             mask-luminance mask-intersect mask-center mask-no-repeat mask-size-[48px_32px] mask-type-luminance",
+        )
+        .unwrap();
+        let masked_typed = IssStyle::new()
+            .mask_x_from_pct(70.0)
+            .mask_b_from_pct(40.0)
+            .mask_b_to_pct(95.0)
+            .mask_clip_padding()
+            .mask_origin_content()
+            .mask_luminance()
+            .mask_intersect()
+            .mask_center()
+            .mask_no_repeat()
+            .mask_size_px(48, 32)
+            .mask_type_luminance();
+        assert_eq!(masked, masked_typed);
+        let m_css = masked.to_inline_css();
+        assert!(m_css.contains("mask-image:"));
+        assert!(m_css.contains("mask-composite: intersect"));
+        assert!(m_css.contains("mask-clip: padding-box"));
+        assert!(m_css.contains("mask-origin: content-box"));
+        assert!(m_css.contains("mask-mode: luminance"));
+        assert!(m_css.contains("mask-position: 50% 50%"));
+        assert!(m_css.contains("mask-repeat: no-repeat"));
+        assert!(m_css.contains("mask-size: 48px 32px"));
+        assert!(m_css.contains("mask-type: luminance"));
+
+        // 5. Angled linear, radial, and conic masks + signed negative angles
+        let lin_mask = parse_classes("-mask-linear-45 mask-linear-from-25% mask-linear-to-80%").unwrap();
+        assert_eq!(lin_mask, IssStyle::new().mask_linear_deg(-45.0).mask_linear_from_pct(25.0).mask_linear_to_pct(80.0));
+        assert!(lin_mask.to_inline_css().contains("linear-gradient(-45deg"));
+
+        let rad_mask = parse_classes("mask-radial-from-50% mask-radial-circle mask-radial-closest-side mask-radial-at-top-left").unwrap();
+        assert_eq!(
+            rad_mask,
+            IssStyle::new()
+                .mask_radial_from_pct(50.0)
+                .mask_radial_circle()
+                .mask_radial_closest_side()
+                .mask_radial_at_top_left()
+        );
+        assert!(rad_mask.to_inline_css().contains("radial-gradient(circle closest-side at 0% 0%"));
+
+        let conic_mask = parse_classes("-mask-conic-90 mask-conic-from-50%").unwrap();
+        assert_eq!(conic_mask, IssStyle::new().mask_conic_deg(-90.0).mask_conic_from_pct(50.0));
+        assert!(conic_mask.to_inline_css().contains("conic-gradient(from -90deg"));
+
+        // 6. Responsive & dark variant overlays for Section 8 utilities
+        let vars = parse_classes(
+            "shadow-sm dark:shadow-lg dark:shadow-sky-500/40 \
+             text-shadow-sm md:text-shadow-none \
+             mix-blend-multiply dark:mix-blend-screen \
+             bg-blend-overlay md:bg-blend-difference \
+             mask-b-from-50% dark:mask-none opacity-67 md:opacity-[0.9]",
+        )
+        .unwrap();
+        let base = vars.resolve(400.0, false);
+        assert_eq!(base.as_style_ref().shadow(), Some(ShadowPreset::Sm));
+        assert_eq!(base.as_style_ref().cold_effects().unwrap().mix_blend_mode, Some(MixBlendMode::Multiply));
+        assert_eq!(base.as_style_ref().cold_effects().unwrap().bg_blend_mode, Some(BgBlendMode::Overlay));
+        assert!((base.as_style_ref().opacity().unwrap() - 0.67).abs() < 1e-4);
+
+        let md_dark = vars.resolve(800.0, true);
+        assert_eq!(md_dark.as_style_ref().shadow(), Some(ShadowPreset::Lg));
+        let md_ref = md_dark.as_style_ref();
+        let md_ce = md_ref.cold_effects().unwrap();
+        assert_eq!(md_ce.text_shadow, Some(TextShadowPreset::None));
+        assert_eq!(md_ce.mix_blend_mode, Some(MixBlendMode::Screen));
+        assert_eq!(md_ce.bg_blend_mode, Some(BgBlendMode::Difference));
+        assert_ne!(md_ce.mask_flags & ColdEffects::MASK_NONE, 0);
+        assert!((md_dark.as_style_ref().opacity().unwrap() - 0.9).abs() < 1e-4);
     }
 }

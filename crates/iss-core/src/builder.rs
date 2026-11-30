@@ -7,19 +7,21 @@
 use crate::color::IssColor;
 use crate::parser::{apply_glass_preset_sink, StyleSink};
 use crate::style::{
-    AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgClip, BgColorKeyword,
-    BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim, BgSizePreset, BorderColorKeyword,
-    BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear, Columns,
-    CompactGridTrack, ContentValue, DecorationColor, Display, FlexDirection, FlexWrap, Float,
-    FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight,
-    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, Hyphens, Isolation, IssLength, IssOffset, IssStyle, JustifyContent,
-    JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage,
-    ListStylePosition, ListStyleType, ObjectFit, ObjectPosition, OutlineColor, OutlineStyle,
-    Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent, RadialShape, ShadowPreset,
-    StyleOp, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextStrSlot, TextTransform, TextUnderlineOffset,
-    TextWrap, VariantEntry, VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
+    AlignContent, AlignItems, AlignSelf, AspectRatio, BgAttachment, BgBlendMode, BgClip,
+    BgColorKeyword, BgCoord, BgOrigin, BgPositionPreset, BgRepeat, BgSizeDim, BgSizePreset,
+    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside, Clear,
+    Columns, CompactGridTrack, CompactShadow, ContentValue, DecorationColor, Display,
+    FlexDirection, FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle,
+    FontVariantNumeric, FontWeight, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
+    GridTemplate, GridTrack, GridTrackBound, Hyphens, InsetShadowPreset, Isolation, IssLength,
+    IssOffset, IssStyle, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
+    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite,
+    MaskMode, MaskOrigin, MaskRepeat, MaskType, MixBlendMode, ObjectFit, ObjectPosition,
+    OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior, Position, RadialExtent,
+    RadialShape, ShadowColor, ShadowPreset, StyleOp, TextAlign, TextColorKeyword,
+    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
+    TextShadowPreset, TextStrSlot, TextTransform, TextUnderlineOffset, TextWrap, VariantEntry,
+    VariantKey, VerticalAlign, Visibility, WhiteSpace, WordBreak, ZIndex,
 };
 
 /// Tailwind spacing/sizing unit (`1 = 4px`), supporting integer and fractional literals
@@ -841,13 +843,134 @@ macro_rules! impl_style_builders {
                 hyphens_auto => StyleOp::Hyphens(Hyphens::Auto);
                 content_none => StyleOp::ContentValue(ContentValue::None);
 
-                // Shadows
+                // Section 8: Effects (#106..#119)
                 shadow_none => StyleOp::Shadow(ShadowPreset::None);
+                shadow_2xs => StyleOp::Shadow(ShadowPreset::TwoXs);
                 shadow_xs => StyleOp::Shadow(ShadowPreset::Xs);
                 shadow_sm => StyleOp::Shadow(ShadowPreset::Sm);
                 shadow_md => StyleOp::Shadow(ShadowPreset::Md);
                 shadow_lg => StyleOp::Shadow(ShadowPreset::Lg);
                 shadow_xl => StyleOp::Shadow(ShadowPreset::Xl);
+                shadow_2xl => StyleOp::Shadow(ShadowPreset::TwoXl);
+                shadow_initial => StyleOp::ShadowColor(ShadowColor::Initial);
+                shadow_inherit => StyleOp::ShadowColor(ShadowColor::Inherit);
+                shadow_current => StyleOp::ShadowColor(ShadowColor::Current);
+                shadow_transparent => StyleOp::ShadowColor(ShadowColor::Color(IssColor::TRANSPARENT));
+                inset_shadow_none => StyleOp::InsetShadow(InsetShadowPreset::None);
+                inset_shadow_2xs => StyleOp::InsetShadow(InsetShadowPreset::TwoXs);
+                inset_shadow_xs => StyleOp::InsetShadow(InsetShadowPreset::Xs);
+                inset_shadow_sm => StyleOp::InsetShadow(InsetShadowPreset::Sm);
+                inset_shadow_initial => StyleOp::InsetShadowColor(ShadowColor::Initial);
+                inset_shadow_inherit => StyleOp::InsetShadowColor(ShadowColor::Inherit);
+                inset_shadow_current => StyleOp::InsetShadowColor(ShadowColor::Current);
+                inset_shadow_transparent => StyleOp::InsetShadowColor(ShadowColor::Color(IssColor::TRANSPARENT));
+                ring_inset => StyleOp::RingInset;
+                ring_inherit => StyleOp::RingColorKeyword(BorderColorKeyword::Inherit);
+                ring_current => StyleOp::RingColorKeyword(BorderColorKeyword::Current);
+                ring_transparent => StyleOp::RingColor(IssColor::TRANSPARENT);
+                inset_ring => StyleOp::InsetRingWidth(1.0);
+                inset_ring_0 => StyleOp::InsetRingWidth(0.0);
+                inset_ring_1 => StyleOp::InsetRingWidth(1.0);
+                inset_ring_2 => StyleOp::InsetRingWidth(2.0);
+                inset_ring_4 => StyleOp::InsetRingWidth(4.0);
+                inset_ring_8 => StyleOp::InsetRingWidth(8.0);
+                inset_ring_inherit => StyleOp::InsetRingColor(ShadowColor::Inherit);
+                inset_ring_current => StyleOp::InsetRingColor(ShadowColor::Current);
+                inset_ring_transparent => StyleOp::InsetRingColor(ShadowColor::Color(IssColor::TRANSPARENT));
+                text_shadow_none => StyleOp::TextShadow(TextShadowPreset::None);
+                text_shadow_2xs => StyleOp::TextShadow(TextShadowPreset::TwoXs);
+                text_shadow_xs => StyleOp::TextShadow(TextShadowPreset::Xs);
+                text_shadow_sm => StyleOp::TextShadow(TextShadowPreset::Sm);
+                text_shadow_md => StyleOp::TextShadow(TextShadowPreset::Md);
+                text_shadow_lg => StyleOp::TextShadow(TextShadowPreset::Lg);
+                text_shadow_initial => StyleOp::TextShadowColor(ShadowColor::Initial);
+                text_shadow_inherit => StyleOp::TextShadowColor(ShadowColor::Inherit);
+                text_shadow_current => StyleOp::TextShadowColor(ShadowColor::Current);
+                text_shadow_transparent => StyleOp::TextShadowColor(ShadowColor::Color(IssColor::TRANSPARENT));
+                mix_blend_normal => StyleOp::MixBlendMode(MixBlendMode::Normal);
+                mix_blend_multiply => StyleOp::MixBlendMode(MixBlendMode::Multiply);
+                mix_blend_screen => StyleOp::MixBlendMode(MixBlendMode::Screen);
+                mix_blend_overlay => StyleOp::MixBlendMode(MixBlendMode::Overlay);
+                mix_blend_darken => StyleOp::MixBlendMode(MixBlendMode::Darken);
+                mix_blend_lighten => StyleOp::MixBlendMode(MixBlendMode::Lighten);
+                mix_blend_color_dodge => StyleOp::MixBlendMode(MixBlendMode::ColorDodge);
+                mix_blend_color_burn => StyleOp::MixBlendMode(MixBlendMode::ColorBurn);
+                mix_blend_hard_light => StyleOp::MixBlendMode(MixBlendMode::HardLight);
+                mix_blend_soft_light => StyleOp::MixBlendMode(MixBlendMode::SoftLight);
+                mix_blend_difference => StyleOp::MixBlendMode(MixBlendMode::Difference);
+                mix_blend_exclusion => StyleOp::MixBlendMode(MixBlendMode::Exclusion);
+                mix_blend_hue => StyleOp::MixBlendMode(MixBlendMode::Hue);
+                mix_blend_saturation => StyleOp::MixBlendMode(MixBlendMode::Saturation);
+                mix_blend_color => StyleOp::MixBlendMode(MixBlendMode::Color);
+                mix_blend_luminosity => StyleOp::MixBlendMode(MixBlendMode::Luminosity);
+                mix_blend_plus_darker => StyleOp::MixBlendMode(MixBlendMode::PlusDarker);
+                mix_blend_plus_lighter => StyleOp::MixBlendMode(MixBlendMode::PlusLighter);
+                bg_blend_normal => StyleOp::BgBlendMode(BgBlendMode::Normal);
+                bg_blend_multiply => StyleOp::BgBlendMode(BgBlendMode::Multiply);
+                bg_blend_screen => StyleOp::BgBlendMode(BgBlendMode::Screen);
+                bg_blend_overlay => StyleOp::BgBlendMode(BgBlendMode::Overlay);
+                bg_blend_darken => StyleOp::BgBlendMode(BgBlendMode::Darken);
+                bg_blend_lighten => StyleOp::BgBlendMode(BgBlendMode::Lighten);
+                bg_blend_color_dodge => StyleOp::BgBlendMode(BgBlendMode::ColorDodge);
+                bg_blend_color_burn => StyleOp::BgBlendMode(BgBlendMode::ColorBurn);
+                bg_blend_hard_light => StyleOp::BgBlendMode(BgBlendMode::HardLight);
+                bg_blend_soft_light => StyleOp::BgBlendMode(BgBlendMode::SoftLight);
+                bg_blend_difference => StyleOp::BgBlendMode(BgBlendMode::Difference);
+                bg_blend_exclusion => StyleOp::BgBlendMode(BgBlendMode::Exclusion);
+                bg_blend_hue => StyleOp::BgBlendMode(BgBlendMode::Hue);
+                bg_blend_saturation => StyleOp::BgBlendMode(BgBlendMode::Saturation);
+                bg_blend_color => StyleOp::BgBlendMode(BgBlendMode::Color);
+                bg_blend_luminosity => StyleOp::BgBlendMode(BgBlendMode::Luminosity);
+                mask_clip_border => StyleOp::MaskClip(MaskClip::Border);
+                mask_clip_padding => StyleOp::MaskClip(MaskClip::Padding);
+                mask_clip_content => StyleOp::MaskClip(MaskClip::Content);
+                mask_clip_fill => StyleOp::MaskClip(MaskClip::Fill);
+                mask_clip_stroke => StyleOp::MaskClip(MaskClip::Stroke);
+                mask_clip_view => StyleOp::MaskClip(MaskClip::View);
+                mask_no_clip => StyleOp::MaskClip(MaskClip::NoClip);
+                mask_add => StyleOp::MaskComposite(MaskComposite::Add);
+                mask_subtract => StyleOp::MaskComposite(MaskComposite::Subtract);
+                mask_intersect => StyleOp::MaskComposite(MaskComposite::Intersect);
+                mask_exclude => StyleOp::MaskComposite(MaskComposite::Exclude);
+                mask_alpha => StyleOp::MaskMode(MaskMode::Alpha);
+                mask_luminance => StyleOp::MaskMode(MaskMode::Luminance);
+                mask_match => StyleOp::MaskMode(MaskMode::MatchSource);
+                mask_origin_border => StyleOp::MaskOrigin(MaskOrigin::Border);
+                mask_origin_padding => StyleOp::MaskOrigin(MaskOrigin::Padding);
+                mask_origin_content => StyleOp::MaskOrigin(MaskOrigin::Content);
+                mask_origin_fill => StyleOp::MaskOrigin(MaskOrigin::Fill);
+                mask_origin_stroke => StyleOp::MaskOrigin(MaskOrigin::Stroke);
+                mask_origin_view => StyleOp::MaskOrigin(MaskOrigin::View);
+                mask_top_left => StyleOp::MaskPosPreset(BgPositionPreset::TopLeft);
+                mask_top => StyleOp::MaskPosPreset(BgPositionPreset::Top);
+                mask_top_right => StyleOp::MaskPosPreset(BgPositionPreset::TopRight);
+                mask_left => StyleOp::MaskPosPreset(BgPositionPreset::Left);
+                mask_center => StyleOp::MaskPosPreset(BgPositionPreset::Center);
+                mask_right => StyleOp::MaskPosPreset(BgPositionPreset::Right);
+                mask_bottom_left => StyleOp::MaskPosPreset(BgPositionPreset::BottomLeft);
+                mask_bottom => StyleOp::MaskPosPreset(BgPositionPreset::Bottom);
+                mask_bottom_right => StyleOp::MaskPosPreset(BgPositionPreset::BottomRight);
+                mask_repeat => StyleOp::MaskRepeat(MaskRepeat::Repeat);
+                mask_no_repeat => StyleOp::MaskRepeat(MaskRepeat::NoRepeat);
+                mask_repeat_x => StyleOp::MaskRepeat(MaskRepeat::RepeatX);
+                mask_repeat_y => StyleOp::MaskRepeat(MaskRepeat::RepeatY);
+                mask_repeat_space => StyleOp::MaskRepeat(MaskRepeat::Space);
+                mask_repeat_round => StyleOp::MaskRepeat(MaskRepeat::Round);
+                mask_auto => StyleOp::MaskSizePreset(BgSizePreset::Auto);
+                mask_cover => StyleOp::MaskSizePreset(BgSizePreset::Cover);
+                mask_contain => StyleOp::MaskSizePreset(BgSizePreset::Contain);
+                mask_type_alpha => StyleOp::MaskType(MaskType::Alpha);
+                mask_type_luminance => StyleOp::MaskType(MaskType::Luminance);
+                mask_none => StyleOp::MaskNone;
+                mask_radial => StyleOp::MaskRadial;
+                mask_circle => StyleOp::MaskRadialShape(RadialShape::Circle);
+                mask_ellipse => StyleOp::MaskRadialShape(RadialShape::Ellipse);
+                mask_radial_circle => StyleOp::MaskRadialShape(RadialShape::Circle);
+                mask_radial_ellipse => StyleOp::MaskRadialShape(RadialShape::Ellipse);
+                mask_radial_closest_side => StyleOp::MaskRadialExtent(RadialExtent::ClosestSide);
+                mask_radial_farthest_side => StyleOp::MaskRadialExtent(RadialExtent::FarthestSide);
+                mask_radial_closest_corner => StyleOp::MaskRadialExtent(RadialExtent::ClosestCorner);
+                mask_radial_farthest_corner => StyleOp::MaskRadialExtent(RadialExtent::FarthestCorner);
             }
 
             op2_fns! {
@@ -1163,6 +1286,96 @@ macro_rules! impl_style_builders {
 
             #[inline] pub fn ring_w(mut self, px: impl Px) -> Self { self.push_op(StyleOp::RingWidth(px.to_px_raw())); self }
             #[inline] pub fn ring_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::RingColor(c)); self }
+            #[inline] pub fn inset_ring_w(mut self, px: impl Px) -> Self { self.push_op(StyleOp::InsetRingWidth(px.to_px_raw())); self }
+            #[inline] pub fn inset_ring_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::InsetRingColor(ShadowColor::Color(c))); self }
+            #[inline] pub fn shadow_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::ShadowColor(ShadowColor::Color(c))); self }
+            #[inline] pub fn shadow_alpha(mut self, pct: f32) -> Self { self.push_op(StyleOp::ShadowAlpha((pct / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn shadow_custom(mut self, dx: f32, dy: f32, blur: f32, spread: f32, color: IssColor) -> Self {
+                self.push_op(StyleOp::ShadowCustom(CompactShadow::from_px(dx, dy, blur, spread, color)));
+                self
+            }
+            #[inline] pub fn inset_shadow_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::InsetShadowColor(ShadowColor::Color(c))); self }
+            #[inline] pub fn inset_shadow_alpha(mut self, pct: f32) -> Self { self.push_op(StyleOp::InsetShadowAlpha((pct / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn inset_shadow_custom(mut self, dx: f32, dy: f32, blur: f32, spread: f32, color: IssColor) -> Self {
+                self.push_op(StyleOp::InsetShadowCustom(CompactShadow::from_px(dx, dy, blur, spread, color)));
+                self
+            }
+            #[inline] pub fn text_shadow_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::TextShadowColor(ShadowColor::Color(c))); self }
+            #[inline] pub fn text_shadow_alpha(mut self, pct: f32) -> Self { self.push_op(StyleOp::TextShadowAlpha((pct / 100.0).clamp(0.0, 1.0))); self }
+            #[inline] pub fn text_shadow_custom(mut self, dx: f32, dy: f32, blur: f32, color: IssColor) -> Self {
+                self.push_op(StyleOp::TextShadowCustom(CompactShadow::from_px(dx, dy, blur, 0.0, color)));
+                self
+            }
+            #[inline] pub fn mask_position(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::MaskPosX(x)); self.push_op(StyleOp::MaskPosY(y)); self }
+            #[inline] pub fn mask_size(mut self, w: BgSizeDim, h: BgSizeDim) -> Self { self.push_op(StyleOp::MaskSizeX(w)); self.push_op(StyleOp::MaskSizeY(h)); self }
+            #[inline] pub fn mask_size_px(mut self, w: impl Px, h: impl Px) -> Self { self.push_op(StyleOp::MaskSizeX(BgSizeDim::Px(w.to_px_raw()))); self.push_op(StyleOp::MaskSizeY(BgSizeDim::Px(h.to_px_raw()))); self }
+            #[inline] pub fn mask_linear_deg(mut self, deg: f32) -> Self { self.push_op(StyleOp::MaskLinearAngle(deg)); self }
+            #[inline] pub fn mask_conic_deg(mut self, deg: f32) -> Self { self.push_op(StyleOp::MaskConicAngle(deg)); self }
+            #[inline] pub fn mask_radial_at(mut self, x: BgCoord, y: BgCoord) -> Self { self.push_op(StyleOp::MaskRadialAtX(x)); self.push_op(StyleOp::MaskRadialAtY(y)); self }
+            #[inline] pub fn mask_radial_at_top_left(self) -> Self { self.mask_radial_at(BgCoord::Percent(0.0), BgCoord::Percent(0.0)) }
+            #[inline] pub fn mask_radial_at_top(self) -> Self { self.mask_radial_at(BgCoord::Percent(50.0), BgCoord::Percent(0.0)) }
+            #[inline] pub fn mask_radial_at_top_right(self) -> Self { self.mask_radial_at(BgCoord::Percent(100.0), BgCoord::Percent(0.0)) }
+            #[inline] pub fn mask_radial_at_left(self) -> Self { self.mask_radial_at(BgCoord::Percent(0.0), BgCoord::Percent(50.0)) }
+            #[inline] pub fn mask_radial_at_center(self) -> Self { self.mask_radial_at(BgCoord::Percent(50.0), BgCoord::Percent(50.0)) }
+            #[inline] pub fn mask_radial_at_right(self) -> Self { self.mask_radial_at(BgCoord::Percent(100.0), BgCoord::Percent(50.0)) }
+            #[inline] pub fn mask_radial_at_bottom_left(self) -> Self { self.mask_radial_at(BgCoord::Percent(0.0), BgCoord::Percent(100.0)) }
+            #[inline] pub fn mask_radial_at_bottom(self) -> Self { self.mask_radial_at(BgCoord::Percent(50.0), BgCoord::Percent(100.0)) }
+            #[inline] pub fn mask_radial_at_bottom_right(self) -> Self { self.mask_radial_at(BgCoord::Percent(100.0), BgCoord::Percent(100.0)) }
+            #[inline] pub fn mask_image_raw(mut self, raw: &str) -> Self { self.set_text_str(TextStrSlot::MaskImageCustom, raw); self }
+            #[inline] pub fn mask_t_from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 0, is_to: false, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_t_to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 0, is_to: true, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_t_from_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 0, is_to: false, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_t_to_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 0, is_to: true, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_t_from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 0, is_to: false, color: c }); self }
+            #[inline] pub fn mask_t_to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 0, is_to: true, color: c }); self }
+            #[inline] pub fn mask_r_from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 1, is_to: false, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_r_to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 1, is_to: true, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_r_from_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 1, is_to: false, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_r_to_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 1, is_to: true, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_r_from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 1, is_to: false, color: c }); self }
+            #[inline] pub fn mask_r_to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 1, is_to: true, color: c }); self }
+            #[inline] pub fn mask_b_from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 2, is_to: false, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_b_to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 2, is_to: true, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_b_from_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 2, is_to: false, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_b_to_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 2, is_to: true, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_b_from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 2, is_to: false, color: c }); self }
+            #[inline] pub fn mask_b_to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 2, is_to: true, color: c }); self }
+            #[inline] pub fn mask_l_from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 3, is_to: false, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_l_to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 3, is_to: true, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_l_from_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 3, is_to: false, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_l_to_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 3, is_to: true, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_l_from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 3, is_to: false, color: c }); self }
+            #[inline] pub fn mask_l_to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 3, is_to: true, color: c }); self }
+            #[inline] pub fn mask_x_from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: (1 << 1) | (1 << 3), is_to: false, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_x_to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: (1 << 1) | (1 << 3), is_to: true, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_x_from_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: (1 << 1) | (1 << 3), is_to: false, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_x_to_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: (1 << 1) | (1 << 3), is_to: true, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_x_from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: (1 << 1) | (1 << 3), is_to: false, color: c }); self }
+            #[inline] pub fn mask_x_to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: (1 << 1) | (1 << 3), is_to: true, color: c }); self }
+            #[inline] pub fn mask_y_from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: (1 << 0) | (1 << 2), is_to: false, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_y_to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: (1 << 0) | (1 << 2), is_to: true, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_y_from_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: (1 << 0) | (1 << 2), is_to: false, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_y_to_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: (1 << 0) | (1 << 2), is_to: true, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_y_from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: (1 << 0) | (1 << 2), is_to: false, color: c }); self }
+            #[inline] pub fn mask_y_to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: (1 << 0) | (1 << 2), is_to: true, color: c }); self }
+            #[inline] pub fn mask_linear_from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 4, is_to: false, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_linear_to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 4, is_to: true, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_linear_from_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 4, is_to: false, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_linear_to_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 4, is_to: true, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_linear_from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 4, is_to: false, color: c }); self }
+            #[inline] pub fn mask_linear_to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 4, is_to: true, color: c }); self }
+            #[inline] pub fn mask_radial_from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 5, is_to: false, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_radial_to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 5, is_to: true, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_radial_from_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 5, is_to: false, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_radial_to_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 5, is_to: true, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_radial_from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 5, is_to: false, color: c }); self }
+            #[inline] pub fn mask_radial_to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 5, is_to: true, color: c }); self }
+            #[inline] pub fn mask_conic_from_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 6, is_to: false, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_conic_to_pct(mut self, pct: f32) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 6, is_to: true, is_px: false, val: pct }); self }
+            #[inline] pub fn mask_conic_from_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 6, is_to: false, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_conic_to_px(mut self, px: impl Px) -> Self { self.push_op(StyleOp::MaskStopPos { mask: 1 << 6, is_to: true, is_px: true, val: px.to_px_raw() }); self }
+            #[inline] pub fn mask_conic_from_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 6, is_to: false, color: c }); self }
+            #[inline] pub fn mask_conic_to_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::MaskStopColor { mask: 1 << 6, is_to: true, color: c }); self }
             #[inline] pub fn divide_y_w(mut self, px: impl Px) -> Self { self.push_op(StyleOp::DivideY(px.to_px_raw())); self }
             #[inline] pub fn divide_x_w(mut self, px: impl Px) -> Self { self.push_op(StyleOp::DivideX(px.to_px_raw())); self }
             #[inline] pub fn divide_color(mut self, c: IssColor) -> Self { self.push_op(StyleOp::DivideColor(c)); self }

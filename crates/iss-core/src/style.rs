@@ -1130,6 +1130,7 @@ pub enum TextStrSlot {
     ListStyleTypeCustom = 2,
     ListStyleImage = 3,
     Content = 4,
+    MaskImageCustom = 5,
 }
 
 /// Fixed-capacity `Copy` & `const`-constructible inline UTF-8 string stored inside [`ColdTypography`].
@@ -1561,38 +1562,457 @@ impl IssTheme {
     }
 }
 
-/// Tailwind v4 shadow scale (`shadow-*`).
+/// Tailwind v4 outer box-shadow scale (`shadow-2xs`..`shadow-2xl`, `shadow-none`, `shadow-[...]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ShadowPreset {
     None = 1,
-    Xs = 2,
-    Sm = 3,
-    Md = 4,
-    Lg = 5,
-    Xl = 6,
+    TwoXs = 2,
+    Xs = 3,
+    Sm = 4,
+    Md = 5,
+    Lg = 6,
+    Xl = 7,
+    TwoXl = 8,
+    Custom = 9,
 }
 
 impl ShadowPreset {
     pub const fn to_iced_params(self) -> (f32, f32, f32, f32) {
         match self {
-            Self::None => (0.0, 0.0, 0.0, 0.0),
+            Self::None | Self::Custom => (0.0, 0.0, 0.0, 0.0),
+            Self::TwoXs => (0.0, 1.0, 0.0, 0.05),
             Self::Xs => (0.0, 1.0, 2.0, 0.05),
             Self::Sm => (0.0, 1.0, 3.0, 0.10),
             Self::Md => (0.0, 4.0, 6.0, 0.10),
             Self::Lg => (0.0, 10.0, 15.0, 0.10),
             Self::Xl => (0.0, 20.0, 25.0, 0.10),
+            Self::TwoXl => (0.0, 25.0, 50.0, 0.25),
+        }
+    }
+
+    /// Exact Tailwind CSS v4 drop shadow layers `(offset_x, offset_y, blur, spread, default_alpha)`.
+    pub const fn layers(self) -> &'static [(f32, f32, f32, f32, f32)] {
+        match self {
+            Self::None | Self::Custom => &[],
+            Self::TwoXs => &[(0.0, 1.0, 0.0, 0.0, 0.05)],
+            Self::Xs => &[(0.0, 1.0, 2.0, 0.0, 0.05)],
+            Self::Sm => &[(0.0, 1.0, 3.0, 0.0, 0.10), (0.0, 1.0, 2.0, -1.0, 0.10)],
+            Self::Md => &[(0.0, 4.0, 6.0, -1.0, 0.10), (0.0, 2.0, 4.0, -2.0, 0.10)],
+            Self::Lg => &[(0.0, 10.0, 15.0, -3.0, 0.10), (0.0, 4.0, 6.0, -4.0, 0.10)],
+            Self::Xl => &[(0.0, 20.0, 25.0, -5.0, 0.10), (0.0, 8.0, 10.0, -6.0, 0.10)],
+            Self::TwoXl => &[(0.0, 25.0, 50.0, -12.0, 0.25)],
         }
     }
 
     pub const fn to_css(self) -> &'static str {
         match self {
             Self::None => "none",
-            Self::Xs => "0 1px 2px 0 rgba(0, 0, 0, 0.05)",
-            Self::Sm => "0 1px 3px 0 rgba(0, 0, 0, 0.1)",
-            Self::Md => "0 4px 6px 0 rgba(0, 0, 0, 0.1)",
-            Self::Lg => "0 10px 15px 0 rgba(0, 0, 0, 0.1)",
-            Self::Xl => "0 20px 25px 0 rgba(0, 0, 0, 0.1)",
+            Self::TwoXs => "0 1px rgb(0 0 0 / 0.05)",
+            Self::Xs => "0 1px 2px 0 rgb(0 0 0 / 0.05)",
+            Self::Sm => "0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)",
+            Self::Md => "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
+            Self::Lg => "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
+            Self::Xl => "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
+            Self::TwoXl => "0 25px 50px -12px rgb(0 0 0 / 0.25)",
+            Self::Custom => "none",
+        }
+    }
+}
+
+// --- Section 8: Effects (#106..#119) ---
+
+/// Compact 12-byte arbitrary shadow layer (`dx, dy, blur, spread` in 1/16 px fixed-point + `IssColor`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompactShadow {
+    pub dx_q: i16,
+    pub dy_q: i16,
+    pub blur_q: i16,
+    pub spread_q: i16,
+    pub color: IssColor,
+}
+
+impl CompactShadow {
+    pub const ZERO: Self = Self {
+        dx_q: 0,
+        dy_q: 0,
+        blur_q: 0,
+        spread_q: 0,
+        color: IssColor::TRANSPARENT,
+    };
+
+    #[inline]
+    pub fn from_px(dx: f32, dy: f32, blur: f32, spread: f32, color: IssColor) -> Self {
+        let q = |v: f32| (v * 16.0).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+        Self {
+            dx_q: q(dx),
+            dy_q: q(dy),
+            blur_q: q(blur.max(0.0)),
+            spread_q: q(spread),
+            color,
+        }
+    }
+
+    #[inline]
+    pub const fn dx(self) -> f32 {
+        (self.dx_q as f32) / 16.0
+    }
+
+    #[inline]
+    pub const fn dy(self) -> f32 {
+        (self.dy_q as f32) / 16.0
+    }
+
+    #[inline]
+    pub const fn blur(self) -> f32 {
+        (self.blur_q as f32) / 16.0
+    }
+
+    #[inline]
+    pub const fn spread(self) -> f32 {
+        (self.spread_q as f32) / 16.0
+    }
+}
+
+/// Color or CSS keyword for `shadow-*`, `inset-shadow-*`, `text-shadow-*`, `ring-*`, and `inset-ring-*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShadowColor {
+    Color(IssColor),
+    Inherit,
+    Current,
+    Initial,
+}
+
+/// Tailwind v4 inset box-shadow scale (`inset-shadow-2xs`, `inset-shadow-xs`, `inset-shadow-sm`, `inset-shadow-none`, `inset-shadow-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum InsetShadowPreset {
+    None = 1,
+    TwoXs = 2,
+    Xs = 3,
+    Sm = 4,
+    Custom = 5,
+}
+
+impl InsetShadowPreset {
+    /// Exact Tailwind CSS v4 inset shadow layers `(offset_x, offset_y, blur, spread, default_alpha)`.
+    pub const fn layers(self) -> &'static [(f32, f32, f32, f32, f32)] {
+        match self {
+            Self::None | Self::Custom => &[],
+            Self::TwoXs => &[(0.0, 1.0, 0.0, 0.0, 0.05)],
+            Self::Xs => &[(0.0, 1.0, 1.0, 0.0, 0.05)],
+            Self::Sm => &[(0.0, 2.0, 4.0, 0.0, 0.05)],
+        }
+    }
+}
+
+/// Tailwind v4.1 text-shadow scale (`text-shadow-2xs`..`text-shadow-lg`, `text-shadow-none`, `text-shadow-[...]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextShadowPreset {
+    None = 1,
+    TwoXs = 2,
+    Xs = 3,
+    Sm = 4,
+    Md = 5,
+    Lg = 6,
+    Custom = 7,
+}
+
+impl TextShadowPreset {
+    /// Exact Tailwind CSS v4.1 text shadow layers `(offset_x, offset_y, blur, default_alpha)`.
+    pub const fn layers(self) -> &'static [(f32, f32, f32, f32)] {
+        match self {
+            Self::None | Self::Custom => &[],
+            Self::TwoXs => &[(0.0, 1.0, 0.0, 0.15)],
+            Self::Xs => &[(0.0, 1.0, 1.0, 0.20)],
+            Self::Sm => &[
+                (0.0, 1.0, 0.0, 0.075),
+                (0.0, 1.0, 1.0, 0.075),
+                (0.0, 2.0, 2.0, 0.075),
+            ],
+            Self::Md => &[
+                (0.0, 1.0, 1.0, 0.10),
+                (0.0, 1.0, 2.0, 0.10),
+                (0.0, 2.0, 4.0, 0.10),
+            ],
+            Self::Lg => &[
+                (0.0, 1.0, 2.0, 0.10),
+                (0.0, 3.0, 2.0, 0.10),
+                (0.0, 4.0, 8.0, 0.10),
+            ],
+        }
+    }
+}
+
+/// CSS `mix-blend-mode` (all 18 Tailwind CSS v4 utilities).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MixBlendMode {
+    Normal = 1,
+    Multiply = 2,
+    Screen = 3,
+    Overlay = 4,
+    Darken = 5,
+    Lighten = 6,
+    ColorDodge = 7,
+    ColorBurn = 8,
+    HardLight = 9,
+    SoftLight = 10,
+    Difference = 11,
+    Exclusion = 12,
+    Hue = 13,
+    Saturation = 14,
+    Color = 15,
+    Luminosity = 16,
+    PlusDarker = 17,
+    PlusLighter = 18,
+}
+
+impl MixBlendMode {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Multiply => "multiply",
+            Self::Screen => "screen",
+            Self::Overlay => "overlay",
+            Self::Darken => "darken",
+            Self::Lighten => "lighten",
+            Self::ColorDodge => "color-dodge",
+            Self::ColorBurn => "color-burn",
+            Self::HardLight => "hard-light",
+            Self::SoftLight => "soft-light",
+            Self::Difference => "difference",
+            Self::Exclusion => "exclusion",
+            Self::Hue => "hue",
+            Self::Saturation => "saturation",
+            Self::Color => "color",
+            Self::Luminosity => "luminosity",
+            Self::PlusDarker => "plus-darker",
+            Self::PlusLighter => "plus-lighter",
+        }
+    }
+}
+
+/// CSS `background-blend-mode` (all 16 Tailwind CSS v4 utilities).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BgBlendMode {
+    Normal = 1,
+    Multiply = 2,
+    Screen = 3,
+    Overlay = 4,
+    Darken = 5,
+    Lighten = 6,
+    ColorDodge = 7,
+    ColorBurn = 8,
+    HardLight = 9,
+    SoftLight = 10,
+    Difference = 11,
+    Exclusion = 12,
+    Hue = 13,
+    Saturation = 14,
+    Color = 15,
+    Luminosity = 16,
+}
+
+impl BgBlendMode {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Multiply => "multiply",
+            Self::Screen => "screen",
+            Self::Overlay => "overlay",
+            Self::Darken => "darken",
+            Self::Lighten => "lighten",
+            Self::ColorDodge => "color-dodge",
+            Self::ColorBurn => "color-burn",
+            Self::HardLight => "hard-light",
+            Self::SoftLight => "soft-light",
+            Self::Difference => "difference",
+            Self::Exclusion => "exclusion",
+            Self::Hue => "hue",
+            Self::Saturation => "saturation",
+            Self::Color => "color",
+            Self::Luminosity => "luminosity",
+        }
+    }
+}
+
+/// CSS `mask-clip` (#111).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MaskClip {
+    Border = 1,
+    Padding = 2,
+    Content = 3,
+    Fill = 4,
+    Stroke = 5,
+    View = 6,
+    NoClip = 7,
+}
+
+impl MaskClip {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Border => "border-box",
+            Self::Padding => "padding-box",
+            Self::Content => "content-box",
+            Self::Fill => "fill-box",
+            Self::Stroke => "stroke-box",
+            Self::View => "view-box",
+            Self::NoClip => "no-clip",
+        }
+    }
+}
+
+/// CSS `mask-composite` (#112).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MaskComposite {
+    Add = 1,
+    Subtract = 2,
+    Intersect = 3,
+    Exclude = 4,
+}
+
+impl MaskComposite {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Subtract => "subtract",
+            Self::Intersect => "intersect",
+            Self::Exclude => "exclude",
+        }
+    }
+}
+
+/// CSS `mask-mode` (#114).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MaskMode {
+    Alpha = 1,
+    Luminance = 2,
+    MatchSource = 3,
+}
+
+impl MaskMode {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Alpha => "alpha",
+            Self::Luminance => "luminance",
+            Self::MatchSource => "match-source",
+        }
+    }
+}
+
+/// CSS `mask-origin` (#115).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MaskOrigin {
+    Border = 1,
+    Padding = 2,
+    Content = 3,
+    Fill = 4,
+    Stroke = 5,
+    View = 6,
+}
+
+impl MaskOrigin {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Border => "border-box",
+            Self::Padding => "padding-box",
+            Self::Content => "content-box",
+            Self::Fill => "fill-box",
+            Self::Stroke => "stroke-box",
+            Self::View => "view-box",
+        }
+    }
+}
+
+/// CSS `mask-repeat` (#117).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MaskRepeat {
+    Repeat = 1,
+    NoRepeat = 2,
+    RepeatX = 3,
+    RepeatY = 4,
+    Space = 5,
+    Round = 6,
+}
+
+impl MaskRepeat {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Repeat => "repeat",
+            Self::NoRepeat => "no-repeat",
+            Self::RepeatX => "repeat-x",
+            Self::RepeatY => "repeat-y",
+            Self::Space => "space",
+            Self::Round => "round",
+        }
+    }
+}
+
+/// CSS `mask-type` (#119).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MaskType {
+    Alpha = 1,
+    Luminance = 2,
+}
+
+impl MaskType {
+    #[inline]
+    pub const fn to_css(self) -> &'static str {
+        match self {
+            Self::Alpha => "alpha",
+            Self::Luminance => "luminance",
+        }
+    }
+}
+
+/// Compact 12-byte stop pair for one Tailwind v4.1 mask layer (`top`, `right`, `bottom`, `left`, `linear`, `radial`, `conic`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaskStops {
+    pub from_color: IssColor,
+    pub to_color: IssColor,
+    /// Fixed-point 1/16 value (`i16::MIN` = unset; unit bit lives in `ColdEffects::mask_stop_units`).
+    pub from_pos_q: i16,
+    /// Fixed-point 1/16 value (`i16::MIN` = unset; unit bit lives in `ColdEffects::mask_stop_units`).
+    pub to_pos_q: i16,
+}
+
+impl MaskStops {
+    pub const UNSET_POS: i16 = i16::MIN;
+    pub const EMPTY: Self = Self {
+        from_color: IssColor::BLACK,
+        to_color: IssColor::TRANSPARENT,
+        from_pos_q: Self::UNSET_POS,
+        to_pos_q: Self::UNSET_POS,
+    };
+
+    #[inline]
+    pub fn encode_pos(v: f32) -> i16 {
+        let q = (v * 16.0).round().clamp(f32::from(i16::MIN + 1), f32::from(i16::MAX)) as i16;
+        if q == Self::UNSET_POS { i16::MIN + 1 } else { q }
+    }
+
+    #[inline]
+    pub const fn decode_pos(q: i16) -> Option<f32> {
+        if q == Self::UNSET_POS {
+            None
+        } else {
+            Some((q as f32) / 16.0)
         }
     }
 }
@@ -1677,8 +2097,8 @@ pub struct StyleFlags {
 impl StyleFlags {
     pub const EMPTY: Self = Self { w0: 0, w1: 0, w2: 0 };
 
-    /// Total number of active flag bits across `w0` (26b) + `w1` (15b) + `w2` (29b).
-    pub const USED_BITS: u32 = 26 + 15 + 29;
+    /// Total number of active flag bits across `w0` (26b) + `w1` (19b) + `w2` (26b).
+    pub const USED_BITS: u32 = 26 + 19 + 26;
     /// Free headroom bits remaining inside the 12-byte (`96-bit`) `StyleFlags` block.
     pub const FREE_BITS: u32 = 96 - Self::USED_BITS;
 
@@ -1858,14 +2278,15 @@ impl StyleFlags {
         self.w0 = Self::set_u32(self.w0, 23, 0x7, code);
     }
 
-    // --- Word 1 layout (15 bits used, 17 spare) ---
+    // --- Word 1 layout (19 bits used, 13 spare) ---
     // 0..3   (3b): justify_self
     // 3..6   (3b): overflow_x
     // 6..9   (3b): overflow_y
     // 9..12  (3b): position
     // 12..14 (2b): font_family
     // 14     (1b): line_height_is_relative
-    // 15..32 (17b): spare headroom
+    // 15..19 (4b): shadow (1..=9)
+    // 19..32 (13b): spare headroom
 
     #[inline]
     pub const fn justify_self(self) -> Option<JustifySelf> {
@@ -1959,10 +2380,10 @@ impl StyleFlags {
         self.w1 = Self::set_u32(self.w1, 14, 1, rel as u8);
     }
 
-    // --- Word 2 layout (29 bits used, 3 spare) ---
+    // --- Word 2 layout (26 bits used, 6 spare) ---
     // 0..4   (4b): font_weight_code (0=None, 1..=9=Thin..Black, 10=Custom)
     // 4..7   (3b): text_align (1..=6)
-    // 7..10  (3b): shadow
+    // 7..10  (3b): spare (formerly 3-bit shadow, moved to w1[15..19])
     // 10..14 (4b): paired_line_height_idx (0..=8)
     // 14..17 (3b): white_space (1..=6)
     // 17..19 (2b): font_style (1=Normal, 2=Italic)
@@ -2037,20 +2458,23 @@ impl StyleFlags {
 
     #[inline]
     pub const fn shadow(self) -> Option<ShadowPreset> {
-        match Self::get_u32(self.w2, 7, 0x7) {
+        match Self::get_u32(self.w1, 15, 0xF) {
             1 => Some(ShadowPreset::None),
-            2 => Some(ShadowPreset::Xs),
-            3 => Some(ShadowPreset::Sm),
-            4 => Some(ShadowPreset::Md),
-            5 => Some(ShadowPreset::Lg),
-            6 => Some(ShadowPreset::Xl),
+            2 => Some(ShadowPreset::TwoXs),
+            3 => Some(ShadowPreset::Xs),
+            4 => Some(ShadowPreset::Sm),
+            5 => Some(ShadowPreset::Md),
+            6 => Some(ShadowPreset::Lg),
+            7 => Some(ShadowPreset::Xl),
+            8 => Some(ShadowPreset::TwoXl),
+            9 => Some(ShadowPreset::Custom),
             _ => None,
         }
     }
     #[inline]
     pub const fn set_shadow(&mut self, v: Option<ShadowPreset>) {
         let code = match v { Some(x) => x as u8, None => 0 };
-        self.w2 = Self::set_u32(self.w2, 7, 0x7, code);
+        self.w1 = Self::set_u32(self.w1, 15, 0xF, code);
     }
 
     #[inline]
@@ -2217,6 +2641,9 @@ impl FeatureFlags {
     pub const HAS_BG_EFFECTS: Self = Self(1 << 17);
     /// Advanced border & outline features (non-solid `border-style`, per-side border colors, `outline-*`).
     pub const HAS_BORDER_OUTLINE: Self = Self(1 << 18);
+    /// Section 8 Effects requiring `IssBox` + `effects.rs` (colored/inset/custom shadows, inset rings,
+    /// subtree `opacity < 1`, `mix-blend-mode`, `background-blend-mode`, and `mask-*`).
+    pub const HAS_EFFECTS: Self = Self(1 << 19);
 
     /// Container-affecting feature bits (simple boxes ignore typography/list flags on fast path).
     pub const CONTAINER_MASK: u32 = !(Self::HAS_EXTENDED_TYPOGRAPHY.0 | Self::HAS_LIST_STYLE.0);
@@ -2598,6 +3025,7 @@ pub struct ColdTextStrings {
     pub list_style_image_custom: InlineStr<64>,
     pub content_str: InlineStr<64>,
     pub bg_image_custom: InlineStr<96>,
+    pub mask_image_custom: InlineStr<96>,
 }
 
 impl Default for ColdTextStrings {
@@ -2615,6 +3043,7 @@ impl ColdTextStrings {
         list_style_image_custom: InlineStr::EMPTY,
         content_str: InlineStr::EMPTY,
         bg_image_custom: InlineStr::EMPTY,
+        mask_image_custom: InlineStr::EMPTY,
     };
 
     pub const fn is_empty(&self) -> bool {
@@ -2624,6 +3053,7 @@ impl ColdTextStrings {
             && self.list_style_image_custom.is_empty()
             && self.content_str.is_empty()
             && self.bg_image_custom.is_empty()
+            && self.mask_image_custom.is_empty()
     }
 }
 
@@ -3443,13 +3873,609 @@ impl ColdBorderOutline {
     }
 }
 
+/// Out-of-line Section 8 Effects storage (`<= 192 bytes`, 0 bytes on simple widgets):
+/// colored/custom/inset box-shadows, inset rings, text-shadows, blend modes, and full CSS masking.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColdEffects {
+    pub outer_shadow_custom: CompactShadow,
+    pub inset_shadow_custom: CompactShadow,
+    pub text_shadow_custom: CompactShadow,
+    pub shadow_color_raw: IssColor,
+    pub inset_shadow_color_raw: IssColor,
+    pub inset_ring_color_raw: IssColor,
+    pub text_shadow_color_raw: IssColor,
+    pub inset_ring_width: OptF32,
+    /// Stop colors/positions for `[Top, Right, Bottom, Left, Linear, Radial, Conic]`.
+    pub mask_stops: [MaskStops; 7],
+    /// Bitpacked color kinds & ring-inset flags:
+    /// `0..3`: outer shadow color kind, `3..6`: inset shadow color kind, `6..8`: inset ring color kind,
+    /// `8`: ring_inset, `9..11`: ring color keyword, `11..14`: text shadow color kind.
+    pub shadow_flags: u16,
+    /// Fixed-point alpha modifier `0..=10000` (`0xFFFF` = unset) for `shadow-*/<alpha>`.
+    pub shadow_alpha_q: u16,
+    /// Fixed-point alpha modifier `0..=10000` (`0xFFFF` = unset) for `inset-shadow-*/<alpha>`.
+    pub inset_shadow_alpha_q: u16,
+    /// Fixed-point alpha modifier `0..=10000` (`0xFFFF` = unset) for `text-shadow-*/<alpha>`.
+    pub text_shadow_alpha_q: u16,
+    /// Active mask layer flags: bits `0..7` = `T,R,B,L,Linear,Radial,Conic`, bit 7 = `mask-none`, bit 8 = `arbitrary`.
+    pub mask_flags: u16,
+    /// Unit bits for `mask_stops` positions (`bit 2*i = from is_px`, `bit 2*i+1 = to is_px`).
+    pub mask_stop_units: u16,
+    /// Explicit color-set bits for `mask_stops` (`bit 2*i = from_color set`, `bit 2*i+1 = to_color set`).
+    pub mask_stop_color_set: u16,
+    /// `mask-linear-<angle>` in 1/16 deg (`i16::MIN` = unset).
+    pub mask_linear_angle_q: i16,
+    /// `mask-conic-<angle>` in 1/16 deg (`i16::MIN` = unset).
+    pub mask_conic_angle_q: i16,
+    pub mask_pos_x_q: i16,
+    pub mask_pos_y_q: i16,
+    pub mask_size_x_q: i16,
+    pub mask_size_y_q: i16,
+    pub mask_radial_at_x_q: i16,
+    pub mask_radial_at_y_q: i16,
+    pub inset_shadow: Option<InsetShadowPreset>,
+    pub text_shadow: Option<TextShadowPreset>,
+    pub mix_blend_mode: Option<MixBlendMode>,
+    pub bg_blend_mode: Option<BgBlendMode>,
+    pub mask_clip: Option<MaskClip>,
+    pub mask_composite: Option<MaskComposite>,
+    pub mask_mode: Option<MaskMode>,
+    pub mask_origin: Option<MaskOrigin>,
+    pub mask_repeat: Option<MaskRepeat>,
+    pub mask_type: Option<MaskType>,
+    /// Encodes `Option<BgSize>` for `mask-size` (`0..3` kind, `3..5` w dim, `5..7` h dim).
+    pub mask_size_meta: u8,
+    pub mask_radial_shape: Option<RadialShape>,
+    pub mask_radial_extent: Option<RadialExtent>,
+    /// Bitflags for mask position & radial-at presence/units:
+    /// `0`: pos_x set, `1`: pos_x px, `2`: pos_y set, `3`: pos_y px,
+    /// `4`: radial_at_x set, `5`: radial_at_x px, `6`: radial_at_y set, `7`: radial_at_y px.
+    pub mask_extra_flags: u8,
+}
+
+impl Default for ColdEffects {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl ColdEffects {
+    pub const ALPHA_UNSET: u16 = 0xFFFF;
+    pub const ANGLE_UNSET: i16 = i16::MIN;
+
+    pub const MASK_TOP: u16 = 1 << 0;
+    pub const MASK_RIGHT: u16 = 1 << 1;
+    pub const MASK_BOTTOM: u16 = 1 << 2;
+    pub const MASK_LEFT: u16 = 1 << 3;
+    pub const MASK_LINEAR: u16 = 1 << 4;
+    pub const MASK_RADIAL: u16 = 1 << 5;
+    pub const MASK_CONIC: u16 = 1 << 6;
+    pub const MASK_NONE: u16 = 1 << 7;
+    pub const MASK_ARBITRARY: u16 = 1 << 8;
+    pub const MASK_GRADIENT_BITS: u16 = 0x007F;
+
+    pub const EXTRA_POS_X_SET: u8 = 1 << 0;
+    pub const EXTRA_POS_X_PX: u8 = 1 << 1;
+    pub const EXTRA_POS_Y_SET: u8 = 1 << 2;
+    pub const EXTRA_POS_Y_PX: u8 = 1 << 3;
+    pub const EXTRA_RAD_AT_X_SET: u8 = 1 << 4;
+    pub const EXTRA_RAD_AT_X_PX: u8 = 1 << 5;
+    pub const EXTRA_RAD_AT_Y_SET: u8 = 1 << 6;
+    pub const EXTRA_RAD_AT_Y_PX: u8 = 1 << 7;
+
+    pub const EMPTY: Self = Self {
+        outer_shadow_custom: CompactShadow::ZERO,
+        inset_shadow_custom: CompactShadow::ZERO,
+        text_shadow_custom: CompactShadow::ZERO,
+        shadow_color_raw: IssColor::TRANSPARENT,
+        inset_shadow_color_raw: IssColor::TRANSPARENT,
+        inset_ring_color_raw: IssColor::TRANSPARENT,
+        text_shadow_color_raw: IssColor::TRANSPARENT,
+        inset_ring_width: OptF32::NONE,
+        mask_stops: [MaskStops::EMPTY; 7],
+        shadow_flags: 0,
+        shadow_alpha_q: Self::ALPHA_UNSET,
+        inset_shadow_alpha_q: Self::ALPHA_UNSET,
+        text_shadow_alpha_q: Self::ALPHA_UNSET,
+        mask_flags: 0,
+        mask_stop_units: 0,
+        mask_stop_color_set: 0,
+        mask_linear_angle_q: Self::ANGLE_UNSET,
+        mask_conic_angle_q: Self::ANGLE_UNSET,
+        mask_pos_x_q: 0,
+        mask_pos_y_q: 0,
+        mask_size_x_q: 0,
+        mask_size_y_q: 0,
+        mask_radial_at_x_q: 0,
+        mask_radial_at_y_q: 0,
+        inset_shadow: None,
+        text_shadow: None,
+        mix_blend_mode: None,
+        bg_blend_mode: None,
+        mask_clip: None,
+        mask_composite: None,
+        mask_mode: None,
+        mask_origin: None,
+        mask_repeat: None,
+        mask_type: None,
+        mask_size_meta: 0,
+        mask_radial_shape: None,
+        mask_radial_extent: None,
+        mask_extra_flags: 0,
+    };
+
+    #[inline]
+    pub fn encode_alpha(a: f32) -> u16 {
+        (a.clamp(0.0, 1.0) * 10000.0).round() as u16
+    }
+
+    #[inline]
+    pub const fn decode_alpha(q: u16) -> Option<f32> {
+        if q == Self::ALPHA_UNSET { None } else { Some((q as f32) / 10000.0) }
+    }
+
+    #[inline]
+    pub fn encode_q16(v: f32) -> i16 {
+        let q = (v * 16.0).round().clamp(f32::from(i16::MIN + 1), f32::from(i16::MAX)) as i16;
+        if q == Self::ANGLE_UNSET { i16::MIN + 1 } else { q }
+    }
+
+    #[inline]
+    pub const fn decode_q16(q: i16) -> f32 {
+        (q as f32) / 16.0
+    }
+
+    #[inline]
+    const fn decode_shadow_color(kind: u16, raw: IssColor) -> Option<ShadowColor> {
+        match kind {
+            1 => Some(ShadowColor::Color(raw)),
+            2 => Some(ShadowColor::Inherit),
+            3 => Some(ShadowColor::Current),
+            4 => Some(ShadowColor::Initial),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    const fn encode_shadow_color(c: Option<ShadowColor>) -> (u16, IssColor) {
+        match c {
+            None => (0, IssColor::TRANSPARENT),
+            Some(ShadowColor::Color(col)) => (1, col),
+            Some(ShadowColor::Inherit) => (2, IssColor::TRANSPARENT),
+            Some(ShadowColor::Current) => (3, IssColor::TRANSPARENT),
+            Some(ShadowColor::Initial) => (4, IssColor::TRANSPARENT),
+        }
+    }
+
+    #[inline]
+    pub const fn shadow_color(&self) -> Option<ShadowColor> {
+        Self::decode_shadow_color(self.shadow_flags & 0x7, self.shadow_color_raw)
+    }
+
+    #[inline]
+    pub const fn set_shadow_color(&mut self, c: Option<ShadowColor>) {
+        let (k, raw) = Self::encode_shadow_color(c);
+        self.shadow_flags = (self.shadow_flags & !0x7) | k;
+        self.shadow_color_raw = raw;
+    }
+
+    #[inline]
+    pub const fn inset_shadow_color(&self) -> Option<ShadowColor> {
+        Self::decode_shadow_color((self.shadow_flags >> 3) & 0x7, self.inset_shadow_color_raw)
+    }
+
+    #[inline]
+    pub const fn set_inset_shadow_color(&mut self, c: Option<ShadowColor>) {
+        let (k, raw) = Self::encode_shadow_color(c);
+        self.shadow_flags = (self.shadow_flags & !(0x7 << 3)) | (k << 3);
+        self.inset_shadow_color_raw = raw;
+    }
+
+    #[inline]
+    pub const fn inset_ring_color(&self) -> Option<ShadowColor> {
+        match (self.shadow_flags >> 6) & 0x3 {
+            1 => Some(ShadowColor::Color(self.inset_ring_color_raw)),
+            2 => Some(ShadowColor::Inherit),
+            3 => Some(ShadowColor::Current),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_inset_ring_color(&mut self, c: Option<ShadowColor>) {
+        let (k, raw) = match c {
+            None | Some(ShadowColor::Initial) => (0u16, IssColor::TRANSPARENT),
+            Some(ShadowColor::Color(col)) => (1, col),
+            Some(ShadowColor::Inherit) => (2, IssColor::TRANSPARENT),
+            Some(ShadowColor::Current) => (3, IssColor::TRANSPARENT),
+        };
+        self.shadow_flags = (self.shadow_flags & !(0x3 << 6)) | (k << 6);
+        self.inset_ring_color_raw = raw;
+    }
+
+    #[inline]
+    pub const fn ring_inset(&self) -> bool {
+        ((self.shadow_flags >> 8) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_ring_inset(&mut self, v: bool) {
+        if v {
+            self.shadow_flags |= 1 << 8;
+        } else {
+            self.shadow_flags &= !(1 << 8);
+        }
+    }
+
+    #[inline]
+    pub const fn ring_color_keyword(&self) -> Option<BorderColorKeyword> {
+        match (self.shadow_flags >> 9) & 0x3 {
+            1 => Some(BorderColorKeyword::Inherit),
+            2 => Some(BorderColorKeyword::Current),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn set_ring_color_keyword(&mut self, kw: Option<BorderColorKeyword>) {
+        let k: u16 = match kw {
+            None => 0,
+            Some(BorderColorKeyword::Inherit) => 1,
+            Some(BorderColorKeyword::Current) => 2,
+        };
+        self.shadow_flags = (self.shadow_flags & !(0x3 << 9)) | (k << 9);
+    }
+
+    #[inline]
+    pub const fn text_shadow_color(&self) -> Option<ShadowColor> {
+        Self::decode_shadow_color((self.shadow_flags >> 11) & 0x7, self.text_shadow_color_raw)
+    }
+
+    #[inline]
+    pub const fn set_text_shadow_color(&mut self, c: Option<ShadowColor>) {
+        let (k, raw) = Self::encode_shadow_color(c);
+        self.shadow_flags = (self.shadow_flags & !(0x7 << 11)) | (k << 11);
+        self.text_shadow_color_raw = raw;
+    }
+
+    #[inline]
+    pub const fn shadow_alpha(&self) -> Option<f32> {
+        Self::decode_alpha(self.shadow_alpha_q)
+    }
+
+    #[inline]
+    pub const fn inset_shadow_alpha(&self) -> Option<f32> {
+        Self::decode_alpha(self.inset_shadow_alpha_q)
+    }
+
+    #[inline]
+    pub const fn text_shadow_alpha(&self) -> Option<f32> {
+        Self::decode_alpha(self.text_shadow_alpha_q)
+    }
+
+    #[inline]
+    pub const fn mask_position_x(&self) -> Option<BgCoord> {
+        if (self.mask_extra_flags & Self::EXTRA_POS_X_SET) == 0 {
+            return None;
+        }
+        let v = Self::decode_q16(self.mask_pos_x_q);
+        if (self.mask_extra_flags & Self::EXTRA_POS_X_PX) != 0 {
+            Some(BgCoord::Px(v))
+        } else {
+            Some(BgCoord::Percent(v))
+        }
+    }
+
+    #[inline]
+    pub fn set_mask_position_x(&mut self, c: Option<BgCoord>) {
+        match c {
+            None => {
+                self.mask_extra_flags &= !(Self::EXTRA_POS_X_SET | Self::EXTRA_POS_X_PX);
+                self.mask_pos_x_q = 0;
+            }
+            Some(BgCoord::Percent(p)) => {
+                self.mask_extra_flags = (self.mask_extra_flags | Self::EXTRA_POS_X_SET) & !Self::EXTRA_POS_X_PX;
+                self.mask_pos_x_q = Self::encode_q16(p);
+            }
+            Some(BgCoord::Px(px)) => {
+                self.mask_extra_flags |= Self::EXTRA_POS_X_SET | Self::EXTRA_POS_X_PX;
+                self.mask_pos_x_q = Self::encode_q16(px);
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn mask_position_y(&self) -> Option<BgCoord> {
+        if (self.mask_extra_flags & Self::EXTRA_POS_Y_SET) == 0 {
+            return None;
+        }
+        let v = Self::decode_q16(self.mask_pos_y_q);
+        if (self.mask_extra_flags & Self::EXTRA_POS_Y_PX) != 0 {
+            Some(BgCoord::Px(v))
+        } else {
+            Some(BgCoord::Percent(v))
+        }
+    }
+
+    #[inline]
+    pub fn set_mask_position_y(&mut self, c: Option<BgCoord>) {
+        match c {
+            None => {
+                self.mask_extra_flags &= !(Self::EXTRA_POS_Y_SET | Self::EXTRA_POS_Y_PX);
+                self.mask_pos_y_q = 0;
+            }
+            Some(BgCoord::Percent(p)) => {
+                self.mask_extra_flags = (self.mask_extra_flags | Self::EXTRA_POS_Y_SET) & !Self::EXTRA_POS_Y_PX;
+                self.mask_pos_y_q = Self::encode_q16(p);
+            }
+            Some(BgCoord::Px(px)) => {
+                self.mask_extra_flags |= Self::EXTRA_POS_Y_SET | Self::EXTRA_POS_Y_PX;
+                self.mask_pos_y_q = Self::encode_q16(px);
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn mask_radial_at_x(&self) -> Option<BgCoord> {
+        if (self.mask_extra_flags & Self::EXTRA_RAD_AT_X_SET) == 0 {
+            return None;
+        }
+        let v = Self::decode_q16(self.mask_radial_at_x_q);
+        if (self.mask_extra_flags & Self::EXTRA_RAD_AT_X_PX) != 0 {
+            Some(BgCoord::Px(v))
+        } else {
+            Some(BgCoord::Percent(v))
+        }
+    }
+
+    #[inline]
+    pub fn set_mask_radial_at_x(&mut self, c: Option<BgCoord>) {
+        match c {
+            None => {
+                self.mask_extra_flags &= !(Self::EXTRA_RAD_AT_X_SET | Self::EXTRA_RAD_AT_X_PX);
+                self.mask_radial_at_x_q = 0;
+            }
+            Some(BgCoord::Percent(p)) => {
+                self.mask_extra_flags = (self.mask_extra_flags | Self::EXTRA_RAD_AT_X_SET) & !Self::EXTRA_RAD_AT_X_PX;
+                self.mask_radial_at_x_q = Self::encode_q16(p);
+            }
+            Some(BgCoord::Px(px)) => {
+                self.mask_extra_flags |= Self::EXTRA_RAD_AT_X_SET | Self::EXTRA_RAD_AT_X_PX;
+                self.mask_radial_at_x_q = Self::encode_q16(px);
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn mask_radial_at_y(&self) -> Option<BgCoord> {
+        if (self.mask_extra_flags & Self::EXTRA_RAD_AT_Y_SET) == 0 {
+            return None;
+        }
+        let v = Self::decode_q16(self.mask_radial_at_y_q);
+        if (self.mask_extra_flags & Self::EXTRA_RAD_AT_Y_PX) != 0 {
+            Some(BgCoord::Px(v))
+        } else {
+            Some(BgCoord::Percent(v))
+        }
+    }
+
+    #[inline]
+    pub fn set_mask_radial_at_y(&mut self, c: Option<BgCoord>) {
+        match c {
+            None => {
+                self.mask_extra_flags &= !(Self::EXTRA_RAD_AT_Y_SET | Self::EXTRA_RAD_AT_Y_PX);
+                self.mask_radial_at_y_q = 0;
+            }
+            Some(BgCoord::Percent(p)) => {
+                self.mask_extra_flags = (self.mask_extra_flags | Self::EXTRA_RAD_AT_Y_SET) & !Self::EXTRA_RAD_AT_Y_PX;
+                self.mask_radial_at_y_q = Self::encode_q16(p);
+            }
+            Some(BgCoord::Px(px)) => {
+                self.mask_extra_flags |= Self::EXTRA_RAD_AT_Y_SET | Self::EXTRA_RAD_AT_Y_PX;
+                self.mask_radial_at_y_q = Self::encode_q16(px);
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn mask_size(&self) -> Option<BgSize> {
+        match self.mask_size_meta & 0x7 {
+            1 => Some(BgSize::Auto),
+            2 => Some(BgSize::Cover),
+            3 => Some(BgSize::Contain),
+            4 => {
+                let w = match (self.mask_size_meta >> 3) & 0x3 {
+                    1 => BgSizeDim::Percent(Self::decode_q16(self.mask_size_x_q)),
+                    2 => BgSizeDim::Px(Self::decode_q16(self.mask_size_x_q)),
+                    _ => BgSizeDim::Auto,
+                };
+                let h = match (self.mask_size_meta >> 5) & 0x3 {
+                    1 => BgSizeDim::Percent(Self::decode_q16(self.mask_size_y_q)),
+                    2 => BgSizeDim::Px(Self::decode_q16(self.mask_size_y_q)),
+                    _ => BgSizeDim::Auto,
+                };
+                Some(BgSize::Custom(w, h))
+            }
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set_mask_size(&mut self, v: Option<BgSize>) {
+        match v {
+            None => {
+                self.mask_size_meta = 0;
+                self.mask_size_x_q = 0;
+                self.mask_size_y_q = 0;
+            }
+            Some(BgSize::Auto) => {
+                self.mask_size_meta = 1;
+                self.mask_size_x_q = 0;
+                self.mask_size_y_q = 0;
+            }
+            Some(BgSize::Cover) => {
+                self.mask_size_meta = 2;
+                self.mask_size_x_q = 0;
+                self.mask_size_y_q = 0;
+            }
+            Some(BgSize::Contain) => {
+                self.mask_size_meta = 3;
+                self.mask_size_x_q = 0;
+                self.mask_size_y_q = 0;
+            }
+            Some(BgSize::Custom(w, h)) => {
+                let (wc, wv) = match w {
+                    BgSizeDim::Auto => (0u8, 0i16),
+                    BgSizeDim::Percent(p) => (1, Self::encode_q16(p)),
+                    BgSizeDim::Px(px) => (2, Self::encode_q16(px)),
+                };
+                let (hc, hv) = match h {
+                    BgSizeDim::Auto => (0u8, 0i16),
+                    BgSizeDim::Percent(p) => (1, Self::encode_q16(p)),
+                    BgSizeDim::Px(px) => (2, Self::encode_q16(px)),
+                };
+                self.mask_size_meta = 4 | ((wc & 0x3) << 3) | ((hc & 0x3) << 5);
+                self.mask_size_x_q = wv;
+                self.mask_size_y_q = hv;
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn mask_linear_angle(&self) -> Option<f32> {
+        if self.mask_linear_angle_q == Self::ANGLE_UNSET {
+            None
+        } else {
+            Some(Self::decode_q16(self.mask_linear_angle_q))
+        }
+    }
+
+    #[inline]
+    pub const fn mask_conic_angle(&self) -> Option<f32> {
+        if self.mask_conic_angle_q == Self::ANGLE_UNSET {
+            None
+        } else {
+            Some(Self::decode_q16(self.mask_conic_angle_q))
+        }
+    }
+
+    #[inline]
+    pub const fn mask_stop_from_pos(&self, layer: usize) -> Option<BgCoord> {
+        let Some(v) = MaskStops::decode_pos(self.mask_stops[layer].from_pos_q) else {
+            return None;
+        };
+        if (self.mask_stop_units & (1u16 << (layer * 2))) != 0 {
+            Some(BgCoord::Px(v))
+        } else {
+            Some(BgCoord::Percent(v))
+        }
+    }
+
+    #[inline]
+    pub const fn mask_stop_to_pos(&self, layer: usize) -> Option<BgCoord> {
+        let Some(v) = MaskStops::decode_pos(self.mask_stops[layer].to_pos_q) else {
+            return None;
+        };
+        if (self.mask_stop_units & (1u16 << (layer * 2 + 1))) != 0 {
+            Some(BgCoord::Px(v))
+        } else {
+            Some(BgCoord::Percent(v))
+        }
+    }
+
+    #[inline]
+    pub const fn has_active_mask(&self) -> bool {
+        (self.mask_flags & Self::MASK_NONE) == 0
+            && (self.mask_flags & (Self::MASK_GRADIENT_BITS | Self::MASK_ARBITRARY)) != 0
+    }
+
+    #[inline]
+    pub const fn has_active_text_shadow(&self) -> bool {
+        matches!(
+            self.text_shadow,
+            Some(
+                TextShadowPreset::TwoXs
+                    | TextShadowPreset::Xs
+                    | TextShadowPreset::Sm
+                    | TextShadowPreset::Md
+                    | TextShadowPreset::Lg
+                    | TextShadowPreset::Custom
+            )
+        )
+    }
+
+    #[inline]
+    pub const fn needs_container_effects(&self) -> bool {
+        let has_shadow_color = (self.shadow_flags & 0x7) != 0 && (self.shadow_flags & 0x7) != 4;
+        has_shadow_color
+            || self.shadow_alpha_q != Self::ALPHA_UNSET
+            || matches!(
+                self.inset_shadow,
+                Some(
+                    InsetShadowPreset::TwoXs
+                        | InsetShadowPreset::Xs
+                        | InsetShadowPreset::Sm
+                        | InsetShadowPreset::Custom
+                )
+            )
+            || (self.inset_ring_width.is_some() && self.inset_ring_width.unwrap_or(0.0) > 0.0)
+            || self.ring_inset()
+            || (self.mix_blend_mode.is_some()
+                && !matches!(self.mix_blend_mode, Some(MixBlendMode::Normal)))
+            || (self.bg_blend_mode.is_some()
+                && !matches!(self.bg_blend_mode, Some(BgBlendMode::Normal)))
+            || self.has_active_mask()
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.shadow_flags == 0
+            && self.shadow_alpha_q == Self::ALPHA_UNSET
+            && self.inset_shadow_alpha_q == Self::ALPHA_UNSET
+            && self.text_shadow_alpha_q == Self::ALPHA_UNSET
+            && self.inset_ring_width.is_none()
+            && self.inset_shadow.is_none()
+            && self.text_shadow.is_none()
+            && self.mix_blend_mode.is_none()
+            && self.bg_blend_mode.is_none()
+            && self.mask_flags == 0
+            && self.mask_clip.is_none()
+            && self.mask_composite.is_none()
+            && self.mask_mode.is_none()
+            && self.mask_origin.is_none()
+            && self.mask_repeat.is_none()
+            && self.mask_type.is_none()
+            && self.mask_size_meta == 0
+            && self.mask_radial_shape.is_none()
+            && self.mask_radial_extent.is_none()
+            && self.mask_extra_flags == 0
+            && self.mask_linear_angle_q == Self::ANGLE_UNSET
+            && self.mask_conic_angle_q == Self::ANGLE_UNSET
+            && self.outer_shadow_custom.dx_q == 0
+            && self.outer_shadow_custom.dy_q == 0
+            && self.outer_shadow_custom.blur_q == 0
+            && self.outer_shadow_custom.spread_q == 0
+            && self.outer_shadow_custom.color.a == 0
+            && self.inset_shadow_custom.dx_q == 0
+            && self.inset_shadow_custom.dy_q == 0
+            && self.inset_shadow_custom.blur_q == 0
+            && self.inset_shadow_custom.spread_q == 0
+            && self.inset_shadow_custom.color.a == 0
+            && self.text_shadow_custom.dx_q == 0
+            && self.text_shadow_custom.dy_q == 0
+            && self.text_shadow_custom.blur_q == 0
+            && self.text_shadow_custom.color.a == 0
+    }
+}
+
 /// Combined cold bundle allocated only when a widget combines multiple cold families
-/// (e.g. cold layout + gradient background + custom border/outline).
+/// (e.g. cold layout + gradient background + custom border/outline + effects).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColdFull {
     pub layout: ColdLayout,
     pub bg: ColdBackground,
     pub border: ColdBorderOutline,
+    pub effects: ColdEffects,
 }
 
 impl Default for ColdFull {
@@ -3464,6 +4490,7 @@ impl ColdFull {
         layout: ColdLayout::EMPTY,
         bg: ColdBackground::EMPTY,
         border: ColdBorderOutline::EMPTY,
+        effects: ColdEffects::EMPTY,
     };
 }
 
@@ -3474,6 +4501,7 @@ pub enum StaticCold {
     Layout(&'static ColdLayout),
     Bg(&'static ColdBackground),
     Border(&'static ColdBorderOutline),
+    Effects(&'static ColdEffects),
     Full(&'static ColdFull),
 }
 
@@ -3483,7 +4511,7 @@ impl StaticCold {
         match self {
             Self::Layout(l) => Some(l),
             Self::Full(f) => Some(&f.layout),
-            Self::None | Self::Bg(_) | Self::Border(_) => None,
+            Self::None | Self::Bg(_) | Self::Border(_) | Self::Effects(_) => None,
         }
     }
 
@@ -3492,7 +4520,7 @@ impl StaticCold {
         match self {
             Self::Bg(b) => Some(b),
             Self::Full(f) => Some(&f.bg),
-            Self::None | Self::Layout(_) | Self::Border(_) => None,
+            Self::None | Self::Layout(_) | Self::Border(_) | Self::Effects(_) => None,
         }
     }
 
@@ -3501,7 +4529,16 @@ impl StaticCold {
         match self {
             Self::Border(bo) => Some(bo),
             Self::Full(f) => Some(&f.border),
-            Self::None | Self::Layout(_) | Self::Bg(_) => None,
+            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Effects(_) => None,
+        }
+    }
+
+    #[inline]
+    pub const fn effects(self) -> Option<&'static ColdEffects> {
+        match self {
+            Self::Effects(e) => Some(e),
+            Self::Full(f) => Some(&f.effects),
+            Self::None | Self::Layout(_) | Self::Bg(_) | Self::Border(_) => None,
         }
     }
 }
@@ -3512,16 +4549,17 @@ pub const fn compute_features(
     cold: Option<&ColdLayout>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
-    compute_features_full(hot, cold, None, None, typo)
+    compute_features_full(hot, cold, None, None, None, typo)
 }
 
 /// Computes the exact [`FeatureFlags`] bitmask across hot, cold layout, cold background,
-/// cold border/outline, and cold typography storage.
+/// cold border/outline, cold effects, and cold typography storage.
 pub const fn compute_features_full(
     hot: &HotStyle,
     cold: Option<&ColdLayout>,
     bg: Option<&ColdBackground>,
     border: Option<&ColdBorderOutline>,
+    effects: Option<&ColdEffects>,
     typo: Option<&ColdTypography>,
 ) -> FeatureFlags {
     let mut bits: u32 = 0;
@@ -3693,7 +4731,11 @@ pub const fn compute_features_full(
         None => false,
     };
     let bg_clip_text = matches!(bg, Some(b) if matches!(b.clip, Some(BgClip::Text)));
-    if hot_ext_typo || cold_ext_typo || bg_clip_text {
+    let has_text_shadow = match effects {
+        Some(e) => e.has_active_text_shadow(),
+        None => false,
+    };
+    if hot_ext_typo || cold_ext_typo || bg_clip_text || has_text_shadow {
         bits |= FeatureFlags::HAS_EXTENDED_TYPOGRAPHY.0;
     }
 
@@ -3709,10 +4751,23 @@ pub const fn compute_features_full(
         }
     }
 
+    let hot_effects = (hot.opacity.is_some() && hot.opacity.unwrap_or(1.0) < 0.999)
+        || matches!(
+            hot.flags.shadow(),
+            Some(ShadowPreset::TwoXs | ShadowPreset::TwoXl | ShadowPreset::Custom)
+        );
+    let cold_effects = match effects {
+        Some(e) => e.needs_container_effects(),
+        None => false,
+    };
+    if hot_effects || cold_effects {
+        bits |= FeatureFlags::HAS_EFFECTS.0;
+    }
+
     FeatureFlags(bits)
 }
 
-/// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdBackground`], and [`ColdBorderOutline`].
+/// Zero-copy storage for out-of-line [`ColdLayout`], [`ColdBackground`], [`ColdBorderOutline`], and [`ColdEffects`].
 /// Single-pointer payload variants keep `size_of::<ColdStorage>() == 16 B` and `size_of::<IssStyle>() <= 192 B`.
 #[derive(Debug, Clone, Default)]
 pub enum ColdStorage {
@@ -3721,10 +4776,12 @@ pub enum ColdStorage {
     Static(&'static ColdLayout),
     StaticBg(&'static ColdBackground),
     StaticBorder(&'static ColdBorderOutline),
+    StaticEffects(&'static ColdEffects),
     StaticFull(&'static ColdFull),
     Owned(Box<ColdLayout>),
     OwnedBg(Box<ColdBackground>),
     OwnedBorder(Box<ColdBorderOutline>),
+    OwnedEffects(Box<ColdEffects>),
     OwnedFull(Box<ColdFull>),
 }
 
@@ -3736,7 +4793,13 @@ impl ColdStorage {
             Self::Owned(b) => Some(b),
             Self::StaticFull(f) => Some(&f.layout),
             Self::OwnedFull(f) => Some(&f.layout),
-            Self::None | Self::StaticBg(_) | Self::StaticBorder(_) | Self::OwnedBg(_) | Self::OwnedBorder(_) => None,
+            Self::None
+            | Self::StaticBg(_)
+            | Self::StaticBorder(_)
+            | Self::StaticEffects(_)
+            | Self::OwnedBg(_)
+            | Self::OwnedBorder(_)
+            | Self::OwnedEffects(_) => None,
         }
     }
 
@@ -3747,7 +4810,13 @@ impl ColdStorage {
             Self::OwnedBg(b) => Some(b),
             Self::StaticFull(f) => Some(&f.bg),
             Self::OwnedFull(f) => Some(&f.bg),
-            Self::None | Self::Static(_) | Self::StaticBorder(_) | Self::Owned(_) | Self::OwnedBorder(_) => None,
+            Self::None
+            | Self::Static(_)
+            | Self::StaticBorder(_)
+            | Self::StaticEffects(_)
+            | Self::Owned(_)
+            | Self::OwnedBorder(_)
+            | Self::OwnedEffects(_) => None,
         }
     }
 
@@ -3758,7 +4827,44 @@ impl ColdStorage {
             Self::OwnedBorder(bo) => Some(bo),
             Self::StaticFull(f) => Some(&f.border),
             Self::OwnedFull(f) => Some(&f.border),
-            Self::None | Self::Static(_) | Self::StaticBg(_) | Self::Owned(_) | Self::OwnedBg(_) => None,
+            Self::None
+            | Self::Static(_)
+            | Self::StaticBg(_)
+            | Self::StaticEffects(_)
+            | Self::Owned(_)
+            | Self::OwnedBg(_)
+            | Self::OwnedEffects(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn effects_ref(&self) -> Option<&ColdEffects> {
+        match self {
+            Self::StaticEffects(e) => Some(e),
+            Self::OwnedEffects(e) => Some(e),
+            Self::StaticFull(f) => Some(&f.effects),
+            Self::OwnedFull(f) => Some(&f.effects),
+            Self::None
+            | Self::Static(_)
+            | Self::StaticBg(_)
+            | Self::StaticBorder(_)
+            | Self::Owned(_)
+            | Self::OwnedBg(_)
+            | Self::OwnedBorder(_) => None,
+        }
+    }
+
+    fn promote_to_full(&mut self) -> &mut ColdFull {
+        let full = ColdFull {
+            layout: self.as_ref().copied().unwrap_or(ColdLayout::EMPTY),
+            bg: self.bg_ref().copied().unwrap_or(ColdBackground::EMPTY),
+            border: self.border_ref().copied().unwrap_or(ColdBorderOutline::EMPTY),
+            effects: self.effects_ref().copied().unwrap_or(ColdEffects::EMPTY),
+        };
+        *self = Self::OwnedFull(Box::new(full));
+        match self {
+            Self::OwnedFull(f) => f,
+            _ => unreachable!(),
         }
     }
 
@@ -3781,63 +4887,8 @@ impl ColdStorage {
                 }
             }
             Self::Owned(b) => b,
-            Self::StaticBg(bg) => {
-                let bg_copy = **bg;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: ColdLayout::EMPTY,
-                    bg: bg_copy,
-                    border: ColdBorderOutline::EMPTY,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.layout,
-                    _ => unreachable!(),
-                }
-            }
-            Self::OwnedBg(bg) => {
-                let bg_copy = **bg;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: ColdLayout::EMPTY,
-                    bg: bg_copy,
-                    border: ColdBorderOutline::EMPTY,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.layout,
-                    _ => unreachable!(),
-                }
-            }
-            Self::StaticBorder(bo) => {
-                let bo_copy = **bo;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: ColdLayout::EMPTY,
-                    bg: ColdBackground::EMPTY,
-                    border: bo_copy,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.layout,
-                    _ => unreachable!(),
-                }
-            }
-            Self::OwnedBorder(bo) => {
-                let bo_copy = **bo;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: ColdLayout::EMPTY,
-                    bg: ColdBackground::EMPTY,
-                    border: bo_copy,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.layout,
-                    _ => unreachable!(),
-                }
-            }
-            Self::StaticFull(f) => {
-                let copy = **f;
-                *self = Self::OwnedFull(Box::new(copy));
-                match self {
-                    Self::OwnedFull(ff) => &mut ff.layout,
-                    _ => unreachable!(),
-                }
-            }
             Self::OwnedFull(f) => &mut f.layout,
+            _ => &mut self.promote_to_full().layout,
         }
     }
 
@@ -3860,63 +4911,8 @@ impl ColdStorage {
                 }
             }
             Self::OwnedBg(b) => b,
-            Self::Static(l) => {
-                let l_copy = **l;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: l_copy,
-                    bg: ColdBackground::EMPTY,
-                    border: ColdBorderOutline::EMPTY,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.bg,
-                    _ => unreachable!(),
-                }
-            }
-            Self::Owned(l) => {
-                let l_copy = **l;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: l_copy,
-                    bg: ColdBackground::EMPTY,
-                    border: ColdBorderOutline::EMPTY,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.bg,
-                    _ => unreachable!(),
-                }
-            }
-            Self::StaticBorder(bo) => {
-                let bo_copy = **bo;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: ColdLayout::EMPTY,
-                    bg: ColdBackground::EMPTY,
-                    border: bo_copy,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.bg,
-                    _ => unreachable!(),
-                }
-            }
-            Self::OwnedBorder(bo) => {
-                let bo_copy = **bo;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: ColdLayout::EMPTY,
-                    bg: ColdBackground::EMPTY,
-                    border: bo_copy,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.bg,
-                    _ => unreachable!(),
-                }
-            }
-            Self::StaticFull(f) => {
-                let copy = **f;
-                *self = Self::OwnedFull(Box::new(copy));
-                match self {
-                    Self::OwnedFull(ff) => &mut ff.bg,
-                    _ => unreachable!(),
-                }
-            }
             Self::OwnedFull(f) => &mut f.bg,
+            _ => &mut self.promote_to_full().bg,
         }
     }
 
@@ -3939,63 +4935,32 @@ impl ColdStorage {
                 }
             }
             Self::OwnedBorder(b) => b,
-            Self::Static(l) => {
-                let l_copy = **l;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: l_copy,
-                    bg: ColdBackground::EMPTY,
-                    border: ColdBorderOutline::EMPTY,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.border,
-                    _ => unreachable!(),
-                }
-            }
-            Self::Owned(l) => {
-                let l_copy = **l;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: l_copy,
-                    bg: ColdBackground::EMPTY,
-                    border: ColdBorderOutline::EMPTY,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.border,
-                    _ => unreachable!(),
-                }
-            }
-            Self::StaticBg(bg) => {
-                let bg_copy = **bg;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: ColdLayout::EMPTY,
-                    bg: bg_copy,
-                    border: ColdBorderOutline::EMPTY,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.border,
-                    _ => unreachable!(),
-                }
-            }
-            Self::OwnedBg(bg) => {
-                let bg_copy = **bg;
-                *self = Self::OwnedFull(Box::new(ColdFull {
-                    layout: ColdLayout::EMPTY,
-                    bg: bg_copy,
-                    border: ColdBorderOutline::EMPTY,
-                }));
-                match self {
-                    Self::OwnedFull(f) => &mut f.border,
-                    _ => unreachable!(),
-                }
-            }
-            Self::StaticFull(f) => {
-                let copy = **f;
-                *self = Self::OwnedFull(Box::new(copy));
-                match self {
-                    Self::OwnedFull(ff) => &mut ff.border,
-                    _ => unreachable!(),
-                }
-            }
             Self::OwnedFull(f) => &mut f.border,
+            _ => &mut self.promote_to_full().border,
+        }
+    }
+
+    #[inline]
+    pub fn make_mut_effects(&mut self) -> &mut ColdEffects {
+        match self {
+            Self::None => {
+                *self = Self::OwnedEffects(Box::new(ColdEffects::EMPTY));
+                match self {
+                    Self::OwnedEffects(e) => e,
+                    _ => unreachable!(),
+                }
+            }
+            Self::StaticEffects(s) => {
+                let copy = **s;
+                *self = Self::OwnedEffects(Box::new(copy));
+                match self {
+                    Self::OwnedEffects(e) => e,
+                    _ => unreachable!(),
+                }
+            }
+            Self::OwnedEffects(e) => e,
+            Self::OwnedFull(f) => &mut f.effects,
+            _ => &mut self.promote_to_full().effects,
         }
     }
 }
@@ -4008,7 +4973,9 @@ impl PartialEq for ColdStorage {
         let bb = other.bg_ref().unwrap_or(&ColdBackground::EMPTY);
         let boa = self.border_ref().unwrap_or(&ColdBorderOutline::EMPTY);
         let bob = other.border_ref().unwrap_or(&ColdBorderOutline::EMPTY);
-        la == lb && ba == bb && boa == bob
+        let ea = self.effects_ref().unwrap_or(&ColdEffects::EMPTY);
+        let eb = other.effects_ref().unwrap_or(&ColdEffects::EMPTY);
+        la == lb && ba == bb && boa == bob && ea == eb
     }
 }
 
@@ -4300,8 +5267,49 @@ pub enum StyleOp {
     /// Appends up to 10 UTF-8 bytes into a cold inline string slot (`<= 16 B`).
     TextStrChunk { slot: TextStrSlot, len: u8, bytes: [u8; 10] },
 
-    // Shadow
+    // Section 8: Effects (#106..#119)
     Shadow(ShadowPreset),
+    ShadowColor(ShadowColor),
+    ShadowAlpha(f32),
+    ShadowCustom(CompactShadow),
+    InsetShadow(InsetShadowPreset),
+    InsetShadowColor(ShadowColor),
+    InsetShadowAlpha(f32),
+    InsetShadowCustom(CompactShadow),
+    RingInset,
+    RingColorKeyword(BorderColorKeyword),
+    InsetRingWidth(f32),
+    InsetRingColor(ShadowColor),
+    TextShadow(TextShadowPreset),
+    TextShadowColor(ShadowColor),
+    TextShadowAlpha(f32),
+    TextShadowCustom(CompactShadow),
+    MixBlendMode(MixBlendMode),
+    BgBlendMode(BgBlendMode),
+    MaskClip(MaskClip),
+    MaskComposite(MaskComposite),
+    MaskMode(MaskMode),
+    MaskOrigin(MaskOrigin),
+    MaskPosPreset(BgPositionPreset),
+    MaskPosX(BgCoord),
+    MaskPosY(BgCoord),
+    MaskRepeat(MaskRepeat),
+    MaskSizePreset(BgSizePreset),
+    MaskSizeX(BgSizeDim),
+    MaskSizeY(BgSizeDim),
+    MaskType(MaskType),
+    MaskNone,
+    MaskLinearAngle(f32),
+    MaskRadial,
+    MaskRadialShape(RadialShape),
+    MaskRadialExtent(RadialExtent),
+    MaskRadialAtX(BgCoord),
+    MaskRadialAtY(BgCoord),
+    MaskConicAngle(f32),
+    /// Sets stop color on one or more mask layers (`mask` bits 0..7 = T,R,B,L,Linear,Radial,Conic).
+    MaskStopColor { mask: u8, is_to: bool, color: IssColor },
+    /// Sets stop position on one or more mask layers (`mask` bits 0..7 = T,R,B,L,Linear,Radial,Conic).
+    MaskStopPos { mask: u8, is_to: bool, is_px: bool, val: f32 },
 }
 
 /// One sparse conditional style override entry (`VariantKey` + [`StyleOp`]).
@@ -4498,6 +5506,11 @@ impl TwStyle {
     }
 
     #[inline]
+    pub const fn cold_effects(self) -> Option<&'static ColdEffects> {
+        self.0.cold.effects()
+    }
+
+    #[inline]
     pub const fn typo(self) -> Option<&'static ColdTypography> {
         self.0.typo.typo()
     }
@@ -4532,6 +5545,7 @@ impl TwStyle {
                 StaticCold::Layout(c) => ColdStorage::Static(c),
                 StaticCold::Bg(b) => ColdStorage::StaticBg(b),
                 StaticCold::Border(bo) => ColdStorage::StaticBorder(bo),
+                StaticCold::Effects(e) => ColdStorage::StaticEffects(e),
                 StaticCold::Full(f) => ColdStorage::StaticFull(f),
             },
             typo: match self.0.typo {
@@ -4713,6 +5727,8 @@ impl PartialEq for TwStyle {
                 == other.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
             && self.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
                 == other.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
+            && self.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
+                == other.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -4730,6 +5746,8 @@ impl PartialEq<IssStyle> for TwStyle {
                 == other.cold.bg_ref().unwrap_or(&ColdBackground::EMPTY)
             && self.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
                 == other.cold.border_ref().unwrap_or(&ColdBorderOutline::EMPTY)
+            && self.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
+                == other.cold.effects_ref().unwrap_or(&ColdEffects::EMPTY)
             && self.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.0.typo.strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -4752,6 +5770,8 @@ impl<'a> PartialEq<IssStyle> for StyleRef<'a> {
                 == other.cold.bg_ref().unwrap_or(&ColdBackground::EMPTY)
             && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
                 == other.cold.border_ref().unwrap_or(&ColdBorderOutline::EMPTY)
+            && self.cold_effects().unwrap_or(&ColdEffects::EMPTY)
+                == other.cold.effects_ref().unwrap_or(&ColdEffects::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo.as_ref().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -4769,6 +5789,8 @@ impl<'a> PartialEq<TwStyle> for StyleRef<'a> {
                 == other.0.cold.bg().unwrap_or(&ColdBackground::EMPTY)
             && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
                 == other.0.cold.border().unwrap_or(&ColdBorderOutline::EMPTY)
+            && self.cold_effects().unwrap_or(&ColdEffects::EMPTY)
+                == other.0.cold.effects().unwrap_or(&ColdEffects::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.0.typo.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -4785,6 +5807,8 @@ impl<'a, 'b> PartialEq<StyleRef<'b>> for StyleRef<'a> {
                 == other.cold_bg().unwrap_or(&ColdBackground::EMPTY)
             && self.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
                 == other.cold_border().unwrap_or(&ColdBorderOutline::EMPTY)
+            && self.cold_effects().unwrap_or(&ColdEffects::EMPTY)
+                == other.cold_effects().unwrap_or(&ColdEffects::EMPTY)
             && self.typo().unwrap_or(&ColdTypography::EMPTY)
                 == other.typo().unwrap_or(&ColdTypography::EMPTY)
             && self.text_strings().unwrap_or(&ColdTextStrings::EMPTY)
@@ -4815,6 +5839,7 @@ fn resolve_into_owned(
     cold: Option<&ColdLayout>,
     cold_bg: Option<&ColdBackground>,
     cold_border: Option<&ColdBorderOutline>,
+    cold_effects: Option<&ColdEffects>,
     typo: Option<&ColdTypography>,
     text_strings: Option<&ColdTextStrings>,
     variants: &[VariantEntry],
@@ -4833,15 +5858,17 @@ fn resolve_into_owned(
         (Some(t), None) => ColdTypoStorage::Owned(Box::new(*t)),
         (None, None) => ColdTypoStorage::None,
     };
-    let cold_storage = match (cold, cold_bg, cold_border) {
-        (None, None, None) => ColdStorage::None,
-        (Some(l), None, None) => ColdStorage::Owned(Box::new(*l)),
-        (None, Some(b), None) => ColdStorage::OwnedBg(Box::new(*b)),
-        (None, None, Some(bo)) => ColdStorage::OwnedBorder(Box::new(*bo)),
-        (l, b, bo) => ColdStorage::OwnedFull(Box::new(ColdFull {
+    let cold_storage = match (cold, cold_bg, cold_border, cold_effects) {
+        (None, None, None, None) => ColdStorage::None,
+        (Some(l), None, None, None) => ColdStorage::Owned(Box::new(*l)),
+        (None, Some(b), None, None) => ColdStorage::OwnedBg(Box::new(*b)),
+        (None, None, Some(bo), None) => ColdStorage::OwnedBorder(Box::new(*bo)),
+        (None, None, None, Some(e)) => ColdStorage::OwnedEffects(Box::new(*e)),
+        (l, b, bo, e) => ColdStorage::OwnedFull(Box::new(ColdFull {
             layout: l.copied().unwrap_or(ColdLayout::EMPTY),
             bg: b.copied().unwrap_or(ColdBackground::EMPTY),
             border: bo.copied().unwrap_or(ColdBorderOutline::EMPTY),
+            effects: e.copied().unwrap_or(ColdEffects::EMPTY),
         })),
     };
     let mut out = IssStyle {
@@ -4940,6 +5967,15 @@ impl<'a> StyleRef<'a> {
     }
 
     #[inline]
+    pub fn cold_effects(&self) -> Option<&ColdEffects> {
+        match self {
+            Self::Static(c) => c.cold.effects(),
+            Self::Borrowed(s) => s.cold.effects_ref(),
+            Self::Owned(s) => s.cold.effects_ref(),
+        }
+    }
+
+    #[inline]
     pub fn typo(&self) -> Option<&ColdTypography> {
         match self {
             Self::Static(c) => c.typo.typo(),
@@ -4996,6 +6032,7 @@ impl<'a> StyleRef<'a> {
             self.cold(),
             self.cold_bg(),
             self.cold_border(),
+            self.cold_effects(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -5016,6 +6053,7 @@ impl<'a> StyleRef<'a> {
             self.cold(),
             self.cold_bg(),
             self.cold_border(),
+            self.cold_effects(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -5036,6 +6074,7 @@ impl<'a> StyleRef<'a> {
             self.cold(),
             self.cold_bg(),
             self.cold_border(),
+            self.cold_effects(),
             self.typo(),
             self.text_strings(),
             variants,
@@ -5435,6 +6474,93 @@ impl<'a> StyleRef<'a> {
     }
     #[inline]
     pub fn shadow(&self) -> Option<ShadowPreset> { self.hot().flags.shadow() }
+    #[inline]
+    pub fn shadow_color(&self) -> Option<ShadowColor> { self.cold_effects().and_then(ColdEffects::shadow_color) }
+    #[inline]
+    pub fn shadow_alpha(&self) -> Option<f32> { self.cold_effects().and_then(ColdEffects::shadow_alpha) }
+    #[inline]
+    pub fn shadow_custom(&self) -> Option<CompactShadow> {
+        if self.shadow() == Some(ShadowPreset::Custom) {
+            self.cold_effects().map(|e| e.outer_shadow_custom)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    pub fn inset_shadow(&self) -> Option<InsetShadowPreset> { self.cold_effects().and_then(|e| e.inset_shadow) }
+    #[inline]
+    pub fn inset_shadow_color(&self) -> Option<ShadowColor> { self.cold_effects().and_then(ColdEffects::inset_shadow_color) }
+    #[inline]
+    pub fn inset_shadow_alpha(&self) -> Option<f32> { self.cold_effects().and_then(ColdEffects::inset_shadow_alpha) }
+    #[inline]
+    pub fn inset_shadow_custom(&self) -> Option<CompactShadow> {
+        if self.inset_shadow() == Some(InsetShadowPreset::Custom) {
+            self.cold_effects().map(|e| e.inset_shadow_custom)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    pub fn ring_inset(&self) -> bool { self.cold_effects().is_some_and(ColdEffects::ring_inset) }
+    #[inline]
+    pub fn ring_color_keyword(&self) -> Option<BorderColorKeyword> {
+        self.cold_effects().and_then(ColdEffects::ring_color_keyword)
+    }
+    #[inline]
+    pub fn inset_ring_width(&self) -> Option<f32> { self.cold_effects().and_then(|e| e.inset_ring_width.get()) }
+    #[inline]
+    pub fn inset_ring_color(&self) -> Option<ShadowColor> { self.cold_effects().and_then(ColdEffects::inset_ring_color) }
+    #[inline]
+    pub fn text_shadow(&self) -> Option<TextShadowPreset> { self.cold_effects().and_then(|e| e.text_shadow) }
+    #[inline]
+    pub fn text_shadow_color(&self) -> Option<ShadowColor> { self.cold_effects().and_then(ColdEffects::text_shadow_color) }
+    #[inline]
+    pub fn text_shadow_alpha(&self) -> Option<f32> { self.cold_effects().and_then(ColdEffects::text_shadow_alpha) }
+    #[inline]
+    pub fn text_shadow_custom(&self) -> Option<CompactShadow> {
+        if self.text_shadow() == Some(TextShadowPreset::Custom) {
+            self.cold_effects().map(|e| e.text_shadow_custom)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    pub fn mix_blend_mode(&self) -> Option<MixBlendMode> { self.cold_effects().and_then(|e| e.mix_blend_mode) }
+    #[inline]
+    pub fn bg_blend_mode(&self) -> Option<BgBlendMode> { self.cold_effects().and_then(|e| e.bg_blend_mode) }
+    #[inline]
+    pub fn mask_clip(&self) -> Option<MaskClip> { self.cold_effects().and_then(|e| e.mask_clip) }
+    #[inline]
+    pub fn mask_composite(&self) -> Option<MaskComposite> { self.cold_effects().and_then(|e| e.mask_composite) }
+    #[inline]
+    pub fn mask_mode(&self) -> Option<MaskMode> { self.cold_effects().and_then(|e| e.mask_mode) }
+    #[inline]
+    pub fn mask_origin(&self) -> Option<MaskOrigin> { self.cold_effects().and_then(|e| e.mask_origin) }
+    #[inline]
+    pub fn mask_repeat(&self) -> Option<MaskRepeat> { self.cold_effects().and_then(|e| e.mask_repeat) }
+    #[inline]
+    pub fn mask_type(&self) -> Option<MaskType> { self.cold_effects().and_then(|e| e.mask_type) }
+    #[inline]
+    pub fn mask_size(&self) -> Option<BgSize> { self.cold_effects().and_then(ColdEffects::mask_size) }
+    #[inline]
+    pub fn mask_position(&self) -> Option<(BgCoord, BgCoord)> {
+        let e = self.cold_effects()?;
+        let px = e.mask_position_x();
+        let py = e.mask_position_y();
+        if px.is_none() && py.is_none() {
+            return None;
+        }
+        Some((
+            px.unwrap_or(BgCoord::Percent(50.0)),
+            py.unwrap_or(BgCoord::Percent(50.0)),
+        ))
+    }
+    #[inline]
+    pub fn mask_arbitrary_image(&self) -> Option<&str> {
+        self.text_strings()
+            .filter(|s| !s.mask_image_custom.is_empty())
+            .map(|s| s.mask_image_custom.as_str())
+    }
 
     #[inline]
     pub fn resolved_padding(&self) -> [f32; 4] { self.hot().resolved_padding() }
@@ -5616,6 +6742,7 @@ impl IssStyle {
             self.cold.as_ref(),
             self.cold.bg_ref(),
             self.cold.border_ref(),
+            self.cold.effects_ref(),
             self.typo.as_ref(),
         );
     }
@@ -6157,6 +7284,11 @@ impl IssStyle {
                         t.content = Some(ContentValue::Text);
                         s.content_str.clear();
                     }
+                    TextStrSlot::MaskImageCustom => {
+                        let e = self.cold.make_mut_effects();
+                        e.mask_flags = ColdEffects::MASK_ARBITRARY;
+                        s.mask_image_custom.clear();
+                    }
                 }
             }
             StyleOp::TextStrChunk { slot, len, bytes } => {
@@ -6168,9 +7300,177 @@ impl IssStyle {
                     TextStrSlot::ListStyleTypeCustom => s.list_style_type_custom.push_bytes(slice),
                     TextStrSlot::ListStyleImage => s.list_style_image_custom.push_bytes(slice),
                     TextStrSlot::Content => s.content_str.push_bytes(slice),
+                    TextStrSlot::MaskImageCustom => s.mask_image_custom.push_bytes(slice),
                 }
             }
-            StyleOp::Shadow(sh) => self.hot.flags.set_shadow(Some(sh)),
+            StyleOp::Shadow(sh) => {
+                self.hot.flags.set_shadow(Some(sh));
+                if sh == ShadowPreset::None
+                    && self.cold.effects_ref().is_some_and(|e| e.shadow_alpha_q != ColdEffects::ALPHA_UNSET)
+                {
+                    self.cold.make_mut_effects().shadow_alpha_q = ColdEffects::ALPHA_UNSET;
+                }
+            }
+            StyleOp::ShadowColor(c) => self.cold.make_mut_effects().set_shadow_color(Some(c)),
+            StyleOp::ShadowAlpha(a) => {
+                self.cold.make_mut_effects().shadow_alpha_q = ColdEffects::encode_alpha(a);
+            }
+            StyleOp::ShadowCustom(sh) => {
+                self.hot.flags.set_shadow(Some(ShadowPreset::Custom));
+                self.cold.make_mut_effects().outer_shadow_custom = sh;
+            }
+            StyleOp::InsetShadow(p) => {
+                let e = self.cold.make_mut_effects();
+                e.inset_shadow = Some(p);
+                if p == InsetShadowPreset::None {
+                    e.inset_shadow_alpha_q = ColdEffects::ALPHA_UNSET;
+                }
+            }
+            StyleOp::InsetShadowColor(c) => self.cold.make_mut_effects().set_inset_shadow_color(Some(c)),
+            StyleOp::InsetShadowAlpha(a) => {
+                self.cold.make_mut_effects().inset_shadow_alpha_q = ColdEffects::encode_alpha(a);
+            }
+            StyleOp::InsetShadowCustom(sh) => {
+                let e = self.cold.make_mut_effects();
+                e.inset_shadow = Some(InsetShadowPreset::Custom);
+                e.inset_shadow_custom = sh;
+            }
+            StyleOp::RingInset => self.cold.make_mut_effects().set_ring_inset(true),
+            StyleOp::RingColorKeyword(kw) => {
+                if self.cold.as_ref().is_some_and(|c| c.ring_color.is_some()) {
+                    self.cold.make_mut().ring_color = None;
+                }
+                self.cold.make_mut_effects().set_ring_color_keyword(Some(kw));
+            }
+            StyleOp::InsetRingWidth(w) => self.cold.make_mut_effects().inset_ring_width = OptF32::some(w),
+            StyleOp::InsetRingColor(c) => self.cold.make_mut_effects().set_inset_ring_color(Some(c)),
+            StyleOp::TextShadow(p) => {
+                let e = self.cold.make_mut_effects();
+                e.text_shadow = Some(p);
+                if p == TextShadowPreset::None {
+                    e.text_shadow_alpha_q = ColdEffects::ALPHA_UNSET;
+                }
+            }
+            StyleOp::TextShadowColor(c) => self.cold.make_mut_effects().set_text_shadow_color(Some(c)),
+            StyleOp::TextShadowAlpha(a) => {
+                self.cold.make_mut_effects().text_shadow_alpha_q = ColdEffects::encode_alpha(a);
+            }
+            StyleOp::TextShadowCustom(sh) => {
+                let e = self.cold.make_mut_effects();
+                e.text_shadow = Some(TextShadowPreset::Custom);
+                e.text_shadow_custom = sh;
+            }
+            StyleOp::MixBlendMode(m) => self.cold.make_mut_effects().mix_blend_mode = Some(m),
+            StyleOp::BgBlendMode(m) => self.cold.make_mut_effects().bg_blend_mode = Some(m),
+            StyleOp::MaskClip(c) => self.cold.make_mut_effects().mask_clip = Some(c),
+            StyleOp::MaskComposite(c) => self.cold.make_mut_effects().mask_composite = Some(c),
+            StyleOp::MaskMode(m) => self.cold.make_mut_effects().mask_mode = Some(m),
+            StyleOp::MaskOrigin(o) => self.cold.make_mut_effects().mask_origin = Some(o),
+            StyleOp::MaskPosPreset(p) => {
+                let (x, y) = p.to_coords();
+                let e = self.cold.make_mut_effects();
+                e.set_mask_position_x(Some(x));
+                e.set_mask_position_y(Some(y));
+            }
+            StyleOp::MaskPosX(x) => self.cold.make_mut_effects().set_mask_position_x(Some(x)),
+            StyleOp::MaskPosY(y) => self.cold.make_mut_effects().set_mask_position_y(Some(y)),
+            StyleOp::MaskRepeat(r) => self.cold.make_mut_effects().mask_repeat = Some(r),
+            StyleOp::MaskSizePreset(p) => {
+                let sz = match p {
+                    BgSizePreset::Auto => BgSize::Auto,
+                    BgSizePreset::Cover => BgSize::Cover,
+                    BgSizePreset::Contain => BgSize::Contain,
+                };
+                self.cold.make_mut_effects().set_mask_size(Some(sz));
+            }
+            StyleOp::MaskSizeX(dx) => {
+                let e = self.cold.make_mut_effects();
+                let dy = match e.mask_size() {
+                    Some(BgSize::Custom(_, y)) => y,
+                    _ => BgSizeDim::Auto,
+                };
+                e.set_mask_size(Some(BgSize::Custom(dx, dy)));
+            }
+            StyleOp::MaskSizeY(dy) => {
+                let e = self.cold.make_mut_effects();
+                let dx = match e.mask_size() {
+                    Some(BgSize::Custom(x, _)) => x,
+                    _ => BgSizeDim::Auto,
+                };
+                e.set_mask_size(Some(BgSize::Custom(dx, dy)));
+            }
+            StyleOp::MaskType(t) => self.cold.make_mut_effects().mask_type = Some(t),
+            StyleOp::MaskNone => {
+                let e = self.cold.make_mut_effects();
+                e.mask_flags = ColdEffects::MASK_NONE;
+                if self.typo.strings_ref().is_some_and(|s| !s.mask_image_custom.is_empty()) {
+                    self.typo.make_mut_with_strings().1.mask_image_custom.clear();
+                }
+            }
+            StyleOp::MaskLinearAngle(deg) => {
+                let e = self.cold.make_mut_effects();
+                e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
+                    | ColdEffects::MASK_LINEAR;
+                e.mask_linear_angle_q = ColdEffects::encode_q16(deg);
+            }
+            StyleOp::MaskRadial => {
+                let e = self.cold.make_mut_effects();
+                e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
+                    | ColdEffects::MASK_RADIAL;
+            }
+            StyleOp::MaskRadialShape(sh) => {
+                let e = self.cold.make_mut_effects();
+                e.mask_radial_shape = Some(sh);
+            }
+            StyleOp::MaskRadialExtent(ex) => {
+                let e = self.cold.make_mut_effects();
+                e.mask_radial_extent = Some(ex);
+            }
+            StyleOp::MaskRadialAtX(x) => self.cold.make_mut_effects().set_mask_radial_at_x(Some(x)),
+            StyleOp::MaskRadialAtY(y) => self.cold.make_mut_effects().set_mask_radial_at_y(Some(y)),
+            StyleOp::MaskConicAngle(deg) => {
+                let e = self.cold.make_mut_effects();
+                e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
+                    | ColdEffects::MASK_CONIC;
+                e.mask_conic_angle_q = ColdEffects::encode_q16(deg);
+            }
+            StyleOp::MaskStopColor { mask, is_to, color } => {
+                let e = self.cold.make_mut_effects();
+                e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
+                    | u16::from(mask & 0x7F);
+                for layer in 0..7usize {
+                    if (mask & (1u8 << layer)) != 0 {
+                        if is_to {
+                            e.mask_stops[layer].to_color = color;
+                            e.mask_stop_color_set |= 1u16 << (layer * 2 + 1);
+                        } else {
+                            e.mask_stops[layer].from_color = color;
+                            e.mask_stop_color_set |= 1u16 << (layer * 2);
+                        }
+                    }
+                }
+            }
+            StyleOp::MaskStopPos { mask, is_to, is_px, val } => {
+                let e = self.cold.make_mut_effects();
+                e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
+                    | u16::from(mask & 0x7F);
+                let q = MaskStops::encode_pos(val);
+                for layer in 0..7usize {
+                    if (mask & (1u8 << layer)) != 0 {
+                        let bit = 1u16 << (layer * 2 + usize::from(is_to));
+                        if is_to {
+                            e.mask_stops[layer].to_pos_q = q;
+                        } else {
+                            e.mask_stops[layer].from_pos_q = q;
+                        }
+                        if is_px {
+                            e.mask_stop_units |= bit;
+                        } else {
+                            e.mask_stop_units &= !bit;
+                        }
+                    }
+                }
+            }
         }
         self.recompute_features();
     }
@@ -6394,6 +7694,78 @@ impl IssStyle {
             }
         }
 
+        if let Some(oe) = other.cold_effects() {
+            if !oe.is_empty() {
+                let e = self.cold.make_mut_effects();
+                if let Some(c) = oe.shadow_color() { e.set_shadow_color(Some(c)); }
+                if oe.shadow_alpha_q != ColdEffects::ALPHA_UNSET { e.shadow_alpha_q = oe.shadow_alpha_q; }
+                if other.shadow() == Some(ShadowPreset::Custom) { e.outer_shadow_custom = oe.outer_shadow_custom; }
+                if let Some(p) = oe.inset_shadow {
+                    e.inset_shadow = Some(p);
+                    if p == InsetShadowPreset::Custom { e.inset_shadow_custom = oe.inset_shadow_custom; }
+                }
+                if let Some(c) = oe.inset_shadow_color() { e.set_inset_shadow_color(Some(c)); }
+                if oe.inset_shadow_alpha_q != ColdEffects::ALPHA_UNSET { e.inset_shadow_alpha_q = oe.inset_shadow_alpha_q; }
+                if oe.ring_inset() { e.set_ring_inset(true); }
+                if let Some(kw) = oe.ring_color_keyword() { e.set_ring_color_keyword(Some(kw)); }
+                if oe.inset_ring_width.is_some() { e.inset_ring_width = oe.inset_ring_width; }
+                if let Some(c) = oe.inset_ring_color() { e.set_inset_ring_color(Some(c)); }
+                if let Some(p) = oe.text_shadow {
+                    e.text_shadow = Some(p);
+                    if p == TextShadowPreset::Custom { e.text_shadow_custom = oe.text_shadow_custom; }
+                }
+                if let Some(c) = oe.text_shadow_color() { e.set_text_shadow_color(Some(c)); }
+                if oe.text_shadow_alpha_q != ColdEffects::ALPHA_UNSET { e.text_shadow_alpha_q = oe.text_shadow_alpha_q; }
+                if oe.mix_blend_mode.is_some() { e.mix_blend_mode = oe.mix_blend_mode; }
+                if oe.bg_blend_mode.is_some() { e.bg_blend_mode = oe.bg_blend_mode; }
+                if oe.mask_clip.is_some() { e.mask_clip = oe.mask_clip; }
+                if oe.mask_composite.is_some() { e.mask_composite = oe.mask_composite; }
+                if oe.mask_mode.is_some() { e.mask_mode = oe.mask_mode; }
+                if oe.mask_origin.is_some() { e.mask_origin = oe.mask_origin; }
+                if oe.mask_repeat.is_some() { e.mask_repeat = oe.mask_repeat; }
+                if oe.mask_type.is_some() { e.mask_type = oe.mask_type; }
+                if let Some(sz) = oe.mask_size() { e.set_mask_size(Some(sz)); }
+                if let Some(px) = oe.mask_position_x() { e.set_mask_position_x(Some(px)); }
+                if let Some(py) = oe.mask_position_y() { e.set_mask_position_y(Some(py)); }
+                if oe.mask_radial_shape.is_some() { e.mask_radial_shape = oe.mask_radial_shape; }
+                if oe.mask_radial_extent.is_some() { e.mask_radial_extent = oe.mask_radial_extent; }
+                if let Some(rx) = oe.mask_radial_at_x() { e.set_mask_radial_at_x(Some(rx)); }
+                if let Some(ry) = oe.mask_radial_at_y() { e.set_mask_radial_at_y(Some(ry)); }
+                if oe.mask_linear_angle_q != ColdEffects::ANGLE_UNSET { e.mask_linear_angle_q = oe.mask_linear_angle_q; }
+                if oe.mask_conic_angle_q != ColdEffects::ANGLE_UNSET { e.mask_conic_angle_q = oe.mask_conic_angle_q; }
+                if (oe.mask_flags & ColdEffects::MASK_NONE) != 0 {
+                    e.mask_flags = ColdEffects::MASK_NONE;
+                } else if (oe.mask_flags & ColdEffects::MASK_ARBITRARY) != 0 {
+                    e.mask_flags = ColdEffects::MASK_ARBITRARY;
+                } else if (oe.mask_flags & ColdEffects::MASK_GRADIENT_BITS) != 0 {
+                    e.mask_flags = (e.mask_flags & !(ColdEffects::MASK_NONE | ColdEffects::MASK_ARBITRARY))
+                        | (oe.mask_flags & ColdEffects::MASK_GRADIENT_BITS);
+                    for layer in 0..7usize {
+                        if (oe.mask_flags & (1u16 << layer)) != 0 {
+                            let fbit = 1u16 << (layer * 2);
+                            let tbit = 1u16 << (layer * 2 + 1);
+                            if (oe.mask_stop_color_set & fbit) != 0 {
+                                e.mask_stops[layer].from_color = oe.mask_stops[layer].from_color;
+                                e.mask_stop_color_set |= fbit;
+                            }
+                            if (oe.mask_stop_color_set & tbit) != 0 {
+                                e.mask_stops[layer].to_color = oe.mask_stops[layer].to_color;
+                                e.mask_stop_color_set |= tbit;
+                            }
+                            if oe.mask_stops[layer].from_pos_q != MaskStops::UNSET_POS {
+                                e.mask_stops[layer].from_pos_q = oe.mask_stops[layer].from_pos_q;
+                                if (oe.mask_stop_units & fbit) != 0 { e.mask_stop_units |= fbit; } else { e.mask_stop_units &= !fbit; }
+                            }
+                            if oe.mask_stops[layer].to_pos_q != MaskStops::UNSET_POS {
+                                e.mask_stops[layer].to_pos_q = oe.mask_stops[layer].to_pos_q;
+                                if (oe.mask_stop_units & tbit) != 0 { e.mask_stop_units |= tbit; } else { e.mask_stop_units &= !tbit; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if let Some(ot) = other.typo() {
             let t = self.typo.make_mut();
             if ot.font_weight_custom.is_some() { t.font_weight_custom = ot.font_weight_custom; }
@@ -6447,6 +7819,7 @@ impl IssStyle {
                 if !os.list_style_image_custom.is_empty() { s.list_style_image_custom = os.list_style_image_custom; }
                 if !os.content_str.is_empty() { s.content_str = os.content_str; }
                 if !os.bg_image_custom.is_empty() { s.bg_image_custom = os.bg_image_custom; }
+                if !os.mask_image_custom.is_empty() { s.mask_image_custom = os.mask_image_custom; }
             }
         }
 
@@ -6471,6 +7844,7 @@ impl IssStyle {
             self.cold.as_ref(),
             self.cold.bg_ref(),
             self.cold.border_ref(),
+            self.cold.effects_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -6489,6 +7863,7 @@ impl IssStyle {
             self.cold.as_ref(),
             self.cold.bg_ref(),
             self.cold.border_ref(),
+            self.cold.effects_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
@@ -6507,6 +7882,7 @@ impl IssStyle {
             self.cold.as_ref(),
             self.cold.bg_ref(),
             self.cold.border_ref(),
+            self.cold.effects_ref(),
             self.typo.as_ref(),
             self.typo.strings_ref(),
             self.variants.as_slice(),
