@@ -137,13 +137,17 @@ fn layout_specs() -> Vec<PreviewSpec> {
             ])),
         ])),
         PreviewSpec::util("util-isolation", compare_row(vec![
-            ("isolation-auto", ParityNode::stack("w-24 h-16 bg-zinc-800 rounded-lg isolation-auto", vec![
-                ParityNode::empty_box("absolute top-2 left-3 w-10 h-10 rounded-full bg-violet-500"),
-                ParityNode::empty_box("absolute top-4 left-9 w-10 h-10 rounded-full bg-fuchsia-400 mix-blend-screen"),
+            ("isolation-auto", ParityNode::stack("w-36 h-20 rounded-lg overflow-hidden bg-linear-to-r from-amber-300 via-fuchsia-400 to-cyan-300", vec![
+                ParityNode::stack("absolute inset-0 isolation-auto", vec![
+                    ParityNode::empty_box("absolute top-4 left-7 w-12 h-12 rounded-full bg-violet-600"),
+                    ParityNode::empty_box("absolute top-4 left-16 w-12 h-12 rounded-full bg-white mix-blend-difference"),
+                ]),
             ])),
-            ("isolate", ParityNode::stack("w-24 h-16 bg-zinc-800 rounded-lg isolate", vec![
-                ParityNode::empty_box("absolute top-2 left-3 w-10 h-10 rounded-full bg-violet-500"),
-                ParityNode::empty_box("absolute top-4 left-9 w-10 h-10 rounded-full bg-fuchsia-400 mix-blend-screen"),
+            ("isolate", ParityNode::stack("w-36 h-20 rounded-lg overflow-hidden bg-linear-to-r from-amber-300 via-fuchsia-400 to-cyan-300", vec![
+                ParityNode::stack("absolute inset-0 isolate", vec![
+                    ParityNode::empty_box("absolute top-4 left-7 w-12 h-12 rounded-full bg-violet-600"),
+                    ParityNode::empty_box("absolute top-4 left-16 w-12 h-12 rounded-full bg-white mix-blend-difference"),
+                ]),
             ])),
         ])),
         PreviewSpec::util("util-object-fit", compare_row(vec![

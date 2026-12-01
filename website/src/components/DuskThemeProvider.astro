@@ -1,0 +1,16 @@
+---
+// Locks ISS docs unconditionally to the Royal Orchid Dusk dark theme (ignoring prefers-color-scheme
+// and clearing/overriding any legacy localStorage['starlight-theme'] value before first paint).
+---
+
+<script is:inline>
+	window.StarlightThemeProvider = (() => {
+		document.documentElement.dataset.theme = 'dark';
+		try {
+			localStorage.setItem('starlight-theme', 'dark');
+		} catch {}
+		return {
+			updatePickers() {},
+		};
+	})();
+</script>

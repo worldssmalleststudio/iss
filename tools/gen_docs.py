@@ -122,6 +122,8 @@ def verify_docs() -> None:
             errors.append(f"em-dash in {hf}")
         if "JagritGumber/iss" in txt:
             errors.append(f"stale JagritGumber/iss URL in {hf}")
+        if "starlight-theme-select" in txt:
+            errors.append(f"theme switcher still present in {hf}")
         for marker in retired_markers:
             if marker in txt:
                 errors.append(f"retired/internal marker {marker!r} in {hf}")

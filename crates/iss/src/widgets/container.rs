@@ -1107,7 +1107,7 @@ pub(crate) fn build_iss_box_config_and_inner(
             is_relative,
             z_index,
             z_explicit,
-            isolated: style.isolation() == Some(Isolation::Isolate) && !skip_user_padding,
+            isolated: style.isolation() == Some(Isolation::Isolate),
             has_mix_blend,
             has_backdrop_filter,
             has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),

@@ -239,7 +239,7 @@ def write_astro_config(utilities_by_section: dict[str, list[dict]]) -> None:
         util_groups.append(
             {
                 "label": sec["title"],
-                "collapsed": True,
+                "collapsed": False,
                 "items": items,
             }
         )
@@ -247,6 +247,7 @@ def write_astro_config(utilities_by_section: dict[str, list[dict]]) -> None:
     sidebar = [
         {
             "label": "Guides",
+            "collapsed": False,
             "items": [
                 {"label": "Getting Started", "slug": "guides/getting-started"},
                 {"label": "Styling Native Widgets", "slug": "guides/native-tw"},
@@ -258,6 +259,7 @@ def write_astro_config(utilities_by_section: dict[str, list[dict]]) -> None:
         },
         {
             "label": "Core Concepts",
+            "collapsed": False,
             "items": [
                 {"label": "Styling with Utilities", "slug": "core-concepts/styling-with-utilities"},
                 {"label": "Hover, Focus & States", "slug": "core-concepts/hover-focus-and-other-states"},
@@ -268,6 +270,7 @@ def write_astro_config(utilities_by_section: dict[str, list[dict]]) -> None:
         },
         {
             "label": "Utilities",
+            "collapsed": False,
             "items": util_groups,
         },
     ]
@@ -290,6 +293,10 @@ export default defineConfig({{
         alt: 'ISS',
       }},
       favicon: '/favicon.svg',
+      components: {{
+        ThemeSelect: './src/components/EmptyThemeSelect.astro',
+        ThemeProvider: './src/components/DuskThemeProvider.astro',
+      }},
       social: [
         {{
           icon: 'github',

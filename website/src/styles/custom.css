@@ -1,8 +1,9 @@
-/* ISS Docs v3: Royal Orchid (Variant B) Dusk + Daylight Porcelain Glass Theme */
+/* ISS Docs v3: Royal Orchid Dusk Glass Theme */
 
 :root,
 :root[data-theme='dark'],
 [data-theme='dark'] ::backdrop {
+  color-scheme: dark;
   --sl-font: 'Reddit Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
@@ -51,47 +52,7 @@
   --iss-orchid: #f5d0fe;
 }
 
-:root[data-theme='light'],
-[data-theme='light'] ::backdrop {
-  --sl-color-white: #191624;
-  --sl-color-gray-1: #262136;
-  --sl-color-gray-2: #4b4561;
-  --sl-color-gray-3: #6e6885;
-  --sl-color-gray-4: #9a94b0;
-  --sl-color-gray-5: #cfc9e0;
-  --sl-color-gray-6: #ebe7f5;
-  --sl-color-gray-7: #f5f3fa;
-  --sl-color-black: #ffffff;
-
-  --sl-color-accent-low: #ede9fe;
-  --sl-color-accent: #6d28d9;
-  --sl-color-accent-high: #4c1d95;
-
-  --sl-color-text: #342f47;
-  --sl-color-text-accent: #6d28d9;
-  --sl-color-text-invert: #ffffff;
-  --sl-color-bg: #f5f3fa;
-  --sl-color-bg-nav: rgba(248, 246, 253, 0.78);
-  --sl-color-bg-sidebar: rgba(245, 243, 250, 0.74);
-  --sl-color-bg-inline-code: rgba(109, 40, 217, 0.09);
-  --sl-color-hairline-light: rgba(25, 22, 36, 0.09);
-  --sl-color-hairline: rgba(25, 22, 36, 0.08);
-  --sl-color-hairline-shade: rgba(25, 22, 36, 0.07);
-
-  --iss-glass: rgba(255, 255, 255, 0.76);
-  --iss-glass-strong: rgba(255, 255, 255, 0.90);
-  --iss-surface: rgba(255, 255, 255, 0.80);
-  --iss-stage-bg: #12111a;
-  --iss-code-bg: #14121c;
-  --iss-line: rgba(25, 22, 36, 0.10);
-  --iss-line-hi: rgba(109, 40, 217, 0.24);
-  --iss-ink: #171422;
-  --iss-ink-2: #524c68;
-  --iss-muted: #756f8c;
-  --iss-orchid: #7c3aed;
-}
-
-/* Whisper-soft Royal Orchid dusk / daylight sky wash behind frosted chrome */
+/* Whisper-soft Royal Orchid dusk sky wash behind frosted chrome */
 body {
   background-color: var(--sl-color-bg);
   background-image:
@@ -101,13 +62,6 @@ body {
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-}
-
-:root[data-theme='light'] body {
-  background-image:
-    radial-gradient(58% 38% at 50% -6%, rgba(167, 139, 250, 0.26) 0%, rgba(196, 181, 253, 0.07) 54%, transparent 78%),
-    radial-gradient(38% 30% at 88% 14%, rgba(245, 208, 254, 0.42) 0%, transparent 68%),
-    radial-gradient(34% 28% at 10% 18%, rgba(224, 242, 254, 0.38) 0%, transparent 68%);
 }
 
 /* Splash page (Home) gets wide comfortable container without constraining desktop width */
@@ -279,12 +233,6 @@ nav.sidebar a[aria-current='page'] {
   border: 1px solid rgba(196, 181, 253, 0.20);
 }
 
-:root[data-theme='light'] nav.sidebar a[aria-current='page'] {
-  background: rgba(109, 40, 217, 0.10) !important;
-  color: #4c1d95 !important;
-  border: 1px solid rgba(109, 40, 217, 0.18);
-}
-
 /* Quiet utility metadata row */
 .iss-meta-row {
   display: flex;
@@ -317,11 +265,6 @@ nav.sidebar a[aria-current='page'] {
   color: var(--sl-color-text-accent);
   background: rgba(124, 58, 237, 0.12);
   border-color: rgba(196, 181, 253, 0.22);
-}
-
-:root[data-theme='light'] .iss-pill-accent {
-  background: rgba(109, 40, 217, 0.08);
-  border-color: rgba(109, 40, 217, 0.18);
 }
 
 /* Mobile overflow safety */

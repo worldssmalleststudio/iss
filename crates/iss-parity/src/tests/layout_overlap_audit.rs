@@ -4,7 +4,7 @@ use iced::advanced::layout::{Limits, Node};
 use iced::advanced::widget::Tree;
 use iced::{Font, Pixels, Point, Rectangle, Size};
 
-use crate::docs_previews::{interactive, utilities_a, PreviewSpec};
+use crate::docs_previews::{interactive, render_node_hidpi, utilities_a, PreviewSpec};
 use crate::harness::ensure_pinned_fonts_loaded;
 
 /// Recursively checks every multi-child container in a laid-out Iced `Node` tree for accidental
@@ -210,4 +210,39 @@ fn util_columns_preview_has_consistent_vertical_and_horizontal_gaps() {
             }
         }
     }
+}
+
+#[test]
+fn util_isolation_preview_shows_distinct_isolate_vs_auto_pixels() {
+    let spec = utilities_a::specs()
+        .into_iter()
+        .find(|s| s.name == "util-isolation")
+        .expect("find util-isolation spec");
+    let img = render_node_hidpi(&spec.root, spec.width, spec.height, 1, spec.bg, spec.is_dark);
+
+    // Compare the graphic area (y=24..140) of the left tile (isolation-auto) against the
+    // mirrored x coordinate in the right tile (isolate).
+    let half_w = img.width / 2;
+    let tile_offset = half_w + 5; // exact gap-2.5 (10px) split between the 2 equal tiles
+    let mut strongly_different_px = 0usize;
+    for y in 24..140 {
+        for x in 20..(half_w.saturating_sub(20)) {
+            let rx = x + tile_offset;
+            if rx >= img.width {
+                continue;
+            }
+            let l = img.pixel(x, y);
+            let r = img.pixel(rx, y);
+            let diff = (i32::from(l[0]) - i32::from(r[0])).abs()
+                + (i32::from(l[1]) - i32::from(r[1])).abs()
+                + (i32::from(l[2]) - i32::from(r[2])).abs();
+            if diff > 180 {
+                strongly_different_px += 1;
+            }
+        }
+    }
+    assert!(
+        strongly_different_px >= 400,
+        "util-isolation left (isolation-auto) and right (isolate) tiles must look unmistakably different, got only {strongly_different_px} strongly differing pixels"
+    );
 }

@@ -15,6 +15,10 @@ export default defineConfig({
         alt: 'ISS',
       },
       favicon: '/favicon.svg',
+      components: {
+        ThemeSelect: './src/components/EmptyThemeSelect.astro',
+        ThemeProvider: './src/components/DuskThemeProvider.astro',
+      },
       social: [
         {
           icon: 'github',
@@ -85,6 +89,7 @@ export default defineConfig({
       sidebar: [
   {
     "label": "Guides",
+    "collapsed": false,
     "items": [
       {
         "label": "Getting Started",
@@ -114,6 +119,7 @@ export default defineConfig({
   },
   {
     "label": "Core Concepts",
+    "collapsed": false,
     "items": [
       {
         "label": "Styling with Utilities",
@@ -139,6 +145,7 @@ export default defineConfig({
   },
   {
     "label": "Utilities",
+    "collapsed": false,
     "items": [
       {
         "label": "Overview",
@@ -146,7 +153,7 @@ export default defineConfig({
       },
       {
         "label": "Layout",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "aspect-ratio",
@@ -228,7 +235,7 @@ export default defineConfig({
       },
       {
         "label": "Flexbox & Grid",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "flex-basis",
@@ -330,7 +337,7 @@ export default defineConfig({
       },
       {
         "label": "Spacing",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "padding",
@@ -344,7 +351,7 @@ export default defineConfig({
       },
       {
         "label": "Sizing",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "width",
@@ -398,7 +405,7 @@ export default defineConfig({
       },
       {
         "label": "Typography",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "font-family",
@@ -532,7 +539,7 @@ export default defineConfig({
       },
       {
         "label": "Backgrounds",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "background-attachment",
@@ -570,7 +577,7 @@ export default defineConfig({
       },
       {
         "label": "Borders",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "border-radius",
@@ -608,7 +615,7 @@ export default defineConfig({
       },
       {
         "label": "Effects",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "box-shadow",
@@ -670,7 +677,7 @@ export default defineConfig({
       },
       {
         "label": "Filters",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "filter",
@@ -756,7 +763,7 @@ export default defineConfig({
       },
       {
         "label": "Tables",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "border-collapse",
@@ -778,7 +785,7 @@ export default defineConfig({
       },
       {
         "label": "Transitions & Animation",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "transition-property",
@@ -808,7 +815,7 @@ export default defineConfig({
       },
       {
         "label": "Transforms",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "backface-visibility",
@@ -858,7 +865,7 @@ export default defineConfig({
       },
       {
         "label": "Interactivity",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "accent-color",
@@ -944,7 +951,7 @@ export default defineConfig({
       },
       {
         "label": "SVG",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "fill",
@@ -962,7 +969,7 @@ export default defineConfig({
       },
       {
         "label": "Accessibility",
-        "collapsed": true,
+        "collapsed": false,
         "items": [
           {
             "label": "forced-color-adjust",
