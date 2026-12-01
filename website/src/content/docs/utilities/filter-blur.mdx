@@ -1,0 +1,56 @@
+---
+title: "blur"
+description: "Utilities for applying separable Gaussian blur filters to an element and its children."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for applying separable Gaussian blur filters to an element and its children.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/filter-blur" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating blur"
+  frames={[{"label": "blur-none", "src": "blur-none.webp", "twClass": "blur-none", "typedCall": ".blur_none()"}, {"label": "blur-xs", "src": "blur-xs.webp", "twClass": "blur-xs", "typedCall": ".blur_xs()"}, {"label": "blur-sm", "src": "blur-sm.webp", "twClass": "blur-sm", "typedCall": ".blur_sm()"}, {"label": "blur-md", "src": "blur-md.webp", "twClass": "blur-md", "typedCall": ".blur_md()"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let spoiler = container(secret).tw(tw!("blur-sm hover:blur-none rounded-lg p-3"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().blur_sm().hover(|s| s.blur_none());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `blur-none` | `filter: blur(0);` | `.blur_none()` |
+| `blur-xs / sm / md / lg` | `filter: blur(4px / 8px / 12px / 16px);` | `.blur_sm() / .blur_md()` |
+| `blur-xl / 2xl / 3xl` | `filter: blur(24px / 40px / 64px);` | `.blur_xl()` |
+| `blur-[6px]` | `filter: blur(6px);` | `.blur_px(6)` |
+
+## Behavior Notes
+
+- Implemented with a separable Gaussian kernel (`sigma = R`) matching Chromium Blink blur falloff.
+
+## Related Utilities
+
+[filter](/iss/utilities/filter/) · [backdrop-blur](/iss/utilities/backdrop-filter-blur/) · [drop-shadow](/iss/utilities/filter-drop-shadow/)

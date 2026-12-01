@@ -1,0 +1,60 @@
+---
+title: "transition-property"
+description: "Utilities for specifying which style properties interpolate smoothly between states."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for specifying which style properties interpolate smoothly between states.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transitions & Animation</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/transition-property" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-transition-property.webp"
+  alt="Real Iced + ISS render demonstrating transition-property"
+  caption="Real Iced preview for transition-property"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::button;
+use iss::{tw, TwExt};
+
+let btn = button(label).on_press(Msg::Click).tw(tw!(
+    "px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors duration-200 ease-out"
+));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().transition_colors().duration_200().ease_out();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `transition` | `Default color, opacity, shadow, transform transition (150ms);` | `.transition()` |
+| `transition-all` | `transition-property: all;` | `.transition_all()` |
+| `transition-colors / opacity / shadow / transform` | `Scoped property transitions;` | `.transition_colors()` |
+| `transition-none` | `transition-property: none;` | `.transition_none()` |
+| `transition-[width,background-color]` | `Custom property list;` | `.transition_property_custom("width,background-color")` |
+
+## Behavior Notes
+
+- Use `interpolate_styles(from, to, elapsed_ms)` to drive frame-accurate transitions in Iced subscriptions.
+
+## Related Utilities
+
+[transition-duration](/iss/utilities/transition-duration/) · [transition-timing-function](/iss/utilities/transition-timing-function/) · [transition-delay](/iss/utilities/transition-delay/) · [animation](/iss/utilities/animation/)

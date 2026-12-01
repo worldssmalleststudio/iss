@@ -1,0 +1,57 @@
+---
+title: "fill"
+description: "Utilities for controlling the interior fill color of vector SVG scenes rendered with svg_tw."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the interior fill color of vector SVG scenes rendered with svg_tw.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">SVG</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/fill" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-fill.webp"
+  alt="Real Iced + ISS render demonstrating fill"
+  caption="Real Iced preview for fill"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{svg_tw, tw, SvgScene};
+
+let scene = SvgScene::new(24.0, 24.0).circle(12.0, 12.0, 9.0);
+let icon = svg_tw(scene, tw!("size-8 fill-blue-500/25 stroke-blue-400 stroke-2"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let icon = svg_tw(scene, IssStyle::new().size(8).fill(palette::BLUE_500.alpha(0.25)).stroke(palette::BLUE_400).stroke_width(2));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `fill-<color>-<shade>` | `fill: <palette>;` | `.fill(palette::BLUE_500)` |
+| `fill-sky-500/30` | `Alpha-modified vector fill;` | `.fill(palette::SKY_500.alpha(0.3))` |
+| `fill-none / current / inherit / transparent` | `Keyword SVG fills;` | `.fill_none() / .fill_current()` |
+| `fill-[#2563eb] / fill-(--color-primary)` | `Arbitrary and @theme fills;` | `.fill_var("--color-primary")` |
+
+## Behavior Notes
+
+- `IssSvg` supports SVG 2 paths (including `A`/`a` arcs) with a 64-entry LRU raster cache.
+
+## Related Utilities
+
+[stroke](/iss/utilities/stroke/) · [stroke-width](/iss/utilities/stroke-width/) · [drop-shadow](/iss/utilities/filter-drop-shadow/)

@@ -1,0 +1,57 @@
+---
+title: "max-height"
+description: "Utilities for setting the maximum height constraint of an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for setting the maximum height constraint of an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Sizing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/max-height" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-max-height.webp"
+  alt="Real Iced + ISS render demonstrating max-height"
+  caption="Real Iced preview for max-height"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let list = container(rows).tw(tw!("max-h-72 overflow-y-auto rounded-lg border border-zinc-800"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().max_h(72).overflow_y_auto().rounded_lg();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `max-h-<n>` | `max-height: calc(var(--spacing) * <n>);` | `.max_h(80)` |
+| `max-h-none / max-h-full / max-h-screen` | `max-height: none / 100% / 100vh;` | `.max_h_none() / .max_h_full()` |
+| `max-h-fit / max-h-dvh` | `Intrinsic and dynamic viewport max-height;` | `.max_h_fit()` |
+| `max-h-[420px]` | `max-height: 420px;` | `.max_h_px(420)` |
+
+## Behavior Notes
+
+- Pairs cleanly with `overflow-y-auto` for bounded dropdowns and command palettes.
+
+## Related Utilities
+
+[height](/iss/utilities/height/) · [min-height](/iss/utilities/min-height/) · [overflow](/iss/utilities/overflow/) · [max-block-size](/iss/utilities/max-block-size/)

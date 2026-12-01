@@ -1,0 +1,58 @@
+---
+title: "letter-spacing"
+description: "Utilities for controlling the horizontal tracking (letter spacing) between characters."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the horizontal tracking (letter spacing) between characters.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/letter-spacing" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-letter-spacing.webp"
+  alt="Real Iced + ISS render demonstrating letter-spacing"
+  caption="Real Iced preview for letter-spacing"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let eyebrow = text("MILESTONE 22").tw(tw!("text-xs font-bold uppercase tracking-widest text-blue-400"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().text_xs().font_bold().uppercase().tracking_widest();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `tracking-tighter / tracking-tight` | `letter-spacing: -0.05em / -0.025em;` | `.tracking_tighter() / .tracking_tight()` |
+| `tracking-normal` | `letter-spacing: 0em;` | `.tracking_normal()` |
+| `tracking-wide / wider / widest` | `letter-spacing: 0.025em / 0.05em / 0.1em;` | `.tracking_wide() / .tracking_widest()` |
+| `tracking-[0.08em]` | `letter-spacing: 0.08em;` | `.tracking_em(0.08)` |
+| `tracking-(--tracking-eyebrow)` | `letter-spacing: var(--tracking-eyebrow);` | `.tracking_var("--tracking-eyebrow")` |
+
+## Behavior Notes
+
+- Automatically upgrades to `IssText` for exact per-glyph tracking when non-zero.
+
+## Related Utilities
+
+[font-size](/iss/utilities/font-size/) · [text-transform](/iss/utilities/text-transform/) · [line-height](/iss/utilities/line-height/)

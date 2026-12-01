@@ -1,0 +1,57 @@
+---
+title: "transition-duration"
+description: "Utilities for setting transition length in milliseconds (dynamic scale + arbitrary values)."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for setting transition length in milliseconds (dynamic scale + arbitrary values).
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transitions & Animation</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/transition-duration" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-transition-duration.webp"
+  alt="Real Iced + ISS render demonstrating transition-duration"
+  caption="Real Iced preview for transition-duration"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("transition-all duration-300 ease-in-out"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().transition_all().duration(300).ease_in_out();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `duration-0 / 75 / 100 / 150 / 200 / 300 / 500 / 700 / 1000` | `transition-duration: <n>ms;` | `.duration_200() / .duration_300()` |
+| `duration-<ms>` | `Dynamic Tailwind v4 millisecond scale;` | `.duration(400)` |
+| `duration-initial` | `transition-duration: initial;` | `.duration_initial()` |
+| `duration-[250ms]` | `Arbitrary duration;` | `.duration_custom("250ms")` |
+
+## Behavior Notes
+
+- Read directly by `interpolate_styles(from, to, elapsed_ms)`.
+
+## Related Utilities
+
+[transition-property](/iss/utilities/transition-property/) · [transition-delay](/iss/utilities/transition-delay/) · [transition-timing-function](/iss/utilities/transition-timing-function/)

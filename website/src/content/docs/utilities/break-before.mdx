@@ -1,0 +1,60 @@
+---
+title: "break-before"
+description: "Utilities for controlling how a column or page should break immediately before an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how a column or page should break immediately before an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/break-before" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-break-before.webp"
+  alt="Real Iced + ISS render demonstrating break-before"
+  caption="Real Iced preview for break-before"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let heading = container(title).tw(tw!("mb-2 break-before-column"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().mb(2).break_before_column();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `break-before-auto` | `break-before: auto;` | `.break_before_auto()` |
+| `break-before-avoid` | `break-before: avoid;` | `.break_before_avoid()` |
+| `break-before-all` | `break-before: all;` | `.break_before_all()` |
+| `break-before-avoid-page` | `break-before: avoid-page;` | `.break_before_avoid_page()` |
+| `break-before-page` | `break-before: page;` | `.break_before_page()` |
+| `break-before-column` | `break-before: column;` | `.break_before_column()` |
+
+## Behavior Notes
+
+- Evaluated inside `columns_tw` so section headers can start cleanly at the top of the next column.
+- Combine with `break-inside-avoid-column` on cards below the heading.
+
+## Related Utilities
+
+[columns](/iss/utilities/columns/) · [break-after](/iss/utilities/break-after/) · [break-inside](/iss/utilities/break-inside/)

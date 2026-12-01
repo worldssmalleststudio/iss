@@ -1,0 +1,58 @@
+---
+title: "background-blend-mode"
+description: "Utilities for blending background gradients or images against an element's background-color."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for blending background gradients or images against an element's background-color.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/background-blend-mode" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-background-blend-mode.webp"
+  alt="Real Iced + ISS render demonstrating background-blend-mode"
+  caption="Real Iced preview for background-blend-mode"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let surface = container(body).tw(tw!("bg-blue-600 bg-linear-to-tr from-black/60 to-white/40 bg-blend-overlay rounded-xl p-5"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().bg(palette::BLUE_600).bg_linear_to_tr().bg_blend_overlay();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `bg-blend-normal` | `background-blend-mode: normal;` | `.bg_blend_normal()` |
+| `bg-blend-multiply / screen / overlay` | `Classic multi-layer background blending;` | `.bg_blend_multiply()` |
+| `bg-blend-darken / lighten / color-dodge / color-burn` | `Tonal background blend modes;` | `.bg_blend_overlay()` |
+| `bg-blend-hard-light / soft-light / difference / exclusion` | `Contrast background blend modes;` | `.bg_blend_soft_light()` |
+| `bg-blend-hue / saturation / color / luminosity` | `HSL background blend modes;` | `.bg_blend_luminosity()` |
+
+## Behavior Notes
+
+- Implements all 16 CSS `background-blend-mode` equations inside `IssBox`.
+
+## Related Utilities
+
+[mix-blend-mode](/iss/utilities/mix-blend-mode/) · [background-image](/iss/utilities/background-image/) · [background-color](/iss/utilities/background-color/)

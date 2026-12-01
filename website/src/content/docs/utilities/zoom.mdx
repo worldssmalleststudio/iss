@@ -1,0 +1,56 @@
+---
+title: "zoom"
+description: "Utilities for Tailwind CSS v4.3 layout-affecting zoom scaling with crisp vector rendering."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for Tailwind CSS v4.3 layout-affecting zoom scaling with crisp vector rendering.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/zoom" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-zoom.webp"
+  alt="Real Iced + ISS render demonstrating zoom"
+  caption="Real Iced preview for zoom"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let preview = container(card).tw(tw!("zoom-125 bg-zinc-900 rounded-xl p-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().zoom(125).bg(palette::ZINC_900).rounded_xl();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `zoom-normal` | `zoom: normal;` | `.zoom_normal()` |
+| `zoom-50 / 75 / 90 / 100 / 110 / 125 / 150` | `zoom: 50% .. 150%;` | `.zoom(125)` |
+| `zoom-[1.2]` | `zoom: 1.2;` | `.zoom_factor(1.2)` |
+
+## Behavior Notes
+
+- Unlike `scale-*`, `zoom-*` scales both layout dimensions and vector rendering crisply without blurry bitmap upscaling.
+
+## Related Utilities
+
+[scale](/iss/utilities/scale/) · [transform](/iss/utilities/transform/)

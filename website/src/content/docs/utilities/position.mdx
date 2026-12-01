@@ -1,0 +1,61 @@
+---
+title: "position"
+description: "Utilities for controlling how an element is positioned in normal flow or overlay stacks."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how an element is positioned in normal flow or overlay stacks.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/position" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-position.webp"
+  alt="Real Iced + ISS render demonstrating position"
+  caption="Real Iced preview for position"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{stack_tw, box_tw, tw};
+
+let card = stack_tw([
+    base_card,
+    box_tw(badge, tw!("absolute top-2 right-2 z-10 px-2 py-0.5 bg-blue-600 rounded-md")),
+], tw!("relative w-64 h-40"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let badge_style = IssStyle::new().absolute().top(2).right(2).z_10();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `static` | `position: static;` | `.pos_static()` |
+| `relative` | `position: relative;` | `.relative()` |
+| `absolute` | `position: absolute;` | `.absolute()` |
+| `fixed` | `position: fixed;` | `.fixed()` |
+| `sticky` | `position: sticky;` | `.sticky()` |
+
+## Behavior Notes
+
+- Use `stack_tw` to layer `absolute` overlays inside a `relative` anchor container.
+- Note that the typed builder method for `static` is `.pos_static()` because `static` is a Rust keyword.
+
+## Related Utilities
+
+[top / right / bottom / left](/iss/utilities/top-right-bottom-left/) · [z-index](/iss/utilities/z-index/) · [isolation](/iss/utilities/isolation/)

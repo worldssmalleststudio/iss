@@ -1,0 +1,55 @@
+---
+title: "pointer-events"
+description: "Utilities for enabling or suppressing hit-testing and mouse events on an element subtree."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for enabling or suppressing hit-testing and mouse events on an element subtree.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/pointer-events" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-pointer-events.webp"
+  alt="Real Iced + ISS render demonstrating pointer-events"
+  caption="Real Iced preview for pointer-events"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let overlay = container(watermark).tw(tw!("absolute inset-0 pointer-events-none flex items-center justify-center"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().absolute().inset_0().pointer_events_none();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `pointer-events-none` | `pointer-events: none;` | `.pointer_events_none()` |
+| `pointer-events-auto` | `pointer-events: auto;` | `.pointer_events_auto()` |
+
+## Behavior Notes
+
+- Implements real CSS-spec hit-test and event suppression in `IssBox` with a zero-cost fast path and arbitrary `none -> auto -> none` nesting.
+
+## Related Utilities
+
+[cursor](/iss/utilities/cursor/) · [user-select](/iss/utilities/user-select/) · [visibility](/iss/utilities/visibility/)

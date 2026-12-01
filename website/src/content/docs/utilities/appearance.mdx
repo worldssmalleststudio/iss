@@ -1,0 +1,55 @@
+---
+title: "appearance"
+description: "Utilities for suppressing or restoring platform-default styling on checkboxes and text inputs."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for suppressing or restoring platform-default styling on checkboxes and text inputs.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/appearance" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-appearance.webp"
+  alt="Real Iced + ISS render demonstrating appearance"
+  caption="Real Iced preview for appearance"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text_input;
+use iss::{tw, TwExt};
+
+let field = text_input("Filter...", &query).tw(tw!("appearance-none px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().appearance_none().px(3).py(2);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `appearance-none` | `appearance: none;` | `.appearance_none()` |
+| `appearance-auto` | `appearance: auto;` | `.appearance_auto()` |
+
+## Behavior Notes
+
+- Wired directly into `checkbox_tw`, `input_tw`, and native `.tw(...)` controls.
+
+## Related Utilities
+
+[accent-color](/iss/utilities/accent-color/) · [caret-color](/iss/utilities/caret-color/) · [field-sizing](/iss/utilities/field-sizing/)

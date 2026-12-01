@@ -1,0 +1,58 @@
+---
+title: "mask-clip"
+description: "Utilities for controlling the bounding box to which an element's CSS mask is clipped."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the bounding box to which an element's CSS mask is clipped.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/mask-clip" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-mask-clip.webp"
+  alt="Real Iced + ISS render demonstrating mask-clip"
+  caption="Real Iced preview for mask-clip"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("p-4 rounded-xl mask-b-from-60% mask-clip-padding"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().p(4).rounded_xl().mask_b_from_pct(60.0).mask_clip_padding();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `mask-clip-border` | `mask-clip: border-box;` | `.mask_clip_border()` |
+| `mask-clip-padding` | `mask-clip: padding-box;` | `.mask_clip_padding()` |
+| `mask-clip-content` | `mask-clip: content-box;` | `.mask_clip_content()` |
+| `mask-clip-fill / stroke / view` | `SVG box mask-clip keywords;` | `.mask_clip_fill()` |
+| `mask-no-clip` | `mask-clip: no-clip;` | `.mask_no_clip()` |
+
+## Behavior Notes
+
+- Respects rounded SDF corner geometry when clipping masked layers.
+
+## Related Utilities
+
+[mask-image](/iss/utilities/mask-image/) · [mask-origin](/iss/utilities/mask-origin/) · [mask-size](/iss/utilities/mask-size/)

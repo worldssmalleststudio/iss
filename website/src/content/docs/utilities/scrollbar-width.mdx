@@ -1,0 +1,56 @@
+---
+title: "scrollbar-width"
+description: "Tailwind CSS v4.3 utilities for controlling scrollbar rail thickness or hiding scrollbars cleanly."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Tailwind CSS v4.3 utilities for controlling scrollbar rail thickness or hiding scrollbars cleanly.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/scrollbar-width" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-scrollbar-width.webp"
+  alt="Real Iced + ISS render demonstrating scrollbar-width"
+  caption="Real Iced preview for scrollbar-width"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::scrollable;
+use iss::{tw, TwExt};
+
+let rail = scrollable(nav).tw(tw!("h-full scrollbar-thin scrollbar-thumb-zinc-700"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().h_full().scrollbar_thin();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `scrollbar-auto` | `scrollbar-width: auto;` | `.scrollbar_auto()` |
+| `scrollbar-thin` | `scrollbar-width: thin;` | `.scrollbar_thin()` |
+| `scrollbar-none` | `scrollbar-width: none;` | `.scrollbar_none()` |
+
+## Behavior Notes
+
+- Directly configures Iced `Scrollable` rail width (0px for `scrollbar-none`, compact rail for `scrollbar-thin`).
+
+## Related Utilities
+
+[scrollbar-color](/iss/utilities/scrollbar-color/) · [scrollbar-gutter](/iss/utilities/scrollbar-gutter/) · [overflow](/iss/utilities/overflow/)

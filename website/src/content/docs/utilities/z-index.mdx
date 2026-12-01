@@ -1,0 +1,58 @@
+---
+title: "z-index"
+description: "Utilities for controlling the vertical stacking order of positioned layers."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the vertical stacking order of positioned layers.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/z-index" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-z-index.webp"
+  alt="Real Iced + ISS render demonstrating z-index"
+  caption="Real Iced preview for z-index"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let popover = container(menu).tw(tw!("absolute top-10 right-0 z-40 bg-zinc-900 rounded-xl shadow-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().absolute().z_40().rounded_xl().shadow_xl();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `z-0 .. z-50` | `z-index: 0 .. 50;` | `.z_0() .. .z_50()` |
+| `-z-10` | `z-index: -10;` | `.z(-10)` |
+| `z-auto` | `z-index: auto;` | `.z_auto()` |
+| `z-[100]` | `z-index: 100;` | `.z(100)` |
+
+## Behavior Notes
+
+- `stack_tw` sorts overlapping children by resolved `z-index` with stable document-order tie-breaking.
+- Supports negative z-index layers such as `-z-10` inside an isolated container.
+
+## Related Utilities
+
+[position](/iss/utilities/position/) · [isolation](/iss/utilities/isolation/) · [top / right / bottom / left](/iss/utilities/top-right-bottom-left/)

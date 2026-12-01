@@ -1,0 +1,56 @@
+---
+title: "backdrop-grayscale"
+description: "Utilities for desaturating the backdrop behind an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for desaturating the backdrop behind an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/backdrop-filter-grayscale" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-backdrop-filter-grayscale.webp"
+  alt="Real Iced + ISS render demonstrating backdrop-grayscale"
+  caption="Real Iced preview for backdrop-grayscale"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let overlay = container(msg).tw(tw!("backdrop-grayscale backdrop-blur-xs bg-black/30 p-4 rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().backdrop_grayscale().backdrop_blur_xs();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `backdrop-grayscale` | `backdrop-filter: grayscale(100%);` | `.backdrop_grayscale()` |
+| `backdrop-grayscale-0` | `backdrop-filter: grayscale(0%);` | `.backdrop_grayscale_0()` |
+| `backdrop-grayscale-50` | `backdrop-filter: grayscale(50%);` | `.backdrop_grayscale_pct(50.0)` |
+
+## Behavior Notes
+
+- Great for modal scrims that visually mute background content.
+
+## Related Utilities
+
+[backdrop-blur](/iss/utilities/backdrop-filter-blur/) · [backdrop-sepia](/iss/utilities/backdrop-filter-sepia/) · [grayscale](/iss/utilities/filter-grayscale/)

@@ -1,0 +1,56 @@
+---
+title: "hyphens"
+description: "Utilities for controlling whether hyphenation is disabled, manual (&shy;), or automatic."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whether hyphenation is disabled, manual (&shy;), or automatic.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/hyphens" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-hyphens.webp"
+  alt="Real Iced + ISS render demonstrating hyphens"
+  caption="Real Iced preview for hyphens"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let col = text(article).tw(tw!("w-56 text-sm hyphens-auto text-zinc-200"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().w(56).text_sm().hyphens_auto();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `hyphens-none` | `hyphens: none;` | `.hyphens_none()` |
+| `hyphens-manual` | `hyphens: manual;` | `.hyphens_manual()` |
+| `hyphens-auto` | `hyphens: auto;` | `.hyphens_auto()` |
+
+## Behavior Notes
+
+- `hyphens-manual` breaks on soft-hyphen codepoints (`\u{00AD}`); `hyphens-auto` inserts hyphens at syllable boundaries.
+
+## Related Utilities
+
+[word-break](/iss/utilities/word-break/) · [overflow-wrap](/iss/utilities/overflow-wrap/) · [text-align](/iss/utilities/text-align/)

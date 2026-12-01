@@ -1,0 +1,56 @@
+---
+title: "border-spacing"
+description: "Utilities for controlling horizontal and vertical gaps between cells in border-separate tables."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling horizontal and vertical gaps between cells in border-separate tables.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Tables</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/border-spacing" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-border-spacing.webp"
+  alt="Real Iced + ISS render demonstrating border-spacing"
+  caption="Real Iced preview for border-spacing"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{table_tw, tw};
+
+let tbl = table_tw(rows, tw!("w-full border-separate border-spacing-x-3 border-spacing-y-1"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().w_full().border_separate().border_spacing_x(3).border_spacing_y(1);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `border-spacing-<n>` | `border-spacing: calc(var(--spacing) * <n>);` | `.border_spacing(2)` |
+| `border-spacing-x-<n>` | `Horizontal cell spacing;` | `.border_spacing_x(3)` |
+| `border-spacing-y-<n>` | `Vertical cell spacing;` | `.border_spacing_y(1)` |
+| `border-spacing-[6px]` | `border-spacing: 6px;` | `.border_spacing_px(6)` |
+
+## Behavior Notes
+
+- Applies when `border-separate` is active on `table_tw` / `table_with_caption_tw`.
+
+## Related Utilities
+
+[border-collapse](/iss/utilities/border-collapse/) · [table-layout](/iss/utilities/table-layout/) · [gap](/iss/utilities/gap/)

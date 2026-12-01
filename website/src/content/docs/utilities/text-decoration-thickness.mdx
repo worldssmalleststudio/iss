@@ -1,0 +1,57 @@
+---
+title: "text-decoration-thickness"
+description: "Utilities for controlling the stroke thickness of text decorations."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the stroke thickness of text decorations.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/text-decoration-thickness" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-text-decoration-thickness.webp"
+  alt="Real Iced + ISS render demonstrating text-decoration-thickness"
+  caption="Real Iced preview for text-decoration-thickness"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let accent = text("Highlighted").tw(tw!("underline decoration-2 decoration-blue-500"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().underline().decoration_2().decoration_color(palette::BLUE_500);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `decoration-auto` | `text-decoration-thickness: auto;` | `.decoration_auto()` |
+| `decoration-from-font` | `text-decoration-thickness: from-font;` | `.decoration_from_font()` |
+| `decoration-0 / 1 / 2 / 4 / 8` | `text-decoration-thickness: 0px .. 8px;` | `.decoration_2()` |
+| `decoration-[3px]` | `text-decoration-thickness: 3px;` | `.decoration_thickness_px(3)` |
+
+## Behavior Notes
+
+- Use with `underline-offset-*` to keep thick underlines clear of descenders.
+
+## Related Utilities
+
+[text-decoration-line](/iss/utilities/text-decoration-line/) · [text-underline-offset](/iss/utilities/text-underline-offset/) · [text-decoration-style](/iss/utilities/text-decoration-style/)

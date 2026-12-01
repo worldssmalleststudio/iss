@@ -1,0 +1,55 @@
+---
+title: "backdrop-saturate"
+description: "Utilities for enriching or muting color saturation of the backdrop behind translucent glass."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for enriching or muting color saturation of the backdrop behind translucent glass.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/backdrop-filter-saturate" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-backdrop-filter-saturate.webp"
+  alt="Real Iced + ISS render demonstrating backdrop-saturate"
+  caption="Real Iced preview for backdrop-saturate"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("bg-zinc-900/55 backdrop-blur-xl backdrop-saturate-150 rounded-2xl p-5"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().backdrop_blur_xl().backdrop_saturate(150);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `backdrop-saturate-0 / 50 / 100 / 150 / 200` | `backdrop-filter: saturate(0 .. 2);` | `.backdrop_saturate(150)` |
+| `backdrop-saturate-[1.8]` | `backdrop-filter: saturate(1.8);` | `.backdrop_saturate_factor(1.8)` |
+
+## Behavior Notes
+
+- Pairing `backdrop-blur-lg` with `backdrop-saturate-150` produces rich desktop glass panels.
+
+## Related Utilities
+
+[backdrop-blur](/iss/utilities/backdrop-filter-blur/) · [backdrop-brightness](/iss/utilities/backdrop-filter-brightness/) · [saturate](/iss/utilities/filter-saturate/)

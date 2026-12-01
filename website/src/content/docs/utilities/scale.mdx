@@ -1,0 +1,56 @@
+---
+title: "scale"
+description: "Utilities for scaling elements uniformly or independently along X, Y, and Z axes."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for scaling elements uniformly or independently along X, Y, and Z axes.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/scale" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating scale"
+  frames={[{"label": "scale-75", "src": "scale-75.webp", "twClass": "scale-75", "typedCall": ".scale(0.75)"}, {"label": "scale-100", "src": "scale-100.webp", "twClass": "scale-100", "typedCall": ".scale(1.0)"}, {"label": "scale-110", "src": "scale-110.webp", "twClass": "scale-110", "typedCall": ".scale(1.10)"}, {"label": "scale-125", "src": "scale-125.webp", "twClass": "scale-125", "typedCall": ".scale(1.25)"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::button;
+use iss::{tw, TwExt};
+
+let btn = button(label).on_press(Msg::Go).tw(tw!("px-4 py-2 bg-blue-600 hover:scale-105 active:scale-95 rounded-lg"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().hover(|s| s.scale(105)).active(|s| s.scale(95));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `scale-<n> / -scale-<n>` | `scale: <n>% <n>%;` | `.scale(95) / .scale(105)` |
+| `scale-x-<n> / scale-y-<n> / scale-z-<n>` | `Per-axis scaling;` | `.scale_x(110) / .scale_y(90)` |
+| `scale-3d / scale-none` | `3D scaling or reset;` | `.scale_none()` |
+| `scale-[1.08]` | `Arbitrary scale factor;` | `.scale_factor(1.08)` |
+
+## Behavior Notes
+
+- Visual scaling leaves layout dimensions unchanged; for layout-affecting scaling, use `zoom-*`.
+
+## Related Utilities
+
+[zoom](/iss/utilities/zoom/) · [rotate](/iss/utilities/rotate/) · [translate](/iss/utilities/translate/) · [transform-origin](/iss/utilities/transform-origin/)

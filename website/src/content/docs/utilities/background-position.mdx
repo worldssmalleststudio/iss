@@ -1,0 +1,57 @@
+---
+title: "background-position"
+description: "Utilities for controlling the focal position of background images and gradients."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the focal position of background images and gradients.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Backgrounds</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/background-position" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-background-position.webp"
+  alt="Real Iced + ISS render demonstrating background-position"
+  caption="Real Iced preview for background-position"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("bg-radial bg-top-right from-blue-500/30 to-transparent p-5"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().bg_radial().bg_top_right().p(5);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `bg-center / bg-top / bg-bottom` | `background-position: center / top / bottom;` | `.bg_center() / .bg_top()` |
+| `bg-left / bg-right` | `background-position: left / right;` | `.bg_left() / .bg_right()` |
+| `bg-top-left .. bg-bottom-right` | `Corner background positions;` | `.bg_top_left()` |
+| `bg-[position:20%_40%]` | `Arbitrary background position;` | `.bg_position(BgCoord::Pct(20.0), BgCoord::Pct(40.0))` |
+
+## Behavior Notes
+
+- Uses Tailwind v4 `bg-[position:...]` disambiguation for arbitrary x/y offsets.
+
+## Related Utilities
+
+[background-size](/iss/utilities/background-size/) · [background-repeat](/iss/utilities/background-repeat/) · [background-origin](/iss/utilities/background-origin/)

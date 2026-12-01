@@ -1,0 +1,42 @@
+---
+title: Rendering & Features
+description: Cargo feature flags (wgpu and tiny-skia), the native Container/Text fast path, and automatic upgrades to IssBox and IssText.
+---
+
+ISS routes simple styles directly to native Iced widgets while automatically upgrading complex CSS features to custom renderers.
+
+## Cargo Feature Flags
+
+By default, `iss` enables `default = ["wgpu", "tiny-skia"]`. Both Iced's GPU backend (`wgpu`) and CPU-assisted offscreen rasterization (`tiny-skia` for Gaussian blur, frosted-glass backdrop filters, blend modes, CSS masks, and 3D perspective transforms) work out of the box.
+
+```toml
+# Default: GPU rendering + full CSS effects, filters, and masks
+[dependencies]
+iss = "0.1.0"
+```
+
+```toml
+# Minimal GPU-only build without tiny-skia raster stack
+[dependencies]
+iss = { version = "0.1.0", default-features = false, features = ["wgpu"] }
+```
+
+## Fast Path vs Extended Custom Widgets
+
+Every compiled style carries a 4-byte `FeatureFlags` bitmask computed once at compile time (for `tw!()`) or during builder construction. During `view()`, ISS checks that mask in O(1) to select the cheapest widget:
+
+| Style Complexity | Widget Emitted | Runtime Cost |
+| --- | --- | --- |
+| Padding, sizing, solid bg, uniform border, radius, single shadow | Native Iced `Container` | Zero custom wrapper allocation |
+| Font size, weight, italic, family, color, line-height, align, truncate | Native Iced `Text` | Direct native Iced text shaping |
+| Gradients, per-side borders, outlines, inset rings, masks, filters, backdrop blur, 2D/3D transforms | `IssBox` | Full CSS Paint and Compositing pipeline |
+| Decorations (wavy/dotted/dashed), tracking, tabular-nums, line-clamp, text-shadow | `IssText` | Custom glyph layout + LRU-cached blur |
+| `group`, `peer`, `has-*`, `in-*`, `aria-*`, `data-*`, `@container`, `dark_scope` | `IssSelectorBox` / `IssThemeScope` | Zero-alloc thread-local context stack |
+| `before:`, `after:`, `first-letter:`, `first-line:` | `IssPseudoBox` | In-flow + rounded-clipped overlays |
+| CSS Flexbox, 2D CSS Grid, Tables, Vector SVG | `IssFlex`, `IssGrid`, `IssTable`, `IssSvg` | Spec-faithful layout passes |
+
+## Workspace Crate Split
+
+- `iss-core`: Zero-dependency style IR, `IssTheme` registry, Tailwind CSS v4 parser, typed builders, full palette, and CSS rule emitter.
+- `iss-macros`: Zero-dependency `tw!()` proc-macro for compile-time validation, typo suggestions, and static `.rodata` codegen.
+- `iss`: Iced 0.13 widget integration, `TwExt`, scoped theme/direction providers, and rendering widgets.

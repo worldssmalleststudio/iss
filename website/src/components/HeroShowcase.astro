@@ -1,0 +1,681 @@
+---
+import Icon from './Icon.astro';
+
+interface SectionSummary {
+  num: string;
+  slug: string;
+  title: string;
+  summary: string;
+  firstUtil: string;
+  samples: string[];
+}
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const SECTIONS: SectionSummary[] = [
+  { num: '01', slug: 'layout', title: 'Layout', summary: 'Aspect ratio, multi-column flows, display, float, object fit, overflow, position, visibility, and z-index.', firstUtil: 'aspect-ratio', samples: ['aspect-video', 'columns-3', 'overflow-hidden', 'z-20'] },
+  { num: '02', slug: 'flexbox-and-grid', title: 'Flexbox & Grid', summary: 'Flex axes, wrapping, basis, growth, order, 2D grid tracks, spans, dense flow, gaps, and alignment.', firstUtil: 'flex-direction', samples: ['flex-row', 'grid-cols-3', 'justify-between', 'gap-4'] },
+  { num: '03', slug: 'spacing', title: 'Spacing', summary: 'Physical and logical padding, margins, auto centering, and negative offsets.', firstUtil: 'padding', samples: ['p-6', 'px-4', 'm-4', 'mx-auto'] },
+  { num: '04', slug: 'sizing', title: 'Sizing', summary: 'Width, height, min/max constraints, and W3C logical inline-size and block-size utilities.', firstUtil: 'width', samples: ['w-full', 'h-14', 'max-w-lg', 'inline-full'] },
+  { num: '05', slug: 'typography', title: 'Typography', summary: 'Font family, size, weight, stretch, tabular figures, tracking, line-clamp, lists, and decorations.', firstUtil: 'font-size', samples: ['text-lg', 'font-semibold', 'tracking-tight', 'line-clamp-2'] },
+  { num: '06', slug: 'backgrounds', title: 'Backgrounds', summary: 'Solid fills, opacity modifiers, linear, radial, and conic gradients, clip, origin, and sizing.', firstUtil: 'background-image', samples: ['bg-violet-600', 'bg-linear-to-r', 'bg-radial', 'bg-clip-padding'] },
+  { num: '07', slug: 'borders', title: 'Borders', summary: 'Corner radii, border widths, colors, styles, dividers, and focus outline rings.', firstUtil: 'border-radius', samples: ['rounded-2xl', 'border-2', 'border-dashed', 'outline-offset-2'] },
+  { num: '08', slug: 'effects', title: 'Effects', summary: 'Box shadows, colored shadows, text shadows, subtree opacity, blend modes, and CSS masking.', firstUtil: 'box-shadow', samples: ['shadow-2xl', 'opacity-75', 'mix-blend-screen', 'mask-b-from-45%'] },
+  { num: '09', slug: 'filters', title: 'Filters', summary: 'Element blur, color adjustments, drop-shadow, and frosted-glass backdrop filters.', firstUtil: 'backdrop-filter-blur', samples: ['backdrop-blur-xl', 'blur-sm', 'drop-shadow-lg', 'saturate-150'] },
+  { num: '10', slug: 'tables', title: 'Tables', summary: 'Table border collapse, cell spacing, fixed and auto column layout, and caption placement.', firstUtil: 'border-collapse', samples: ['border-collapse', 'border-spacing-2', 'table-fixed', 'caption-top'] },
+  { num: '11', slug: 'transitions-and-animation', title: 'Transitions & Animation', summary: 'State interpolation, duration, easing curves, delays, and deterministic keyframe presets.', firstUtil: 'animation', samples: ['transition-colors', 'duration-300', 'ease-out', 'animate-pulse'] },
+  { num: '12', slug: 'transforms', title: 'Transforms', summary: '2D and 3D rotate, scale, skew, translate, perspective, transform-origin, and zoom.', firstUtil: 'rotate', samples: ['scale-110', 'rotate-12', 'translate-x-3', 'perspective-normal'] },
+  { num: '13', slug: 'interactivity', title: 'Interactivity', summary: 'Accent and caret colors, cursors, pointer events, scrollbars, scroll snap, and selection.', firstUtil: 'cursor', samples: ['cursor-pointer', 'accent-violet-500', 'scrollbar-thin', 'snap-x'] },
+  { num: '14', slug: 'svg', title: 'SVG', summary: 'Vector fills, stroke paints, and stroke widths rendered natively in Iced.', firstUtil: 'fill', samples: ['fill-violet-500', 'stroke-fuchsia-300', 'stroke-2'] },
+  { num: '15', slug: 'accessibility', title: 'Accessibility', summary: 'Forced color mode opt-outs and screen-reader visibility helpers.', firstUtil: 'forced-color-adjust', samples: ['forced-color-adjust-none', 'sr-only'] },
+];
+
+const HERO_PRESETS = {
+  player: {
+    img: `${base}/renders/hero-now-playing.webp`,
+    alt: 'Real Iced + ISS frosted-glass Now Playing widget rendered by iced_tiny_skia',
+    tw: `<span class="tb">container</span>(player)
+    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
+        <span class="ts">"w-[324px] p-[18px] rounded-[18px]"</span>,
+        <span class="ts">"bg-[#120f1d]/62 backdrop-blur-xl shadow-2xl"</span>
+    ))
+
+<span class="tb">container</span>(progress)
+    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
+        <span class="ts">"h-[5px] w-[62%] rounded-full"</span>,
+        <span class="ts">"bg-linear-to-r from-violet-400 to-fuchsia-200"</span>
+    ))`,
+    typed: `<span class="tk">let</span> card = <span class="tn">IssStyle</span>::<span class="tb">new</span>()
+    .<span class="tb">w_px</span>(<span class="tn">324.0</span>).<span class="tb">p_px</span>(<span class="tn">18.0</span>)
+    .<span class="tb">rounded_px</span>(<span class="tn">18.0</span>)
+    .<span class="tb">bg_hex</span>(<span class="tn">0x120f1d</span>).<span class="tb">bg_alpha</span>(<span class="tn">0.62</span>)
+    .<span class="tb">backdrop_blur_xl</span>().<span class="tb">shadow_2xl</span>();
+
+<span class="tb">container</span>(player).<span class="tb">tw</span>(card)`,
+  },
+  cmd: {
+    img: `${base}/renders/hero-command-bar.webp`,
+    alt: 'Real Iced + ISS frosted-glass Command Bar widget rendered by iced_tiny_skia',
+    tw: `<span class="tb">container</span>(palette)
+    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
+        <span class="ts">"w-[336px] rounded-2xl bg-[#110f1b]/78"</span>,
+        <span class="ts">"backdrop-blur-xl shadow-2xl"</span>
+    ))
+
+<span class="tb">row_tw</span>(
+    [label, shortcut],
+    <span class="tk">tw!</span>(<span class="ts">"px-3 py-2 rounded-lg bg-violet-400/22 text-white"</span>),
+)`,
+    typed: `<span class="tb">container</span>(palette)
+    .<span class="tb">tw</span>(<span class="tn">IssStyle</span>::<span class="tb">new</span>()
+        .<span class="tb">w_px</span>(<span class="tn">336.0</span>).<span class="tb">rounded_2xl</span>()
+        .<span class="tb">backdrop_blur_xl</span>().<span class="tb">shadow_2xl</span>())`,
+  },
+  mixer: {
+    img: `${base}/renders/hero-audio-mixer.webp`,
+    alt: 'Real Iced + ISS frosted-glass Audio Mixer widget rendered by iced_tiny_skia',
+    tw: `<span class="tb">container</span>(channels)
+    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
+        <span class="ts">"w-[324px] p-[18px] rounded-[18px]"</span>,
+        <span class="ts">"bg-[#120f1d]/64 backdrop-blur-xl"</span>
+    ))
+
+<span class="tb">container</span>(meter)
+    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
+        <span class="ts">"h-[7px] w-[82%] rounded-full"</span>,
+        <span class="ts">"bg-linear-to-r from-violet-600 to-fuchsia-200"</span>
+    ))`,
+    typed: `<span class="tb">container</span>(meter)
+    .<span class="tb">tw</span>(<span class="tn">IssStyle</span>::<span class="tb">new</span>()
+        .<span class="tb">h_px</span>(<span class="tn">7.0</span>).<span class="tb">rounded_full</span>()
+        .<span class="tb">bg_linear_to_r</span>(<span class="tn">palette</span>::VIOLET_600, <span class="tn">palette</span>::FUCHSIA_200))`,
+  },
+};
+---
+
+<section class="iss-hero not-content">
+  <div class="iss-hero-head">
+    <h1 class="iss-h1">Tailwind for <span class="iss-h1-grad">Rust Iced.</span></h1>
+    <p class="iss-sub">Compile-time classes and typed builders. Zero runtime parsing.</p>
+    <div class="iss-ctas">
+      <a class="iss-btn-p" href={`${base}/guides/getting-started/`}>
+        <span>Get started</span>
+        <Icon name="arrow-right" size={15} />
+      </a>
+      <a class="iss-btn-s" href={`${base}/utilities/`}>
+        <Icon name="grid" size={14} />
+        <span>Utilities</span>
+      </a>
+      <button type="button" class="iss-cmd-copy" id="issCopyCargo" aria-label="Copy cargo add iss">
+        <span class="iss-cmd-prompt">$</span>
+        <span class="iss-cmd-text">cargo add iss</span>
+        <span class="iss-cmd-ico-copy"><Icon name="copy" size={13} /></span>
+        <span class="iss-cmd-ico-check"><Icon name="check" size={13} /></span>
+      </button>
+    </div>
+  </div>
+
+  <div class="iss-studio" id="issHeroStudio" data-presets={JSON.stringify(HERO_PRESETS)}>
+    <div class="iss-studio-in">
+      <div class="iss-bar">
+        <div class="iss-tabs" role="tablist" aria-label="Native Iced widget showcases">
+          <button type="button" role="tab" aria-selected="true" class="iss-tab is-on" data-preset="player">
+            <Icon name="sparkles" size={13} />
+            <span>Now Playing</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="iss-tab" data-preset="cmd">
+            <Icon name="terminal" size={13} />
+            <span>Command Bar</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="iss-tab" data-preset="mixer">
+            <Icon name="sliders" size={13} />
+            <span>Audio Mixer</span>
+          </button>
+        </div>
+
+        <div class="iss-api-seg" role="tablist" aria-label="Rust API style">
+          <button type="button" role="tab" aria-selected="true" class="is-on" data-api="tw">tw!()</button>
+          <button type="button" role="tab" aria-selected="false" data-api="typed">iss::typed</button>
+        </div>
+      </div>
+
+      <div class="iss-split">
+        <div class="iss-code-side">
+          <pre class="iss-code-pre"><code id="issHeroCode" set:html={HERO_PRESETS.player.tw} /></pre>
+        </div>
+        <div class="iss-stage-side">
+          <img
+            id="issHeroImg"
+            src={HERO_PRESETS.player.img}
+            alt={HERO_PRESETS.player.alt}
+            width="920"
+            height="592"
+            loading="eager"
+            decoding="async"
+          />
+          <span class="iss-stage-cap">
+            <Icon name="layers" size={12} />
+            <span>Rendered by ISS (iced_tiny_skia)</span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="iss-dir">
+    <div class="iss-dir-head">
+      <div>
+        <h2>Utilities</h2>
+        <p>Every section ships with compile-time <code>tw!()</code> syntax and typed Rust builders.</p>
+      </div>
+      <a class="iss-dir-all" href={`${base}/utilities/`}>
+        <span>Browse directory</span>
+        <Icon name="arrow-right" size={14} />
+      </a>
+    </div>
+
+    <div class="iss-dir-grid">
+      {SECTIONS.map((sec) => (
+        <a class="iss-dir-card" href={`${base}/utilities/${sec.firstUtil}/`}>
+          <div class="iss-dir-top">
+            <span class="iss-dir-num">{sec.num}</span>
+            <span class="iss-dir-title">{sec.title}</span>
+          </div>
+          <p class="iss-dir-desc">{sec.summary}</p>
+          <div class="iss-dir-chips">
+            {sec.samples.map((s) => (
+              <code>{s}</code>
+            ))}
+          </div>
+        </a>
+      ))}
+    </div>
+  </div>
+</section>
+
+<script>
+  function initHeroShowcase() {
+    const studio = document.getElementById('issHeroStudio');
+    if (!studio || studio.dataset.bound === '1') return;
+    studio.dataset.bound = '1';
+
+    const presets = JSON.parse(studio.dataset.presets || '{}');
+    const codeSlot = document.getElementById('issHeroCode');
+    const imgSlot = document.getElementById('issHeroImg') as HTMLImageElement | null;
+    const tabs = Array.from(studio.querySelectorAll<HTMLButtonElement>('.iss-tab'));
+    const apiBtns = Array.from(studio.querySelectorAll<HTMLButtonElement>('.iss-api-seg button'));
+
+    let preset = 'player';
+    let api: 'tw' | 'typed' =
+      localStorage.getItem('starlight-synced-tabs__api') === 'iss::typed' ? 'typed' : 'tw';
+
+    function render() {
+      const p = presets[preset];
+      if (!p) return;
+      if (codeSlot) codeSlot.innerHTML = api === 'tw' ? p.tw : p.typed;
+      if (imgSlot) {
+        imgSlot.src = p.img;
+        imgSlot.alt = p.alt;
+      }
+      tabs.forEach((b) => {
+        const on = b.dataset.preset === preset;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      apiBtns.forEach((b) => {
+        const on = b.dataset.api === api;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+    }
+
+    tabs.forEach((b) => {
+      b.addEventListener('click', () => {
+        preset = b.dataset.preset || 'player';
+        render();
+      });
+    });
+
+    apiBtns.forEach((b) => {
+      b.addEventListener('click', () => {
+        api = b.dataset.api === 'typed' ? 'typed' : 'tw';
+        try {
+          localStorage.setItem('starlight-synced-tabs__api', api === 'typed' ? 'iss::typed' : 'tw!()');
+        } catch {}
+        render();
+      });
+    });
+
+    const copyBtn = document.getElementById('issCopyCargo');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', () => {
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText('cargo add iss').catch(() => {});
+        }
+        copyBtn.classList.add('is-copied');
+        const txt = copyBtn.querySelector('.iss-cmd-text');
+        if (txt) txt.textContent = 'copied';
+        setTimeout(() => {
+          copyBtn.classList.remove('is-copied');
+          if (txt) txt.textContent = 'cargo add iss';
+        }, 1200);
+      });
+    }
+
+    render();
+  }
+
+  initHeroShowcase();
+  document.addEventListener('astro:page-load', initHeroShowcase);
+</script>
+
+<style>
+  .iss-hero {
+    padding: 2.25rem 0 3.5rem;
+  }
+
+  .iss-hero-head {
+    text-align: center;
+    margin: 0 auto 2.75rem;
+  }
+
+  .iss-h1 {
+    margin: 0 0 0.85rem;
+    font-size: clamp(2.65rem, 5.4vw, 4.15rem);
+    font-weight: 600;
+    letter-spacing: -0.045em;
+    line-height: 1.03;
+    color: var(--iss-ink);
+  }
+
+  .iss-h1-grad {
+    background: linear-gradient(125deg, #ffffff 8%, #d8b4fe 52%, #f5d0fe 96%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  :global([data-theme='light']) .iss-h1-grad {
+    background: linear-gradient(125deg, #4c1d95 8%, #7c3aed 54%, #be185d 96%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .iss-sub {
+    margin: 0 auto 1.75rem;
+    font-size: 1.08rem;
+    line-height: 1.5;
+    color: var(--iss-ink-2);
+  }
+
+  .iss-ctas {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.65rem;
+  }
+
+  .iss-btn-p {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    height: 41px;
+    padding: 0 20px;
+    border-radius: 9px;
+    text-decoration: none;
+    background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%);
+    color: #ffffff;
+    font-weight: 600;
+    font-size: 0.88rem;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 10px 26px -8px rgba(124, 58, 237, 0.62);
+    transition: filter 150ms ease, transform 150ms ease;
+  }
+  .iss-btn-p:hover {
+    filter: brightness(1.07);
+    color: #ffffff;
+  }
+  .iss-btn-p:active {
+    transform: scale(0.98);
+  }
+
+  .iss-btn-s {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    height: 41px;
+    padding: 0 18px;
+    border-radius: 9px;
+    text-decoration: none;
+    border: 1px solid var(--iss-line-hi);
+    background: var(--iss-glass);
+    color: var(--iss-ink);
+    font-weight: 500;
+    font-size: 0.88rem;
+    transition: border-color 150ms ease;
+  }
+  .iss-btn-s:hover {
+    border-color: var(--sl-color-accent-high);
+    color: var(--iss-ink);
+  }
+
+  .iss-cmd-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    height: 41px;
+    padding: 0 14px;
+    border-radius: 9px;
+    border: 1px solid var(--iss-line);
+    background: var(--iss-code-bg);
+    color: #dad5ea;
+    font-family: var(--sl-font-mono);
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: border-color 150ms ease;
+  }
+  .iss-cmd-copy:hover {
+    border-color: var(--iss-line-hi);
+  }
+  .iss-cmd-prompt {
+    color: #c4b5fd;
+  }
+  .iss-cmd-ico-check {
+    display: none;
+    color: #a7f3d0;
+  }
+  .iss-cmd-copy.is-copied .iss-cmd-ico-copy {
+    display: none;
+  }
+  .iss-cmd-copy.is-copied .iss-cmd-ico-check {
+    display: inline-flex;
+  }
+
+  /* Wide Split-Pane Native Iced Studio */
+  .iss-studio {
+    border-radius: 16px;
+    padding: 6px;
+    background: linear-gradient(180deg, rgba(196, 181, 253, 0.16) 0%, rgba(196, 181, 253, 0.03) 100%);
+    box-shadow: 0 36px 88px -28px rgba(4, 2, 14, 0.72), 0 0 0 1px rgba(196, 181, 253, 0.11);
+    margin-bottom: 4rem;
+  }
+
+  :global([data-theme='light']) .iss-studio {
+    background: linear-gradient(180deg, rgba(124, 58, 237, 0.11) 0%, rgba(124, 58, 237, 0.025) 100%);
+    box-shadow: 0 28px 72px -26px rgba(30, 20, 60, 0.16), 0 0 0 1px rgba(124, 58, 237, 0.13);
+  }
+
+  .iss-studio-in {
+    border-radius: 11px;
+    overflow: hidden;
+    background: var(--iss-glass-strong);
+    backdrop-filter: blur(24px) saturate(140%);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+  }
+
+  .iss-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.58rem 0.9rem;
+    border-bottom: 1px solid var(--iss-line);
+    background: rgba(11, 10, 16, 0.45);
+  }
+
+  :global([data-theme='light']) .iss-bar {
+    background: rgba(246, 244, 251, 0.88);
+  }
+
+  .iss-tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  .iss-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    border: none;
+    background: transparent;
+    color: var(--iss-muted);
+    font-family: var(--sl-font);
+    font-size: 0.8rem;
+    font-weight: 500;
+    padding: 0.44rem 0.78rem;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: color 140ms ease, background 140ms ease;
+  }
+  .iss-tab:hover {
+    color: var(--iss-ink);
+  }
+  .iss-tab.is-on {
+    background: rgba(196, 181, 253, 0.14);
+    color: var(--sl-color-text-accent);
+  }
+  :global([data-theme='light']) .iss-tab.is-on {
+    background: rgba(109, 40, 217, 0.10);
+    color: #4c1d95;
+  }
+
+  .iss-api-seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--iss-line);
+  }
+  :global([data-theme='light']) .iss-api-seg {
+    background: rgba(25, 22, 36, 0.04);
+  }
+  .iss-api-seg button {
+    border: none;
+    background: transparent;
+    color: var(--iss-muted);
+    font-family: var(--sl-font-mono);
+    font-size: 0.72rem;
+    padding: 0.34rem 0.65rem;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .iss-api-seg button.is-on {
+    background: rgba(196, 181, 253, 0.16);
+    color: var(--sl-color-text-accent);
+  }
+  :global([data-theme='light']) .iss-api-seg button.is-on {
+    background: rgba(109, 40, 217, 0.12);
+    color: #4c1d95;
+  }
+
+  .iss-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    min-height: 328px;
+  }
+
+  .iss-code-side {
+    background: var(--iss-code-bg);
+    padding: 1.75rem 1.85rem;
+    border-right: 1px solid var(--iss-line);
+    display: flex;
+    align-items: center;
+  }
+
+  .iss-code-pre {
+    margin: 0;
+    font-family: var(--sl-font-mono);
+    font-size: 0.82rem;
+    line-height: 1.78;
+    color: #e2deee;
+    overflow-x: auto;
+    width: 100%;
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+
+  .iss-code-pre :global(.tk) { color: #c4b5fd; }
+  .iss-code-pre :global(.ts) { color: #dfd0aa; }
+  .iss-code-pre :global(.tn) { color: #f5b8e8; }
+  .iss-code-pre :global(.tb) { color: #cbd5e6; }
+
+  .iss-stage-side {
+    position: relative;
+    background: #0f0d18;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 0.75rem;
+  }
+
+  .iss-stage-side img {
+    display: block;
+    width: 100%;
+    max-width: 490px;
+    height: auto;
+    border-radius: 8px;
+  }
+
+  .iss-stage-cap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 0.35rem;
+    font-family: var(--sl-font-mono);
+    font-size: 0.69rem;
+    color: rgba(226, 222, 238, 0.56);
+  }
+
+  /* Clean Numbered Utilities Directory Grid */
+  .iss-dir-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1.35rem;
+  }
+
+  .iss-dir-head h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1.55rem;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: var(--iss-ink);
+  }
+
+  .iss-dir-head p {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--iss-ink-2);
+  }
+
+  .iss-dir-all {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--sl-color-text-accent);
+    text-decoration: none;
+  }
+  .iss-dir-all:hover {
+    text-decoration: underline;
+  }
+
+  .iss-dir-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.95rem;
+  }
+
+  .iss-dir-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding: 1.15rem 1.2rem;
+    border-radius: 13px;
+    text-decoration: none;
+    background: var(--iss-surface);
+    border: 1px solid var(--iss-line);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: border-color 150ms ease, transform 150ms ease;
+  }
+
+  .iss-dir-card:hover {
+    border-color: var(--iss-line-hi);
+    transform: translateY(-2px);
+  }
+
+  .iss-dir-top {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+  }
+
+  .iss-dir-num {
+    font-family: var(--sl-font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--sl-color-text-accent);
+  }
+
+  .iss-dir-title {
+    font-size: 1.02rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--iss-ink);
+  }
+
+  .iss-dir-desc {
+    margin: 0;
+    font-size: 0.83rem;
+    line-height: 1.48;
+    color: var(--iss-ink-2);
+    flex: 1;
+  }
+
+  .iss-dir-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .iss-dir-chips code {
+    font-family: var(--sl-font-mono);
+    font-size: 0.7rem;
+    padding: 0.16rem 0.44rem;
+    border-radius: 5px;
+    background: var(--sl-color-bg-inline-code);
+    color: var(--sl-color-text-accent);
+  }
+
+  @media (max-width: 960px) {
+    .iss-split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .iss-code-side {
+      border-right: none;
+      border-bottom: 1px solid var(--iss-line);
+    }
+    .iss-dir-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 640px) {
+    .iss-hero {
+      padding: 1.25rem 0 2rem;
+    }
+    .iss-dir-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

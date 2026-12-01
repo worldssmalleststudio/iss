@@ -1,0 +1,60 @@
+---
+title: "width"
+description: "Utilities for setting the width of an element using spacing units, fractions, container stops, or arbitrary values."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for setting the width of an element using spacing units, fractions, container stops, or arbitrary values.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Sizing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/width" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-width.webp"
+  alt="Real Iced + ISS render demonstrating width"
+  caption="Real Iced preview for width"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let sidebar = container(nav).tw(tw!("w-64 shrink-0 bg-zinc-900 border-r border-zinc-800"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().w(64).shrink_0().bg(palette::ZINC_900);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `w-<n> / size-<n>` | `width: calc(var(--spacing) * <n>);` | `.w(64) / .size(12)` |
+| `w-1/2 / w-2/3 / w-full` | `width: 50% / 66.667% / 100%;` | `.w_frac(1, 2) / .w_full()` |
+| `w-auto / w-min / w-max / w-fit` | `width: auto / min-content / max-content / fit-content;` | `.w_auto() / .w_fit()` |
+| `w-3xs .. w-7xl` | `Container width stops (16rem .. 80rem);` | `.w_md()` |
+| `w-screen / w-dvw / w-[280px]` | `Viewport units and arbitrary pixels;` | `.w_px(280)` |
+| `w-(--width-sidebar)` | `width: var(--width-sidebar);` | `.w_var("--width-sidebar")` |
+
+## Behavior Notes
+
+- Supports `calc()` expressions such as `w-[calc(100%-32px)]`.
+- `size-*` sets both width and height simultaneously.
+
+## Related Utilities
+
+[min-width](/iss/utilities/min-width/) · [max-width](/iss/utilities/max-width/) · [height](/iss/utilities/height/) · [inline-size](/iss/utilities/inline-size/)

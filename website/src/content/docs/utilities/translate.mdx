@@ -1,0 +1,58 @@
+---
+title: "translate"
+description: "Utilities for translating an element along X, Y, or Z axes using spacing units, percentages, or fractions."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for translating an element along X, Y, or Z axes using spacing units, percentages, or fractions.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/translate" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-translate.webp"
+  alt="Real Iced + ISS render demonstrating translate"
+  caption="Real Iced preview for translate"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let badge = container(label).tw(tw!("absolute top-0 right-0 translate-x-1/2 -translate-y-1/2 px-2 py-0.5 bg-rose-500 rounded-full"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().absolute().top(0).right(0).translate_x_frac(1, 2).translate_y_frac(-1, 2);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `translate-x-<n> / translate-y-<n>` | `translate: <x> <y>;` | `.translate_x(4) / .translate_y(-2)` |
+| `translate-x-1/2 / -translate-x-1/2 / full` | `Percentage/fractional shifts;` | `.translate_x_frac(-1, 2)` |
+| `translate-z-<n>` | `3D Z-axis translation;` | `.translate_z(4)` |
+| `translate-none` | `translate: none;` | `.translate_none()` |
+| `translate-x-[18px]` | `Arbitrary pixel shift;` | `.translate_x_px(18)` |
+
+## Behavior Notes
+
+- Fractional translations (`-translate-x-1/2`) resolve relative to the element's own measured width and height.
+
+## Related Utilities
+
+[top / right / bottom / left](/iss/utilities/top-right-bottom-left/) · [rotate](/iss/utilities/rotate/) · [scale](/iss/utilities/scale/)

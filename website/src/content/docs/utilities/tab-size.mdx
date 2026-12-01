@@ -1,0 +1,55 @@
+---
+title: "tab-size"
+description: "Utilities for controlling the visual width of literal tab characters in preformatted text."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the visual width of literal tab characters in preformatted text.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/tab-size" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-tab-size.webp"
+  alt="Real Iced + ISS render demonstrating tab-size"
+  caption="Real Iced preview for tab-size"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let snippet = text("fn main() {\n\tprintln!(\"hi\");\n}").tw(tw!("font-mono whitespace-pre tab-4 text-xs"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().font_mono().whitespace_pre().tab_size(4);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `tab-2 / tab-4 / tab-8` | `tab-size: 2 / 4 / 8;` | `.tab_size(4)` |
+| `tab-[6]` | `tab-size: 6;` | `.tab(6)` |
+
+## Behavior Notes
+
+- Pairs directly with `whitespace-pre` or `whitespace-pre-wrap` for code viewers.
+
+## Related Utilities
+
+[white-space](/iss/utilities/white-space/) · [font-family](/iss/utilities/font-family/)

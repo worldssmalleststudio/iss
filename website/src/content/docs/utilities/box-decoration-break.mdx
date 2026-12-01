@@ -1,0 +1,55 @@
+---
+title: "box-decoration-break"
+description: "Utilities for controlling how backgrounds, borders, and padding render across fragmented lines."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how backgrounds, borders, and padding render across fragmented lines.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/box-decoration-break" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-box-decoration-break.webp"
+  alt="Real Iced + ISS render demonstrating box-decoration-break"
+  caption="Real Iced preview for box-decoration-break"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let badge = text("Multi-line highlight").tw(tw!("px-2 py-0.5 bg-blue-600 text-white box-decoration-clone"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().px(2).py(0.5).bg(palette::BLUE_600).box_decoration_clone();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `box-decoration-clone` | `box-decoration-break: clone;` | `.box_decoration_clone()` |
+| `box-decoration-slice` | `box-decoration-break: slice;` | `.box_decoration_slice()` |
+
+## Behavior Notes
+
+- `box-decoration-clone` paints full padding, border, and background on every wrapped line fragment; `slice` treats the fragments as one continuous box.
+
+## Related Utilities
+
+[box-sizing](/iss/utilities/box-sizing/) · [padding](/iss/utilities/padding/) · [background-image](/iss/utilities/background-image/)

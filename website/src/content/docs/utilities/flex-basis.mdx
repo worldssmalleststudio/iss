@@ -1,0 +1,60 @@
+---
+title: "flex-basis"
+description: "Utilities for controlling the initial main-axis size of a flex item before growing or shrinking."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the initial main-axis size of a flex item before growing or shrinking.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/flex-basis" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-flex-basis.webp"
+  alt="Real Iced + ISS render demonstrating flex-basis"
+  caption="Real Iced preview for flex-basis"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{flex_tw, box_tw, tw};
+
+let split = flex_tw([
+    box_tw(nav, tw!("basis-64 shrink-0 bg-zinc-900 p-4")),
+    box_tw(main, tw!("flex-1 p-4")),
+], tw!("w-full flex-row"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().basis(64).shrink_0().p(4);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `basis-<n>` | `flex-basis: calc(var(--spacing) * <n>);` | `.basis(64)` |
+| `basis-1/2 / basis-1/3 / basis-2/3` | `flex-basis: 50% / 33.333% / 66.667%;` | `.basis_frac(1, 2)` |
+| `basis-full / basis-auto` | `flex-basis: 100% / auto;` | `.basis_full() / .basis_auto()` |
+| `basis-3xs .. basis-7xl` | `Container scale widths;` | `.basis_sm()` |
+| `basis-[240px]` | `flex-basis: 240px;` | `.basis_px(240)` |
+
+## Behavior Notes
+
+- Evaluated by `flex_tw` along the active flex main axis (width in `flex-row`, height in `flex-col`).
+
+## Related Utilities
+
+[flex](/iss/utilities/flex/) · [flex-grow](/iss/utilities/flex-grow/) · [flex-shrink](/iss/utilities/flex-shrink/) · [width](/iss/utilities/width/)

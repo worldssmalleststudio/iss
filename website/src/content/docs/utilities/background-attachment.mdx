@@ -1,0 +1,56 @@
+---
+title: "background-attachment"
+description: "Utilities for controlling how a background image or gradient scrolls relative to the viewport or element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how a background image or gradient scrolls relative to the viewport or element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Backgrounds</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/background-attachment" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-background-attachment.webp"
+  alt="Real Iced + ISS render demonstrating background-attachment"
+  caption="Real Iced preview for background-attachment"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let hero = container(body).tw(tw!("bg-fixed bg-linear-to-b from-slate-900 to-zinc-950 p-6"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().bg_fixed().bg_linear_to_b().from_color(palette::SLATE_900).to_color(palette::ZINC_950);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `bg-fixed` | `background-attachment: fixed;` | `.bg_fixed()` |
+| `bg-local` | `background-attachment: local;` | `.bg_local()` |
+| `bg-scroll` | `background-attachment: scroll;` | `.bg_scroll()` |
+
+## Behavior Notes
+
+- Stored in `ColdBackground` and paired with background images and gradients.
+
+## Related Utilities
+
+[background-image](/iss/utilities/background-image/) · [background-position](/iss/utilities/background-position/) · [background-size](/iss/utilities/background-size/)

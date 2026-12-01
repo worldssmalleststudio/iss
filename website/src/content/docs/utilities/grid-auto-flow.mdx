@@ -1,0 +1,57 @@
+---
+title: "grid-auto-flow"
+description: "Utilities for controlling how auto-placed items fill cells in a CSS Grid."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how auto-placed items fill cells in a CSS Grid.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/grid-auto-flow" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-grid-auto-flow.webp"
+  alt="Real Iced + ISS render demonstrating grid-auto-flow"
+  caption="Real Iced preview for grid-auto-flow"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{grid_tw, tw};
+
+let bento = grid_tw(tiles, tw!("grid-cols-4 grid-flow-dense gap-3"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let bento = grid_tw(tiles, IssStyle::new().grid_cols(4).grid_flow_dense().gap(3));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `grid-flow-row` | `grid-auto-flow: row;` | `.grid_flow_row()` |
+| `grid-flow-col` | `grid-auto-flow: column;` | `.grid_flow_col()` |
+| `grid-flow-dense` | `grid-auto-flow: dense;` | `.grid_flow_dense()` |
+| `grid-flow-row-dense` | `grid-auto-flow: row dense;` | `.grid_flow_row_dense()` |
+| `grid-flow-col-dense` | `grid-auto-flow: column dense;` | `.grid_flow_col_dense()` |
+
+## Behavior Notes
+
+- `grid-flow-dense` backfills earlier open grid slots when a wider `col-span-*` item wraps to the next row.
+
+## Related Utilities
+
+[grid-template-columns](/iss/utilities/grid-template-columns/) · [grid-column](/iss/utilities/grid-column/) · [grid-row](/iss/utilities/grid-row/)

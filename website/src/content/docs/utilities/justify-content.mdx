@@ -1,0 +1,58 @@
+---
+title: "justify-content"
+description: "Utilities for positioning flex and grid items along the main or inline axis."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for positioning flex and grid items along the main or inline axis.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/justify-content" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating justify-content"
+  frames={[{"label": "justify-start", "src": "justify-start.webp", "twClass": "justify-start", "typedCall": ".justify_start()"}, {"label": "justify-center", "src": "justify-center.webp", "twClass": "justify-center", "typedCall": ".justify_center()"}, {"label": "justify-between", "src": "justify-between.webp", "twClass": "justify-between", "typedCall": ".justify_between()"}, {"label": "justify-end", "src": "justify-end.webp", "twClass": "justify-end", "typedCall": ".justify_end()"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{row_tw, tw};
+
+let header = row_tw([title, actions], tw!("w-full items-center justify-between"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let header = row_tw([title, actions], IssStyle::new().w_full().items_center().justify_between());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `justify-start` | `justify-content: flex-start;` | `.justify_start()` |
+| `justify-end` | `justify-content: flex-end;` | `.justify_end()` |
+| `justify-center` | `justify-content: center;` | `.justify_center()` |
+| `justify-between` | `justify-content: space-between;` | `.justify_between()` |
+| `justify-around` | `justify-content: space-around;` | `.justify_around()` |
+| `justify-evenly` | `justify-content: space-evenly;` | `.justify_evenly()` |
+| `justify-stretch` | `justify-content: stretch;` | `.justify_stretch()` |
+
+## Behavior Notes
+
+- Works across `row_tw`, `col_tw`, `flex_tw`, and `grid_tw`.
+
+## Related Utilities
+
+[align-items](/iss/utilities/align-items/) · [justify-items](/iss/utilities/justify-items/) · [place-content](/iss/utilities/place-content/)

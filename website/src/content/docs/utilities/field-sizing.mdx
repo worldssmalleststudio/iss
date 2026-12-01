@@ -1,0 +1,55 @@
+---
+title: "field-sizing"
+description: "Utilities for controlling whether form inputs use fixed box dimensions or grow to fit typed content."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whether form inputs use fixed box dimensions or grow to fit typed content.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/field-sizing" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-field-sizing.webp"
+  alt="Real Iced + ISS render demonstrating field-sizing"
+  caption="Real Iced preview for field-sizing"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text_input;
+use iss::{tw, TwExt};
+
+let tag_input = text_input("Tag", &val).tw(tw!("field-sizing-content min-w-16 px-2 py-1 bg-zinc-900 rounded-md"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().field_sizing_content().min_w(16);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `field-sizing-fixed` | `field-sizing: fixed;` | `.field_sizing_fixed()` |
+| `field-sizing-content` | `field-sizing: content;` | `.field_sizing_content()` |
+
+## Behavior Notes
+
+- Wired directly into `input_tw` and native `text_input(...).tw(...)`.
+
+## Related Utilities
+
+[appearance](/iss/utilities/appearance/) · [resize](/iss/utilities/resize/) · [width](/iss/utilities/width/)

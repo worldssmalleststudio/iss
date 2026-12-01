@@ -1,0 +1,55 @@
+---
+title: "backface-visibility"
+description: "Utilities for hiding or showing the reverse face of a 3D-rotated element during perspective projection."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for hiding or showing the reverse face of a 3D-rotated element during perspective projection.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/backface-visibility" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-backface-visibility.webp"
+  alt="Real Iced + ISS render demonstrating backface-visibility"
+  caption="Real Iced preview for backface-visibility"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let face = container(front).tw(tw!("rotate-y-180 backface-hidden rounded-xl p-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().rotate_y(180).backface_hidden();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `backface-visible` | `backface-visibility: visible;` | `.backface_visible()` |
+| `backface-hidden` | `backface-visibility: hidden;` | `.backface_hidden()` |
+
+## Behavior Notes
+
+- Uses screen-space normal culling with full negative-scale parity across backends.
+
+## Related Utilities
+
+[perspective](/iss/utilities/perspective/) · [transform-style](/iss/utilities/transform-style/) · [rotate](/iss/utilities/rotate/)

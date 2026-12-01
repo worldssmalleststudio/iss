@@ -1,0 +1,56 @@
+---
+title: "contrast"
+description: "Utilities for adjusting element color contrast via W3C CSS Filter Effects matrices."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for adjusting element color contrast via W3C CSS Filter Effects matrices.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/filter-contrast" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-filter-contrast.webp"
+  alt="Real Iced + ISS render demonstrating contrast"
+  caption="Real Iced preview for contrast"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let photo = container(img).tw(tw!("contrast-125 saturate-110 rounded-xl overflow-hidden"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().contrast(125).saturate(110);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `contrast-0 / 50 / 75` | `filter: contrast(0 .. 0.75);` | `.contrast(75)` |
+| `contrast-100 / 125 / 150 / 200` | `filter: contrast(1 .. 2);` | `.contrast(125)` |
+| `contrast-[1.15]` | `filter: contrast(1.15);` | `.contrast_factor(1.15)` |
+
+## Behavior Notes
+
+- Composes in a single fused 4x5 color matrix pass alongside brightness, saturate, grayscale, sepia, invert, and hue-rotate.
+
+## Related Utilities
+
+[brightness](/iss/utilities/filter-brightness/) · [saturate](/iss/utilities/filter-saturate/) · [backdrop-contrast](/iss/utilities/backdrop-filter-contrast/)

@@ -1,0 +1,57 @@
+---
+title: Benchmarks & Memory
+description: Inspect all 25 compile-time const memory-budget assertions and release perf_bench timings for ISS.
+---
+
+ISS enforces 25 hard compile-time `const` size assertions in `crates/iss-core/src/style/mod.rs` so hot style structs never regress in memory footprint or cache locality.
+
+## 25 Compile-Time `const` Memory Budgets
+
+| # | Type / Invariant | Compile-Time Budget | Role in IR |
+| ---: | --- | ---: | --- |
+| 1 | `size_of::<TwStyle>()` | `== 8 B` | Copy pointer handle to static `.rodata` style |
+| 2 | `size_of::<OptF32>()` | `== 4 B` | NaN-sentinel optional float (half the size of `Option<f32>`) |
+| 3 | `size_of::<StyleFlags>()` | `== 12 B` | Bitpacked enum flags for hot layout and visual properties |
+| 4 | `StyleFlags::FREE_BITS` | `>= 20 bits` | Headroom reserved inside the 12-byte bitfield |
+| 5 | `size_of::<FeatureFlags>()` | `== 4 B` | Fast-path dispatch mask checked in O(1) during `view()` |
+| 6 | `size_of::<IssLength>()` | `== 8 B` | Tagged length (px, %, fr, auto, calc, viewport units) |
+| 7 | `size_of::<Option<IssLength>>()` | `== 8 B` | Niche-optimized optional length (0 B overhead) |
+| 8 | `size_of::<StyleOp>()` | `<= 16 B` | Compact variant/builder delta operation |
+| 9 | `size_of::<HotStyle>()` | `<= 128 B` | Two-cache-line hot style core (padding, size, bg, border, radius) |
+| 10 | `size_of::<ColdStorage>()` | `== 16 B` | Single-pointer tagged enum for cold slabs |
+| 11 | `size_of::<ColdLayout>()` | `<= 256 B` | Margins, insets, aspect-ratio, columns, float, object-fit |
+| 12 | `size_of::<ColdGrid>()` | `<= 208 B` | CSS Grid templates, spans, auto tracks, dense flow |
+| 13 | `size_of::<ColdBackground>()` | `<= 72 B` | Linear/radial/conic gradients, stops, origin, repeat, size |
+| 14 | `size_of::<ColdBorderOutline>()` | `<= 40 B` | Per-side border colors/styles, dividers, outlines |
+| 15 | `size_of::<ColdEffects>()` | `<= 128 B` | Box/inset/text shadows, inset rings, opacity, blend modes, masks |
+| 16 | `size_of::<ColdFilters>()` | `<= 64 B` | Element filters and frosted-glass backdrop filters |
+| 17 | `size_of::<ColdTransforms>()` | `<= 64 B` | Translate, rotate, scale, skew, 3D perspective, zoom |
+| 18 | `size_of::<ColdMotionSvg>()` | `<= 40 B` | Transitions, timing curves, animations, SVG fill/stroke |
+| 19 | `size_of::<ColdInteractivity>()` | `<= 40 B` | Cursors, pointer-events, scrollbars, Q2-packed scroll-m/p, snap |
+| 20 | `size_of::<SelectorAtom>()` | `<= 36 B` | Single selector condition (group, peer, nth, aria, data, `@container`) |
+| 21 | `size_of::<SelectorChain>()` | `<= 148 B` | Stacked inline selector chain (zero heap allocation) |
+| 22 | `size_of::<ExtendedVariantEntry>()` | `<= 168 B` | Selector-chained variant delta entry |
+| 23 | `size_of::<ThemeVarBinding>()` | `<= 256 B` | Live `--var` binding with pre-hashed FNV-1a key and fallback |
+| 24 | `size_of::<ColdTextStrings>()` | `<= 160 B` | Custom font family, feature-settings, list marker, content strings |
+| 25 | `size_of::<IssStyle>()` | `<= 192 B` | Complete owned style (actual: 184 B) |
+
+## Release `perf_bench` Results
+
+Measured via `cargo test --release -p iss --test perf_bench -- --test-threads=1 --nocapture` (averaged over 200 iterations after warmup):
+
+| Workload | Time (us) | Per-Item Cost |
+| --- | ---: | --- |
+| `1000x` static `resolve()` | 25.89 us | ~26 ns / style |
+| `1000x` responsive + dark `resolve()` | 94.44 us | ~94 ns / style |
+| `1000x` `group` / `peer` / structural `resolve_with_selector_ctx()` | 127.54 us | ~128 ns / style |
+| `1000x` `@container` + `max-*` + dark `resolve_with_selector_ctx()` | 183.98 us | ~184 ns / style |
+| `1000x` live `@theme` variable `resolve()` | 199.47 us | ~199 ns / style |
+| `1000-node` responsive + dark `resolve + view()` | 605.76 us | ~0.61 us / node |
+| `1000-node` static card `view()` | 632.20 us | ~0.63 us / node |
+| `1000-node` native `.tw()` `button` + `text` + `container` | 683.94 us | ~0.68 us / node |
+
+## Running Locally
+
+```bash
+cargo test --release -p iss --test perf_bench -- --test-threads=1 --nocapture
+```

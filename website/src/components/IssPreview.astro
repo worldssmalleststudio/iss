@@ -1,0 +1,254 @@
+---
+import Icon from './Icon.astro';
+
+export interface PreviewFrame {
+  label: string;
+  src: string;
+  twClass?: string;
+  typedCall?: string;
+}
+
+interface Props {
+  /** Single image filename under /iss/renders/ (e.g. "util-padding.webp") */
+  src?: string;
+  /** Accessible alt description */
+  alt: string;
+  /** Optional interactive multi-frame list */
+  frames?: PreviewFrame[];
+  /** Optional subtle caption displayed in the footer */
+  caption?: string;
+}
+
+const { src, alt, frames, caption } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const resolveSrc = (file: string) => `${base}/renders/${file}`;
+
+const activeFrames: PreviewFrame[] =
+  frames && frames.length > 0
+    ? frames.map((f) => ({ ...f, src: resolveSrc(f.src) }))
+    : src
+      ? [{ label: '', src: resolveSrc(src) }]
+      : [];
+
+const initial = activeFrames[0];
+const isMulti = activeFrames.length > 1;
+---
+
+{initial && (
+  <figure class="iss-preview not-content" data-iss-preview>
+    <div class="iss-preview-head">
+      <div class="iss-preview-badge">
+        <Icon name="layers" size={13} />
+        <span>Rendered by ISS</span>
+      </div>
+      {isMulti && (
+        <div class="iss-preview-pills" role="tablist" aria-label="Interactive ISS render presets">
+          {activeFrames.map((frame, i) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={i === 0 ? 'true' : 'false'}
+              class:list={['iss-preview-pill', { 'is-active': i === 0 }]}
+              data-frame-src={frame.src}
+              data-frame-tw={frame.twClass ?? frame.label}
+              data-frame-typed={frame.typedCall ?? ''}
+            >
+              {frame.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+
+    <div class="iss-preview-stage">
+      <img
+        src={initial.src}
+        alt={alt}
+        loading="eager"
+        decoding="async"
+        data-preview-img
+      />
+    </div>
+
+    {(isMulti || caption) && (
+      <figcaption class="iss-preview-foot">
+        {isMulti ? (
+          <div class="iss-preview-meta">
+            <code data-preview-tw>{initial.twClass ?? initial.label}</code>
+            {initial.typedCall && (
+              <>
+                <span class="iss-sep">/</span>
+                <code class="iss-typed-chip" data-preview-typed>{initial.typedCall}</code>
+              </>
+            )}
+          </div>
+        ) : (
+          <span class="iss-preview-cap">{caption}</span>
+        )}
+        <span class="iss-engine-tag">iced_tiny_skia</span>
+      </figcaption>
+    )}
+  </figure>
+)}
+
+<script>
+  function initIssPreviews() {
+    document.querySelectorAll<HTMLElement>('[data-iss-preview]').forEach((root) => {
+      if (root.dataset.bound === '1') return;
+      root.dataset.bound = '1';
+      const img = root.querySelector<HTMLImageElement>('[data-preview-img]');
+      const twOut = root.querySelector<HTMLElement>('[data-preview-tw]');
+      const typedOut = root.querySelector<HTMLElement>('[data-preview-typed]');
+      const pills = Array.from(root.querySelectorAll<HTMLButtonElement>('.iss-preview-pill'));
+      pills.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextSrc = btn.dataset.frameSrc;
+          if (img && nextSrc) img.src = nextSrc;
+          if (twOut && btn.dataset.frameTw) twOut.textContent = btn.dataset.frameTw;
+          if (typedOut && btn.dataset.frameTyped) typedOut.textContent = btn.dataset.frameTyped;
+          pills.forEach((p) => {
+            const on = p === btn;
+            p.classList.toggle('is-active', on);
+            p.setAttribute('aria-selected', on ? 'true' : 'false');
+          });
+        });
+      });
+    });
+  }
+  initIssPreviews();
+  document.addEventListener('astro:page-load', initIssPreviews);
+</script>
+
+<style>
+  .iss-preview {
+    margin: 1.25rem 0 1.5rem;
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--iss-surface);
+    border: 1px solid var(--iss-line);
+    box-shadow: 0 20px 48px -28px rgba(4, 2, 14, 0.55);
+  }
+
+  .iss-preview-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.6rem 0.9rem;
+    border-bottom: 1px solid var(--iss-line);
+    background: rgba(12, 11, 18, 0.35);
+  }
+
+  :global([data-theme='light']) .iss-preview-head {
+    background: rgba(245, 243, 250, 0.85);
+  }
+
+  .iss-preview-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--sl-color-text-accent);
+  }
+
+  .iss-preview-pills {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding: 2px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--iss-line);
+  }
+
+  :global([data-theme='light']) .iss-preview-pills {
+    background: rgba(25, 22, 36, 0.04);
+  }
+
+  .iss-preview-pill {
+    border: none;
+    background: transparent;
+    color: var(--iss-muted);
+    font-family: var(--sl-font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    padding: 0.3rem 0.62rem;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color 140ms ease, background 140ms ease;
+  }
+
+  .iss-preview-pill:hover {
+    color: var(--iss-ink);
+  }
+
+  .iss-preview-pill.is-active {
+    background: rgba(124, 58, 237, 0.24);
+    color: var(--sl-color-text-accent);
+  }
+
+  :global([data-theme='light']) .iss-preview-pill.is-active {
+    background: rgba(109, 40, 217, 0.12);
+    color: #4c1d95;
+  }
+
+  .iss-preview-stage {
+    background: var(--iss-stage-bg);
+    display: grid;
+    place-items: center;
+    padding: 0.5rem;
+  }
+
+  .iss-preview-stage img {
+    display: block;
+    width: 100%;
+    max-width: 680px;
+    height: auto;
+    border-radius: 8px;
+  }
+
+  .iss-preview-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.55rem 0.9rem;
+    border-top: 1px solid var(--iss-line);
+    font-size: 0.76rem;
+    color: var(--iss-ink-2);
+  }
+
+  .iss-preview-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .iss-preview-meta code {
+    font-family: var(--sl-font-mono);
+    font-size: 0.74rem;
+    padding: 0.14rem 0.45rem;
+    border-radius: 5px;
+    background: var(--sl-color-bg-inline-code);
+    color: var(--iss-ink);
+  }
+
+  .iss-typed-chip {
+    color: var(--sl-color-text-accent) !important;
+  }
+
+  .iss-sep {
+    opacity: 0.45;
+  }
+
+  .iss-engine-tag {
+    font-family: var(--sl-font-mono);
+    font-size: 0.68rem;
+    color: var(--iss-muted);
+  }
+</style>

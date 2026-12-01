@@ -1,0 +1,57 @@
+---
+title: "break-inside"
+description: "Utilities for controlling whether a column or page break is allowed inside an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whether a column or page break is allowed inside an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/break-inside" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-break-inside.webp"
+  alt="Real Iced + ISS render demonstrating break-inside"
+  caption="Real Iced preview for break-inside"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let tile = container(body).tw(tw!("p-4 bg-zinc-900 rounded-xl break-inside-avoid-column"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().p(4).rounded_xl().break_inside_avoid_column();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `break-inside-auto` | `break-inside: auto;` | `.break_inside_auto()` |
+| `break-inside-avoid` | `break-inside: avoid;` | `.break_inside_avoid()` |
+| `break-inside-avoid-page` | `break-inside: avoid-page;` | `.break_inside_avoid_page()` |
+| `break-inside-avoid-column` | `break-inside: avoid-column;` | `.break_inside_avoid_column()` |
+
+## Behavior Notes
+
+- Keeps multi-line cards intact inside `columns_tw` so they never split across column boundaries.
+
+## Related Utilities
+
+[columns](/iss/utilities/columns/) · [break-after](/iss/utilities/break-after/) · [break-before](/iss/utilities/break-before/)

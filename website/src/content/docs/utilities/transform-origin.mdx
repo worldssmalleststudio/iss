@@ -1,0 +1,57 @@
+---
+title: "transform-origin"
+description: "Utilities for setting the pivot point around which rotations, scales, and skews occur."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for setting the pivot point around which rotations, scales, and skews occur.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/transform-origin" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-transform-origin.webp"
+  alt="Real Iced + ISS render demonstrating transform-origin"
+  caption="Real Iced preview for transform-origin"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let menu = container(items).tw(tw!("origin-top-right scale-95 hover:scale-100 rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().origin_top_right().scale(95);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `origin-center` | `transform-origin: center;` | `.origin_center()` |
+| `origin-top / right / bottom / left` | `Edge transform origins;` | `.origin_top() / .origin_left()` |
+| `origin-top-left .. origin-bottom-right` | `Corner transform origins;` | `.origin_top_left()` |
+| `origin-[25%_75%]` | `Arbitrary transform origin;` | `.origin(BgCoord::Pct(25.0), BgCoord::Pct(75.0))` |
+
+## Behavior Notes
+
+- Supports all 9 Tailwind presets plus 2D and 3D arbitrary coordinates (`.origin_3d(...)`).
+
+## Related Utilities
+
+[rotate](/iss/utilities/rotate/) · [scale](/iss/utilities/scale/) · [perspective-origin](/iss/utilities/perspective-origin/)

@@ -1,0 +1,55 @@
+---
+title: "backdrop-opacity"
+description: "Utilities for blending the strength of active backdrop filters from 0% to 100%."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for blending the strength of active backdrop filters from 0% to 100%.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/backdrop-filter-opacity" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-backdrop-filter-opacity.webp"
+  alt="Real Iced + ISS render demonstrating backdrop-opacity"
+  caption="Real Iced preview for backdrop-opacity"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let glass = container(body).tw(tw!("backdrop-blur-md backdrop-opacity-80 bg-white/15 rounded-xl p-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().backdrop_blur_md().backdrop_opacity(80);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `backdrop-opacity-0 .. backdrop-opacity-100` | `backdrop-filter: opacity(0 .. 1);` | `.backdrop_opacity(60)` |
+| `backdrop-opacity-[0.8]` | `backdrop-filter: opacity(0.8);` | `.backdrop_opacity_factor(0.8)` |
+
+## Behavior Notes
+
+- Interpolates cleanly between the unfiltered backdrop and the filtered glass result.
+
+## Related Utilities
+
+[backdrop-blur](/iss/utilities/backdrop-filter-blur/) · [opacity](/iss/utilities/opacity/)

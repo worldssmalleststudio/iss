@@ -1,0 +1,60 @@
+---
+title: "margin"
+description: "Utilities for controlling outer spacing, auto centering, negative offsets, and sibling space-between."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling outer spacing, auto centering, negative offsets, and sibling space-between.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Spacing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/margin" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating margin"
+  frames={[{"label": "m-2", "src": "margin-m2.webp", "twClass": "m-2", "typedCall": ".m(2)"}, {"label": "m-4", "src": "margin-m4.webp", "twClass": "m-4", "typedCall": ".m(4)"}, {"label": "m-6", "src": "margin-m6.webp", "twClass": "m-6", "typedCall": ".m(6)"}, {"label": "m-8", "src": "margin-m8.webp", "twClass": "m-8", "typedCall": ".m(8)"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let centered = container(panel).tw(tw!("w-full max-w-md mx-auto mt-6"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().w_full().max_w_md().mx_auto().mt(6);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `m-<n> / mx-<n> / my-<n>` | `margin / margin-inline / margin-block;` | `.m(4) / .mx(4) / .my(2)` |
+| `mt-<n> / mr-<n> / mb-<n> / ml-<n>` | `margin-top / right / bottom / left;` | `.mt(4) / .mb(2)` |
+| `ms-<n> / me-<n>` | `margin-inline-start / margin-inline-end;` | `.ms(3) / .me(3)` |
+| `mx-auto / m-auto` | `margin-inline: auto / margin: auto;` | `.mx_auto() / .m_auto()` |
+| `-mt-4 / -mx-2` | `Negative outer margins;` | `.mt(-4)` |
+| `space-x-<n> / space-y-<n>` | `Sibling spacing along x or y axis;` | `.space_x(3) / .space_y(2)` |
+| `m-(--spacing-card)` | `margin: var(--spacing-card);` | `.m_var("--spacing-card")` |
+
+## Behavior Notes
+
+- `ms-*` and `me-*` flip cleanly under `dir_rtl(...)`.
+- Supports `space-x-reverse` and `space-y-reverse` on multi-child containers.
+
+## Related Utilities
+
+[padding](/iss/utilities/padding/) · [gap](/iss/utilities/gap/) · [width](/iss/utilities/width/)

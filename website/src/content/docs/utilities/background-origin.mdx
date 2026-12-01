@@ -1,0 +1,56 @@
+---
+title: "background-origin"
+description: "Utilities for controlling whether background layers originate from the border, padding, or content box."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whether background layers originate from the border, padding, or content box.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Backgrounds</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/background-origin" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-background-origin.webp"
+  alt="Real Iced + ISS render demonstrating background-origin"
+  caption="Real Iced preview for background-origin"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let frame = container(body).tw(tw!("p-4 border-4 border-dashed border-zinc-700 bg-origin-content bg-linear-to-br from-blue-600 to-indigo-700"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().p(4).border_4().border_dashed().bg_origin_content();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `bg-origin-border` | `background-origin: border-box;` | `.bg_origin_border()` |
+| `bg-origin-padding` | `background-origin: padding-box;` | `.bg_origin_padding()` |
+| `bg-origin-content` | `background-origin: content-box;` | `.bg_origin_content()` |
+
+## Behavior Notes
+
+- Controls the coordinate origin used by `bg-position` and `bg-size`.
+
+## Related Utilities
+
+[background-clip](/iss/utilities/background-clip/) · [background-position](/iss/utilities/background-position/) · [background-size](/iss/utilities/background-size/)

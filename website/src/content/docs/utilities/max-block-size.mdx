@@ -1,0 +1,56 @@
+---
+title: "max-block-size"
+description: "Logical utilities for setting the maximum block-axis dimension of an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Logical utilities for setting the maximum block-axis dimension of an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Sizing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/max-block-size" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-max-block-size.webp"
+  alt="Real Iced + ISS render demonstrating max-block-size"
+  caption="Real Iced preview for max-block-size"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let pane = container(body).tw(tw!("max-block-64 overflow-y-auto"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().max_block_u(64).overflow_y_auto();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `max-block-<n>` | `max-block-size: calc(var(--spacing) * <n>);` | `.max_block_u(64)` |
+| `max-block-none / max-block-full / max-block-fit` | `max-block-size: none / 100% / fit-content;` | `.max_block_none() / .max_block_full()` |
+| `max-block-[320px]` | `max-block-size: 320px;` | `.max_block_px(320)` |
+
+## Behavior Notes
+
+- Logical counterpart to `max-h-*`.
+
+## Related Utilities
+
+[block-size](/iss/utilities/block-size/) · [min-block-size](/iss/utilities/min-block-size/) · [max-height](/iss/utilities/max-height/)

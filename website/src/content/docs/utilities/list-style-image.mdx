@@ -1,0 +1,54 @@
+---
+title: "list-style-image"
+description: "Utilities for controlling custom marker images on list items."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling custom marker images on list items.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/list-style-image" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-list-style-image.webp"
+  alt="Real Iced + ISS render demonstrating list-style-image"
+  caption="Real Iced preview for list-style-image"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{list_tw, list_item_tw, tw};
+
+let ul = list_tw([list_item_tw(item, tw!("text-sm"))], tw!("list-image-none list-disc pl-5"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().list_image_none().list_disc().pl(5);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `list-image-none` | `list-style-image: none;` | `.list_image_none()` |
+| `list-image-[url(check.svg)]` | `list-style-image: url(check.svg);` | `.list_image("url(check.svg)")` |
+
+## Behavior Notes
+
+- Use with `list_tw` and `list_item_tw` to render CSS list markers.
+
+## Related Utilities
+
+[list-style-type](/iss/utilities/list-style-type/) · [list-style-position](/iss/utilities/list-style-position/)

@@ -1,0 +1,56 @@
+---
+title: "backdrop-hue-rotate"
+description: "Utilities for rotating the hue of the backdrop behind an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for rotating the hue of the backdrop behind an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/backdrop-filter-hue-rotate" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-backdrop-filter-hue-rotate.webp"
+  alt="Real Iced + ISS render demonstrating backdrop-hue-rotate"
+  caption="Real Iced preview for backdrop-hue-rotate"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let lens = container(inner).tw(tw!("backdrop-hue-rotate-90 rounded-xl p-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().backdrop_hue_rotate(90.0);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `backdrop-hue-rotate-15 / 30 / 60 / 90 / 180` | `backdrop-filter: hue-rotate(<deg>);` | `.backdrop_hue_rotate(60.0)` |
+| `-backdrop-hue-rotate-30` | `Negative hue rotation;` | `.backdrop_hue_rotate(-30.0)` |
+| `backdrop-hue-rotate-[0.25turn]` | `Supports deg/turn/rad/grad;` | `.backdrop_hue_rotate(90.0)` |
+
+## Behavior Notes
+
+- Supports arbitrary CSS angle units (`deg`, `turn`, `rad`, `grad`).
+
+## Related Utilities
+
+[backdrop-blur](/iss/utilities/backdrop-filter-blur/) · [backdrop-saturate](/iss/utilities/backdrop-filter-saturate/) · [hue-rotate](/iss/utilities/filter-hue-rotate/)

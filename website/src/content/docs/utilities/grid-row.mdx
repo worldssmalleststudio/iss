@@ -1,0 +1,57 @@
+---
+title: "grid-row"
+description: "Utilities for controlling how an item spans or anchors across grid rows."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how an item spans or anchors across grid rows.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/grid-row" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-grid-row.webp"
+  alt="Real Iced + ISS render demonstrating grid-row"
+  caption="Real Iced preview for grid-row"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let tall_card = container(feed).tw(tw!("row-span-2 p-4 bg-zinc-900 rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().row_span(2).p(4).rounded_xl();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `row-span-1 .. row-span-12` | `grid-row: span <n> / span <n>;` | `.row_span(2)` |
+| `row-span-full` | `grid-row: 1 / -1;` | `.row_span_full()` |
+| `row-start-<n> / row-end-<n>` | `grid-row-start / grid-row-end;` | `.row_start(1) / .row_end(3)` |
+| `row-auto` | `grid-row: auto;` | `.row_auto()` |
+
+## Behavior Notes
+
+- Combine with `col-span-*` and `grid-flow-dense` for bento dashboard grids.
+
+## Related Utilities
+
+[grid-template-rows](/iss/utilities/grid-template-rows/) · [grid-column](/iss/utilities/grid-column/) · [grid-auto-flow](/iss/utilities/grid-auto-flow/)

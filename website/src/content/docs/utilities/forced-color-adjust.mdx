@@ -1,0 +1,60 @@
+---
+title: "forced-color-adjust"
+description: "Utilities for opting elements out of OS forced high-contrast color overrides, plus sr-only / not-sr-only screen-reader helpers."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for opting elements out of OS forced high-contrast color overrides, plus sr-only / not-sr-only screen-reader helpers.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Accessibility</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/forced-color-adjust" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-forced-color-adjust.webp"
+  alt="Real Iced + ISS render demonstrating forced-color-adjust"
+  caption="Real Iced preview for forced-color-adjust"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let label = text("Close dialog").tw(tw!("sr-only sm:not-sr-only text-sm"));
+let swatch = container(dot).tw(tw!("forced-color-adjust-none size-4 rounded-full bg-blue-600"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let label_style = IssStyle::new().sr_only().sm(|s| s.not_sr_only());
+let swatch_style = IssStyle::new().forced_color_adjust_none().size(4).rounded_full();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `forced-color-adjust-auto` | `forced-color-adjust: auto;` | `.forced_color_adjust_auto()` |
+| `forced-color-adjust-none` | `forced-color-adjust: none;` | `.forced_color_adjust_none()` |
+| `sr-only` | `Visually hidden with zero layout footprint;` | `.sr_only()` |
+| `not-sr-only` | `Restore normal visual display;` | `.not_sr_only()` |
+
+## Behavior Notes
+
+- `sr-only` and `not-sr-only` support responsive toggling (for example `sr-only md:not-sr-only`) with zero visual or layout footprint when hidden.
+- Combine with `forced-colors:` media preference variants for high-contrast themes.
+
+## Related Utilities
+
+[visibility](/iss/utilities/visibility/) · [display](/iss/utilities/display/) · [outline-style](/iss/utilities/outline-style/)

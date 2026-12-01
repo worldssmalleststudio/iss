@@ -1,0 +1,59 @@
+---
+title: "top / right / bottom / left"
+description: "Utilities for placing positioned elements using physical or logical inset coordinates."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for placing positioned elements using physical or logical inset coordinates.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/top-right-bottom-left" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-top-right-bottom-left.webp"
+  alt="Real Iced + ISS render demonstrating top / right / bottom / left"
+  caption="Real Iced preview for top / right / bottom / left"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let backdrop = container(modal).tw(tw!("absolute inset-0 flex items-center justify-center bg-black/60"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().absolute().inset_0().bg(palette::BLACK.alpha(0.6));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `inset-0 / inset-auto` | `inset: 0px / auto;` | `.inset_0() / .inset_auto()` |
+| `inset-<n> / inset-x-<n> / inset-y-<n>` | `inset / inset-inline / inset-block;` | `.inset(4) / .inset_x(2)` |
+| `top-<n> / right-<n> / bottom-<n> / left-<n>` | `top / right / bottom / left;` | `.top(2) / .right(3)` |
+| `start-<n> / end-<n>` | `inset-inline-start / inset-inline-end;` | `.start(4) / .end(4)` |
+| `top-1/2 / -left-2 / top-[14px]` | `Fractions, negatives, and arbitrary lengths;` | `.top_frac(1, 2) / .left_px(14)` |
+
+## Behavior Notes
+
+- Logical `start-*` and `end-*` offsets automatically flip between left and right inside `dir_rtl(...)`.
+- Supports fractional offsets like `top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2`.
+
+## Related Utilities
+
+[position](/iss/utilities/position/) · [z-index](/iss/utilities/z-index/) · [translate](/iss/utilities/translate/)

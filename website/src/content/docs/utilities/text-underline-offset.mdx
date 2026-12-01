@@ -1,0 +1,56 @@
+---
+title: "text-underline-offset"
+description: "Utilities for controlling the vertical gap between text baselines and underlines."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the vertical gap between text baselines and underlines.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/text-underline-offset" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-text-underline-offset.webp"
+  alt="Real Iced + ISS render demonstrating text-underline-offset"
+  caption="Real Iced preview for text-underline-offset"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let link = text("API Reference").tw(tw!("underline underline-offset-4 decoration-blue-400"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().underline().underline_offset_4();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `underline-offset-auto` | `text-underline-offset: auto;` | `.underline_offset_auto()` |
+| `underline-offset-0 / 1 / 2 / 4 / 8` | `text-underline-offset: 0px .. 8px;` | `.underline_offset_4()` |
+| `underline-offset-[3px]` | `text-underline-offset: 3px;` | `.underline_offset_px(3)` |
+
+## Behavior Notes
+
+- Applies cleanly in `IssText` without altering line-height metrics.
+
+## Related Utilities
+
+[text-decoration-line](/iss/utilities/text-decoration-line/) · [text-decoration-thickness](/iss/utilities/text-decoration-thickness/)

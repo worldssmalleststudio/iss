@@ -1,0 +1,56 @@
+---
+title: "transition-delay"
+description: "Utilities for delaying the start of a CSS transition in milliseconds."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for delaying the start of a CSS transition in milliseconds.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transitions & Animation</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/transition-delay" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-transition-delay.webp"
+  alt="Real Iced + ISS render demonstrating transition-delay"
+  caption="Real Iced preview for transition-delay"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let tip = container(text_el).tw(tw!("transition-opacity duration-200 delay-150"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().transition_opacity().duration(200).delay(150);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `delay-0 / 75 / 100 / 150 / 200 / 300 / 500 / 700 / 1000` | `transition-delay: <n>ms;` | `.delay_150()` |
+| `delay-<ms>` | `Dynamic millisecond delay;` | `.delay(250)` |
+| `delay-[120ms]` | `Arbitrary transition delay;` | `.delay_custom("120ms")` |
+
+## Behavior Notes
+
+- Honored by `interpolate_styles` before interpolation begins.
+
+## Related Utilities
+
+[transition-duration](/iss/utilities/transition-duration/) · [transition-property](/iss/utilities/transition-property/)

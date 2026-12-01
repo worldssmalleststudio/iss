@@ -1,0 +1,57 @@
+---
+title: "mask-position"
+description: "Utilities for positioning a mask image within its origin box."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for positioning a mask image within its origin box.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/mask-position" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-mask-position.webp"
+  alt="Real Iced + ISS render demonstrating mask-position"
+  caption="Real Iced preview for mask-position"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let spot = container(art).tw(tw!("mask-radial mask-top-left mask-no-repeat"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().mask_top_left().mask_no_repeat();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `mask-center / mask-top / mask-bottom` | `mask-position: center / top / bottom;` | `.mask_center() / .mask_top()` |
+| `mask-left / mask-right` | `mask-position: left / right;` | `.mask_left()` |
+| `mask-top-left .. mask-bottom-right` | `Corner mask positions;` | `.mask_top_left()` |
+| `mask-position-[20%_30%]` | `Arbitrary mask coordinates;` | `.mask_position(BgCoord::Pct(20.0), BgCoord::Pct(30.0))` |
+
+## Behavior Notes
+
+- Pairs directly with `mask-size-*` and `mask-no-repeat`.
+
+## Related Utilities
+
+[mask-size](/iss/utilities/mask-size/) · [mask-repeat](/iss/utilities/mask-repeat/) · [mask-origin](/iss/utilities/mask-origin/)

@@ -1,0 +1,57 @@
+---
+title: "transform"
+description: "Utilities for controlling GPU/CPU transform hints, resetting transforms, or applying raw CSS transform lists."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling GPU/CPU transform hints, resetting transforms, or applying raw CSS transform lists.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/transform" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-transform.webp"
+  alt="Real Iced + ISS render demonstrating transform"
+  caption="Real Iced preview for transform"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let layer = container(card).tw(tw!("translate-y-1 hover:transform-none rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().translate_y(1).hover(|s| s.transform_none());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `transform-none` | `transform: none;` | `.transform_none()` |
+| `transform-gpu` | `GPU-accelerated transform hint;` | `.transform_gpu()` |
+| `transform-cpu` | `CPU transform hint;` | `.transform_cpu()` |
+| `transform-[translateX(12px)_rotate(6deg)]` | `Raw CSS transform chain;` | `.transform_raw("translateX(12px) rotate(6deg)")` |
+
+## Behavior Notes
+
+- Follows CSS Transforms Level 2 composition order: `translate -> rotate -> scale -> transform`.
+
+## Related Utilities
+
+[translate](/iss/utilities/translate/) · [rotate](/iss/utilities/rotate/) · [scale](/iss/utilities/scale/) · [transform-origin](/iss/utilities/transform-origin/)

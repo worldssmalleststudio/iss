@@ -1,0 +1,57 @@
+---
+title: "stroke"
+description: "Utilities for controlling the outline stroke color of vector SVG scenes."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the outline stroke color of vector SVG scenes.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">SVG</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/stroke" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-stroke.webp"
+  alt="Real Iced + ISS render demonstrating stroke"
+  caption="Real Iced preview for stroke"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{svg_tw, tw, SvgScene};
+
+let check = SvgScene::new(24.0, 24.0).path("M5 13l4 4L19 7");
+let icon = svg_tw(check, tw!("size-6 fill-none stroke-emerald-400 stroke-2"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let icon = svg_tw(check, IssStyle::new().size(6).fill_none().stroke(palette::EMERALD_400).stroke_width(2));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `stroke-<color>-<shade>` | `stroke: <palette>;` | `.stroke(palette::SKY_400)` |
+| `stroke-sky-400/80` | `Alpha-modified vector stroke;` | `.stroke(palette::SKY_400.alpha(0.8))` |
+| `stroke-none / current / inherit / transparent` | `Keyword SVG strokes;` | `.stroke_none() / .stroke_current()` |
+| `stroke-(--color-fg)` | `stroke: var(--color-fg);` | `.stroke_var("--color-fg")` |
+
+## Behavior Notes
+
+- Pair with `fill-none` and `stroke-*` width classes for crisp stroke-based icon sets.
+
+## Related Utilities
+
+[fill](/iss/utilities/fill/) · [stroke-width](/iss/utilities/stroke-width/) · [color](/iss/utilities/color/)

@@ -1,0 +1,58 @@
+---
+title: "will-change"
+description: "Utilities for hinting upcoming layout, scroll, or transform changes to compositors."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for hinting upcoming layout, scroll, or transform changes to compositors.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/will-change" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-will-change.webp"
+  alt="Real Iced + ISS render demonstrating will-change"
+  caption="Real Iced preview for will-change"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let drawer = container(nav).tw(tw!("will-change-transform transition-transform duration-200"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().will_change_transform().transition_transform().duration(200);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `will-change-auto` | `will-change: auto;` | `.will_change_auto()` |
+| `will-change-scroll` | `will-change: scroll-position;` | `.will_change_scroll()` |
+| `will-change-contents` | `will-change: contents;` | `.will_change_contents()` |
+| `will-change-transform` | `will-change: transform;` | `.will_change_transform()` |
+| `will-change-[opacity,transform]` | `Arbitrary property hint;` | `.will_change_custom("opacity,transform")` |
+
+## Behavior Notes
+
+- Stored compactly in `ColdInteractivity` with arbitrary and `(--var)` support.
+
+## Related Utilities
+
+[transform](/iss/utilities/transform/) · [transition-property](/iss/utilities/transition-property/)

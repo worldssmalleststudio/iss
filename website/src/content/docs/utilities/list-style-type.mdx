@@ -1,0 +1,59 @@
+---
+title: "list-style-type"
+description: "Utilities for controlling bullet, decimal, or custom markers on lists."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling bullet, decimal, or custom markers on lists.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/list-style-type" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-list-style-type.webp"
+  alt="Real Iced + ISS render demonstrating list-style-type"
+  caption="Real Iced preview for list-style-type"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{list_tw, list_item_tw, tw};
+
+let steps = list_tw(
+    [list_item_tw(step1, tw!("text-sm")), list_item_tw(step2, tw!("text-sm"))],
+    tw!("list-decimal list-outside pl-5 gap-1.5"),
+);
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().list_decimal().list_outside().pl(5);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `list-none` | `list-style-type: none;` | `.list_none()` |
+| `list-disc` | `list-style-type: disc;` | `.list_disc()` |
+| `list-decimal` | `list-style-type: decimal;` | `.list_decimal()` |
+| `list-['->']` | `list-style-type: '->';` | `.list_type_custom("->")` |
+
+## Behavior Notes
+
+- Pair with `marker:text-blue-400` to color list markers independently of item text.
+
+## Related Utilities
+
+[list-style-position](/iss/utilities/list-style-position/) · [list-style-image](/iss/utilities/list-style-image/) · [content](/iss/utilities/content/)

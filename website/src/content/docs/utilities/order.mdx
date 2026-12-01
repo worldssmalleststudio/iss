@@ -1,0 +1,58 @@
+---
+title: "order"
+description: "Utilities for controlling the visual sort order of flex and grid items independently of source order."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the visual sort order of flex and grid items independently of source order.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/order" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-order.webp"
+  alt="Real Iced + ISS render demonstrating order"
+  caption="Real Iced preview for order"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let sidebar = container(nav).tw(tw!("order-last md:order-first w-full md:w-64"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().order_last().md(|s| s.order_first());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `order-1 .. order-12` | `order: 1 .. 12;` | `.order(2)` |
+| `-order-1` | `order: -1;` | `.order(-1)` |
+| `order-first` | `order: -9999;` | `.order_first()` |
+| `order-last` | `order: 9999;` | `.order_last()` |
+| `order-none` | `order: 0;` | `.order_none()` |
+
+## Behavior Notes
+
+- Supported in both `flex_tw` and `grid_tw` with stable tie-breaking for equal orders.
+
+## Related Utilities
+
+[flex-direction](/iss/utilities/flex-direction/) · [grid-auto-flow](/iss/utilities/grid-auto-flow/) · [grid-column](/iss/utilities/grid-column/)

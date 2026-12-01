@@ -1,0 +1,59 @@
+---
+title: "border-radius"
+description: "Utilities for controlling uniform, per-side, per-corner, and logical corner rounding."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling uniform, per-side, per-corner, and logical corner rounding.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Borders</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/border-radius" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating border-radius"
+  frames={[{"label": "rounded-none", "src": "rounded-none.webp", "twClass": "rounded-none", "typedCall": ".rounded_none()"}, {"label": "rounded-md", "src": "rounded-md.webp", "twClass": "rounded-md", "typedCall": ".rounded_md()"}, {"label": "rounded-xl", "src": "rounded-xl.webp", "twClass": "rounded-xl", "typedCall": ".rounded_xl()"}, {"label": "rounded-full", "src": "rounded-full.webp", "twClass": "rounded-full", "typedCall": ".rounded_full()"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("p-5 bg-zinc-900 rounded-2xl border border-zinc-800"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().p(5).bg(palette::ZINC_900).rounded_2xl().border();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `rounded-none / xs / sm / md / lg` | `border-radius: 0 .. 0.5rem;` | `.rounded_md() / .rounded_lg()` |
+| `rounded-xl .. rounded-4xl / full` | `border-radius: 0.75rem .. 9999px;` | `.rounded_xl() / .rounded_full()` |
+| `rounded-t-* / b-* / l-* / r-*` | `Per-side corner radii;` | `.rounded_t_xl() / .rounded_b_xl()` |
+| `rounded-s-* / e-* / ss-* / se-* / ee-* / es-*` | `W3C logical corner radii;` | `.rounded_s_lg() / .rounded_e_lg()` |
+| `rounded-[14px]` | `border-radius: 14px;` | `.rounded_px(14)` |
+| `rounded-(--radius-card)` | `border-radius: var(--radius-card);` | `.rounded_var("--radius-card")` |
+
+## Behavior Notes
+
+- Logical `rounded-s/e/ss/se/ee/es-*` flip automatically under `dir_rtl(...)`.
+- Uniform and per-corner radii run on the native Iced `Container` fast path when no extended paint features are active.
+
+## Related Utilities
+
+[border-width](/iss/utilities/border-width/) · [overflow](/iss/utilities/overflow/) · [outline-width](/iss/utilities/outline-width/)

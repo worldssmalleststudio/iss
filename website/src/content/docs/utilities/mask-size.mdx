@@ -1,0 +1,57 @@
+---
+title: "mask-size"
+description: "Utilities for controlling the rendered size of a mask layer."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the rendered size of a mask layer.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/mask-size" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-mask-size.webp"
+  alt="Real Iced + ISS render demonstrating mask-size"
+  caption="Real Iced preview for mask-size"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let masked = container(art).tw(tw!("mask-radial mask-contain mask-center mask-no-repeat"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().mask_contain().mask_center().mask_no_repeat();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `mask-auto` | `mask-size: auto;` | `.mask_auto()` |
+| `mask-cover` | `mask-size: cover;` | `.mask_cover()` |
+| `mask-contain` | `mask-size: contain;` | `.mask_contain()` |
+| `mask-size-[120px_80px]` | `mask-size: 120px 80px;` | `.mask_size_px(120, 80)` |
+
+## Behavior Notes
+
+- Supports keyword scaling and explicit pixel/percentage dimensions.
+
+## Related Utilities
+
+[mask-position](/iss/utilities/mask-position/) · [mask-repeat](/iss/utilities/mask-repeat/) · [mask-image](/iss/utilities/mask-image/)

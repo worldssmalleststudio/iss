@@ -1,0 +1,59 @@
+---
+title: "clear"
+description: "Utilities for controlling the wrapping of content around preceding floated elements."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the wrapping of content around preceding floated elements.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/clear" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-clear.webp"
+  alt="Real Iced + ISS render demonstrating clear"
+  caption="Real Iced preview for clear"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let footer = text("Below floated media").tw(tw!("clear-both pt-2 text-xs text-zinc-400"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().clear_both().pt(2);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `clear-left` | `clear: left;` | `.clear_left()` |
+| `clear-right` | `clear: right;` | `.clear_right()` |
+| `clear-both` | `clear: both;` | `.clear_both()` |
+| `clear-start` | `clear: inline-start;` | `.clear_start()` |
+| `clear-end` | `clear: inline-end;` | `.clear_end()` |
+| `clear-none` | `clear: none;` | `.clear_none()` |
+
+## Behavior Notes
+
+- Evaluated inside `flow_tw`; logical `clear-start` / `clear-end` flip cleanly in RTL subtrees.
+
+## Related Utilities
+
+[float](/iss/utilities/float/) · [display](/iss/utilities/display/) · [isolation](/iss/utilities/isolation/)

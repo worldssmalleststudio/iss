@@ -1,0 +1,63 @@
+---
+title: "grid-template-columns"
+description: "Utilities for specifying column tracks in a 2D CSS Grid layout."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for specifying column tracks in a 2D CSS Grid layout.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/grid-template-columns" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-grid-template-columns.webp"
+  alt="Real Iced + ISS render demonstrating grid-template-columns"
+  caption="Real Iced preview for grid-template-columns"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{grid_tw, tw};
+
+let dashboard = grid_tw(
+    cards,
+    tw!("w-full grid-cols-1 md:grid-cols-3 gap-4"),
+);
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let dashboard = grid_tw(
+    cards,
+    IssStyle::new().w_full().grid_cols(1).md(|s| s.grid_cols(3)).gap(4),
+);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `grid-cols-1 .. grid-cols-12` | `grid-template-columns: repeat(<n>, minmax(0, 1fr));` | `.grid_cols(3)` |
+| `grid-cols-none` | `grid-template-columns: none;` | `.grid_cols_none()` |
+| `grid-cols-subgrid` | `grid-template-columns: subgrid;` | `.grid_cols_subgrid()` |
+| `grid-cols-[200px_1fr_auto]` | `grid-template-columns: 200px 1fr auto;` | `.grid_cols_tracks(&[...])` |
+
+## Behavior Notes
+
+- Use `grid_tw(children, style)` for full 2D CSS Grid track sizing, spans, and alignment.
+- Supports arbitrary track lists including `fr`, `px`, `%`, `auto`, and `minmax(...)`.
+
+## Related Utilities
+
+[grid-column](/iss/utilities/grid-column/) · [grid-template-rows](/iss/utilities/grid-template-rows/) · [gap](/iss/utilities/gap/) · [grid-auto-flow](/iss/utilities/grid-auto-flow/)

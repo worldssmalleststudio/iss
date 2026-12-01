@@ -1,0 +1,57 @@
+---
+title: "font-size"
+description: "Utilities for controlling font size and optional paired line-height."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling font size and optional paired line-height.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/font-size" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating font-size"
+  frames={[{"label": "text-xs", "src": "text-xs.webp", "twClass": "text-xs", "typedCall": ".text_xs()"}, {"label": "text-sm", "src": "text-sm.webp", "twClass": "text-sm", "typedCall": ".text_sm()"}, {"label": "text-lg", "src": "text-lg.webp", "twClass": "text-lg", "typedCall": ".text_lg()"}, {"label": "text-2xl", "src": "text-2xl.webp", "twClass": "text-2xl", "typedCall": ".text_2xl()"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let heading = text("Dashboard").tw(tw!("text-2xl/8 font-bold text-white"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().text_2xl().leading(8).font_bold().text_color(palette::WHITE);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `text-xs / text-sm / text-base` | `font-size: 0.75rem / 0.875rem / 1rem;` | `.text_xs() / .text_sm() / .text_base()` |
+| `text-lg .. text-9xl` | `font-size: 1.125rem .. 8rem;` | `.text_lg() / .text_2xl()` |
+| `text-sm/6` | `Paired font-size + line-height;` | `.text_sm().leading(6)` |
+| `text-[15px]` | `font-size: 15px;` | `.text_px(15)` |
+| `text-(--text-title)` | `font-size: var(--text-title);` | `.text_size_var("--text-title")` |
+
+## Behavior Notes
+
+- Named scale classes (`text-xs`..`text-9xl`) automatically set Tailwind v4's paired default line-height unless overridden.
+
+## Related Utilities
+
+[line-height](/iss/utilities/line-height/) · [font-weight](/iss/utilities/font-weight/) · [letter-spacing](/iss/utilities/letter-spacing/)

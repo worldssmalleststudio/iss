@@ -1,0 +1,57 @@
+---
+title: "object-position"
+description: "Utilities for controlling the focal alignment of an image inside its container bounds."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the focal alignment of an image inside its container bounds.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/object-position" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-object-position.webp"
+  alt="Real Iced + ISS render demonstrating object-position"
+  caption="Real Iced preview for object-position"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{image_tw, tw};
+
+let portrait = image_tw(handle, tw!("size-24 object-cover object-top rounded-full"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let portrait = image_tw(handle, IssStyle::new().size(24).object_cover().object_top().rounded_full());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `object-center` | `object-position: center;` | `.object_center()` |
+| `object-top / bottom` | `object-position: top / bottom;` | `.object_top() / .object_bottom()` |
+| `object-left / right` | `object-position: left / right;` | `.object_left() / .object_right()` |
+| `object-top-left .. object-bottom-right` | `object-position: top left .. bottom right;` | `.object_top_left()` |
+| `object-left-top / object-right-bottom` | `Alias corner positions;` | `.object_top_left() / .object_bottom_right()` |
+
+## Behavior Notes
+
+- Pairs directly with `object-cover` or `object-none` inside `image_tw`.
+
+## Related Utilities
+
+[object-fit](/iss/utilities/object-fit/) · [aspect-ratio](/iss/utilities/aspect-ratio/) · [background-position](/iss/utilities/background-position/)

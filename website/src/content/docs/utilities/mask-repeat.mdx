@@ -1,0 +1,57 @@
+---
+title: "mask-repeat"
+description: "Utilities for controlling whether a mask image repeats across the element box."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whether a mask image repeats across the element box.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/mask-repeat" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-mask-repeat.webp"
+  alt="Real Iced + ISS render demonstrating mask-repeat"
+  caption="Real Iced preview for mask-repeat"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let tile = container(art).tw(tw!("mask-radial mask-size-[32px_32px] mask-repeat"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().mask_size_px(32, 32).mask_repeat();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `mask-repeat` | `mask-repeat: repeat;` | `.mask_repeat()` |
+| `mask-no-repeat` | `mask-repeat: no-repeat;` | `.mask_no_repeat()` |
+| `mask-repeat-x / mask-repeat-y` | `mask-repeat: repeat-x / repeat-y;` | `.mask_repeat_x() / .mask_repeat_y()` |
+| `mask-repeat-space / mask-repeat-round` | `mask-repeat: space / round;` | `.mask_repeat_space() / .mask_repeat_round()` |
+
+## Behavior Notes
+
+- Tiles mask layers identically to CSS `background-repeat`.
+
+## Related Utilities
+
+[mask-size](/iss/utilities/mask-size/) · [mask-position](/iss/utilities/mask-position/) · [mask-image](/iss/utilities/mask-image/)

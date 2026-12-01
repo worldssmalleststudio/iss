@@ -1,0 +1,59 @@
+---
+title: "white-space"
+description: "Utilities for controlling how spaces, tabs, and line breaks are collapsed or preserved."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how spaces, tabs, and line breaks are collapsed or preserved.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/white-space" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-white-space.webp"
+  alt="Real Iced + ISS render demonstrating white-space"
+  caption="Real Iced preview for white-space"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let log = text(log_output).tw(tw!("font-mono text-xs whitespace-pre-wrap text-zinc-200"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().font_mono().text_xs().whitespace_pre_wrap();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `whitespace-normal` | `white-space: normal;` | `.whitespace_normal()` |
+| `whitespace-nowrap` | `white-space: nowrap;` | `.whitespace_nowrap()` |
+| `whitespace-pre` | `white-space: pre;` | `.whitespace_pre()` |
+| `whitespace-pre-line` | `white-space: pre-line;` | `.whitespace_pre_line()` |
+| `whitespace-pre-wrap` | `white-space: pre-wrap;` | `.whitespace_pre_wrap()` |
+| `whitespace-break-spaces` | `white-space: break-spaces;` | `.whitespace_break_spaces()` |
+
+## Behavior Notes
+
+- Use `whitespace-nowrap` on buttons and badges so labels stay on one line.
+
+## Related Utilities
+
+[text-wrap](/iss/utilities/text-wrap/) · [word-break](/iss/utilities/word-break/) · [overflow-wrap](/iss/utilities/overflow-wrap/) · [tab-size](/iss/utilities/tab-size/)

@@ -1,0 +1,56 @@
+---
+title: "min-block-size"
+description: "Logical utilities for setting the minimum block-axis dimension of an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Logical utilities for setting the minimum block-axis dimension of an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Sizing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/min-block-size" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-min-block-size.webp"
+  alt="Real Iced + ISS render demonstrating min-block-size"
+  caption="Real Iced preview for min-block-size"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("min-block-24 p-4 bg-zinc-900 rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().min_block_u(24).p(4);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `min-block-<n>` | `min-block-size: calc(var(--spacing) * <n>);` | `.min_block_u(24)` |
+| `min-block-full / min-block-fit / min-block-screen` | `min-block-size: 100% / fit-content / 100vh;` | `.min_block_full() / .min_block_fit()` |
+| `min-block-[96px]` | `min-block-size: 96px;` | `.min_block_px(96)` |
+
+## Behavior Notes
+
+- Logical counterpart to `min-h-*`.
+
+## Related Utilities
+
+[block-size](/iss/utilities/block-size/) · [max-block-size](/iss/utilities/max-block-size/) · [min-height](/iss/utilities/min-height/)

@@ -1,0 +1,56 @@
+---
+title: "min-inline-size"
+description: "Logical utilities for setting the minimum inline-axis dimension of an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Logical utilities for setting the minimum inline-axis dimension of an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Sizing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/min-inline-size" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-min-inline-size.webp"
+  alt="Real Iced + ISS render demonstrating min-inline-size"
+  caption="Real Iced preview for min-inline-size"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let cell = container(val).tw(tw!("min-inline-32 px-3 py-2"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().min_inline_u(32).px(3).py(2);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `min-inline-<n>` | `min-inline-size: calc(var(--spacing) * <n>);` | `.min_inline_u(32)` |
+| `min-inline-full / min-inline-fit` | `min-inline-size: 100% / fit-content;` | `.min_inline_full() / .min_inline_fit()` |
+| `min-inline-[180px]` | `min-inline-size: 180px;` | `.min_inline_px(180)` |
+
+## Behavior Notes
+
+- Logical counterpart to `min-w-*`.
+
+## Related Utilities
+
+[inline-size](/iss/utilities/inline-size/) · [max-inline-size](/iss/utilities/max-inline-size/) · [min-width](/iss/utilities/min-width/)

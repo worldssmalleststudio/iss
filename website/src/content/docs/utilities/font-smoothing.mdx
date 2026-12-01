@@ -1,0 +1,55 @@
+---
+title: "font-smoothing"
+description: "Utilities for controlling font anti-aliasing and subpixel smoothing hints."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling font anti-aliasing and subpixel smoothing hints.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/font-smoothing" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-font-smoothing.webp"
+  alt="Real Iced + ISS render demonstrating font-smoothing"
+  caption="Real Iced preview for font-smoothing"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let label = text("Crisp glyph rendering").tw(tw!("antialiased text-sm text-zinc-100"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().antialiased().text_sm();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `antialiased` | `-webkit-font-smoothing: antialiased;` | `.antialiased()` |
+| `subpixel-antialiased` | `-webkit-font-smoothing: auto;` | `.subpixel_antialiased()` |
+
+## Behavior Notes
+
+- Stored in compact style flags and emitted verbatim by the CSS parity emitter.
+
+## Related Utilities
+
+[font-family](/iss/utilities/font-family/) · [font-weight](/iss/utilities/font-weight/) · [font-size](/iss/utilities/font-size/)

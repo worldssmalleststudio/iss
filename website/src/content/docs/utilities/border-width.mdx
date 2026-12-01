@@ -1,0 +1,59 @@
+---
+title: "border-width"
+description: "Utilities for controlling uniform, per-side, logical border thicknesses, and child dividers (divide-*)."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling uniform, per-side, logical border thicknesses, and child dividers (divide-*).
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Borders</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/border-width" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-border-width.webp"
+  alt="Real Iced + ISS render demonstrating border-width"
+  caption="Real Iced preview for border-width"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let callout = container(body).tw(tw!("p-4 bg-zinc-900 border border-zinc-800 border-s-4 border-s-blue-500 rounded-lg"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().p(4).border().border_s_4().border_s_color(palette::BLUE_500);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `border / border-0 / border-2 / border-4 / border-8` | `border-width: 1px / 0 / 2px / 4px / 8px;` | `.border() / .border_2()` |
+| `border-x / border-y / border-t / r / b / l` | `Per-axis and per-side widths;` | `.border_b() / .border_l_2()` |
+| `border-s / border-e / border-s-4` | `Logical inline-start/end borders;` | `.border_s_4()` |
+| `divide-x / divide-y / divide-y-2` | `1px / 2px dividers between children;` | `.divide_y() / .divide_x()` |
+| `border-[1.5px]` | `border-width: 1.5px;` | `.border_w(1.5)` |
+
+## Behavior Notes
+
+- Logical `border-s-*` and `border-e-*` flip cleanly under `dir_rtl(...)`.
+- Uniform borders stay on native Iced `Container`; per-side widths or styles upgrade automatically to `IssBox`.
+
+## Related Utilities
+
+[border-color](/iss/utilities/border-color/) · [border-style](/iss/utilities/border-style/) · [border-radius](/iss/utilities/border-radius/) · [outline-width](/iss/utilities/outline-width/)

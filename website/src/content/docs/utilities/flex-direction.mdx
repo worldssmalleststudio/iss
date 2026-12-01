@@ -1,0 +1,56 @@
+---
+title: "flex-direction"
+description: "Utilities for controlling the direction of flex items along horizontal or vertical axes."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the direction of flex items along horizontal or vertical axes.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/flex-direction" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating flex-direction"
+  frames={[{"label": "flex-row", "src": "flex-row.webp", "twClass": "flex-row", "typedCall": ".flex_row()"}, {"label": "flex-row-reverse", "src": "flex-row-reverse.webp", "twClass": "flex-row-reverse", "typedCall": ".flex_row_reverse()"}, {"label": "flex-col", "src": "flex-col.webp", "twClass": "flex-col", "typedCall": ".flex_col()"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{flex_tw, tw};
+
+let bar = flex_tw(items, tw!("w-full flex-col @sm:flex-row items-center gap-3"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let bar = flex_tw(items, IssStyle::new().w_full().flex_col().cq_sm(|s| s.flex_row()).gap(3));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `flex-row` | `flex-direction: row;` | `.flex_row()` |
+| `flex-row-reverse` | `flex-direction: row-reverse;` | `.flex_row_reverse()` |
+| `flex-col` | `flex-direction: column;` | `.flex_col()` |
+| `flex-col-reverse` | `flex-direction: column-reverse;` | `.flex_col_reverse()` |
+
+## Behavior Notes
+
+- `flex-row` automatically mirrors item order under `dir_rtl(...)` just like CSS Flexbox.
+- Use `flex_tw` when switching dynamically between row and column via responsive or `@container` variants.
+
+## Related Utilities
+
+[flex-wrap](/iss/utilities/flex-wrap/) · [justify-content](/iss/utilities/justify-content/) · [align-items](/iss/utilities/align-items/) · [gap](/iss/utilities/gap/)

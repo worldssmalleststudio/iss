@@ -1,0 +1,56 @@
+---
+title: "isolation"
+description: "Utilities for controlling whether an element creates an explicit stacking and blend-mode isolation context."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whether an element creates an explicit stacking and blend-mode isolation context.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/isolation" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-isolation.webp"
+  alt="Real Iced + ISS render demonstrating isolation"
+  caption="Real Iced preview for isolation"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let stage = container(layers).tw(tw!("relative isolate bg-zinc-900 rounded-xl p-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().relative().isolate().p(4);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `isolate` | `isolation: isolate;` | `.isolate()` |
+| `isolation-auto` | `isolation: auto;` | `.isolation_auto()` |
+
+## Behavior Notes
+
+- Prevents child `mix-blend-*` layers from blending against pixels behind the isolated container.
+- Also scopes negative child `-z-*` layers inside the container.
+
+## Related Utilities
+
+[mix-blend-mode](/iss/utilities/mix-blend-mode/) · [z-index](/iss/utilities/z-index/) · [position](/iss/utilities/position/)

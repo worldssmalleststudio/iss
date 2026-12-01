@@ -1,0 +1,55 @@
+---
+title: "stroke-width"
+description: "Utilities for controlling the stroke thickness of vector SVG paths and shapes."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the stroke thickness of vector SVG paths and shapes.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">SVG</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/stroke-width" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-stroke-width.webp"
+  alt="Real Iced + ISS render demonstrating stroke-width"
+  caption="Real Iced preview for stroke-width"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{svg_tw, tw, SvgScene};
+
+let icon = svg_tw(scene, tw!("size-6 fill-none stroke-zinc-200 stroke-[1.75]"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let icon = svg_tw(scene, IssStyle::new().size(6).fill_none().stroke(palette::ZINC_200).stroke_width(1.75));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `stroke-0 / stroke-1 / stroke-2` | `stroke-width: 0 / 1 / 2;` | `.stroke_0() / .stroke_width(2)` |
+| `stroke-<n>` | `Dynamic numeric stroke width;` | `.stroke_width(1.5)` |
+| `stroke-[3px]` | `Arbitrary pixel stroke width;` | `.stroke_width_px(3)` |
+
+## Behavior Notes
+
+- Accepts both integer scale values (`stroke-2`) and fractional arbitrary strokes (`stroke-[1.5]`).
+
+## Related Utilities
+
+[stroke](/iss/utilities/stroke/) · [fill](/iss/utilities/fill/)

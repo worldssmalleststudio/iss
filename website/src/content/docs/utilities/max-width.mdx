@@ -1,0 +1,58 @@
+---
+title: "max-width"
+description: "Utilities for setting the maximum width constraint of an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for setting the maximum width constraint of an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Sizing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/max-width" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-max-width.webp"
+  alt="Real Iced + ISS render demonstrating max-width"
+  caption="Real Iced preview for max-width"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let article = container(body).tw(tw!("w-full max-w-3xl mx-auto px-6"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().w_full().max_w_3xl().mx_auto().px(6);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `max-w-<n>` | `max-width: calc(var(--spacing) * <n>);` | `.max_w(96)` |
+| `max-w-3xs .. max-w-7xl` | `max-width: 16rem .. 80rem;` | `.max_w_lg() / .max_w_3xl()` |
+| `max-w-none / max-w-full` | `max-width: none / 100%;` | `.max_w_none() / .max_w_full()` |
+| `max-w-min / max-w-max / max-w-fit` | `Intrinsic max-width keywords;` | `.max_w_fit()` |
+| `max-w-[720px]` | `max-width: 720px;` | `.max_w_px(720)` |
+
+## Behavior Notes
+
+- Pairs cleanly with `w-full mx-auto` for readable centered desktop dialogs and articles.
+
+## Related Utilities
+
+[width](/iss/utilities/width/) · [min-width](/iss/utilities/min-width/) · [max-inline-size](/iss/utilities/max-inline-size/)

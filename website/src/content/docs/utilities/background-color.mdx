@@ -1,0 +1,59 @@
+---
+title: "background-color"
+description: "Utilities for controlling the solid background fill color with full Tailwind palette, /alpha, arbitrary hex, and @theme support."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the solid background fill color with full Tailwind palette, /alpha, arbitrary hex, and @theme support.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Backgrounds</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/background-color" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-background-color.webp"
+  alt="Real Iced + ISS render demonstrating background-color"
+  caption="Real Iced preview for background-color"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("p-5 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().p(5).bg(palette::WHITE).dark(|s| s.bg(palette::ZINC_900));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `bg-<color>-<shade>` | `background-color: <palette>;` | `.bg(palette::ZINC_900)` |
+| `bg-blue-600/20` | `Alpha-modified background color;` | `.bg(palette::BLUE_600.alpha(0.2))` |
+| `bg-transparent / inherit / current` | `Keyword background colors;` | `.bg_transparent() / .bg_current()` |
+| `bg-[#0d0f14]` | `Arbitrary hex/rgb/hsl/oklch color;` | `.bg(IssColor::hex(0x0D0F14))` |
+| `bg-(--color-surface)` | `background-color: var(--color-surface);` | `.bg_var("--color-surface")` |
+
+## Behavior Notes
+
+- Runs on the zero-overhead native Iced `Container` fast path when combined with uniform borders and radius.
+- Supports live `@theme` variables and dynamic alpha via `bg-(--color-primary)/20`.
+
+## Related Utilities
+
+[background-image](/iss/utilities/background-image/) · [color](/iss/utilities/color/) · [opacity](/iss/utilities/opacity/)

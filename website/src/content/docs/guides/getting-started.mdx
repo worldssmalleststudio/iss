@@ -1,0 +1,149 @@
+---
+title: Getting Started
+description: Add ISS to a Rust Iced project and style native widgets with compile-time tw!() classes or iss::typed builders.
+---
+
+import { Tabs, TabItem, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Style native Iced widgets with compile-time validated Tailwind CSS v4 utility classes or strongly typed Rust builders over one shared style IR.
+
+## 1. Install ISS
+
+Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iss`. Default features enable both `wgpu` and `tiny-skia` so gradients, masks, filters, and transforms render out of the box.
+
+```toml
+[dependencies]
+iced = "0.13"
+iss = "0.1.0"
+```
+
+## 2. Style a Native Iced Widget
+
+Import `TwExt` and call `.tw(...)` directly on native Iced widgets such as `container`, `text`, `button`, `text_input`, `checkbox`, and `scrollable`. Use `row_tw`, `col_tw`, `flex_tw`, or `grid_tw` for multi-child layouts.
+
+<IssPreview
+  src="getting-started-vault-card.webp"
+  alt="Vault card widget with amber Unlock button rendered directly by Iced and ISS"
+  caption="Real Iced widget rendered through iced_tiny_skia"
+/>
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::{button, container, text};
+use iss::{col_tw, row_tw, tw, TwExt};
+
+#[derive(Clone)]
+enum Message {
+    Unlock,
+}
+
+fn view<'a>() -> iced::Element<'a, Message> {
+    container(row_tw(
+        [
+            col_tw(
+                [
+                    text("Vault").tw(tw!("text-base font-bold text-white")),
+                    text("Encrypted keyring locked").tw(tw!("text-xs text-zinc-400")),
+                ],
+                tw!("gap-0.5"),
+            ),
+            button(text("Unlock").tw(tw!("text-sm font-semibold text-zinc-950")))
+                .on_press(Message::Unlock)
+                .tw(tw!("px-4 py-2 bg-amber-400 hover:bg-amber-300 rounded-lg")),
+        ],
+        tw!("w-full items-center justify-between gap-3"),
+    ))
+    .tw(tw!(
+        "w-full p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg"
+    ))
+}
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iced::widget::{button, container, text};
+use iss::typed::*;
+
+#[derive(Clone)]
+enum Message {
+    Unlock,
+}
+
+fn view<'a>() -> iced::Element<'a, Message> {
+    let card = IssStyle::new()
+        .w_full()
+        .p(5)
+        .bg(palette::ZINC_900)
+        .border()
+        .border_color(palette::ZINC_800)
+        .rounded_2xl()
+        .shadow_lg();
+
+    let unlock = IssStyle::new()
+        .px(4)
+        .py(2)
+        .bg(palette::AMBER_400)
+        .hover(|s| s.bg(palette::AMBER_300))
+        .rounded_lg();
+
+    container(row_tw(
+        [
+            col_tw(
+                [
+                    text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(palette::WHITE)),
+                    text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(palette::ZINC_400)),
+                ],
+                IssStyle::new().gap(0.5),
+            ),
+            button(text("Unlock").tw(IssStyle::new().text_sm().font_semibold().text_color(palette::ZINC_950)))
+                .on_press(Message::Unlock)
+                .tw(unlock),
+        ],
+        IssStyle::new().w_full().items_center().justify_between().gap(3),
+    ))
+    .tw(card)
+}
+```
+  </TabItem>
+</Tabs>
+
+## 3. Compile-Time Validation
+
+`tw!()` parses every utility class during compilation and folds static styles into `.rodata`. Unknown classes or typos fail at compile time with closest-match suggestions.
+
+```rust
+use iss::{tw, TwStyle};
+
+// 8-byte Copy handle backed by static .rodata
+const CARD: TwStyle = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl shadow-md");
+
+// Compile-time error: unknown Tailwind class `bg-banana-500`
+// let bad = tw!("p-4 bg-banana-500");
+```
+
+## Next Steps
+
+<CardGrid>
+  <LinkCard
+    title="Native .tw() Ergonomics"
+    description="Attach styles directly to native widgets or upgrade cleanly to flex_tw and grid_tw."
+    href="/iss/guides/native-tw/"
+  />
+  <LinkCard
+    title="Typed Builders"
+    description="Use iss::typed::* and iss::short::* for full rust-analyzer autocomplete."
+    href="/iss/guides/typed-builders/"
+  />
+  <LinkCard
+    title="Hover, Focus & States"
+    description="Compose interactive states, group/peer combinators, and rendered pseudo-elements."
+    href="/iss/core-concepts/hover-focus-and-other-states/"
+  />
+  <LinkCard
+    title="Browse Utilities"
+    description="Explore every utility section with real Iced renders and reference tables."
+    href="/iss/utilities/"
+  />
+</CardGrid>

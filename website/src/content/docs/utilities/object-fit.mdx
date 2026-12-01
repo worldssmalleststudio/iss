@@ -1,0 +1,57 @@
+---
+title: "object-fit"
+description: "Utilities for controlling how an image or replaced media widget scales to fit its box."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how an image or replaced media widget scales to fit its box.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/object-fit" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-object-fit.webp"
+  alt="Real Iced + ISS render demonstrating object-fit"
+  caption="Real Iced preview for object-fit"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{image_tw, tw};
+
+let thumb = image_tw(handle, tw!("w-48 h-32 object-cover object-center rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let thumb = image_tw(handle, IssStyle::new().w(48).h(32).object_cover().rounded_xl());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `object-contain` | `object-fit: contain;` | `.object_contain()` |
+| `object-cover` | `object-fit: cover;` | `.object_cover()` |
+| `object-fill` | `object-fit: fill;` | `.object_fill()` |
+| `object-none` | `object-fit: none;` | `.object_none()` |
+| `object-scale-down` | `object-fit: scale-down;` | `.object_scale_down()` |
+
+## Behavior Notes
+
+- Use `image_tw(handle, style)` for full CSS `object-fit` + `object-position` cropping with rounded clip support.
+
+## Related Utilities
+
+[object-position](/iss/utilities/object-position/) · [aspect-ratio](/iss/utilities/aspect-ratio/) · [overflow](/iss/utilities/overflow/)

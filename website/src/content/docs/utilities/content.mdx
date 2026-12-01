@@ -1,0 +1,57 @@
+---
+title: "content"
+description: "Utilities for setting generated text inside before: and after: pseudo-elements."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for setting generated text inside before: and after: pseudo-elements.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/content" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-content.webp"
+  alt="Real Iced + ISS render demonstrating content"
+  caption="Real Iced preview for content"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let required = text("Email").tw(tw!("text-sm text-zinc-100 after:content-['*'] after:ml-1 after:text-rose-400"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().text_sm().after(|s| s.content("*").ml(1).text_color(palette::ROSE_400));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `content-none` | `content: none;` | `.content_none()` |
+| `content-['']` | `content: "";` | `.content("")` |
+| `content-['*']` | `content: "*";` | `.content("*")` |
+| `content-['NEW']` | `content: "NEW";` | `.content("NEW")` |
+
+## Behavior Notes
+
+- In Tailwind CSS v4 (and ISS), `before:` and `after:` automatically default to `content: ""` when you style them without an explicit `content-[...]` class.
+
+## Related Utilities
+
+[list-style-type](/iss/utilities/list-style-type/) · [position](/iss/utilities/position/)

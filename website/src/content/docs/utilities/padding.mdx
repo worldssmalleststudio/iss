@@ -1,0 +1,59 @@
+---
+title: "padding"
+description: "Utilities for controlling physical and logical inner spacing of an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling physical and logical inner spacing of an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Spacing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/padding" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating padding"
+  frames={[{"label": "p-2", "src": "padding-p2.webp", "twClass": "p-2", "typedCall": ".p(2)"}, {"label": "p-4", "src": "padding-p4.webp", "twClass": "p-4", "typedCall": ".p(4)"}, {"label": "p-6", "src": "padding-p6.webp", "twClass": "p-6", "typedCall": ".p(6)"}, {"label": "p-8", "src": "padding-p8.webp", "twClass": "p-8", "typedCall": ".p(8)"}, {"label": "px-8 py-3", "src": "padding-sides.webp", "twClass": "px-8 py-3", "typedCall": ".px(8).py(3)"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("p-5 md:p-6 bg-zinc-900 rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().p(5).md(|s| s.p(6)).bg(palette::ZINC_900);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `p-<n> / px-<n> / py-<n>` | `padding / padding-inline / padding-block;` | `.p(4) / .px(4) / .py(2)` |
+| `pt-<n> / pr-<n> / pb-<n> / pl-<n>` | `padding-top / right / bottom / left;` | `.pt(2) / .pr(3) / .pb(2) / .pl(3)` |
+| `ps-<n> / pe-<n>` | `padding-inline-start / padding-inline-end;` | `.ps(4) / .pe(2)` |
+| `p-[18px] / px-[1.5rem]` | `Arbitrary pixel or rem padding;` | `.p_px(18)` |
+| `p-(--spacing-card)` | `padding: var(--spacing-card);` | `.p_var("--spacing-card")` |
+
+## Behavior Notes
+
+- Uses Tailwind v4 dynamic spacing scale (`1 unit = 4px`, including decimals like `py-1.5` = 6px).
+- `ps-*` and `pe-*` flip cleanly under `dir_rtl(...)`.
+- Runs on the zero-overhead native Iced `Container` fast path when combined with basic colors and borders.
+
+## Related Utilities
+
+[margin](/iss/utilities/margin/) · [gap](/iss/utilities/gap/) · [box-sizing](/iss/utilities/box-sizing/)

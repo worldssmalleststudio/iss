@@ -1,0 +1,58 @@
+---
+title: "font-family"
+description: "Utilities for controlling the font family stack applied to Iced text widgets."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the font family stack applied to Iced text widgets.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/font-family" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-font-family.webp"
+  alt="Real Iced + ISS render demonstrating font-family"
+  caption="Real Iced preview for font-family"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let code = text("cargo test").tw(tw!("font-mono text-xs text-sky-300"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().font_mono().text_xs().text_color(palette::SKY_300);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `font-sans` | `font-family: var(--font-sans);` | `.font_sans()` |
+| `font-serif` | `font-family: var(--font-serif);` | `.font_serif()` |
+| `font-mono` | `font-family: var(--font-mono);` | `.font_mono()` |
+| `font-['Inter']` | `font-family: 'Inter';` | `.font_family_custom("Inter")` |
+| `font-(--font-display)` | `font-family: var(--font-display);` | `.font_var("--font-display")` |
+
+## Behavior Notes
+
+- Resolves directly to native Iced `Font::family` on the fast path, and supports live `@theme` tokens via `font-(--font-*)`.
+
+## Related Utilities
+
+[font-size](/iss/utilities/font-size/) · [font-weight](/iss/utilities/font-weight/) · [font-style](/iss/utilities/font-style/)

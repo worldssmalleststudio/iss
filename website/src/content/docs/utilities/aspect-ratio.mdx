@@ -1,0 +1,64 @@
+---
+title: "aspect-ratio"
+description: "Utilities for controlling the aspect ratio of a widget box during Iced layout."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the aspect ratio of a widget box during Iced layout.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/aspect-ratio" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-aspect-ratio.webp"
+  alt="Real Iced + ISS render demonstrating aspect-ratio"
+  caption="Real Iced preview for aspect-ratio"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let preview = container(content)
+    .tw(tw!("w-full aspect-video rounded-xl overflow-hidden bg-zinc-900"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new()
+    .w_full()
+    .aspect_video()
+    .rounded_xl()
+    .bg(palette::ZINC_900);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `aspect-square` | `aspect-ratio: 1 / 1;` | `.aspect_square()` |
+| `aspect-video` | `aspect-ratio: 16 / 9;` | `.aspect_video()` |
+| `aspect-auto` | `aspect-ratio: auto;` | `.aspect_auto()` |
+| `aspect-<w>/<h>` | `aspect-ratio: <w> / <h>;` | `.aspect_ratio(4, 3)` |
+| `aspect-[3/2]` | `aspect-ratio: 3 / 2;` | `.aspect_ratio(3, 2)` |
+
+## Behavior Notes
+
+- Handled by `IssAspectRatio` when an explicit ratio is set, preserving exact width-to-height proportions.
+- Supports responsive and container variants such as `aspect-square md:aspect-video @sm:aspect-4/3`.
+
+## Related Utilities
+
+[width](/iss/utilities/width/) · [height](/iss/utilities/height/) · [object-fit](/iss/utilities/object-fit/)

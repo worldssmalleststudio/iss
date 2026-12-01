@@ -1,0 +1,57 @@
+---
+title: "scroll-margin"
+description: "Utilities for setting scroll snap margin offsets around child snap targets."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for setting scroll snap margin offsets around child snap targets.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/scroll-margin" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-scroll-margin.webp"
+  alt="Real Iced + ISS render demonstrating scroll-margin"
+  caption="Real Iced preview for scroll-margin"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let section = container(body).tw(tw!("scroll-mt-16 snap-start p-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().scroll_mt(16).snap_start().p(4);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `scroll-m-<n> / scroll-mx-<n> / scroll-my-<n>` | `scroll-margin offsets;` | `.scroll_m(4) / .scroll_mx(2)` |
+| `scroll-mt / mr / mb / ml-<n>` | `Per-side scroll margins;` | `.scroll_mt(6)` |
+| `scroll-ms-<n> / scroll-me-<n>` | `Logical inline scroll margins;` | `.scroll_ms(4) / .scroll_me(4)` |
+| `-scroll-m-2 / scroll-m-[12px]` | `Negative and arbitrary scroll margins;` | `.scroll_m_px(12)` |
+
+## Behavior Notes
+
+- Q2-compacted inside the 40-byte `ColdInteractivity` slab; logical `scroll-ms/me-*` flip in RTL.
+
+## Related Utilities
+
+[scroll-padding](/iss/utilities/scroll-padding/) · [scroll-snap-align](/iss/utilities/scroll-snap-align/) · [margin](/iss/utilities/margin/)

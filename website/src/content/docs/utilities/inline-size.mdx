@@ -1,0 +1,58 @@
+---
+title: "inline-size"
+description: "Logical sizing utilities for controlling the inline-axis dimension of an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Logical sizing utilities for controlling the inline-axis dimension of an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Sizing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/inline-size" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-inline-size.webp"
+  alt="Real Iced + ISS render demonstrating inline-size"
+  caption="Real Iced preview for inline-size"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("inline-full max-inline-md p-4 bg-zinc-900 rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().inline_full().max_inline_md().p(4);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `inline-<n>` | `inline-size: calc(var(--spacing) * <n>);` | `.inline_u(64)` |
+| `inline-1/2 / inline-full` | `inline-size: 50% / 100%;` | `.inline_frac(1, 2) / .inline_full()` |
+| `inline-auto / inline-fit` | `inline-size: auto / fit-content;` | `.inline_auto() / .inline_fit()` |
+| `inline-3xs .. inline-7xl` | `Container scale inline widths;` | `.inline_sm()` |
+| `inline-[240px]` | `inline-size: 240px;` | `.inline_px(240)` |
+
+## Behavior Notes
+
+- Maps to physical horizontal width in horizontal writing modes, matching Tailwind CSS v4 logical sizing.
+
+## Related Utilities
+
+[width](/iss/utilities/width/) · [min-inline-size](/iss/utilities/min-inline-size/) · [max-inline-size](/iss/utilities/max-inline-size/) · [block-size](/iss/utilities/block-size/)

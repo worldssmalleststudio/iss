@@ -1,0 +1,61 @@
+---
+title: "display"
+description: "Utilities for controlling the display box type and layout participation of an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the display box type and layout participation of an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/display" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-display.webp"
+  alt="Real Iced + ISS render demonstrating display"
+  caption="Real Iced preview for display"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let mobile_only = container(menu).tw(tw!("block md:hidden"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().block().md(|s| s.hidden());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `block` | `display: block;` | `.block()` |
+| `inline-block` | `display: inline-block;` | `.inline_block()` |
+| `inline` | `display: inline;` | `.inline()` |
+| `flex / inline-flex` | `display: flex / inline-flex;` | `.flex() / .inline_flex()` |
+| `grid / inline-grid` | `display: grid / inline-grid;` | `.grid() / .inline_grid()` |
+| `contents` | `display: contents;` | `.contents()` |
+| `hidden` | `display: none;` | `.hidden()` |
+
+## Behavior Notes
+
+- `hidden` emits zero layout size via `IssHidden`; contrast with `invisible` which preserves layout space.
+- Combine with viewport or container queries (`hidden @sm:flex`) to toggle panels dynamically.
+
+## Related Utilities
+
+[visibility](/iss/utilities/visibility/) · [flex-direction](/iss/utilities/flex-direction/) · [grid-template-columns](/iss/utilities/grid-template-columns/)

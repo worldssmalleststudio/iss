@@ -1,0 +1,58 @@
+---
+title: "accent-color"
+description: "Utilities for styling the accent fill color of native checkboxes and form controls."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for styling the accent fill color of native checkboxes and form controls.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/accent-color" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-accent-color.webp"
+  alt="Real Iced + ISS render demonstrating accent-color"
+  caption="Real Iced preview for accent-color"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::checkbox;
+use iss::{tw, TwExt};
+
+let toggle = checkbox("Enable sync", state.sync)
+    .on_toggle(Message::ToggleSync)
+    .tw(tw!("accent-blue-500 text-sm text-zinc-100"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().accent(palette::BLUE_500);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `accent-<color>-<shade>` | `accent-color: <palette>;` | `.accent(palette::BLUE_500)` |
+| `accent-auto / inherit / current / transparent` | `Keyword accent colors;` | `.accent_auto()` |
+| `accent-[#2563eb] / accent-(--color-primary)` | `Arbitrary and @theme accents;` | `.accent_var("--color-primary")` |
+
+## Behavior Notes
+
+- Wired directly into native `checkbox(...).tw(...)` and `checkbox_tw`.
+
+## Related Utilities
+
+[appearance](/iss/utilities/appearance/) · [caret-color](/iss/utilities/caret-color/) · [color-scheme](/iss/utilities/color-scheme/)

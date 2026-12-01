@@ -1,0 +1,56 @@
+---
+title: "grayscale"
+description: "Utilities for desaturating an element using the W3C Rec.709 grayscale color matrix."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for desaturating an element using the W3C Rec.709 grayscale color matrix.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/filter-grayscale" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-filter-grayscale.webp"
+  alt="Real Iced + ISS render demonstrating grayscale"
+  caption="Real Iced preview for grayscale"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let avatar = container(img).tw(tw!("grayscale hover:grayscale-0 rounded-full overflow-hidden"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().grayscale().hover(|s| s.grayscale_0());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `grayscale` | `filter: grayscale(100%);` | `.grayscale()` |
+| `grayscale-0` | `filter: grayscale(0%);` | `.grayscale_0()` |
+| `grayscale-50 / grayscale-[0.75]` | `Partial desaturation;` | `.grayscale_pct(50.0)` |
+
+## Behavior Notes
+
+- Fuses cleanly with other element color-matrix filters with zero extra passes.
+
+## Related Utilities
+
+[sepia](/iss/utilities/filter-sepia/) · [saturate](/iss/utilities/filter-saturate/) · [backdrop-grayscale](/iss/utilities/backdrop-filter-grayscale/)

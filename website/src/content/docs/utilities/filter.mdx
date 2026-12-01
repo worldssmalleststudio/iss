@@ -1,0 +1,56 @@
+---
+title: "filter"
+description: "Utilities for enabling, resetting, or passing arbitrary CSS filter pipelines on an element subtree."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for enabling, resetting, or passing arbitrary CSS filter pipelines on an element subtree.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/filter" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-filter.webp"
+  alt="Real Iced + ISS render demonstrating filter"
+  caption="Real Iced preview for filter"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let img = container(art).tw(tw!("blur-xs grayscale hover:filter-none rounded-xl overflow-hidden"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().blur_xs().grayscale().hover(|s| s.filter_none());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `filter-none` | `filter: none;` | `.filter_none()` |
+| `filter-[blur(4px)_contrast(120%)]` | `Arbitrary filter pipeline;` | `.filter_raw("blur(4px) contrast(120%)")` |
+
+## Behavior Notes
+
+- Compose individual filter classes (`blur-*`, `brightness-*`, `contrast-*`, `drop-shadow-*`) or clear them in a variant with `hover:filter-none`.
+- Requires the default `tiny-skia` feature for offscreen raster filtering.
+
+## Related Utilities
+
+[blur](/iss/utilities/filter-blur/) · [brightness](/iss/utilities/filter-brightness/) · [backdrop-filter](/iss/utilities/backdrop-filter/)

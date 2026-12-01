@@ -1,0 +1,58 @@
+---
+title: "border-color"
+description: "Utilities for controlling uniform, per-side, logical border colors, and divider colors."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling uniform, per-side, logical border colors, and divider colors.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Borders</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/border-color" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-border-color.webp"
+  alt="Real Iced + ISS render demonstrating border-color"
+  caption="Real Iced preview for border-color"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let panel = container(body).tw(tw!("p-4 border border-zinc-200 dark:border-zinc-800 hover:border-blue-500 rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().border().border_color(palette::ZINC_800).hover(|s| s.border_color(palette::BLUE_500));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `border-<color>-<shade>` | `border-color: <palette>;` | `.border_color(palette::ZINC_800)` |
+| `border-t-* / r-* / b-* / l-* / x-* / y-*` | `Per-side border colors;` | `.border_t_color(palette::BLUE_500)` |
+| `border-s-* / border-e-*` | `Logical inline border colors;` | `.border_s_color(palette::SKY_500)` |
+| `divide-<color>-<shade>` | `Divider stroke color;` | `.divide_color(palette::ZINC_800)` |
+| `border-white/15 / border-(--color-border)` | `Alpha modifier and @theme tokens;` | `.border_color_var("--color-border")` |
+
+## Behavior Notes
+
+- Defaults to Tailwind v4 `currentColor` behavior when `border` is specified without an explicit color.
+
+## Related Utilities
+
+[border-width](/iss/utilities/border-width/) · [border-style](/iss/utilities/border-style/) · [outline-color](/iss/utilities/outline-color/)

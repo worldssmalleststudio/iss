@@ -1,0 +1,57 @@
+---
+title: "line-clamp"
+description: "Utilities for clamping a paragraph to a fixed maximum number of lines with trailing ellipsis."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for clamping a paragraph to a fixed maximum number of lines with trailing ellipsis.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/line-clamp" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-line-clamp.webp"
+  alt="Real Iced + ISS render demonstrating line-clamp"
+  caption="Real Iced preview for line-clamp"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let snippet = text(description).tw(tw!("text-sm text-zinc-400 line-clamp-2"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().text_sm().line_clamp(2);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `line-clamp-1 .. line-clamp-6` | `Clamp to 1 .. 6 visible lines;` | `.line_clamp(2)` |
+| `line-clamp-<n> / line-clamp-[8]` | `Clamp to arbitrary line count;` | `.line_clamp(8)` |
+| `line-clamp-none` | `Remove line clamping;` | `.line_clamp_none()` |
+
+## Behavior Notes
+
+- Rendered by `IssText` with ellipsis truncation on the final visible line.
+- Reset on wider screens with `line-clamp-2 md:line-clamp-none`.
+
+## Related Utilities
+
+[text-overflow](/iss/utilities/text-overflow/) · [white-space](/iss/utilities/white-space/) · [line-height](/iss/utilities/line-height/)

@@ -1,0 +1,59 @@
+---
+title: "color"
+description: "Utilities for controlling the foreground text color with full Tailwind palette, opacity, and @theme support."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the foreground text color with full Tailwind palette, opacity, and @theme support.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/color" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-color.webp"
+  alt="Real Iced + ISS render demonstrating color"
+  caption="Real Iced preview for color"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let title = text("ISS Docs").tw(tw!("text-lg font-bold text-zinc-900 dark:text-white"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().text_color(palette::ZINC_900).dark(|s| s.text_color(palette::WHITE));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `text-<color>-<shade>` | `color: <palette>;` | `.text_color(palette::SKY_400)` |
+| `text-white / text-black` | `color: #ffffff / #000000;` | `.text_color(palette::WHITE)` |
+| `text-sky-400/80` | `Alpha-modified text color;` | `.text_color(palette::SKY_400.alpha(0.8))` |
+| `text-inherit / current / transparent` | `Keyword text colors;` | `.text_inherit() / .text_current()` |
+| `text-[#38bdf8]` | `Arbitrary hex/rgb color;` | `.text_color(IssColor::hex(0x38BDF8))` |
+| `text-(--color-fg)` | `color: var(--color-fg);` | `.text_color_var("--color-fg")` |
+
+## Behavior Notes
+
+- Supports all 22 Tailwind CSS v4 color families (50..950), `/alpha` modifiers, and live `@theme` variables.
+
+## Related Utilities
+
+[background-color](/iss/utilities/background-color/) · [text-decoration-color](/iss/utilities/text-decoration-color/) · [caret-color](/iss/utilities/caret-color/)

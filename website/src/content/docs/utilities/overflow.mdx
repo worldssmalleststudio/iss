@@ -1,0 +1,60 @@
+---
+title: "overflow"
+description: "Utilities for controlling how content that exceeds an element's box is clipped or scrolled."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how content that exceeds an element's box is clipped or scrolled.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/overflow" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-overflow.webp"
+  alt="Real Iced + ISS render demonstrating overflow"
+  caption="Real Iced preview for overflow"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let pane = container(body).tw(tw!("h-64 overflow-y-auto overflow-x-hidden rounded-xl border border-zinc-800"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().h(64).overflow_y_auto().overflow_x_hidden().rounded_xl();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `overflow-auto` | `overflow: auto;` | `.overflow_auto()` |
+| `overflow-hidden` | `overflow: hidden;` | `.overflow_hidden()` |
+| `overflow-clip` | `overflow: clip;` | `.overflow_clip()` |
+| `overflow-visible` | `overflow: visible;` | `.overflow_visible()` |
+| `overflow-scroll` | `overflow: scroll;` | `.overflow_scroll()` |
+| `overflow-x-* / overflow-y-*` | `overflow-x / overflow-y: ...;` | `.overflow_x_auto() / .overflow_y_auto()` |
+
+## Behavior Notes
+
+- `overflow-hidden` with `rounded-*` applies true rounded corner clipping via `IssRoundedClip`.
+- `overflow-y-auto` and `overflow-x-auto` automatically attach Iced scrollbars styled by `scrollbar-*` utilities.
+
+## Related Utilities
+
+[overscroll-behavior](/iss/utilities/overscroll-behavior/) · [scrollbar-width](/iss/utilities/scrollbar-width/) · [scrollbar-color](/iss/utilities/scrollbar-color/) · [border-radius](/iss/utilities/border-radius/)

@@ -1,0 +1,59 @@
+---
+title: "background-clip"
+description: "Utilities for controlling the bounding box to which a background color or gradient is clipped, including gradient text."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the bounding box to which a background color or gradient is clipped, including gradient text.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Backgrounds</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/background-clip" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-background-clip.webp"
+  alt="Real Iced + ISS render demonstrating background-clip"
+  caption="Real Iced preview for background-clip"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let headline = text("Iced Style Sheet").tw(tw!(
+    "text-3xl font-extrabold bg-linear-to-r from-blue-400 to-cyan-300 bg-clip-text text-transparent"
+));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().text_3xl().font_extrabold().bg_linear_to_r().from_color(palette::BLUE_400).to_color(palette::CYAN_300).bg_clip_text();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `bg-clip-border` | `background-clip: border-box;` | `.bg_clip_border()` |
+| `bg-clip-padding` | `background-clip: padding-box;` | `.bg_clip_padding()` |
+| `bg-clip-content` | `background-clip: content-box;` | `.bg_clip_content()` |
+| `bg-clip-text` | `background-clip: text;` | `.bg_clip_text()` |
+
+## Behavior Notes
+
+- `bg-clip-text` with `text-transparent` renders true gradient-filled typography in `IssText`.
+
+## Related Utilities
+
+[background-image](/iss/utilities/background-image/) · [background-origin](/iss/utilities/background-origin/) · [color](/iss/utilities/color/)

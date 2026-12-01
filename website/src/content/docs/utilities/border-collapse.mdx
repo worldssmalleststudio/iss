@@ -1,0 +1,57 @@
+---
+title: "border-collapse"
+description: "Utilities for controlling whether adjacent table cell borders merge into shared seams or stay separate."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whether adjacent table cell borders merge into shared seams or stay separate.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Tables</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/border-collapse" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-border-collapse.webp"
+  alt="Real Iced + ISS render demonstrating border-collapse"
+  caption="Real Iced preview for border-collapse"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{table_tw, table_row_tw, table_cell_tw, tw};
+
+let tbl = table_tw(
+    [table_row_tw([table_cell_tw(a, tw!("border border-zinc-700 p-2"))], tw!(""))],
+    tw!("w-full table-fixed border-collapse"),
+);
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().w_full().table_fixed().border_collapse();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `border-collapse` | `border-collapse: collapse;` | `.border_collapse()` |
+| `border-separate` | `border-collapse: separate;` | `.border_separate()` |
+
+## Behavior Notes
+
+- `IssTable` implements CSS 2.1 Section 17.6.2.1 border conflict resolution and crisp 1x shared collapsed seams.
+
+## Related Utilities
+
+[border-spacing](/iss/utilities/border-spacing/) · [table-layout](/iss/utilities/table-layout/) · [caption-side](/iss/utilities/caption-side/)

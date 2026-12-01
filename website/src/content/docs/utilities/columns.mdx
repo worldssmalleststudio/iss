@@ -1,0 +1,57 @@
+---
+title: "columns"
+description: "Utilities for laying out children into multi-column masonry flows with fixed counts or ideal column widths."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for laying out children into multi-column masonry flows with fixed counts or ideal column widths.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/columns" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-columns.webp"
+  alt="Real Iced + ISS render demonstrating columns"
+  caption="Real Iced preview for columns"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{columns_tw, tw};
+
+let masonry = columns_tw(cards, tw!("columns-3 gap-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let masonry = columns_tw(cards, IssStyle::new().columns(3).gap(4));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `columns-1 .. columns-12` | `columns: 1 .. 12;` | `.columns(3)` |
+| `columns-auto` | `columns: auto;` | `.columns_auto()` |
+| `columns-3xs .. columns-7xl` | `columns: 16rem .. 80rem;` | `.columns_xs()` |
+| `columns-[140px]` | `columns: 140px;` | `.columns_width(140)` |
+
+## Behavior Notes
+
+- Use `columns_tw(children, style)` so ISS can measure and balance child heights across tracks.
+- Combine with `gap-*`, `break-inside-avoid-column`, and responsive prefixes like `columns-1 md:columns-3`.
+
+## Related Utilities
+
+[break-after](/iss/utilities/break-after/) · [break-before](/iss/utilities/break-before/) · [break-inside](/iss/utilities/break-inside/) · [gap](/iss/utilities/gap/)

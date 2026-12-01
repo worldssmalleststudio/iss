@@ -1,0 +1,56 @@
+---
+title: "scroll-snap-type"
+description: "Utilities for configuring scroll snapping axes and strictness on a scroll container."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for configuring scroll snapping axes and strictness on a scroll container.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/scroll-snap-type" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-scroll-snap-type.webp"
+  alt="Real Iced + ISS render demonstrating scroll-snap-type"
+  caption="Real Iced preview for scroll-snap-type"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{scroll_box_tw, tw};
+
+let strip = scroll_box_tw(cards, tw!("w-full overflow-x-auto snap-x snap-mandatory scroll-px-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().w_full().overflow_x_auto().snap_x().snap_mandatory();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `snap-none` | `scroll-snap-type: none;` | `.snap_none()` |
+| `snap-x / snap-y / snap-both` | `Snap axis;` | `.snap_x() / .snap_y() / .snap_both()` |
+| `snap-mandatory` | `Strict snapping to nearest target;` | `.snap_mandatory()` |
+| `snap-proximity` | `Proximity snapping (default);` | `.snap_proximity()` |
+
+## Behavior Notes
+
+- Composes order-independently (`snap-mandatory snap-x` and `snap-x snap-mandatory` produce identical IR).
+
+## Related Utilities
+
+[scroll-snap-align](/iss/utilities/scroll-snap-align/) · [scroll-snap-stop](/iss/utilities/scroll-snap-stop/) · [scroll-padding](/iss/utilities/scroll-padding/)

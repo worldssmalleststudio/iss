@@ -1,0 +1,56 @@
+---
+title: "outline-width"
+description: "Utilities for painting focus rings and outlines outside the border box with zero layout shift."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for painting focus rings and outlines outside the border box with zero layout shift.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Borders</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/outline-width" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-outline-width.webp"
+  alt="Real Iced + ISS render demonstrating outline-width"
+  caption="Real Iced preview for outline-width"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::button;
+use iss::{tw, TwExt};
+
+let btn = button(label).on_press(Msg::Go).tw(tw!("px-4 py-2 rounded-lg focus-visible:outline-2 focus-visible:outline-blue-500 focus-visible:outline-offset-2"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().focus_visible(|s| s.outline_2().outline_color(palette::BLUE_500).outline_offset_2());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `outline / outline-1` | `outline-width: 1px;` | `.outline() / .outline_1()` |
+| `outline-0 / 2 / 4 / 8` | `outline-width: 0 / 2px / 4px / 8px;` | `.outline_2()` |
+| `outline-[3px]` | `outline-width: 3px;` | `.outline_w(3)` |
+
+## Behavior Notes
+
+- Outlines never alter widget box geometry or shift neighboring elements during layout.
+
+## Related Utilities
+
+[outline-color](/iss/utilities/outline-color/) · [outline-style](/iss/utilities/outline-style/) · [outline-offset](/iss/utilities/outline-offset/) · [border-width](/iss/utilities/border-width/)

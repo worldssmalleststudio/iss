@@ -1,0 +1,55 @@
+---
+title: "opacity"
+description: "Utilities for controlling whole-subtree alpha compositing opacity from 0 to 100."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whole-subtree alpha compositing opacity from 0 to 100.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/opacity" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating opacity"
+  frames={[{"label": "opacity-25", "src": "opacity-25.webp", "twClass": "opacity-25", "typedCall": ".opacity(0.25)"}, {"label": "opacity-50", "src": "opacity-50.webp", "twClass": "opacity-50", "typedCall": ".opacity(0.50)"}, {"label": "opacity-75", "src": "opacity-75.webp", "twClass": "opacity-75", "typedCall": ".opacity(0.75)"}, {"label": "opacity-100", "src": "opacity-100.webp", "twClass": "opacity-100", "typedCall": ".opacity(1.0)"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::button;
+use iss::{tw, TwExt};
+
+let btn = button(label).tw(tw!("px-4 py-2 bg-blue-600 rounded-lg disabled:opacity-50"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().disabled(|s| s.opacity(50));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `opacity-0 .. opacity-100` | `opacity: 0 .. 1 (dynamic integer %);` | `.opacity(50)` |
+| `opacity-[0.85]` | `opacity: 0.85;` | `.opacity_f32(0.85)` |
+
+## Behavior Notes
+
+- Performs true offscreen subtree alpha compositing (not naive per-child alpha) so overlapping children blend identically to CSS.
+- `opacity-0` takes an early-out skip path on `wgpu`.
+
+## Related Utilities
+
+[visibility](/iss/utilities/visibility/) · [background-color](/iss/utilities/background-color/) · [backdrop-opacity](/iss/utilities/backdrop-filter-opacity/)

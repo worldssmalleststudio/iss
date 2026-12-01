@@ -1,0 +1,57 @@
+---
+title: "mask-composite"
+description: "Utilities for controlling how multiple mask layers combine via Porter-Duff compositing operations."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how multiple mask layers combine via Porter-Duff compositing operations.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/mask-composite" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-mask-composite.webp"
+  alt="Real Iced + ISS render demonstrating mask-composite"
+  caption="Real Iced preview for mask-composite"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let masked = container(body).tw(tw!("mask-x-from-80% mask-y-from-80% mask-intersect"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().mask_x_from_pct(80.0).mask_y_from_pct(80.0).mask_intersect();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `mask-add` | `mask-composite: add;` | `.mask_add()` |
+| `mask-subtract` | `mask-composite: subtract;` | `.mask_subtract()` |
+| `mask-intersect` | `mask-composite: intersect;` | `.mask_intersect()` |
+| `mask-exclude` | `mask-composite: exclude;` | `.mask_exclude()` |
+
+## Behavior Notes
+
+- Allows combining edge fade masks (e.g. horizontal and vertical fades simultaneously) cleanly.
+
+## Related Utilities
+
+[mask-image](/iss/utilities/mask-image/) · [mask-mode](/iss/utilities/mask-mode/) · [mask-clip](/iss/utilities/mask-clip/)

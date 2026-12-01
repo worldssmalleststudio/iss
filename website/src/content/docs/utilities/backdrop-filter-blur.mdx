@@ -1,0 +1,64 @@
+---
+title: "backdrop-blur"
+description: "Utilities for blurring pixels behind translucent frosted-glass cards, popovers, and sidebars."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for blurring pixels behind translucent frosted-glass cards, popovers, and sidebars.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/backdrop-filter-blur" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating backdrop-blur"
+  frames={[{"label": "none", "src": "backdrop-blur-none.webp", "twClass": "backdrop-blur-none", "typedCall": ".backdrop_blur_none()"}, {"label": "sm", "src": "backdrop-blur-sm.webp", "twClass": "backdrop-blur-sm", "typedCall": ".backdrop_blur_sm()"}, {"label": "md", "src": "backdrop-blur-md.webp", "twClass": "backdrop-blur-md", "typedCall": ".backdrop_blur_md()"}, {"label": "xl", "src": "backdrop-blur-xl.webp", "twClass": "backdrop-blur-xl", "typedCall": ".backdrop_blur_xl()"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let sheet = container(body).tw(tw!(
+    "p-5 bg-zinc-900/65 border border-white/15 rounded-2xl backdrop-blur-lg backdrop-saturate-150"
+));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new()
+    .p(5)
+    .bg(palette::ZINC_900.alpha(0.65))
+    .rounded_2xl()
+    .backdrop_blur_lg()
+    .backdrop_saturate(150);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `backdrop-blur-none` | `backdrop-filter: blur(0);` | `.backdrop_blur_none()` |
+| `backdrop-blur-xs / sm / md / lg` | `backdrop-filter: blur(4px / 8px / 12px / 16px);` | `.backdrop_blur_md()` |
+| `backdrop-blur-xl / 2xl / 3xl` | `backdrop-filter: blur(24px / 40px / 64px);` | `.backdrop_blur_xl()` |
+| `backdrop-blur-[10px]` | `backdrop-filter: blur(10px);` | `.backdrop_blur_px(10)` |
+
+## Behavior Notes
+
+- Uses Blink-faithful pixel-snapped mirror-edge Gaussian blur so glass edges never suffer dark vignette bleed.
+- Pair with translucent `bg-*/alpha` (e.g. `bg-zinc-900/60`) so the blurred backdrop shows through.
+
+## Related Utilities
+
+[backdrop-filter](/iss/utilities/backdrop-filter/) · [backdrop-saturate](/iss/utilities/backdrop-filter-saturate/) · [backdrop-brightness](/iss/utilities/backdrop-filter-brightness/) · [blur](/iss/utilities/filter-blur/)

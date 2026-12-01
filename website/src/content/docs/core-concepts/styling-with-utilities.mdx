@@ -1,0 +1,69 @@
+---
+title: Styling with Utilities
+description: Compile-time tw!() validation, arbitrary values, calc(), /alpha color opacity, and trailing ! important modifiers.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+Compose native Iced interfaces from atomic Tailwind CSS v4 classes. Every `tw!()` call validates class names, arbitrary expressions, and variant chains at compile time.
+
+## Compile-Time Validation & Typo Diagnostics
+
+The `tw!()` proc-macro runs the exact same parser used by `iss-core` during compilation. Misspelled utilities fail fast with closest-match suggestions.
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::tw;
+
+// Valid Tailwind CSS v4 utility string -> static 8-byte TwStyle handle
+let card = tw!("p-5 bg-zinc-900/90 border border-zinc-800 rounded-2xl shadow-lg");
+
+// Compile-time error with closest-match suggestion:
+// let typo = tw!("p-4 bg-banana-500");
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let card = IssStyle::new()
+    .p(5)
+    .bg(palette::ZINC_900.alpha(0.9))
+    .border()
+    .border_color(palette::ZINC_800)
+    .rounded_2xl()
+    .shadow_lg();
+```
+  </TabItem>
+</Tabs>
+
+## Arbitrary Values, `calc()`, and Custom Properties
+
+| Feature | `tw!()` Syntax | Meaning in ISS |
+| --- | --- | --- |
+| Arbitrary lengths | `w-[280px]`, `p-[1.25rem]`, `top-[12%]` | Exact pixel, rem (16px base), or percentage value |
+| CSS `calc()` | `w-[calc(100%-32px)]`, `h-[calc(50%+8px)]` | Evaluated cleanly during Iced layout measurement |
+| Arbitrary colors | `bg-[#0f172a]`, `text-[rgb(56,189,248)]` | Parsed at compile time into packed RGBA `IssColor` |
+| Opacity modifier | `bg-violet-500/20`, `border-white/15`, `text-[#c4b5fd]/80` | Scales alpha channel cleanly with zero extra allocations |
+| Type disambiguation | `bg-[length:200px_100px]`, `bg-[position:20%_40%]` | Tailwind v4 hint syntax for ambiguous property types |
+| Important modifier | `p-6!`, `bg-rose-500!`, `hover:text-white!` | Tailwind v4 trailing `!` overrides base cascade rules |
+
+## Mixing `tw!()` with Typed Builders
+
+Static `TwStyle` handles and owned `IssStyle` builders both implement `IntoIss` and pass into any `.tw(...)` call or layout helper:
+
+```rust
+use iced::widget::{container, text};
+use iss::typed::*;
+
+let header = container(text("Inspector").tw(tw!("text-sm font-semibold text-white")))
+    .tw(
+        IssStyle::new()
+            .px(4)
+            .py(3)
+            .bg(palette::ZINC_900)
+            .border_b()
+            .border_color(palette::ZINC_800),
+    );
+```

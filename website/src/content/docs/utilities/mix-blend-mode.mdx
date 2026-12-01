@@ -1,0 +1,60 @@
+---
+title: "mix-blend-mode"
+description: "Utilities for controlling how an element composites against the backdrop behind it using all 18 CSS blend modes."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how an element composites against the backdrop behind it using all 18 CSS blend modes.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/mix-blend-mode" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-mix-blend-mode.webp"
+  alt="Real Iced + ISS render demonstrating mix-blend-mode"
+  caption="Real Iced preview for mix-blend-mode"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let orb = container(inner).tw(tw!("size-24 rounded-full bg-cyan-400 mix-blend-screen"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().size(24).rounded_full().bg(palette::CYAN_400).mix_blend_screen();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `mix-blend-normal` | `mix-blend-mode: normal;` | `.mix_blend_normal()` |
+| `mix-blend-multiply / screen / overlay` | `Standard photographic blend modes;` | `.mix_blend_multiply() / .mix_blend_screen()` |
+| `mix-blend-darken / lighten / color-dodge / color-burn` | `Contrast and tonal blend modes;` | `.mix_blend_overlay()` |
+| `mix-blend-hard-light / soft-light / difference / exclusion` | `Lighting and inversion blend modes;` | `.mix_blend_difference()` |
+| `mix-blend-hue / saturation / color / luminosity` | `HSL non-separable blend modes;` | `.mix_blend_luminosity()` |
+| `mix-blend-plus-darker / plus-lighter` | `CSS Compositing L2 additive modes;` | `.mix_blend_plus_lighter()` |
+
+## Behavior Notes
+
+- Wrap parent layers in `isolate` to bound backdrop blending cleanly.
+- Uses reused scratch buffers in `IssBox` when the `tiny-skia` feature is enabled.
+
+## Related Utilities
+
+[background-blend-mode](/iss/utilities/background-blend-mode/) · [isolation](/iss/utilities/isolation/) · [opacity](/iss/utilities/opacity/)

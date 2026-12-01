@@ -1,0 +1,57 @@
+---
+title: "text-decoration-color"
+description: "Utilities for controlling the stroke color of text decorations."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the stroke color of text decorations.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/text-decoration-color" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-text-decoration-color.webp"
+  alt="Real Iced + ISS render demonstrating text-decoration-color"
+  caption="Real Iced preview for text-decoration-color"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let term = text("Zero-copy IR").tw(tw!("underline decoration-sky-400 decoration-2"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().underline().decoration_color(palette::SKY_400).decoration_2();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `decoration-<color>-<shade>` | `text-decoration-color: <palette>;` | `.decoration_color(palette::SKY_400)` |
+| `decoration-sky-400/70` | `Alpha-modified decoration color;` | `.decoration_color(palette::SKY_400.alpha(0.7))` |
+| `decoration-inherit / current / transparent` | `Keyword decoration colors;` | `.decoration_current()` |
+| `decoration-(--color-accent)` | `text-decoration-color: var(--color-accent);` | `.decoration_color_var("--color-accent")` |
+
+## Behavior Notes
+
+- Pairs with `underline`, `overline`, or `line-through`.
+
+## Related Utilities
+
+[text-decoration-line](/iss/utilities/text-decoration-line/) · [text-decoration-style](/iss/utilities/text-decoration-style/) · [text-decoration-thickness](/iss/utilities/text-decoration-thickness/)

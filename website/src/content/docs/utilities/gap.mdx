@@ -1,0 +1,57 @@
+---
+title: "gap"
+description: "Utilities for controlling gutters between rows and columns in Flexbox, Grid, and multi-column layouts."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling gutters between rows and columns in Flexbox, Grid, and multi-column layouts.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/gap" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating gap"
+  frames={[{"label": "gap-2", "src": "gap-2.webp", "twClass": "gap-2", "typedCall": ".gap(2)"}, {"label": "gap-4", "src": "gap-4.webp", "twClass": "gap-4", "typedCall": ".gap(4)"}, {"label": "gap-8", "src": "gap-8.webp", "twClass": "gap-8", "typedCall": ".gap(8)"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{row_tw, tw};
+
+let actions = row_tw([cancel_btn, save_btn], tw!("items-center gap-3"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let actions = row_tw([cancel_btn, save_btn], IssStyle::new().items_center().gap(3));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `gap-<n>` | `gap: calc(var(--spacing) * <n>);` | `.gap(4)` |
+| `gap-x-<n>` | `column-gap: calc(var(--spacing) * <n>);` | `.gap_x(3)` |
+| `gap-y-<n>` | `row-gap: calc(var(--spacing) * <n>);` | `.gap_y(2)` |
+| `gap-[14px]` | `gap: 14px;` | `.gap_px(14)` |
+| `gap-(--spacing-gap)` | `gap: var(--spacing-gap);` | `.gap_var("--spacing-gap")` |
+
+## Behavior Notes
+
+- Supported across `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, and `columns_tw`.
+- Supports live `@theme` tokens via `gap-(--var)`.
+
+## Related Utilities
+
+[padding](/iss/utilities/padding/) · [margin](/iss/utilities/margin/) · [flex-direction](/iss/utilities/flex-direction/) · [grid-template-columns](/iss/utilities/grid-template-columns/)

@@ -1,0 +1,56 @@
+---
+title: "rotate"
+description: "Utilities for rotating an element in 2D or around individual 3D X, Y, and Z axes."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for rotating an element in 2D or around individual 3D X, Y, and Z axes.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/rotate" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating rotate"
+  frames={[{"label": "rotate-0", "src": "rotate-0.webp", "twClass": "rotate-0", "typedCall": ".rotate(0.0)"}, {"label": "rotate-6", "src": "rotate-6.webp", "twClass": "rotate-6", "typedCall": ".rotate(6.0)"}, {"label": "rotate-12", "src": "rotate-12.webp", "twClass": "rotate-12", "typedCall": ".rotate(12.0)"}, {"label": "rotate-45", "src": "rotate-45.webp", "twClass": "rotate-45", "typedCall": ".rotate(45.0)"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!("rotate-3 hover:rotate-0 origin-center rounded-xl p-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().rotate(3).hover(|s| s.rotate_none()).origin_center();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `rotate-<deg> / -rotate-<deg>` | `rotate: <deg>deg;` | `.rotate(12) / .rotate(-6)` |
+| `rotate-none` | `rotate: none;` | `.rotate_none()` |
+| `rotate-x-<deg> / rotate-y-<deg> / rotate-z-<deg>` | `3D axis rotations;` | `.rotate_x(20) / .rotate_y(30)` |
+| `rotate-[15deg]` | `Arbitrary rotation angle;` | `.rotate(15)` |
+
+## Behavior Notes
+
+- Composes independently with `translate-*` and `scale-*` in CSS Transforms Level 2 order.
+
+## Related Utilities
+
+[scale](/iss/utilities/scale/) · [translate](/iss/utilities/translate/) · [skew](/iss/utilities/skew/) · [transform-origin](/iss/utilities/transform-origin/)

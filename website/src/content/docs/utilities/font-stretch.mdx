@@ -1,0 +1,57 @@
+---
+title: "font-stretch"
+description: "Utilities for selecting condensed or expanded width faces of a font family."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for selecting condensed or expanded width faces of a font family.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/font-stretch" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-font-stretch.webp"
+  alt="Real Iced + ISS render demonstrating font-stretch"
+  caption="Real Iced preview for font-stretch"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let compact = text("COMPACT HEADER").tw(tw!("font-stretch-condensed text-sm font-bold"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().font_stretch_condensed().text_sm().font_bold();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `font-stretch-ultra-condensed .. semi-condensed` | `font-stretch: 50% .. 87.5%;` | `.font_stretch_condensed()` |
+| `font-stretch-normal` | `font-stretch: 100%;` | `.font_stretch_normal()` |
+| `font-stretch-semi-expanded .. ultra-expanded` | `font-stretch: 112.5% .. 200%;` | `.font_stretch_expanded()` |
+| `font-stretch-75% / font-stretch-[125%]` | `Percentage font-stretch;` | `.font_stretch_pct(125)` |
+
+## Behavior Notes
+
+- Wired directly to Iced `font::Stretch` via `to_iced_stretch`.
+
+## Related Utilities
+
+[font-weight](/iss/utilities/font-weight/) · [font-family](/iss/utilities/font-family/) · [letter-spacing](/iss/utilities/letter-spacing/)

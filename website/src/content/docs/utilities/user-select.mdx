@@ -1,0 +1,57 @@
+---
+title: "user-select"
+description: "Utilities for controlling whether users can highlight and select text inside an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whether users can highlight and select text inside an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/user-select" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-user-select.webp"
+  alt="Real Iced + ISS render demonstrating user-select"
+  caption="Real Iced preview for user-select"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let token = text("iss-0.1.0").tw(tw!("font-mono text-xs select-all text-sky-300"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().font_mono().select_all();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `select-none` | `user-select: none;` | `.select_none()` |
+| `select-text` | `user-select: text;` | `.select_text()` |
+| `select-all` | `user-select: all;` | `.select_all()` |
+| `select-auto` | `user-select: auto;` | `.select_auto()` |
+
+## Behavior Notes
+
+- Use `select-none` on interactive button labels and drag handles, and `select-all` on copyable tokens.
+
+## Related Utilities
+
+[cursor](/iss/utilities/cursor/) · [pointer-events](/iss/utilities/pointer-events/)

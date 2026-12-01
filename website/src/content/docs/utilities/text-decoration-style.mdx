@@ -1,0 +1,58 @@
+---
+title: "text-decoration-style"
+description: "Utilities for controlling whether text decorations draw as solid, double, dotted, dashed, or wavy lines."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling whether text decorations draw as solid, double, dotted, dashed, or wavy lines.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/text-decoration-style" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-text-decoration-style.webp"
+  alt="Real Iced + ISS render demonstrating text-decoration-style"
+  caption="Real Iced preview for text-decoration-style"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let typo = text("bg-banana-500").tw(tw!("underline decoration-wavy decoration-rose-500"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().underline().decoration_wavy().decoration_color(palette::ROSE_500);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `decoration-solid` | `text-decoration-style: solid;` | `.decoration_solid()` |
+| `decoration-double` | `text-decoration-style: double;` | `.decoration_double()` |
+| `decoration-dotted` | `text-decoration-style: dotted;` | `.decoration_dotted()` |
+| `decoration-dashed` | `text-decoration-style: dashed;` | `.decoration_dashed()` |
+| `decoration-wavy` | `text-decoration-style: wavy;` | `.decoration_wavy()` |
+
+## Behavior Notes
+
+- `IssText` renders crisp vector solid, double, dotted, dashed, and sinusoidal wavy underlines.
+
+## Related Utilities
+
+[text-decoration-line](/iss/utilities/text-decoration-line/) · [text-decoration-color](/iss/utilities/text-decoration-color/) · [text-decoration-thickness](/iss/utilities/text-decoration-thickness/)

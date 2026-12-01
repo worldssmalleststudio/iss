@@ -1,0 +1,86 @@
+---
+title: Typed Builders
+description: Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::* with full rust-analyzer autocomplete.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+Every Tailwind CSS v4 utility and variant in ISS has a strongly typed Rust method on `IssStyle` and `VariantBuilder`. Both `tw!()` and `iss::typed::*` emit the exact same `StyleOp` IR.
+
+## `iss::typed::*` vs `iss::short::*`
+
+- `use iss::typed::*;` exports `IssStyle`, `style()`, `palette`, `TwExt`, layout helpers, CSS enums, and `tw!` for seamless mixing.
+- `use iss::short::*;` re-exports everything in `iss::typed::*` plus `s()` (shorthand for `IssStyle::new()`) and `hex(0xRRGGBB)`.
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let card = container(body).tw(tw!(
+    "w-full p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg dark:bg-zinc-950 hover:border-violet-500"
+));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iced::widget::container;
+use iss::typed::*;
+
+let card = container(body).tw(
+    IssStyle::new()
+        .w_full()
+        .p(5)
+        .bg(palette::ZINC_900)
+        .border()
+        .border_color(palette::ZINC_800)
+        .rounded_2xl()
+        .shadow_lg()
+        .dark(|s| s.bg(palette::ZINC_950))
+        .hover(|s| s.border_color(palette::VIOLET_500)),
+);
+```
+  </TabItem>
+</Tabs>
+
+## Concise Builder with `iss::short::*`
+
+```rust
+use iced::widget::text;
+use iss::short::*;
+
+let pill = text("Active").tw(
+    s().px(2.5)
+        .py(1)
+        .text_xs()
+        .font_semibold()
+        .text_color(hex(0xF5D0FE))
+        .bg(hex(0x7C3AED).alpha(0.24))
+        .rounded_full(),
+);
+```
+
+## Units: `TwUnit` vs Exact Pixels
+
+Spacing and sizing methods follow Tailwind's `1 unit = 4px` scale via `TwUnit` (accepting integers and decimals like `.p(4)` for `16px` or `.py(1.5)` for `6px`). Use the `_px` suffix for exact pixels (`.p_px(14)`, `.w_px(280)`).
+
+## Variants, Selectors, and Theme Tokens
+
+```rust
+use iss::typed::*;
+
+let item = IssStyle::new()
+    .p(3)
+    .bg_var("--color-surface")
+    .rounded_var("--radius-card")
+    .md(|s| s.p(5))
+    .cq_sm(|s| s.flex_row())
+    .group_hover(|s| s.bg_var_alpha("--color-primary", 0.2))
+    .first(|s| s.rounded_t_xl())
+    .dark(|s| s.bg(palette::ZINC_900));
+```
+
+:::tip[Zero unused API overhead]
+With `lto = "thin"` in release builds, whichever surface (`tw!()` or typed builders) you do not call is dead-code eliminated by the linker.
+:::

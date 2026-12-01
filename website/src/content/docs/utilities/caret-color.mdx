@@ -1,0 +1,56 @@
+---
+title: "caret-color"
+description: "Utilities for controlling the text insertion cursor color inside Iced text_input widgets."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the text insertion cursor color inside Iced text_input widgets.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/caret-color" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-caret-color.webp"
+  alt="Real Iced + ISS render demonstrating caret-color"
+  caption="Real Iced preview for caret-color"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text_input;
+use iss::{tw, TwExt};
+
+let input = text_input("Command", &cmd).tw(tw!("px-3 py-2 bg-zinc-900 text-white caret-blue-400 rounded-lg"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().caret(palette::BLUE_400).bg(palette::ZINC_900);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `caret-<color>-<shade>` | `caret-color: <palette>;` | `.caret(palette::SKY_400)` |
+| `caret-auto / inherit / current / transparent` | `Keyword caret colors;` | `.caret_auto()` |
+| `caret-(--color-primary)` | `caret-color: var(--color-primary);` | `.caret_var("--color-primary")` |
+
+## Behavior Notes
+
+- Applied cleanly inside native `text_input(...).tw(...)` and `input_tw`.
+
+## Related Utilities
+
+[accent-color](/iss/utilities/accent-color/) · [color](/iss/utilities/color/) · [appearance](/iss/utilities/appearance/)

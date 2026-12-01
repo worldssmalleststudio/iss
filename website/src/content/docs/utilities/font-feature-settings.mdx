@@ -1,0 +1,55 @@
+---
+title: "font-feature-settings"
+description: "Utilities for enabling arbitrary OpenType font feature tags such as ligatures or stylistic sets."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for enabling arbitrary OpenType font feature tags such as ligatures or stylistic sets.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/font-feature-settings" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-font-feature-settings.webp"
+  alt="Real Iced + ISS render demonstrating font-feature-settings"
+  caption="Real Iced preview for font-feature-settings"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let digits = text("0123456789").tw(tw!("font-features-['tnum','zero'] text-sm"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().font_feature_settings("'tnum','zero'").text_sm();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `font-features-['ss01','cv02']` | `font-feature-settings: 'ss01','cv02';` | `.font_feature_settings("'ss01','cv02'")` |
+| `font-features-['tnum']` | `font-feature-settings: 'tnum';` | `.font_feature_settings("'tnum'")` |
+
+## Behavior Notes
+
+- Stored in sparse `ColdTextStrings` so non-feature text nodes pay 0 bytes of overhead.
+
+## Related Utilities
+
+[font-variant-numeric](/iss/utilities/font-variant-numeric/) · [font-family](/iss/utilities/font-family/)

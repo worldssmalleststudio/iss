@@ -1,0 +1,57 @@
+---
+title: "text-shadow"
+description: "Utilities for painting Tailwind CSS v4 Gaussian-blurred shadows directly behind text glyphs."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for painting Tailwind CSS v4 Gaussian-blurred shadows directly behind text glyphs.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/text-shadow" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-text-shadow.webp"
+  alt="Real Iced + ISS render demonstrating text-shadow"
+  caption="Real Iced preview for text-shadow"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let hero = text("ISS").tw(tw!("text-4xl font-extrabold text-white text-shadow-lg text-shadow-blue-500/40"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().text_4xl().font_extrabold().text_shadow_lg().text_shadow_color(palette::BLUE_500.alpha(0.4));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `text-shadow-2xs / xs / sm / md / lg` | `Tailwind v4 text-shadow presets;` | `.text_shadow_md()` |
+| `text-shadow-none / initial` | `Clear text shadow;` | `.text_shadow_none()` |
+| `text-shadow-sky-500/50` | `Colored + alpha text shadow;` | `.text_shadow_color(palette::SKY_500.alpha(0.5))` |
+| `text-shadow-[0_2px_8px_rgba(0,0,0,0.6)]` | `Arbitrary text shadow;` | `.text_shadow_custom(0.0, 2.0, 8.0, palette::BLACK.alpha(0.6))` |
+
+## Behavior Notes
+
+- Rendered by `IssText` with an LRU-cached separable Gaussian blur pass.
+
+## Related Utilities
+
+[box-shadow](/iss/utilities/box-shadow/) · [color](/iss/utilities/color/) · [drop-shadow](/iss/utilities/filter-drop-shadow/)

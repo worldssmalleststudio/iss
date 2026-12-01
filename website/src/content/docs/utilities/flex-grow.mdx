@@ -1,0 +1,56 @@
+---
+title: "flex-grow"
+description: "Utilities for controlling how much a flex item grows to fill available space."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how much a flex item grows to fill available space.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/flex-grow" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-flex-grow.webp"
+  alt="Real Iced + ISS render demonstrating flex-grow"
+  caption="Real Iced preview for flex-grow"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let spacer = container(inner).tw(tw!("grow bg-zinc-900 p-3 rounded-lg"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().grow().p(3);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `grow` | `flex-grow: 1;` | `.grow()` |
+| `grow-0` | `flex-grow: 0;` | `.grow_0()` |
+| `grow-<n> / grow-[2]` | `flex-grow: <n>;` | `.grow_n(2)` |
+
+## Behavior Notes
+
+- Combine with `basis-*` and `shrink-0` for proportional multi-pane layouts.
+
+## Related Utilities
+
+[flex](/iss/utilities/flex/) · [flex-shrink](/iss/utilities/flex-shrink/) · [flex-basis](/iss/utilities/flex-basis/)

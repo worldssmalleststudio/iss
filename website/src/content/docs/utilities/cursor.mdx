@@ -1,0 +1,59 @@
+---
+title: "cursor"
+description: "Utilities for setting all 36 named Tailwind CSS v4 mouse cursors, wired directly to iced::mouse::Interaction."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for setting all 36 named Tailwind CSS v4 mouse cursors, wired directly to iced::mouse::Interaction.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/cursor" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-cursor.webp"
+  alt="Real Iced + ISS render demonstrating cursor"
+  caption="Real Iced preview for cursor"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let handle = container(bar).tw(tw!("w-1.5 h-full bg-zinc-800 hover:bg-blue-500 cursor-col-resize"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().cursor_default().hover(|s| s.cursor_pointer());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `cursor-pointer / default / auto` | `cursor: pointer / default / auto;` | `.cursor_pointer() / .cursor_default()` |
+| `cursor-text / move / grab / grabbing` | `Interactive text & drag cursors;` | `.cursor_grab() / .cursor_grabbing()` |
+| `cursor-not-allowed / wait / progress / help` | `Status & feedback cursors;` | `.cursor_not_allowed() / .cursor_wait()` |
+| `cursor-ew-resize / ns-resize / col-resize / row-resize` | `Resize handle cursors;` | `.cursor_col_resize()` |
+| `cursor-zoom-in / zoom-out / crosshair / copy` | `Canvas & tool cursors;` | `.cursor_crosshair()` |
+| `cursor-[url(hand.cur),pointer]` | `Arbitrary cursor expression;` | `.cursor_custom("url(hand.cur),pointer")` |
+
+## Behavior Notes
+
+- Wired directly into `IssBox::mouse_interaction`, including `hover:cursor-*` routing even when no base cursor is set.
+
+## Related Utilities
+
+[pointer-events](/iss/utilities/pointer-events/) · [resize](/iss/utilities/resize/) · [user-select](/iss/utilities/user-select/)

@@ -1,0 +1,59 @@
+---
+title: "place-content"
+description: "Shorthand utilities for setting align-content and justify-content simultaneously."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Shorthand utilities for setting align-content and justify-content simultaneously.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/place-content" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-place-content.webp"
+  alt="Real Iced + ISS render demonstrating place-content"
+  caption="Real Iced preview for place-content"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{grid_tw, tw};
+
+let centered = grid_tw(cards, tw!("h-64 grid-cols-2 place-content-center gap-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let centered = grid_tw(cards, IssStyle::new().h(64).grid_cols(2).place_content_center().gap(4));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `place-content-center` | `place-content: center;` | `.place_content_center()` |
+| `place-content-start` | `place-content: start;` | `.place_content_start()` |
+| `place-content-end` | `place-content: end;` | `.place_content_end()` |
+| `place-content-between` | `place-content: space-between;` | `.place_content_between()` |
+| `place-content-around` | `place-content: space-around;` | `.place_content_around()` |
+| `place-content-evenly` | `place-content: space-evenly;` | `.place_content_evenly()` |
+| `place-content-stretch` | `place-content: stretch;` | `.place_content_stretch()` |
+
+## Behavior Notes
+
+- Sets both block and inline track distribution in a single class.
+
+## Related Utilities
+
+[align-content](/iss/utilities/align-content/) · [justify-content](/iss/utilities/justify-content/) · [place-items](/iss/utilities/place-items/)

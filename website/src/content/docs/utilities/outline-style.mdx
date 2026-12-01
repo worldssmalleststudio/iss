@@ -1,0 +1,59 @@
+---
+title: "outline-style"
+description: "Utilities for controlling the stroke style of an element's outline."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the stroke style of an element's outline.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Borders</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/outline-style" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-outline-style.webp"
+  alt="Real Iced + ISS render demonstrating outline-style"
+  caption="Real Iced preview for outline-style"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text_input;
+use iss::{tw, TwExt};
+
+let input = text_input("Search", &val).tw(tw!("px-3 py-2 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().focus(|s| s.outline_hidden().ring_2().ring_color(palette::BLUE_500));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `outline-solid` | `outline-style: solid;` | `.outline_solid()` |
+| `outline-dashed` | `outline-style: dashed;` | `.outline_dashed()` |
+| `outline-dotted` | `outline-style: dotted;` | `.outline_dotted()` |
+| `outline-double` | `outline-style: double;` | `.outline_double()` |
+| `outline-none` | `outline-style: none;` | `.outline_none()` |
+| `outline-hidden` | `outline: 2px solid transparent; outline-offset: 2px;` | `.outline_hidden()` |
+
+## Behavior Notes
+
+- `outline-hidden` implements the Tailwind v4 transparent outline pattern for forced-colors accessibility.
+
+## Related Utilities
+
+[outline-width](/iss/utilities/outline-width/) · [outline-color](/iss/utilities/outline-color/) · [outline-offset](/iss/utilities/outline-offset/)

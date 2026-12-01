@@ -1,3 +1,4 @@
 User-agent: *
 Allow: /
-Sitemap: https://worldssmalleststudio.github.io/iss/sitemap.xml
+
+Sitemap: https://worldssmalleststudio.github.io/iss/sitemap-index.xml

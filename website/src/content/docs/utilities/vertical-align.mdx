@@ -1,0 +1,58 @@
+---
+title: "vertical-align"
+description: "Utilities for controlling the vertical alignment of inline boxes and table cells."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the vertical alignment of inline boxes and table cells.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/vertical-align" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-vertical-align.webp"
+  alt="Real Iced + ISS render demonstrating vertical-align"
+  caption="Real Iced preview for vertical-align"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let cell = text("Active").tw(tw!("align-middle text-sm text-emerald-400"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().align_middle().text_sm();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `align-baseline` | `vertical-align: baseline;` | `.align_baseline()` |
+| `align-top / align-middle / align-bottom` | `vertical-align: top / middle / bottom;` | `.align_middle()` |
+| `align-text-top / align-text-bottom` | `vertical-align: text-top / text-bottom;` | `.align_text_top()` |
+| `align-sub / align-super` | `vertical-align: sub / super;` | `.align_sub() / .align_super()` |
+| `align-[4px]` | `vertical-align: 4px;` | `.align_px(4)` |
+
+## Behavior Notes
+
+- Used in inline boxes and `table_cell_tw` cells to align mixed-height rows.
+
+## Related Utilities
+
+[text-align](/iss/utilities/text-align/) · [align-items](/iss/utilities/align-items/) · [table-layout](/iss/utilities/table-layout/)

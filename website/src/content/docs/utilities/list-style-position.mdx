@@ -1,0 +1,54 @@
+---
+title: "list-style-position"
+description: "Utilities for placing list markers inside or outside the item's text flow."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for placing list markers inside or outside the item's text flow.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/list-style-position" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-list-style-position.webp"
+  alt="Real Iced + ISS render demonstrating list-style-position"
+  caption="Real Iced preview for list-style-position"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{list_tw, tw};
+
+let ul = list_tw(items, tw!("list-disc list-outside pl-5 gap-1"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().list_disc().list_outside().pl(5);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `list-inside` | `list-style-position: inside;` | `.list_inside()` |
+| `list-outside` | `list-style-position: outside;` | `.list_outside()` |
+
+## Behavior Notes
+
+- `list-outside` hangs markers in the left gutter; `list-inside` flows markers inline with the first line.
+
+## Related Utilities
+
+[list-style-type](/iss/utilities/list-style-type/) · [list-style-image](/iss/utilities/list-style-image/) · [padding](/iss/utilities/padding/)

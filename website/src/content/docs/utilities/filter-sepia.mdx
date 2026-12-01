@@ -1,0 +1,56 @@
+---
+title: "sepia"
+description: "Utilities for applying warm sepia toning via the W3C Filter Effects matrix."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for applying warm sepia toning via the W3C Filter Effects matrix.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Filters</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/filter-sepia" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-filter-sepia.webp"
+  alt="Real Iced + ISS render demonstrating sepia"
+  caption="Real Iced preview for sepia"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let archive = container(img).tw(tw!("sepia-50 rounded-xl overflow-hidden"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().sepia_pct(50.0);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `sepia` | `filter: sepia(100%);` | `.sepia()` |
+| `sepia-0` | `filter: sepia(0%);` | `.sepia_0()` |
+| `sepia-50 / sepia-[0.4]` | `Partial sepia toning;` | `.sepia_pct(50.0)` |
+
+## Behavior Notes
+
+- Combines cleanly with `contrast-*` and `brightness-*` in one matrix pass.
+
+## Related Utilities
+
+[grayscale](/iss/utilities/filter-grayscale/) · [contrast](/iss/utilities/filter-contrast/) · [backdrop-sepia](/iss/utilities/backdrop-filter-sepia/)

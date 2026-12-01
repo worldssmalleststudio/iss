@@ -1,0 +1,61 @@
+---
+title: "break-after"
+description: "Utilities for controlling how a column or page should break immediately after an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how a column or page should break immediately after an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/break-after" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-break-after.webp"
+  alt="Real Iced + ISS render demonstrating break-after"
+  caption="Real Iced preview for break-after"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let item = container(card).tw(tw!("p-3 bg-zinc-900 rounded-lg break-after-column"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().p(3).bg(palette::ZINC_900).break_after_column();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `break-after-auto` | `break-after: auto;` | `.break_after_auto()` |
+| `break-after-avoid` | `break-after: avoid;` | `.break_after_avoid()` |
+| `break-after-all` | `break-after: all;` | `.break_after_all()` |
+| `break-after-avoid-page` | `break-after: avoid-page;` | `.break_after_avoid_page()` |
+| `break-after-page` | `break-after: page;` | `.break_after_page()` |
+| `break-after-column` | `break-after: column;` | `.break_after_column()` |
+| `break-after-left / right` | `break-after: left / right;` | `.break_after_left()` |
+
+## Behavior Notes
+
+- Honored directly by `columns_tw` to force a new column track after the tagged child.
+- Supports responsive overrides such as `md:break-after-column`.
+
+## Related Utilities
+
+[columns](/iss/utilities/columns/) · [break-before](/iss/utilities/break-before/) · [break-inside](/iss/utilities/break-inside/)

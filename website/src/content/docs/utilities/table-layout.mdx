@@ -1,0 +1,54 @@
+---
+title: "table-layout"
+description: "Utilities for choosing between automatic content-driven column widths and fixed equal/declared widths."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for choosing between automatic content-driven column widths and fixed equal/declared widths.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Tables</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/table-layout" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-table-layout.webp"
+  alt="Real Iced + ISS render demonstrating table-layout"
+  caption="Real Iced preview for table-layout"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{table_tw, tw};
+
+let tbl = table_tw(rows, tw!("w-full table-fixed border-collapse"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().w_full().table_fixed().border_collapse();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `table-auto` | `table-layout: auto;` | `.table_auto()` |
+| `table-fixed` | `table-layout: fixed;` | `.table_fixed()` |
+
+## Behavior Notes
+
+- `table-auto` uses Blink largest-remainder column width rounding; `table-fixed` distributes columns deterministically with cumulative rounding.
+
+## Related Utilities
+
+[border-collapse](/iss/utilities/border-collapse/) · [border-spacing](/iss/utilities/border-spacing/) · [caption-side](/iss/utilities/caption-side/)

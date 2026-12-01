@@ -1,0 +1,57 @@
+---
+title: "text-overflow"
+description: "Utilities for controlling how single-line overflowing text is truncated or clipped."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling how single-line overflowing text is truncated or clipped.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/text-overflow" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-text-overflow.webp"
+  alt="Real Iced + ISS render demonstrating text-overflow"
+  caption="Real Iced preview for text-overflow"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let filename = text(long_path).tw(tw!("w-48 truncate text-sm text-zinc-200"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().w(48).truncate().text_sm();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `truncate` | `overflow: hidden; text-overflow: ellipsis; white-space: nowrap;` | `.truncate()` |
+| `text-ellipsis` | `text-overflow: ellipsis;` | `.text_ellipsis()` |
+| `text-clip` | `text-overflow: clip;` | `.text_clip()` |
+
+## Behavior Notes
+
+- `truncate` works on the native Iced `Text` fast path using Iced's built-in ellipsis shaping.
+- For multi-line truncation, use `line-clamp-*`.
+
+## Related Utilities
+
+[line-clamp](/iss/utilities/line-clamp/) · [white-space](/iss/utilities/white-space/) · [overflow](/iss/utilities/overflow/)

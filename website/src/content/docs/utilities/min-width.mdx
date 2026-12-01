@@ -1,0 +1,58 @@
+---
+title: "min-width"
+description: "Utilities for setting the minimum width constraint of an element."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for setting the minimum width constraint of an element.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Sizing</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/min-width" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-min-width.webp"
+  alt="Real Iced + ISS render demonstrating min-width"
+  caption="Real Iced preview for min-width"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let col = container(content).tw(tw!("flex-1 min-w-0"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().flex_1().min_w(0);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `min-w-<n>` | `min-width: calc(var(--spacing) * <n>);` | `.min_w(48)` |
+| `min-w-0 / min-w-full` | `min-width: 0px / 100%;` | `.min_w(0) / .min_w_full()` |
+| `min-w-min / min-w-max / min-w-fit` | `min-width: min-content / max-content / fit-content;` | `.min_w_fit()` |
+| `min-w-3xs .. min-w-7xl` | `Container scale minimum widths;` | `.min_w_px(384)` |
+| `min-w-[200px]` | `min-width: 200px;` | `.min_w_px(200)` |
+
+## Behavior Notes
+
+- Use `min-w-0` on flex children containing truncated text so they shrink cleanly inside narrow panes.
+
+## Related Utilities
+
+[width](/iss/utilities/width/) · [max-width](/iss/utilities/max-width/) · [min-inline-size](/iss/utilities/min-inline-size/)

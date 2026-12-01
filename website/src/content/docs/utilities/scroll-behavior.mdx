@@ -1,0 +1,54 @@
+---
+title: "scroll-behavior"
+description: "Utilities for controlling smooth versus immediate scroll positioning inside scrollable containers."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling smooth versus immediate scroll positioning inside scrollable containers.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/scroll-behavior" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-scroll-behavior.webp"
+  alt="Real Iced + ISS render demonstrating scroll-behavior"
+  caption="Real Iced preview for scroll-behavior"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{scroll_box_tw, tw};
+
+let feed = scroll_box_tw(items, tw!("h-96 overflow-y-auto scroll-smooth"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().h(96).overflow_y_auto().scroll_smooth();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `scroll-auto` | `scroll-behavior: auto;` | `.scroll_auto()` |
+| `scroll-smooth` | `scroll-behavior: smooth;` | `.scroll_smooth()` |
+
+## Behavior Notes
+
+- Pairs directly with `scroll_box_tw` and scroll-snap utilities.
+
+## Related Utilities
+
+[overscroll-behavior](/iss/utilities/overscroll-behavior/) · [scroll-snap-type](/iss/utilities/scroll-snap-type/) · [overflow](/iss/utilities/overflow/)

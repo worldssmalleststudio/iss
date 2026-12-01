@@ -1,0 +1,58 @@
+---
+title: "font-variant-numeric"
+description: "Utilities for controlling OpenType numeric glyph variants such as tabular numerals and slashed zeros."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling OpenType numeric glyph variants such as tabular numerals and slashed zeros.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/font-variant-numeric" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-font-variant-numeric.webp"
+  alt="Real Iced + ISS render demonstrating font-variant-numeric"
+  caption="Real Iced preview for font-variant-numeric"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let latency = text("25.89 us").tw(tw!("text-sm font-mono tabular-nums text-emerald-400"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().text_sm().font_mono().tabular_nums();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `normal-nums` | `font-variant-numeric: normal;` | `.normal_nums()` |
+| `ordinal` | `font-variant-numeric: ordinal;` | `.ordinal()` |
+| `slashed-zero` | `font-variant-numeric: slashed-zero;` | `.slashed_zero()` |
+| `lining-nums / oldstyle-nums` | `font-variant-numeric: lining-nums / oldstyle-nums;` | `.lining_nums() / .oldstyle_nums()` |
+| `proportional-nums / tabular-nums` | `font-variant-numeric: proportional-nums / tabular-nums;` | `.tabular_nums()` |
+
+## Behavior Notes
+
+- `tabular-nums` aligns numeric columns cleanly in live metrics and tables using `IssText`.
+
+## Related Utilities
+
+[font-feature-settings](/iss/utilities/font-feature-settings/) · [font-family](/iss/utilities/font-family/) · [text-align](/iss/utilities/text-align/)

@@ -1,0 +1,57 @@
+---
+title: "perspective-origin"
+description: "Utilities for controlling the vanishing point of a 3D perspective container."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the vanishing point of a 3D perspective container.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/perspective-origin" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-perspective-origin.webp"
+  alt="Real Iced + ISS render demonstrating perspective-origin"
+  caption="Real Iced preview for perspective-origin"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let stage = container(card).tw(tw!("perspective-normal perspective-origin-top"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().perspective_normal().perspective_origin_top();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `perspective-origin-center` | `perspective-origin: center;` | `.perspective_origin_center()` |
+| `perspective-origin-top / bottom / left / right` | `Edge vanishing points;` | `.perspective_origin_top()` |
+| `perspective-origin-top-left .. bottom-right` | `Corner vanishing points;` | `.perspective_origin_top_left()` |
+| `perspective-origin-[30%_70%]` | `Arbitrary vanishing point;` | `.perspective_origin(BgCoord::Pct(30.0), BgCoord::Pct(70.0))` |
+
+## Behavior Notes
+
+- Combines with `perspective-*` and 3D `rotate-x-*` / `rotate-y-*`.
+
+## Related Utilities
+
+[perspective](/iss/utilities/perspective/) · [transform-origin](/iss/utilities/transform-origin/) · [rotate](/iss/utilities/rotate/)

@@ -1,0 +1,58 @@
+---
+title: "justify-self"
+description: "Utilities for aligning an individual grid item along its inline axis."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for aligning an individual grid item along its inline axis.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Flexbox & Grid</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/justify-self" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-justify-self.webp"
+  alt="Real Iced + ISS render demonstrating justify-self"
+  caption="Real Iced preview for justify-self"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let cta = container(btn).tw(tw!("justify-self-end"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().justify_self_end();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `justify-self-auto` | `justify-self: auto;` | `.justify_self_auto()` |
+| `justify-self-start` | `justify-self: start;` | `.justify_self_start()` |
+| `justify-self-end` | `justify-self: end;` | `.justify_self_end()` |
+| `justify-self-center` | `justify-self: center;` | `.justify_self_center()` |
+| `justify-self-stretch` | `justify-self: stretch;` | `.justify_self_stretch()` |
+
+## Behavior Notes
+
+- Overrides the parent grid's `justify-items-*` setting for a single cell.
+
+## Related Utilities
+
+[justify-items](/iss/utilities/justify-items/) · [align-self](/iss/utilities/align-self/) · [place-self](/iss/utilities/place-self/)

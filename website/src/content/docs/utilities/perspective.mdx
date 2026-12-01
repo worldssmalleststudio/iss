@@ -1,0 +1,58 @@
+---
+title: "perspective"
+description: "Utilities for establishing a 3D projection depth for rotated child elements."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for establishing a 3D projection depth for rotated child elements.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/perspective" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-perspective.webp"
+  alt="Real Iced + ISS render demonstrating perspective"
+  caption="Real Iced preview for perspective"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let stage = container(card).tw(tw!("perspective-midrange perspective-origin-center"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().perspective_midrange().perspective_origin_center();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `perspective-dramatic` | `perspective: 100px;` | `.perspective_dramatic()` |
+| `perspective-near / normal` | `perspective: 300px / 500px;` | `.perspective_near() / .perspective_normal()` |
+| `perspective-midrange / distant` | `perspective: 800px / 1200px;` | `.perspective_distant()` |
+| `perspective-none` | `perspective: none;` | `.perspective_none()` |
+| `perspective-[650px]` | `perspective: 650px;` | `.perspective_px(650)` |
+
+## Behavior Notes
+
+- Propagates perspective cleanly to transformed children inside `IssBox`.
+
+## Related Utilities
+
+[perspective-origin](/iss/utilities/perspective-origin/) · [transform-style](/iss/utilities/transform-style/) · [rotate](/iss/utilities/rotate/) · [backface-visibility](/iss/utilities/backface-visibility/)

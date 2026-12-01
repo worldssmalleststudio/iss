@@ -1,0 +1,57 @@
+---
+title: "background-size"
+description: "Utilities for controlling the rendered dimensions of background images and gradient tiles."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the rendered dimensions of background images and gradient tiles.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Backgrounds</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/background-size" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-background-size.webp"
+  alt="Real Iced + ISS render demonstrating background-size"
+  caption="Real Iced preview for background-size"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let grid_bg = container(body).tw(tw!("bg-repeat bg-[length:24px_24px]"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().bg_repeat().bg_size_px(24, 24);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `bg-auto` | `background-size: auto;` | `.bg_auto()` |
+| `bg-cover` | `background-size: cover;` | `.bg_cover()` |
+| `bg-contain` | `background-size: contain;` | `.bg_contain()` |
+| `bg-[length:120px_80px]` | `background-size: 120px 80px;` | `.bg_size_px(120, 80)` |
+
+## Behavior Notes
+
+- Uses Tailwind v4 `bg-[length:...]` syntax so size values never conflict with arbitrary colors.
+
+## Related Utilities
+
+[background-repeat](/iss/utilities/background-repeat/) · [background-position](/iss/utilities/background-position/) · [object-fit](/iss/utilities/object-fit/)

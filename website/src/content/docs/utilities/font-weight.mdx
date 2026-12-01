@@ -1,0 +1,57 @@
+---
+title: "font-weight"
+description: "Utilities for controlling the weight (boldness) of text from 100 to 900."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the weight (boldness) of text from 100 to 900.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/font-weight" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating font-weight"
+  frames={[{"label": "font-normal", "src": "font-normal.webp", "twClass": "font-normal", "typedCall": ".font_normal()"}, {"label": "font-medium", "src": "font-medium.webp", "twClass": "font-medium", "typedCall": ".font_medium()"}, {"label": "font-semibold", "src": "font-semibold.webp", "twClass": "font-semibold", "typedCall": ".font_semibold()"}, {"label": "font-bold", "src": "font-bold.webp", "twClass": "font-bold", "typedCall": ".font_bold()"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let title = text("Release Notes").tw(tw!("text-lg font-semibold text-white"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().text_lg().font_semibold().text_color(palette::WHITE);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `font-thin / font-extralight / font-light` | `font-weight: 100 / 200 / 300;` | `.font_thin() / .font_light()` |
+| `font-normal / font-medium` | `font-weight: 400 / 500;` | `.font_normal() / .font_medium()` |
+| `font-semibold / font-bold` | `font-weight: 600 / 700;` | `.font_semibold() / .font_bold()` |
+| `font-extrabold / font-black` | `font-weight: 800 / 900;` | `.font_extrabold() / .font_black()` |
+| `font-[650]` | `font-weight: 650;` | `.font_weight_num(650)` |
+
+## Behavior Notes
+
+- Maps directly to Iced `font::Weight` on the native `Text` fast path.
+
+## Related Utilities
+
+[font-size](/iss/utilities/font-size/) · [font-family](/iss/utilities/font-family/) · [font-style](/iss/utilities/font-style/)

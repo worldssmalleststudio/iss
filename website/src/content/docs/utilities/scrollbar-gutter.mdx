@@ -1,0 +1,55 @@
+---
+title: "scrollbar-gutter"
+description: "Tailwind CSS v4.3 utilities for reserving stable scrollbar space so layout never shifts when content grows."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Tailwind CSS v4.3 utilities for reserving stable scrollbar space so layout never shifts when content grows.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Interactivity</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/scrollbar-gutter" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-scrollbar-gutter.webp"
+  alt="Real Iced + ISS render demonstrating scrollbar-gutter"
+  caption="Real Iced preview for scrollbar-gutter"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{scroll_box_tw, tw};
+
+let list = scroll_box_tw(items, tw!("h-72 overflow-y-auto scrollbar-gutter-stable"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().h(72).overflow_y_auto().scrollbar_gutter_stable();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `scrollbar-gutter-auto` | `scrollbar-gutter: auto;` | `.scrollbar_gutter_auto()` |
+| `scrollbar-gutter-stable` | `scrollbar-gutter: stable;` | `.scrollbar_gutter_stable()` |
+| `scrollbar-gutter-both` | `scrollbar-gutter: stable both-edges;` | `.scrollbar_gutter_both()` |
+
+## Behavior Notes
+
+- Computes exact gutter insets via `scrollbar_gutter_insets` inside `scroll_box_tw`.
+
+## Related Utilities
+
+[scrollbar-width](/iss/utilities/scrollbar-width/) · [scrollbar-color](/iss/utilities/scrollbar-color/) · [scroll-padding](/iss/utilities/scroll-padding/)

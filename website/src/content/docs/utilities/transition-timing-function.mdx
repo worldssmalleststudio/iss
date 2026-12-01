@@ -1,0 +1,58 @@
+---
+title: "transition-timing-function"
+description: "Utilities for controlling easing curves with cubic-bezier presets, steps(), or custom curves."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling easing curves with cubic-bezier presets, steps(), or custom curves.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transitions & Animation</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/transition-timing-function" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-transition-timing-function.webp"
+  alt="Real Iced + ISS render demonstrating transition-timing-function"
+  caption="Real Iced preview for transition-timing-function"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let panel = container(body).tw(tw!("transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().transition_transform().duration(300).ease_cubic_bezier(0.22, 1.0, 0.36, 1.0);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `ease-linear` | `transition-timing-function: linear;` | `.ease_linear()` |
+| `ease-in / ease-out / ease-in-out` | `Standard Tailwind v4 cubic-bezier presets;` | `.ease_in_out()` |
+| `ease-initial` | `transition-timing-function: initial;` | `.ease_initial()` |
+| `ease-[cubic-bezier(0.22,1,0.36,1)]` | `Custom cubic-bezier curve;` | `.ease_cubic_bezier(0.22, 1.0, 0.36, 1.0)` |
+| `ease-[steps(4,end)]` | `Discrete stepped easing;` | `.ease_steps(4, StepPosition::End)` |
+
+## Behavior Notes
+
+- `eval_cubic_bezier` and `eval_steps` are also exported directly from `iss`, with a 0-iteration fast path for `ease-linear`.
+
+## Related Utilities
+
+[transition-duration](/iss/utilities/transition-duration/) · [transition-property](/iss/utilities/transition-property/) · [animation](/iss/utilities/animation/)

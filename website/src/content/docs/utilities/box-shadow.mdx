@@ -1,0 +1,67 @@
+---
+title: "box-shadow"
+description: "Utilities for controlling outer box shadows, colored shadows, inset shadows, and outer/inset rings."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling outer box shadows, colored shadows, inset shadows, and outer/inset rings.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/box-shadow" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating box-shadow"
+  frames={[{"label": "shadow-sm", "src": "shadow-sm.webp", "twClass": "shadow-sm", "typedCall": ".shadow_sm()"}, {"label": "shadow-lg", "src": "shadow-lg.webp", "twClass": "shadow-lg", "typedCall": ".shadow_lg()"}, {"label": "shadow-2xl", "src": "shadow-2xl.webp", "twClass": "shadow-2xl", "typedCall": ".shadow_2xl()"}, {"label": "shadow-violet", "src": "shadow-violet.webp", "twClass": "shadow-xl shadow-violet-600/50", "typedCall": ".shadow_xl().shadow_color(...)"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let btn = container(label).tw(tw!(
+    "px-4 py-2 bg-blue-600 rounded-xl shadow-lg shadow-blue-600/35 inset-ring inset-ring-white/20"
+));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new()
+    .bg(palette::BLUE_600)
+    .rounded_xl()
+    .shadow_lg()
+    .shadow_color(palette::BLUE_600.alpha(0.35))
+    .inset_ring()
+    .inset_ring_color(palette::WHITE.alpha(0.2));
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `shadow-2xs / xs / sm / md / lg / xl / 2xl` | `Tailwind v4 elevation shadow presets;` | `.shadow_lg()` |
+| `shadow-none / shadow-initial` | `Reset or clear box shadow;` | `.shadow_none()` |
+| `shadow-blue-500/30` | `Colored + alpha box shadow;` | `.shadow_color(palette::BLUE_500.alpha(0.3))` |
+| `inset-shadow-2xs / xs / sm / none` | `Tailwind v4 inset box shadows;` | `.inset_shadow_sm()` |
+| `ring / ring-2 / inset-ring / inset-ring-2` | `Outer and inset focus rings;` | `.ring_2() / .inset_ring_2()` |
+| `shadow-[0_8px_24px_rgba(0,0,0,0.4)]` | `Arbitrary custom shadow;` | `.shadow_custom(0.0, 8.0, 24.0, 0.0, palette::BLACK.alpha(0.4))` |
+
+## Behavior Notes
+
+- Simple elevation shadows stay on native Iced `Container`; colored shadows, inset shadows, and rings compose cleanly in `IssBox`.
+- Supports live `@theme` shadow tokens via `shadow-(--shadow-card)`.
+
+## Related Utilities
+
+[text-shadow](/iss/utilities/text-shadow/) · [outline-width](/iss/utilities/outline-width/)

@@ -1,0 +1,57 @@
+---
+title: "text-transform"
+description: "Utilities for transforming text casing to uppercase, lowercase, or title-capitalized words."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for transforming text casing to uppercase, lowercase, or title-capitalized words.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Typography</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/text-transform" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-text-transform.webp"
+  alt="Real Iced + ISS render demonstrating text-transform"
+  caption="Real Iced preview for text-transform"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let badge = text("beta").tw(tw!("uppercase text-xs font-bold tracking-wider text-amber-300"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().uppercase().text_xs().font_bold().tracking_wider();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `uppercase` | `text-transform: uppercase;` | `.uppercase()` |
+| `lowercase` | `text-transform: lowercase;` | `.lowercase()` |
+| `capitalize` | `text-transform: capitalize;` | `.capitalize()` |
+| `normal-case` | `text-transform: none;` | `.normal_case()` |
+
+## Behavior Notes
+
+- Transforms text at render time without mutating your application's underlying Rust strings.
+
+## Related Utilities
+
+[letter-spacing](/iss/utilities/letter-spacing/) · [font-weight](/iss/utilities/font-weight/) · [font-size](/iss/utilities/font-size/)

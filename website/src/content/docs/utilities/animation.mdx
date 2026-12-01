@@ -1,0 +1,60 @@
+---
+title: "animation"
+description: "Utilities for Tailwind CSS v4 keyframe animations (spin, ping, pulse, bounce) driven by IssContext timestamps."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for Tailwind CSS v4 keyframe animations (spin, ping, pulse, bounce) driven by IssContext timestamps.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transitions & Animation</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/animation" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-animation.webp"
+  alt="Real Iced + ISS render demonstrating animation"
+  caption="Real Iced preview for animation"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{box_tw, tw, IssViewport};
+
+let ctx = IssViewport::dark(800.0).with_animation_time(elapsed_secs);
+let spinner = box_tw(icon, ctx.resolve(tw!("size-6 animate-spin motion-reduce:animate-none")));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().size(6).animate_spin().motion_reduce(|s| s.animate_none());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `animate-none` | `animation: none;` | `.animate_none()` |
+| `animate-spin` | `1s linear infinite 360deg rotation;` | `.animate_spin()` |
+| `animate-ping` | `1s cubic-bezier scale + fade pulse;` | `.animate_ping()` |
+| `animate-pulse` | `2s cubic-bezier opacity breathing;` | `.animate_pulse()` |
+| `animate-bounce` | `1s infinite vertical bounce;` | `.animate_bounce()` |
+| `animate-[spin_2s_linear_infinite]` | `Arbitrary keyframe string;` | `.animate_custom("spin 2s linear infinite")` |
+
+## Behavior Notes
+
+- Pair with `motion-reduce:animate-none` to honor user reduced-motion preferences.
+- Evaluate exact keyframe state directly with `eval_animation(style, secs)`.
+
+## Related Utilities
+
+[transition-property](/iss/utilities/transition-property/) · [rotate](/iss/utilities/rotate/) · [scale](/iss/utilities/scale/) · [opacity](/iss/utilities/opacity/)

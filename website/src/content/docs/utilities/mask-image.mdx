@@ -1,0 +1,59 @@
+---
+title: "mask-image"
+description: "Utilities for applying edge fade, linear, radial, and conic CSS masks to any widget subtree."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for applying edge fade, linear, radial, and conic CSS masks to any widget subtree.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Effects</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/mask-image" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-mask-image.webp"
+  alt="Real Iced + ISS render demonstrating mask-image"
+  caption="Real Iced preview for mask-image"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let fade = container(feed).tw(tw!("h-64 overflow-hidden mask-b-from-70% mask-b-to-100%"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().h(64).overflow_hidden().mask_b_from_pct(70.0).mask_b_to_pct(100.0);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `mask-none` | `mask-image: none;` | `.mask_none()` |
+| `mask-t/r/b/l/x/y-from-60% / to-100%` | `Tailwind v4 edge fade masks;` | `.mask_b_from_pct(60.0).mask_b_to_pct(100.0)` |
+| `mask-linear-45 / mask-linear-from-50%` | `Angled linear gradient masks;` | `.mask_linear_deg(45.0)` |
+| `mask-radial / mask-radial-at-center` | `Radial vignette masks;` | `.mask_radial_at_center()` |
+| `mask-conic-90` | `Conic sweep masks;` | `.mask_conic_deg(90.0)` |
+| `mask-[linear-gradient(...)]` | `Arbitrary CSS mask expression;` | `.mask_image_raw("linear-gradient(black, transparent)")` |
+
+## Behavior Notes
+
+- Ideal for smooth scrolling fade-outs on lists and cards using the `tiny-skia` raster compositor.
+
+## Related Utilities
+
+[mask-composite](/iss/utilities/mask-composite/) · [mask-mode](/iss/utilities/mask-mode/) · [mask-size](/iss/utilities/mask-size/) · [opacity](/iss/utilities/opacity/)

@@ -1,0 +1,56 @@
+---
+title: "visibility"
+description: "Utilities for controlling element visibility without removing the element from layout measurement."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling element visibility without removing the element from layout measurement.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/visibility" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-visibility.webp"
+  alt="Real Iced + ISS render demonstrating visibility"
+  caption="Real Iced preview for visibility"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::text;
+use iss::{tw, TwExt};
+
+let hint = text("Saved").tw(tw!("invisible group-hover:visible text-xs text-emerald-400"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().invisible().group_hover(|s| s.visible());
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `visible` | `visibility: visible;` | `.visible()` |
+| `invisible` | `visibility: hidden;` | `.invisible()` |
+| `collapse` | `visibility: collapse;` | `.collapse()` |
+
+## Behavior Notes
+
+- `invisible` skips painting while preserving layout dimensions (unlike `hidden` which collapses size to zero).
+
+## Related Utilities
+
+[display](/iss/utilities/display/) · [opacity](/iss/utilities/opacity/) · [pointer-events](/iss/utilities/pointer-events/)

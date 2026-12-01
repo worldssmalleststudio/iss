@@ -1,0 +1,57 @@
+---
+title: "skew"
+description: "Utilities for shearing an element along the X or Y axis by a degree angle."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for shearing an element along the X or Y axis by a degree angle.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Transforms</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/skew" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-skew.webp"
+  alt="Real Iced + ISS render demonstrating skew"
+  caption="Real Iced preview for skew"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let ribbon = container(label).tw(tw!("px-4 py-1 bg-blue-600 -skew-x-12"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().px(4).py(1).bg(palette::BLUE_600).skew_x(-12);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `skew-<deg> / -skew-<deg>` | `transform: skewX(<deg>) skewY(<deg>);` | `.skew(6)` |
+| `skew-x-<deg> / -skew-x-<deg>` | `transform: skewX(<deg>);` | `.skew_x(12) / .skew_x(-6)` |
+| `skew-y-<deg> / -skew-y-<deg>` | `transform: skewY(<deg>);` | `.skew_y(6)` |
+| `skew-x-[15deg]` | `Arbitrary skew angle;` | `.skew_x(15)` |
+
+## Behavior Notes
+
+- Composes smoothly with `translate-*`, `rotate-*`, and `scale-*`.
+
+## Related Utilities
+
+[transform](/iss/utilities/transform/) · [rotate](/iss/utilities/rotate/) · [scale](/iss/utilities/scale/)

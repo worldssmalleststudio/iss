@@ -1,0 +1,58 @@
+---
+title: "border-style"
+description: "Utilities for controlling solid, dashed, dotted, double, hidden, or none stroke styles on borders and dividers."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling solid, dashed, dotted, double, hidden, or none stroke styles on borders and dividers.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Borders</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/border-style" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  alt="Real Iced + ISS render demonstrating border-style"
+  frames={[{"label": "solid", "src": "border-solid.webp", "twClass": "border-solid", "typedCall": ".border_solid()"}, {"label": "dashed", "src": "border-dashed.webp", "twClass": "border-dashed", "typedCall": ".border_dashed()"}, {"label": "dotted", "src": "border-dotted.webp", "twClass": "border-dotted", "typedCall": ".border_dotted()"}, {"label": "double", "src": "border-double.webp", "twClass": "border-double", "typedCall": ".border_double()"}]}
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let dropzone = container(label).tw(tw!("p-8 border-2 border-dashed border-zinc-700 rounded-xl"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().p(8).border_2().border_dashed().border_color(palette::ZINC_700).rounded_xl();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `border-solid` | `border-style: solid;` | `.border_solid()` |
+| `border-dashed` | `border-style: dashed;` | `.border_dashed()` |
+| `border-dotted` | `border-style: dotted;` | `.border_dotted()` |
+| `border-double` | `border-style: double;` | `.border_double()` |
+| `border-hidden / border-none` | `border-style: hidden / none;` | `.border_none()` |
+| `divide-dashed / divide-dotted` | `Styled child dividers;` | `.divide_dashed()` |
+
+## Behavior Notes
+
+- Non-solid border styles (`dashed`, `dotted`, `double`) paint via `IssBox` with rounded-corner arc following.
+
+## Related Utilities
+
+[border-width](/iss/utilities/border-width/) · [border-color](/iss/utilities/border-color/) · [outline-style](/iss/utilities/outline-style/)

@@ -1,0 +1,61 @@
+---
+title: "float"
+description: "Utilities for floating elements to the physical or logical start/end of a flow container."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for floating elements to the physical or logical start/end of a flow container.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Layout</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/float" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-float.webp"
+  alt="Real Iced + ISS render demonstrating float"
+  caption="Real Iced preview for float"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iss::{flow_tw, box_tw, tw};
+
+let flow = flow_tw([
+    box_tw(avatar, tw!("float-left size-12 mr-3 rounded-lg bg-sky-500")),
+    article_text,
+], tw!("w-full"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().float_start().size(12).me(3);
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `float-left` | `float: left;` | `.float_left()` |
+| `float-right` | `float: right;` | `.float_right()` |
+| `float-start` | `float: inline-start;` | `.float_start()` |
+| `float-end` | `float: inline-end;` | `.float_end()` |
+| `float-none` | `float: none;` | `.float_none()` |
+
+## Behavior Notes
+
+- Use `flow_tw` for CSS float/clear wrapping around sibling blocks, or `first-letter:float-left` for drop-caps.
+- `float-start` and `float-end` automatically flip under `dir_rtl(...)`.
+
+## Related Utilities
+
+[clear](/iss/utilities/clear/) · [isolation](/iss/utilities/isolation/) · [display](/iss/utilities/display/)

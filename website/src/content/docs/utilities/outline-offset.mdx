@@ -1,0 +1,56 @@
+---
+title: "outline-offset"
+description: "Utilities for controlling the gap between an element's border edge and its outline."
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssPreview from '../../../components/IssPreview.astro';
+
+Utilities for controlling the gap between an element's border edge and its outline.
+
+<div class="iss-meta-row not-content">
+  <span class="iss-pill iss-pill-accent">Borders</span>
+  <a class="iss-pill" href="https://tailwindcss.com/docs/outline-offset" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
+</div>
+
+<IssPreview
+  src="util-outline-offset.webp"
+  alt="Real Iced + ISS render demonstrating outline-offset"
+  caption="Real Iced preview for outline-offset"
+/>
+
+## Examples
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::container;
+use iss::{tw, TwExt};
+
+let focus_card = container(body).tw(tw!("p-4 rounded-xl outline-2 outline-sky-400 outline-offset-4"));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iss::typed::*;
+
+let style = IssStyle::new().outline_2().outline_color(palette::SKY_400).outline_offset_4();
+```
+  </TabItem>
+</Tabs>
+
+## Class Reference
+
+| Tailwind Class | CSS Property / Effect | `iss::typed` Builder |
+| --- | --- | --- |
+| `outline-offset-0 / 1 / 2 / 4 / 8` | `outline-offset: 0px .. 8px;` | `.outline_offset_2()` |
+| `-outline-offset-2` | `Negative inset outline offset;` | `.outline_offset(-2)` |
+| `outline-offset-[3px]` | `outline-offset: 3px;` | `.outline_offset_px(3)` |
+
+## Behavior Notes
+
+- Positive offsets expand the outline outward (increasing corner radii cleanly); negative offsets draw inside the border box.
+
+## Related Utilities
+
+[outline-width](/iss/utilities/outline-width/) · [outline-color](/iss/utilities/outline-color/) · [outline-style](/iss/utilities/outline-style/)

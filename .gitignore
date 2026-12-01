@@ -8,3 +8,6 @@
 *.profdata
 __pycache__/
 *.pyc
+website/node_modules/
+website/.astro/
+website/dist/
