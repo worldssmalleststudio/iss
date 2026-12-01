@@ -1,5 +1,6 @@
 //! Integration test suite for 1:1 HTML-vs-Iced parity, dual-surface bit-identity, and fast-path checks.
 
+mod layout_overlap_audit;
 mod parity_pages;
 mod typed_m1_m5;
 mod typed_m4;

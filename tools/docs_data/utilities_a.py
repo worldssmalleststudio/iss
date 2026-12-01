@@ -93,6 +93,7 @@ UTILITIES_A: list[dict] = [
         'use iss::typed::*;\n\nlet masonry = columns_tw(cards, IssStyle::new().columns(3).gap(4));',
         [
             'Use <code>columns_tw(children, style)</code> to flow children into balanced multi-column tracks.',
+            'Use <code>gap-*</code> for horizontal column gutters and child <code>mb-*</code> margins for vertical spacing inside each column.',
         ],
         ["break-after", "break-before", "break-inside", "gap"],
         "columns-2 columns-3 columns-auto masonry",
