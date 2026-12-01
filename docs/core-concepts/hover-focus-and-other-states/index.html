@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hover, Focus, Group, Peer &amp; Structural States in Iced | ISS</title>
+<meta name="description" content="Use Tailwind CSS v4 hover:, focus:, group/peer, nth-*, *:*, has-*, not-*, before:/after: pseudo-elements, aria-*, data-*, and rtl: variants in Rust Iced.">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/core-concepts/hover-focus-and-other-states/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="Hover, Focus, Group, Peer &amp; Structural States in Iced | ISS">
+<meta property="og:description" content="Use Tailwind CSS v4 hover:, focus:, group/peer, nth-*, *:*, has-*, not-*, before:/after: pseudo-elements, aria-*, data-*, and rtl: variants in Rust Iced.">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/core-concepts/hover-focus-and-other-states/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Hover, Focus, Group, Peer &amp; Structural States in Iced | ISS">
+<meta name="twitter:description" content="Use Tailwind CSS v4 hover:, focus:, group/peer, nth-*, *:*, has-*, not-*, before:/after: pseudo-elements, aria-*, data-*, and rtl: variants in Rust Iced.">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Hover, Focus, Group, Peer & Structural States in Iced | ISS","description":"Use Tailwind CSS v4 hover:, focus:, group/peer, nth-*, *:*, has-*, not-*, before:/after: pseudo-elements, aria-*, data-*, and rtl: variants in Rust Iced.","url":"https://jagritgumber.github.io/iss/core-concepts/hover-focus-and-other-states/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Core Concepts","item":"https://jagritgumber.github.io/iss/core-concepts/styling-with-utilities/"},{"@type":"ListItem","position":3,"name":"Hover, Focus & Other States","item":"https://jagritgumber.github.io/iss/core-concepts/hover-focus-and-other-states/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/">Guides</a><a href="../../core-concepts/styling-with-utilities/" class="active">Core Concepts</a><a href="../../utilities/">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/" class="active">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/"><span>Layout</span><span class="sb-count">19</span></a>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/"><span>Filters</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><span aria-hidden="true">/</span><span aria-current="page">Hover, Focus &amp; Other States</span></nav>
+<span class="page-eyebrow">Core Concept &middot; 2 of 5</span>
+<h1>Hover, Focus, and Other States</h1>
+<p class="lead">ISS implements Tailwind CSS v4's full selector engine in Iced: interactive states, named <code>group</code> and <code>peer</code> combinators, structural child selectors, rendered pseudo-elements, ARIA/data attributes, RTL flipping, and media preferences.</p>
+
+<h2>Interactive &amp; Form States</h2>
+<p>Stack variants in any order (for example <code>dark:hover:bg-zinc-800</code> or <code>disabled:opacity-50</code>). Supported states include <code>hover:</code>, <code>focus:</code>, <code>focus-visible:</code>, <code>focus-within:</code>, <code>active:</code>, <code>disabled:</code>, <code>enabled:</code>, <code>checked:</code>, <code>indeterminate:</code>, <code>required:</code>, <code>valid:</code>, <code>invalid:</code>, <code>in-range:</code>, <code>out-of-range:</code>, <code>placeholder-shown:</code>, <code>autofill:</code>, <code>read-only:</code>, <code>open:</code>, <code>inert:</code>, <code>visited:</code>, and <code>target:</code>.</p>
+
+<h2><code>group</code>, <code>peer</code>, and Relational Selectors</h2>
+<p>Mark an ancestor with <code>group</code> (or isolated <code>group/card</code>) and style descendants with <code>group-hover:*</code> or <code>group-hover/card:*</code>. Mark a preceding sibling with <code>peer</code> (or <code>peer/email</code>) to drive <code>peer-checked:*</code> or <code>peer-invalid:*</code> styles. ISS also supports <code>has-*</code>, <code>not-*</code>, and <code>in-*</code>.</p>
+<div class="code-block"><div class="code-hdr"><span class="code-lang">Named group/&lt;name&gt; selector</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::{container, text};
+<span class="kw">use</span> iss::{col_tw, tw, <span class="ty">TwExt</span>};
+
+<span class="kw">let</span> card = col_tw(
+    [
+        text(<span class="str">&quot;Project Alpha&quot;</span>).tw(<span class="mac">tw!</span>(
+            <span class="str">&quot;text-sm font-semibold text-zinc-100 group-hover/card:text-sky-400&quot;</span>
+        )),
+        text(<span class="str">&quot;Hover the card to highlight this label&quot;</span>).tw(<span class="mac">tw!</span>(
+            <span class="str">&quot;text-xs text-zinc-400 group-hover/card:text-zinc-200&quot;</span>
+        )),
+    ],
+    <span class="mac">tw!</span>(<span class="str">&quot;group/card p-4 bg-zinc-900 hover:bg-zinc-800/80 border border-zinc-800 rounded-xl gap-1&quot;</span>),
+);</code></pre></div>
+
+<h2>Structural Selectors &amp; Child Combinators</h2>
+<p>Inside <code>row_tw</code>, <code>col_tw</code>, <code>flex_tw</code>, <code>grid_tw</code>, and <code>list_tw</code>, ISS evaluates child positions automatically for <code>first:</code>, <code>last:</code>, <code>only:</code>, <code>odd:</code>, <code>even:</code>, <code>first-of-type:</code>, <code>last-of-type:</code>, <code>nth-*</code>, <code>nth-last-*</code>, <code>empty:</code>, direct-child <code>*:*</code>, and descendant <code>**:*</code>.</p>
+<div class="code-block"><div class="code-hdr"><span class="code-lang">Structural selectors and direct-child *:*</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::text;
+<span class="kw">use</span> iss::{col_tw, tw, <span class="ty">TwExt</span>};
+
+<span class="kw">let</span> rows = col_tw(
+    items.iter().map(|label| {
+        text(label.as_str()).tw(<span class="mac">tw!</span>(
+            <span class="str">&quot;w-full px-3 py-2 text-sm text-zinc-100              odd:bg-zinc-900 even:bg-zinc-950              first:rounded-t-lg last:rounded-b-lg not-first:border-t border-zinc-800&quot;</span>
+        ))
+    }),
+    <span class="mac">tw!</span>(<span class="str">&quot;w-full *:px-3&quot;</span>),
+);</code></pre></div>
+
+<h2>Rendered Pseudo-Elements</h2>
+<p>ISS renders real pseudo-element widgets via <code>IssPseudoBox</code>: <code>before:</code> and <code>after:</code> (with Tailwind v4 automatic default <code>content: ""</code>, in-flow badges, and rounded-clipped absolute overlays), <code>placeholder:</code>, <code>marker:</code>, <code>selection:</code>, <code>first-line:</code>, <code>first-letter:</code> (including drop-caps), <code>file:</code>, and <code>backdrop:</code>.</p>
+<div class="code-block"><div class="code-hdr"><span class="code-lang">before: accent bar pseudo-element</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::{container, text};
+<span class="kw">use</span> iss::{tw, <span class="ty">TwExt</span>};
+
+<span class="kw">let</span> callout = container(text(<span class="str">&quot;Verified build&quot;</span>).tw(<span class="mac">tw!</span>(<span class="str">&quot;text-sm text-zinc-100&quot;</span>)))
+    .tw(<span class="mac">tw!</span>(
+        <span class="str">&quot;relative pl-4 py-2 pr-3 bg-zinc-900 rounded-lg overflow-hidden          before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-blue-500&quot;</span>
+    ));</code></pre></div>
+
+<h2>ARIA, Data Attributes, RTL &amp; Media Preferences</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Category</th><th>Supported Prefixes</th><th>Runtime Source</th></tr></thead>
+    <tbody>
+      <tr><td>ARIA attributes</td><td><code>aria-expanded:</code>, <code>aria-selected:</code>, <code>aria-checked:</code>, <code>aria-[sort=ascending]:</code></td><td><code>IssNodeState::with_aria</code> / <code>SelectorEvalContext</code></td></tr>
+      <tr><td>Data attributes</td><td><code>data-active:</code>, <code>data-[state=open]:</code>, <code>group-data-[...]:</code>, <code>peer-data-[...]:</code></td><td><code>IssNodeState::with_data</code></td></tr>
+      <tr><td>Directionality</td><td><code>rtl:</code>, <code>ltr:</code> + automatic W3C logical flipping (<code>ps/pe</code>, <code>ms/me</code>, <code>rounded-s/e</code>, <code>border-s/e</code>)</td><td><code>dir_rtl(...)</code>, <code>dir_ltr(...)</code>, or <code>IssViewport::rtl()</code></td></tr>
+      <tr><td>Media preferences</td><td><code>motion-safe:</code>, <code>motion-reduce:</code>, <code>contrast-more:</code>, <code>contrast-less:</code>, <code>forced-colors:</code>, <code>portrait:</code>, <code>landscape:</code></td><td><code>IssViewport::with_reduced_motion</code> / <code>with_contrast</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<nav class="pager" aria-label="Pagination"><a href="../../core-concepts/styling-with-utilities/"><span class="pager-label">Previous</span><span class="pager-title">&larr; Styling with Utilities</span></a><a class="pager-next" href="../../core-concepts/responsive-design/"><span class="pager-label">Next</span><span class="pager-title">Responsive Design &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

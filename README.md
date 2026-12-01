@@ -168,6 +168,8 @@ Measurements below come from `cargo test --release -p iss --test perf_bench -- -
 
 ## Development
 
+Static documentation lives in [docs/](docs/) and is regenerated and verified with `python3 tools/gen_docs.py` and `python3 tools/gen_docs.py --check`.
+
 ```bash
 cargo test --workspace -- --test-threads=1
 cargo test --release -p iss --test perf_bench -- --test-threads=1 --nocapture

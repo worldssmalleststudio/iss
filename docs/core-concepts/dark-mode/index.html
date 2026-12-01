@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dark Mode &amp; Scoped Themes (dark_scope, IssThemeMode) | ISS</title>
+<meta name="description" content="Configure dark mode in Rust Iced with ISS: IssViewport::with_theme, IssThemeMode::System/Class/DataAttribute, and nested dark_scope / light_scope subtrees.">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/core-concepts/dark-mode/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="Dark Mode &amp; Scoped Themes (dark_scope, IssThemeMode) | ISS">
+<meta property="og:description" content="Configure dark mode in Rust Iced with ISS: IssViewport::with_theme, IssThemeMode::System/Class/DataAttribute, and nested dark_scope / light_scope subtrees.">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/core-concepts/dark-mode/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Dark Mode &amp; Scoped Themes (dark_scope, IssThemeMode) | ISS">
+<meta name="twitter:description" content="Configure dark mode in Rust Iced with ISS: IssViewport::with_theme, IssThemeMode::System/Class/DataAttribute, and nested dark_scope / light_scope subtrees.">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Dark Mode & Scoped Themes (dark_scope, IssThemeMode) | ISS","description":"Configure dark mode in Rust Iced with ISS: IssViewport::with_theme, IssThemeMode::System/Class/DataAttribute, and nested dark_scope / light_scope subtrees.","url":"https://jagritgumber.github.io/iss/core-concepts/dark-mode/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Core Concepts","item":"https://jagritgumber.github.io/iss/core-concepts/styling-with-utilities/"},{"@type":"ListItem","position":3,"name":"Dark Mode","item":"https://jagritgumber.github.io/iss/core-concepts/dark-mode/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/">Guides</a><a href="../../core-concepts/styling-with-utilities/" class="active">Core Concepts</a><a href="../../utilities/">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/" class="active">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/"><span>Layout</span><span class="sb-count">19</span></a>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/"><span>Filters</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><span aria-hidden="true">/</span><span aria-current="page">Dark Mode</span></nav>
+<span class="page-eyebrow">Core Concept &middot; 4 of 5</span>
+<h1>Dark Mode &amp; Scoped Themes</h1>
+<p class="lead">ISS supports both global viewport dark mode and arbitrarily nested dark/light subtrees (such as a dark sidebar or preview card inside a light window) with zero extra style recompilation.</p>
+
+<h2>1. Global Dark Mode via <code>IssViewport</code></h2>
+<p>Pass your application's current theme boolean into <code>IssViewport::with_theme(width, is_dark)</code> (or <code>IssViewport::dark(width)</code> / <code>IssViewport::light(width)</code>) and resolve styles with <code>vp.tw(...)</code>:</p>
+<div class="code-block"><div class="code-hdr"><span class="code-lang">Global viewport dark mode</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::{container, text};
+<span class="kw">use</span> iss::{tw, <span class="ty">IssViewport</span>, <span class="ty">TwExt</span>};
+
+<span class="kw">let</span> vp = <span class="ty">IssViewport</span>::with_theme(<span class="num">1024.0</span>, app.is_dark);
+
+<span class="kw">let</span> card = container(
+    text(<span class="str">&quot;Settings&quot;</span>).tw(vp.tw(<span class="mac">tw!</span>(<span class="str">&quot;text-base font-semibold text-zinc-900 dark:text-white&quot;</span>))),
+)
+.tw(vp.tw(<span class="mac">tw!</span>(
+    <span class="str">&quot;p-5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800&quot;</span>
+)));</code></pre></div>
+
+<h2>2. Strategy Selection: <code>IssThemeMode</code></h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Mode</th><th>Viewport Helper</th><th>CSS Equivalent</th></tr></thead>
+    <tbody>
+      <tr><td><code>IssThemeMode::System</code></td><td>Default (<code>IssViewport::with_theme</code>)</td><td><code>@media (prefers-color-scheme: dark)</code></td></tr>
+      <tr><td><code>IssThemeMode::Class</code></td><td><code>vp.with_class_dark_mode()</code></td><td><code>@custom-variant dark (&amp;:where(.dark, .dark *));</code></td></tr>
+      <tr><td><code>IssThemeMode::DataAttribute</code></td><td><code>vp.with_data_theme_dark_mode()</code></td><td><code>@custom-variant dark (&amp;:where([data-theme=dark], [data-theme=dark] *));</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>3. Scoped Subtrees: <code>dark_scope</code>, <code>light_scope</code>, <code>theme_scope</code></h2>
+<p>Wrap any subtree in <code>dark_scope(...)</code>, <code>light_scope(...)</code>, or <code>theme_scope(is_dark, child)</code>. Descendants read the nearest enclosing scope during layout and draw without needing <code>vp.tw(...)</code> on every leaf:</p>
+<div class="code-block"><div class="code-hdr"><span class="code-lang">Nested light root -&gt; dark panel -&gt; light island</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::{container, text};
+<span class="kw">use</span> iss::{col_tw, dark_scope, light_scope, tw, <span class="ty">TwExt</span>};
+
+<span class="kw">let</span> page = col_tw(
+    [
+        <span class="cm">// Light root panel</span>
+        container(text(<span class="str">&quot;Light Root&quot;</span>).tw(<span class="mac">tw!</span>(<span class="str">&quot;text-zinc-900 dark:text-white&quot;</span>)))
+            .tw(<span class="mac">tw!</span>(<span class="str">&quot;p-4 bg-white dark:bg-zinc-900 rounded-xl&quot;</span>)),
+        <span class="cm">// Dark panel inside light root, containing a light island</span>
+        dark_scope(col_tw(
+            [
+                text(<span class="str">&quot;Dark Panel&quot;</span>).tw(<span class="mac">tw!</span>(<span class="str">&quot;text-zinc-900 dark:text-white font-semibold&quot;</span>)),
+                light_scope(
+                    container(text(<span class="str">&quot;Light Island&quot;</span>).tw(<span class="mac">tw!</span>(<span class="str">&quot;text-zinc-900 dark:text-white&quot;</span>)))
+                        .tw(<span class="mac">tw!</span>(<span class="str">&quot;p-3 bg-white dark:bg-zinc-800 rounded-lg&quot;</span>)),
+                ),
+            ],
+            <span class="mac">tw!</span>(<span class="str">&quot;p-4 gap-3 bg-white dark:bg-zinc-950 rounded-xl border border-zinc-800&quot;</span>),
+        )),
+    ],
+    <span class="mac">tw!</span>(<span class="str">&quot;w-full p-5 gap-4 bg-zinc-100&quot;</span>),
+);</code></pre></div>
+
+<nav class="pager" aria-label="Pagination"><a href="../../core-concepts/responsive-design/"><span class="pager-label">Previous</span><span class="pager-title">&larr; Responsive Design</span></a><a class="pager-next" href="../../core-concepts/theme-variables/"><span class="pager-label">Next</span><span class="pager-title">Theme Variables (@theme) &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

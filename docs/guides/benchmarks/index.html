@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Benchmarks &amp; 25 Compile-Time Memory Budgets | ISS</title>
+<meta name="description" content="Inspect all 25 compile-time const memory-budget assertions and release perf_bench microsecond timings for ISS style resolution and view() trees.">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/guides/benchmarks/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="Benchmarks &amp; 25 Compile-Time Memory Budgets | ISS">
+<meta property="og:description" content="Inspect all 25 compile-time const memory-budget assertions and release perf_bench microsecond timings for ISS style resolution and view() trees.">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/guides/benchmarks/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Benchmarks &amp; 25 Compile-Time Memory Budgets | ISS">
+<meta name="twitter:description" content="Inspect all 25 compile-time const memory-budget assertions and release perf_bench microsecond timings for ISS style resolution and view() trees.">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Benchmarks & 25 Compile-Time Memory Budgets | ISS","description":"Inspect all 25 compile-time const memory-budget assertions and release perf_bench microsecond timings for ISS style resolution and view() trees.","url":"https://jagritgumber.github.io/iss/guides/benchmarks/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://jagritgumber.github.io/iss/guides/getting-started/"},{"@type":"ListItem","position":3,"name":"Benchmarks & Memory","item":"https://jagritgumber.github.io/iss/guides/benchmarks/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/" class="active">Guides</a><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><a href="../../utilities/">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/" class="active">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/"><span>Layout</span><span class="sb-count">19</span></a>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/"><span>Filters</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../guides/getting-started/">Guides</a><span aria-hidden="true">/</span><span aria-current="page">Benchmarks &amp; Memory</span></nav>
+<span class="page-eyebrow">Guide &middot; Performance</span>
+<h1>Benchmarks &amp; Memory Budgets</h1>
+<p class="lead">ISS enforces 25 hard compile-time <code>const</code> size assertions in <code>crates/iss-core/src/style/mod.rs</code> so hot style structs never regress in memory footprint or cache locality.</p>
+
+<h2>25 Compile-Time <code>const</code> Memory Budgets</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>#</th><th>Type / Invariant</th><th class="num-col">Compile-Time Budget</th><th>Role in IR</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>size_of::&lt;TwStyle&gt;()</code></td><td class="num-col"><code>== 8 B</code></td><td>Copy pointer handle to static <code>.rodata</code> style</td></tr>
+      <tr><td>2</td><td><code>size_of::&lt;OptF32&gt;()</code></td><td class="num-col"><code>== 4 B</code></td><td>NaN-sentinel optional float (half the size of <code>Option&lt;f32&gt;</code>)</td></tr>
+      <tr><td>3</td><td><code>size_of::&lt;StyleFlags&gt;()</code></td><td class="num-col"><code>== 12 B</code></td><td>Bitpacked enum flags for hot layout and visual properties</td></tr>
+      <tr><td>4</td><td><code>StyleFlags::FREE_BITS</code></td><td class="num-col"><code>&gt;= 20 bits</code></td><td>Headroom reserved inside the 12-byte bitfield</td></tr>
+      <tr><td>5</td><td><code>size_of::&lt;FeatureFlags&gt;()</code></td><td class="num-col"><code>== 4 B</code></td><td>Fast-path dispatch mask checked in O(1) during <code>view()</code></td></tr>
+      <tr><td>6</td><td><code>size_of::&lt;IssLength&gt;()</code></td><td class="num-col"><code>== 8 B</code></td><td>Tagged length (px, %, fr, auto, calc, viewport units)</td></tr>
+      <tr><td>7</td><td><code>size_of::&lt;Option&lt;IssLength&gt;&gt;()</code></td><td class="num-col"><code>== 8 B</code></td><td>Niche-optimized optional length (0 B overhead)</td></tr>
+      <tr><td>8</td><td><code>size_of::&lt;StyleOp&gt;()</code></td><td class="num-col"><code>&lt;= 16 B</code></td><td>Compact variant/builder delta operation</td></tr>
+      <tr><td>9</td><td><code>size_of::&lt;HotStyle&gt;()</code></td><td class="num-col"><code>&lt;= 128 B</code></td><td>Two-cache-line hot style core (padding, size, bg, border, radius)</td></tr>
+      <tr><td>10</td><td><code>size_of::&lt;ColdStorage&gt;()</code></td><td class="num-col"><code>== 16 B</code></td><td>Single-pointer tagged enum for cold slabs</td></tr>
+      <tr><td>11</td><td><code>size_of::&lt;ColdLayout&gt;()</code></td><td class="num-col"><code>&lt;= 256 B</code></td><td>Margins, insets, aspect-ratio, columns, float, object-fit</td></tr>
+      <tr><td>12</td><td><code>size_of::&lt;ColdGrid&gt;()</code></td><td class="num-col"><code>&lt;= 208 B</code></td><td>CSS Grid templates, spans, auto tracks, dense flow</td></tr>
+      <tr><td>13</td><td><code>size_of::&lt;ColdBackground&gt;()</code></td><td class="num-col"><code>&lt;= 72 B</code></td><td>Linear/radial/conic gradients, stops, origin, repeat, size</td></tr>
+      <tr><td>14</td><td><code>size_of::&lt;ColdBorderOutline&gt;()</code></td><td class="num-col"><code>&lt;= 40 B</code></td><td>Per-side border colors/styles, dividers, outlines</td></tr>
+      <tr><td>15</td><td><code>size_of::&lt;ColdEffects&gt;()</code></td><td class="num-col"><code>&lt;= 128 B</code></td><td>Box/inset/text shadows, inset rings, opacity, blend modes, masks</td></tr>
+      <tr><td>16</td><td><code>size_of::&lt;ColdFilters&gt;()</code></td><td class="num-col"><code>&lt;= 64 B</code></td><td>Element filters and frosted-glass backdrop filters</td></tr>
+      <tr><td>17</td><td><code>size_of::&lt;ColdTransforms&gt;()</code></td><td class="num-col"><code>&lt;= 64 B</code></td><td>Translate, rotate, scale, skew, 3D perspective, zoom</td></tr>
+      <tr><td>18</td><td><code>size_of::&lt;ColdMotionSvg&gt;()</code></td><td class="num-col"><code>&lt;= 40 B</code></td><td>Transitions, timing curves, animations, SVG fill/stroke</td></tr>
+      <tr><td>19</td><td><code>size_of::&lt;ColdInteractivity&gt;()</code></td><td class="num-col"><code>&lt;= 40 B</code></td><td>Cursors, pointer-events, scrollbars, Q2-packed scroll-m/p, snap</td></tr>
+      <tr><td>20</td><td><code>size_of::&lt;SelectorAtom&gt;()</code></td><td class="num-col"><code>&lt;= 36 B</code></td><td>Single selector condition (group, peer, nth, aria, data, @container)</td></tr>
+      <tr><td>21</td><td><code>size_of::&lt;SelectorChain&gt;()</code></td><td class="num-col"><code>&lt;= 148 B</code></td><td>Stacked inline selector chain (zero heap allocation)</td></tr>
+      <tr><td>22</td><td><code>size_of::&lt;ExtendedVariantEntry&gt;()</code></td><td class="num-col"><code>&lt;= 168 B</code></td><td>Selector-chained variant delta entry</td></tr>
+      <tr><td>23</td><td><code>size_of::&lt;ThemeVarBinding&gt;()</code></td><td class="num-col"><code>&lt;= 256 B</code></td><td>Live <code>--var</code> binding with pre-hashed FNV-1a key and fallback</td></tr>
+      <tr><td>24</td><td><code>size_of::&lt;ColdTextStrings&gt;()</code></td><td class="num-col"><code>&lt;= 160 B</code></td><td>Custom font family, feature-settings, list marker, content strings</td></tr>
+      <tr><td>25</td><td><code>size_of::&lt;IssStyle&gt;()</code></td><td class="num-col"><code>&lt;= 192 B</code></td><td>Complete owned style (actual: 184 B)</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Release <code>perf_bench</code> Results</h2>
+<p>Measured via <code>cargo test --release -p iss --test perf_bench -- --test-threads=1 --nocapture</code> (averaged over 200 iterations after warmup):</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Workload</th><th class="num-col">Time (us)</th><th>Per-Item Cost</th></tr></thead>
+    <tbody>
+      <tr><td><code>1000x</code> static <code>resolve()</code></td><td class="num-col">25.89 us</td><td>~26 ns / style</td></tr>
+      <tr><td><code>1000x</code> responsive + dark <code>resolve()</code></td><td class="num-col">94.44 us</td><td>~94 ns / style</td></tr>
+      <tr><td><code>1000x</code> <code>group</code> / <code>peer</code> / structural <code>resolve_with_selector_ctx()</code></td><td class="num-col">127.54 us</td><td>~128 ns / style</td></tr>
+      <tr><td><code>1000x</code> <code>@container</code> + <code>max-*</code> + dark <code>resolve_with_selector_ctx()</code></td><td class="num-col">183.98 us</td><td>~184 ns / style</td></tr>
+      <tr><td><code>1000x</code> live <code>@theme</code> variable <code>resolve()</code></td><td class="num-col">199.47 us</td><td>~199 ns / style</td></tr>
+      <tr><td><code>1000-node</code> responsive + dark <code>resolve + view()</code></td><td class="num-col">605.76 us</td><td>~0.61 us / node</td></tr>
+      <tr><td><code>1000-node</code> static card <code>view()</code></td><td class="num-col">632.20 us</td><td>~0.63 us / node</td></tr>
+      <tr><td><code>1000-node</code> native <code>.tw()</code> <code>button</code> + <code>text</code> + <code>container</code></td><td class="num-col">683.94 us</td><td>~0.68 us / node</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Running the Benchmark Suite Locally</h2>
+<div class="code-block"><div class="code-hdr"><span class="code-lang">Shell</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code>cargo test --release -p iss --test perf_bench -- --test-threads=1 --nocapture</code></pre></div>
+
+<nav class="pager" aria-label="Pagination"><a href="../../guides/parity/"><span class="pager-label">Previous</span><span class="pager-title">&larr; Parity Report (63/63)</span></a><a class="pager-next" href="../../core-concepts/styling-with-utilities/"><span class="pager-label">Next</span><span class="pager-title">Styling with Utilities &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

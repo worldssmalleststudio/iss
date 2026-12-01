@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Typed Rust Builders (iss::typed &amp; iss::short) | ISS Guide</title>
+<meta name="description" content="Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::*, full rust-analyzer autocomplete, and zero-cost mixing with tw!().">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/guides/typed-builders/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="Typed Rust Builders (iss::typed &amp; iss::short) | ISS Guide">
+<meta property="og:description" content="Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::*, full rust-analyzer autocomplete, and zero-cost mixing with tw!().">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/guides/typed-builders/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Typed Rust Builders (iss::typed &amp; iss::short) | ISS Guide">
+<meta name="twitter:description" content="Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::*, full rust-analyzer autocomplete, and zero-cost mixing with tw!().">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Typed Rust Builders (iss::typed & iss::short) | ISS Guide","description":"Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::*, full rust-analyzer autocomplete, and zero-cost mixing with tw!().","url":"https://jagritgumber.github.io/iss/guides/typed-builders/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://jagritgumber.github.io/iss/guides/getting-started/"},{"@type":"ListItem","position":3,"name":"Typed Builders","item":"https://jagritgumber.github.io/iss/guides/typed-builders/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/" class="active">Guides</a><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><a href="../../utilities/">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/" class="active">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/"><span>Layout</span><span class="sb-count">19</span></a>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/"><span>Filters</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../guides/getting-started/">Guides</a><span aria-hidden="true">/</span><span aria-current="page">Typed Builders</span></nav>
+<span class="page-eyebrow">Guide &middot; Typed API</span>
+<h1>Typed Rust Builders</h1>
+<p class="lead">Every Tailwind CSS v4 utility and variant in ISS has a strongly typed Rust method on <code>IssStyle</code> and <code>VariantBuilder</code>. Both <code>tw!()</code> and <code>iss::typed::*</code> emit the exact same <code>StyleOp</code> IR.</p>
+
+<h2>Importing <code>iss::typed::*</code> vs <code>iss::short::*</code></h2>
+<ul class="note-list">
+  <li><strong><code>use iss::typed::*;</code></strong> brings in <code>IssStyle</code>, <code>style()</code>, <code>palette</code>, <code>TwExt</code>, all layout helpers, and all CSS enums (<code>GridTrack</code>, <code>BgCoord</code>, <code>StepPosition</code>, etc.), plus <code>tw!</code> for seamless mixing.</li>
+  <li><strong><code>use iss::short::*;</code></strong> re-exports everything in <code>iss::typed::*</code> and adds two concise helpers: <code>s()</code> (shorthand for <code>IssStyle::new()</code>) and <code>hex(0xRRGGBB)</code> (shorthand for <code>IssColor::hex(0xRRGGBB)</code>).</li>
+</ul>
+
+<div class="two-col">
+  <div>
+    <div class="code-block"><div class="code-hdr"><span class="code-lang">iss::typed::*</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::container;
+<span class="kw">use</span> iss::typed::*;
+
+<span class="kw">let</span> card = container(body).tw(
+    <span class="ty">IssStyle</span>::new()
+        .w_full()
+        .p(<span class="num">5</span>)
+        .bg(palette::ZINC_900)
+        .border()
+        .border_color(palette::ZINC_800)
+        .rounded_2xl()
+        .shadow_lg()
+        .dark(|s| s.bg(palette::ZINC_950))
+        .hover(|s| s.border_color(palette::BLUE_500)),
+);</code></pre></div>
+  </div>
+  <div>
+    <div class="code-block"><div class="code-hdr"><span class="code-lang">iss::short::*</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::text;
+<span class="kw">use</span> iss::short::*;
+
+<span class="kw">let</span> pill = text(<span class="str">&quot;Active&quot;</span>).tw(
+    s().px(<span class="num">2.5</span>)
+        .py(<span class="num">1</span>)
+        .text_xs()
+        .font_semibold()
+        .text_color(hex(0xBAE6FD))
+        .bg(hex(0x2563EB).alpha(<span class="num">0.2</span>))
+        .rounded_full(),
+);</code></pre></div>
+  </div>
+</div>
+
+<h2>Units: <code>TwUnit</code> vs Exact Pixels</h2>
+<p>Spacing and sizing methods follow Tailwind's <code>1 unit = 4px</code> scale via the <code>TwUnit</code> trait (accepting integers and decimals such as <code>.p(4)</code> for <code>16px</code> or <code>.py(1.5)</code> for <code>6px</code>). Use the <code>_px</code> suffix when you want exact pixels (for example <code>.p_px(14)</code> or <code>.w_px(280)</code>).</p>
+
+<h2>Variants, Selectors, and Live Theme Tokens</h2>
+<p>Conditional closures take a <code>VariantBuilder</code> supporting every utility method:</p>
+<div class="code-block"><div class="code-hdr"><span class="code-lang">Typed variants and @theme variables</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iss::typed::*;
+
+<span class="kw">let</span> item = <span class="ty">IssStyle</span>::new()
+    .p(<span class="num">3</span>)
+    .bg_var(<span class="str">&quot;--color-surface&quot;</span>)
+    .rounded_var(<span class="str">&quot;--radius-card&quot;</span>)
+    .md(|s| s.p(<span class="num">5</span>))
+    .cq_sm(|s| s.flex_row())
+    .group_hover(|s| s.bg_var_alpha(<span class="str">&quot;--color-primary&quot;</span>, <span class="num">0.2</span>))
+    .first(|s| s.rounded_t_xl())
+    .dark(|s| s.bg(palette::ZINC_900));</code></pre></div>
+
+<div class="callout">
+  <strong>Zero binary overhead for unused APIs:</strong> With <code>lto = "thin"</code> in release builds, whichever surface (<code>tw!()</code> or typed builders) you do not call is dead-code eliminated by the linker.
+</div>
+
+<nav class="pager" aria-label="Pagination"><a href="../../guides/native-tw/"><span class="pager-label">Previous</span><span class="pager-title">&larr; Native .tw() Ergonomics</span></a><a class="pager-next" href="../../guides/rendering-and-features/"><span class="pager-label">Next</span><span class="pager-title">Rendering &amp; Features &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

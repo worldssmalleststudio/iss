@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Responsive Breakpoints &amp; Container Queries (@container) in Iced | ISS</title>
+<meta name="description" content="Build responsive Rust Iced layouts with Tailwind CSS v4 sm..2xl, max-* breakpoints, ranges, arbitrary min-/max-[...] widths, and @container queries.">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/core-concepts/responsive-design/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="Responsive Breakpoints &amp; Container Queries (@container) in Iced | ISS">
+<meta property="og:description" content="Build responsive Rust Iced layouts with Tailwind CSS v4 sm..2xl, max-* breakpoints, ranges, arbitrary min-/max-[...] widths, and @container queries.">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/core-concepts/responsive-design/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Responsive Breakpoints &amp; Container Queries (@container) in Iced | ISS">
+<meta name="twitter:description" content="Build responsive Rust Iced layouts with Tailwind CSS v4 sm..2xl, max-* breakpoints, ranges, arbitrary min-/max-[...] widths, and @container queries.">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Responsive Breakpoints & Container Queries (@container) in Iced | ISS","description":"Build responsive Rust Iced layouts with Tailwind CSS v4 sm..2xl, max-* breakpoints, ranges, arbitrary min-/max-[...] widths, and @container queries.","url":"https://jagritgumber.github.io/iss/core-concepts/responsive-design/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Core Concepts","item":"https://jagritgumber.github.io/iss/core-concepts/styling-with-utilities/"},{"@type":"ListItem","position":3,"name":"Responsive Design","item":"https://jagritgumber.github.io/iss/core-concepts/responsive-design/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/">Guides</a><a href="../../core-concepts/styling-with-utilities/" class="active">Core Concepts</a><a href="../../utilities/">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/" class="active">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/"><span>Layout</span><span class="sb-count">19</span></a>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/"><span>Filters</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><span aria-hidden="true">/</span><span aria-current="page">Responsive Design</span></nav>
+<span class="page-eyebrow">Core Concept &middot; 3 of 5</span>
+<h1>Responsive Design &amp; Container Queries</h1>
+<p class="lead">Adapt desktop and embedded Iced UIs to both window width and enclosing container size using standard Tailwind CSS v4 viewport prefixes and layout-time <code>@container</code> queries.</p>
+
+<h2>Viewport Breakpoints, Ranges &amp; Arbitrary Widths</h2>
+<p>Resolve viewport rules with <code>IssViewport::new(window_width)</code> (or <code>IssViewport::with_theme(width, is_dark)</code>). ISS supports min-width, strict max-width, closed ranges, and arbitrary pixel/rem thresholds:</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Prefix</th><th>Condition</th><th>Typed Equivalent</th></tr></thead>
+    <tbody>
+      <tr><td><code>sm:</code> / <code>md:</code> / <code>lg:</code> / <code>xl:</code> / <code>2xl:</code></td><td><code>width &gt;= 640 / 768 / 1024 / 1280 / 1536 px</code></td><td><code>.sm(...)</code> .. <code>.xxl(...)</code></td></tr>
+      <tr><td><code>max-sm:</code> .. <code>max-2xl:</code></td><td><code>width &lt; 640 .. 1536 px</code> (strict Tailwind v4 <code>&lt;</code>)</td><td><code>.max_sm(...)</code> .. <code>.max_2xl(...)</code></td></tr>
+      <tr><td><code>md:max-xl:</code></td><td><code>768 px &lt;= width &lt; 1280 px</code></td><td><code>.md(|s| s.max_xl(...))</code></td></tr>
+      <tr><td><code>min-[520px]:</code> / <code>max-[900px]:</code></td><td>Arbitrary viewport breakpoint in px or rem</td><td><code>.min_w_bp(520.0, ...)</code> / <code>.max_w_bp(900.0, ...)</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Container Queries (<code>@container</code>)</h2>
+<p>Mark any parent with <code>@container</code> (or a named container such as <code>@container/sidebar</code>). During Iced's layout pass, ISS pushes that container's actual measured width onto a zero-<code>unsafe</code> <code>ContainerQueryStack</code> so descendants respond to their real allotted width regardless of window size:</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Container Variant</th><th>Threshold</th><th>Named Form</th></tr></thead>
+    <tbody>
+      <tr><td><code>@3xs:</code> / <code>@2xs:</code> / <code>@xs:</code></td><td><code>256 / 288 / 320 px</code></td><td><code>@xs/card:</code></td></tr>
+      <tr><td><code>@sm:</code> / <code>@md:</code> / <code>@lg:</code> / <code>@xl:</code></td><td><code>384 / 448 / 512 / 576 px</code></td><td><code>@sm/card:</code></td></tr>
+      <tr><td><code>@2xl:</code> .. <code>@7xl:</code></td><td><code>672 .. 1280 px</code></td><td><code>@2xl/main:</code></td></tr>
+      <tr><td><code>@max-sm:</code>, <code>@min-[300px]:</code>, <code>@max-[500px]:</code></td><td>Max-width and arbitrary container bounds</td><td><code>@max-[420px]/card:</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="code-block"><div class="code-hdr"><span class="code-lang">Viewport ranges + named @container/panel query</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::{container, text};
+<span class="kw">use</span> iss::{col_tw, flex_tw, tw, <span class="ty">IssViewport</span>, <span class="ty">TwExt</span>};
+
+<span class="kw">let</span> vp = <span class="ty">IssViewport</span>::with_theme(window_width, <span class="kw">true</span>);
+
+<span class="kw">let</span> panel = col_tw(
+    [flex_tw(
+        [
+            text(<span class="str">&quot;Workspace&quot;</span>).tw(<span class="mac">tw!</span>(<span class="str">&quot;text-sm @sm/panel:text-lg font-semibold text-white&quot;</span>)),
+            container(text(<span class="str">&quot;Online&quot;</span>).tw(<span class="mac">tw!</span>(<span class="str">&quot;text-xs text-emerald-300&quot;</span>)))
+                .tw(<span class="mac">tw!</span>(<span class="str">&quot;px-2 py-0.5 rounded-md bg-emerald-500/15&quot;</span>)),
+        ],
+        <span class="mac">tw!</span>(<span class="str">&quot;w-full flex-col @sm/panel:flex-row items-start @sm/panel:items-center justify-between gap-2&quot;</span>),
+    )],
+    vp.tw(<span class="mac">tw!</span>(<span class="str">&quot;@container/panel w-full p-3 md:max-xl:p-5 bg-zinc-900 rounded-xl&quot;</span>)),
+);</code></pre></div>
+
+<nav class="pager" aria-label="Pagination"><a href="../../core-concepts/hover-focus-and-other-states/"><span class="pager-label">Previous</span><span class="pager-title">&larr; Hover, Focus &amp; Other States</span></a><a class="pager-next" href="../../core-concepts/dark-mode/"><span class="pager-label">Next</span><span class="pager-title">Dark Mode &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

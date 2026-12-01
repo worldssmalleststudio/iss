@@ -6,3 +6,5 @@
 .idea/
 *.profraw
 *.profdata
+__pycache__/
+*.pyc

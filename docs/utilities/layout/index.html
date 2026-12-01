@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Layout Utilities for Rust Iced (19 Pages) | ISS</title>
+<meta name="description" content="ISS Tailwind CSS v4 Layout utilities (19 pages) for Rust Iced: Utilities for controlling aspect ratio, multi-column layout, box sizing, display, floats.">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/utilities/layout/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="Layout Utilities for Rust Iced (19 Pages) | ISS">
+<meta property="og:description" content="ISS Tailwind CSS v4 Layout utilities (19 pages) for Rust Iced: Utilities for controlling aspect ratio, multi-column layout, box sizing, display, floats.">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/utilities/layout/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Layout Utilities for Rust Iced (19 Pages) | ISS">
+<meta name="twitter:description" content="ISS Tailwind CSS v4 Layout utilities (19 pages) for Rust Iced: Utilities for controlling aspect ratio, multi-column layout, box sizing, display, floats.">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Layout Utilities for Rust Iced (19 Pages) | ISS","description":"ISS Tailwind CSS v4 Layout utilities (19 pages) for Rust Iced: Utilities for controlling aspect ratio, multi-column layout, box sizing, display, floats.","url":"https://jagritgumber.github.io/iss/utilities/layout/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Utilities","item":"https://jagritgumber.github.io/iss/utilities/"},{"@type":"ListItem","position":3,"name":"Layout","item":"https://jagritgumber.github.io/iss/utilities/layout/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/">Guides</a><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><a href="../../utilities/" class="active">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/" class="active"><span>Layout</span><span class="sb-count">19</span></a>
+<ul class="sb-sub">
+<li><a href="../../utilities/aspect-ratio/">aspect-ratio</a></li>
+<li><a href="../../utilities/columns/">columns</a></li>
+<li><a href="../../utilities/break-after/">break-after</a></li>
+<li><a href="../../utilities/break-before/">break-before</a></li>
+<li><a href="../../utilities/break-inside/">break-inside</a></li>
+<li><a href="../../utilities/box-decoration-break/">box-decoration-break</a></li>
+<li><a href="../../utilities/box-sizing/">box-sizing</a></li>
+<li><a href="../../utilities/display/">display</a></li>
+<li><a href="../../utilities/float/">float</a></li>
+<li><a href="../../utilities/clear/">clear</a></li>
+<li><a href="../../utilities/isolation/">isolation</a></li>
+<li><a href="../../utilities/object-fit/">object-fit</a></li>
+<li><a href="../../utilities/object-position/">object-position</a></li>
+<li><a href="../../utilities/overflow/">overflow</a></li>
+<li><a href="../../utilities/overscroll-behavior/">overscroll-behavior</a></li>
+<li><a href="../../utilities/position/">position</a></li>
+<li><a href="../../utilities/top-right-bottom-left/">top / right / bottom / left</a></li>
+<li><a href="../../utilities/visibility/">visibility</a></li>
+<li><a href="../../utilities/z-index/">z-index</a></li>
+</ul>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/"><span>Filters</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../utilities/">Utilities</a><span aria-hidden="true">/</span><span aria-current="page">Layout</span></nav>
+<span class="page-eyebrow">Utility Section &middot; 19 Pages</span>
+<h1>Layout Utilities</h1>
+<p class="lead">Utilities for controlling aspect ratio, multi-column layout, box sizing, display, floats, object fit, overflow, positioning, visibility, and stacking order.</p>
+<div class="card-grid">
+  <a class="card" href="../../utilities/aspect-ratio/"><span class="card-title">aspect-ratio</span><p class="card-desc">Utilities for controlling the aspect ratio of a widget box during Iced layout.</p><span class="card-meta"><code>aspect-square</code> &rarr;</span></a><a class="card" href="../../utilities/columns/"><span class="card-title">columns</span><p class="card-desc">Utilities for laying out children into multi-column masonry flows with fixed counts or ideal column widths.</p><span class="card-meta"><code>columns-1 .. columns-12</code> &rarr;</span></a><a class="card" href="../../utilities/break-after/"><span class="card-title">break-after</span><p class="card-desc">Utilities for controlling how a column or page should break immediately after an element.</p><span class="card-meta"><code>break-after-auto</code> &rarr;</span></a><a class="card" href="../../utilities/break-before/"><span class="card-title">break-before</span><p class="card-desc">Utilities for controlling how a column or page should break immediately before an element.</p><span class="card-meta"><code>break-before-auto</code> &rarr;</span></a><a class="card" href="../../utilities/break-inside/"><span class="card-title">break-inside</span><p class="card-desc">Utilities for controlling whether a column or page break is allowed inside an element.</p><span class="card-meta"><code>break-inside-auto</code> &rarr;</span></a><a class="card" href="../../utilities/box-decoration-break/"><span class="card-title">box-decoration-break</span><p class="card-desc">Utilities for controlling how backgrounds, borders, and padding render across fragmented lines.</p><span class="card-meta"><code>box-decoration-clone</code> &rarr;</span></a><a class="card" href="../../utilities/box-sizing/"><span class="card-title">box-sizing</span><p class="card-desc">Utilities for controlling whether padding and borders are included in an element&#x27;s declared width and height.</p><span class="card-meta"><code>box-border</code> &rarr;</span></a><a class="card" href="../../utilities/display/"><span class="card-title">display</span><p class="card-desc">Utilities for controlling the display box type and layout participation of an element.</p><span class="card-meta"><code>block</code> &rarr;</span></a><a class="card" href="../../utilities/float/"><span class="card-title">float</span><p class="card-desc">Utilities for floating elements to the physical or logical start/end of a flow container.</p><span class="card-meta"><code>float-left</code> &rarr;</span></a><a class="card" href="../../utilities/clear/"><span class="card-title">clear</span><p class="card-desc">Utilities for controlling the wrapping of content around preceding floated elements.</p><span class="card-meta"><code>clear-left</code> &rarr;</span></a><a class="card" href="../../utilities/isolation/"><span class="card-title">isolation</span><p class="card-desc">Utilities for controlling whether an element creates an explicit stacking and blend-mode isolation context.</p><span class="card-meta"><code>isolate</code> &rarr;</span></a><a class="card" href="../../utilities/object-fit/"><span class="card-title">object-fit</span><p class="card-desc">Utilities for controlling how an image or replaced media widget scales to fit its box.</p><span class="card-meta"><code>object-contain</code> &rarr;</span></a><a class="card" href="../../utilities/object-position/"><span class="card-title">object-position</span><p class="card-desc">Utilities for controlling the focal alignment of an image inside its container bounds.</p><span class="card-meta"><code>object-center</code> &rarr;</span></a><a class="card" href="../../utilities/overflow/"><span class="card-title">overflow</span><p class="card-desc">Utilities for controlling how content that exceeds an element&#x27;s box is clipped or scrolled.</p><span class="card-meta"><code>overflow-auto</code> &rarr;</span></a><a class="card" href="../../utilities/overscroll-behavior/"><span class="card-title">overscroll-behavior</span><p class="card-desc">Utilities for controlling how scroll chaining behaves at the boundary of a scrollable container.</p><span class="card-meta"><code>overscroll-auto</code> &rarr;</span></a><a class="card" href="../../utilities/position/"><span class="card-title">position</span><p class="card-desc">Utilities for controlling how an element is positioned in normal flow or overlay stacks.</p><span class="card-meta"><code>static</code> &rarr;</span></a><a class="card" href="../../utilities/top-right-bottom-left/"><span class="card-title">top / right / bottom / left</span><p class="card-desc">Utilities for placing positioned elements using physical or logical inset coordinates.</p><span class="card-meta"><code>inset-0 / inset-auto</code> &rarr;</span></a><a class="card" href="../../utilities/visibility/"><span class="card-title">visibility</span><p class="card-desc">Utilities for controlling element visibility without removing the element from layout measurement.</p><span class="card-meta"><code>visible</code> &rarr;</span></a><a class="card" href="../../utilities/z-index/"><span class="card-title">z-index</span><p class="card-desc">Utilities for controlling the vertical stacking order of positioned layers.</p><span class="card-meta"><code>z-0 .. z-50</code> &rarr;</span></a>
+</div>
+
+<nav class="pager" aria-label="Pagination"><a href="../../utilities/"><span class="pager-label">Previous</span><span class="pager-title">&larr; All Utilities</span></a><a class="pager-next" href="../../utilities/flexbox-and-grid/"><span class="pager-label">Next</span><span class="pager-title">Flexbox &amp; Grid &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

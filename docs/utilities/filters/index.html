@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Filters Utilities for Rust Iced (20 Pages) | ISS</title>
+<meta name="description" content="ISS Tailwind CSS v4 Filters utilities (20 pages) for Rust Iced: Utilities for controlling element color-matrix filters, Gaussian blur, shape-following.">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/utilities/filters/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="Filters Utilities for Rust Iced (20 Pages) | ISS">
+<meta property="og:description" content="ISS Tailwind CSS v4 Filters utilities (20 pages) for Rust Iced: Utilities for controlling element color-matrix filters, Gaussian blur, shape-following.">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/utilities/filters/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Filters Utilities for Rust Iced (20 Pages) | ISS">
+<meta name="twitter:description" content="ISS Tailwind CSS v4 Filters utilities (20 pages) for Rust Iced: Utilities for controlling element color-matrix filters, Gaussian blur, shape-following.">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Filters Utilities for Rust Iced (20 Pages) | ISS","description":"ISS Tailwind CSS v4 Filters utilities (20 pages) for Rust Iced: Utilities for controlling element color-matrix filters, Gaussian blur, shape-following.","url":"https://jagritgumber.github.io/iss/utilities/filters/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Utilities","item":"https://jagritgumber.github.io/iss/utilities/"},{"@type":"ListItem","position":3,"name":"Filters","item":"https://jagritgumber.github.io/iss/utilities/filters/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/">Guides</a><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><a href="../../utilities/" class="active">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/"><span>Layout</span><span class="sb-count">19</span></a>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/" class="active"><span>Filters</span><span class="sb-count">20</span></a>
+<ul class="sb-sub">
+<li><a href="../../utilities/filter/">filter</a></li>
+<li><a href="../../utilities/filter-blur/">blur</a></li>
+<li><a href="../../utilities/filter-brightness/">brightness</a></li>
+<li><a href="../../utilities/filter-contrast/">contrast</a></li>
+<li><a href="../../utilities/filter-drop-shadow/">drop-shadow</a></li>
+<li><a href="../../utilities/filter-grayscale/">grayscale</a></li>
+<li><a href="../../utilities/filter-hue-rotate/">hue-rotate</a></li>
+<li><a href="../../utilities/filter-invert/">invert</a></li>
+<li><a href="../../utilities/filter-saturate/">saturate</a></li>
+<li><a href="../../utilities/filter-sepia/">sepia</a></li>
+<li><a href="../../utilities/backdrop-filter/">backdrop-filter</a></li>
+<li><a href="../../utilities/backdrop-filter-blur/">backdrop-blur</a></li>
+<li><a href="../../utilities/backdrop-filter-brightness/">backdrop-brightness</a></li>
+<li><a href="../../utilities/backdrop-filter-contrast/">backdrop-contrast</a></li>
+<li><a href="../../utilities/backdrop-filter-grayscale/">backdrop-grayscale</a></li>
+<li><a href="../../utilities/backdrop-filter-hue-rotate/">backdrop-hue-rotate</a></li>
+<li><a href="../../utilities/backdrop-filter-invert/">backdrop-invert</a></li>
+<li><a href="../../utilities/backdrop-filter-opacity/">backdrop-opacity</a></li>
+<li><a href="../../utilities/backdrop-filter-saturate/">backdrop-saturate</a></li>
+<li><a href="../../utilities/backdrop-filter-sepia/">backdrop-sepia</a></li>
+</ul>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../utilities/">Utilities</a><span aria-hidden="true">/</span><span aria-current="page">Filters</span></nav>
+<span class="page-eyebrow">Utility Section &middot; 20 Pages</span>
+<h1>Filters Utilities</h1>
+<p class="lead">Utilities for controlling element color-matrix filters, Gaussian blur, shape-following drop shadows, and frosted-glass backdrop filters.</p>
+<div class="card-grid">
+  <a class="card" href="../../utilities/filter/"><span class="card-title">filter</span><p class="card-desc">Utilities for enabling, resetting, or passing arbitrary CSS filter pipelines on an element subtree.</p><span class="card-meta"><code>filter-none</code> &rarr;</span></a><a class="card" href="../../utilities/filter-blur/"><span class="card-title">blur</span><p class="card-desc">Utilities for applying separable Gaussian blur filters to an element and its children.</p><span class="card-meta"><code>blur-none</code> &rarr;</span></a><a class="card" href="../../utilities/filter-brightness/"><span class="card-title">brightness</span><p class="card-desc">Utilities for adjusting element brightness using dynamic percentage multipliers.</p><span class="card-meta"><code>brightness-0 / 50 / 75 / 90</code> &rarr;</span></a><a class="card" href="../../utilities/filter-contrast/"><span class="card-title">contrast</span><p class="card-desc">Utilities for adjusting element color contrast via W3C CSS Filter Effects matrices.</p><span class="card-meta"><code>contrast-0 / 50 / 75</code> &rarr;</span></a><a class="card" href="../../utilities/filter-drop-shadow/"><span class="card-title">drop-shadow</span><p class="card-desc">Utilities for painting shape-following alpha-silhouette shadows behind irregular widgets and vector SVGs.</p><span class="card-meta"><code>drop-shadow-xs / sm / md / lg / xl / 2xl</code> &rarr;</span></a><a class="card" href="../../utilities/filter-grayscale/"><span class="card-title">grayscale</span><p class="card-desc">Utilities for desaturating an element using the W3C Rec.709 grayscale color matrix.</p><span class="card-meta"><code>grayscale</code> &rarr;</span></a><a class="card" href="../../utilities/filter-hue-rotate/"><span class="card-title">hue-rotate</span><p class="card-desc">Utilities for rotating the hue of an element&#x27;s pixels around the color wheel.</p><span class="card-meta"><code>hue-rotate-0 / 15 / 30 / 60 / 90 / 180</code> &rarr;</span></a><a class="card" href="../../utilities/filter-invert/"><span class="card-title">invert</span><p class="card-desc">Utilities for inverting the color channels of an element subtree.</p><span class="card-meta"><code>invert</code> &rarr;</span></a><a class="card" href="../../utilities/filter-saturate/"><span class="card-title">saturate</span><p class="card-desc">Utilities for boosting or reducing color saturation on an element subtree.</p><span class="card-meta"><code>saturate-0 / 50 / 100 / 150 / 200</code> &rarr;</span></a><a class="card" href="../../utilities/filter-sepia/"><span class="card-title">sepia</span><p class="card-desc">Utilities for applying warm sepia toning via the W3C Filter Effects matrix.</p><span class="card-meta"><code>sepia</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter/"><span class="card-title">backdrop-filter</span><p class="card-desc">Utilities for enabling, resetting, or passing arbitrary frosted-glass backdrop filter pipelines.</p><span class="card-meta"><code>backdrop-filter-none</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter-blur/"><span class="card-title">backdrop-blur</span><p class="card-desc">Utilities for blurring pixels behind translucent frosted-glass cards, popovers, and sidebars.</p><span class="card-meta"><code>backdrop-blur-none</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter-brightness/"><span class="card-title">backdrop-brightness</span><p class="card-desc">Utilities for brightening or darkening pixels visible behind a translucent element.</p><span class="card-meta"><code>backdrop-brightness-50 / 75 / 90</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter-contrast/"><span class="card-title">backdrop-contrast</span><p class="card-desc">Utilities for adjusting contrast of the backdrop behind a translucent element.</p><span class="card-meta"><code>backdrop-contrast-50 / 75 / 100</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter-grayscale/"><span class="card-title">backdrop-grayscale</span><p class="card-desc">Utilities for desaturating the backdrop behind an element.</p><span class="card-meta"><code>backdrop-grayscale</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter-hue-rotate/"><span class="card-title">backdrop-hue-rotate</span><p class="card-desc">Utilities for rotating the hue of the backdrop behind an element.</p><span class="card-meta"><code>backdrop-hue-rotate-15 / 30 / 60 / 90 / 180</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter-invert/"><span class="card-title">backdrop-invert</span><p class="card-desc">Utilities for inverting the colors of the backdrop visible behind an element.</p><span class="card-meta"><code>backdrop-invert</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter-opacity/"><span class="card-title">backdrop-opacity</span><p class="card-desc">Utilities for blending the strength of active backdrop filters from 0% to 100%.</p><span class="card-meta"><code>backdrop-opacity-0 .. backdrop-opacity-100</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter-saturate/"><span class="card-title">backdrop-saturate</span><p class="card-desc">Utilities for enriching or muting color saturation of the backdrop behind translucent glass.</p><span class="card-meta"><code>backdrop-saturate-0 / 50 / 100 / 150 / 200</code> &rarr;</span></a><a class="card" href="../../utilities/backdrop-filter-sepia/"><span class="card-title">backdrop-sepia</span><p class="card-desc">Utilities for applying warm sepia toning to the backdrop behind an element.</p><span class="card-meta"><code>backdrop-sepia</code> &rarr;</span></a>
+</div>
+
+<nav class="pager" aria-label="Pagination"><a href="../../utilities/effects/"><span class="pager-label">Previous</span><span class="pager-title">&larr; Effects</span></a><a class="pager-next" href="../../utilities/tables/"><span class="pager-label">Next</span><span class="pager-title">Tables &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

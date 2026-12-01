@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Theme Variables (@theme, IssTheme, (--var)) in Iced | ISS</title>
+<meta name="description" content="Use Tailwind CSS v4 @theme variables in Rust Iced with IssTheme, theme!(), theme_provider, (--var), (--var)/alpha, and nested var(--a, fallback).">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/core-concepts/theme-variables/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="Theme Variables (@theme, IssTheme, (--var)) in Iced | ISS">
+<meta property="og:description" content="Use Tailwind CSS v4 @theme variables in Rust Iced with IssTheme, theme!(), theme_provider, (--var), (--var)/alpha, and nested var(--a, fallback).">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/core-concepts/theme-variables/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Theme Variables (@theme, IssTheme, (--var)) in Iced | ISS">
+<meta name="twitter:description" content="Use Tailwind CSS v4 @theme variables in Rust Iced with IssTheme, theme!(), theme_provider, (--var), (--var)/alpha, and nested var(--a, fallback).">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Theme Variables (@theme, IssTheme, (--var)) in Iced | ISS","description":"Use Tailwind CSS v4 @theme variables in Rust Iced with IssTheme, theme!(), theme_provider, (--var), (--var)/alpha, and nested var(--a, fallback).","url":"https://jagritgumber.github.io/iss/core-concepts/theme-variables/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Core Concepts","item":"https://jagritgumber.github.io/iss/core-concepts/styling-with-utilities/"},{"@type":"ListItem","position":3,"name":"Theme Variables (@theme)","item":"https://jagritgumber.github.io/iss/core-concepts/theme-variables/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/">Guides</a><a href="../../core-concepts/styling-with-utilities/" class="active">Core Concepts</a><a href="../../utilities/">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/" class="active">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/"><span>Layout</span><span class="sb-count">19</span></a>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/"><span>Filters</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><span aria-hidden="true">/</span><span aria-current="page">Theme Variables (@theme)</span></nav>
+<span class="page-eyebrow">Core Concept &middot; 5 of 5</span>
+<h1>Theme Variables (<code>@theme</code>)</h1>
+<p class="lead">Define live design tokens with <code>IssTheme</code> or Tailwind CSS v4 <code>@theme</code> syntax via <code>theme!()</code>, then swap themes at runtime with <code>theme_provider</code> without recompiling or re-parsing utilities.</p>
+
+<h2>Supported <code>@theme</code> Namespaces</h2>
+<p><code>IssTheme</code> supports every Tailwind CSS v4 token namespace: <code>--color-*</code>, <code>--spacing</code>, <code>--spacing-*</code>, <code>--radius-*</code>, <code>--font-*</code>, <code>--text-*</code>, <code>--shadow-*</code>, <code>--ease-*</code>, <code>--breakpoint-*</code>, <code>--container-*</code>, plus arbitrary custom variables (<code>--*</code>).</p>
+
+<h2>Defining a Theme with <code>theme!()</code> or Rust Methods</h2>
+<div class="two-col">
+  <div>
+    <div class="code-block"><div class="code-hdr"><span class="code-lang">CSS @theme syntax</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> std::sync::<span class="ty">Arc</span>;
+<span class="kw">use</span> iss::theme;
+
+<span class="kw">let</span> cobalt = <span class="ty">Arc</span>::new(<span class="mac">theme!</span>(
+    <span class="str">r#&quot;@theme {
+        --color-surface: #0f172a;
+        --color-primary: #38bdf8;
+        --color-fg: #f8fafc;
+        --color-border: #1e3a5f;
+        --spacing-card: 16px;
+        --radius-card: 14px;
+    }&quot;#</span>
+));</code></pre></div>
+  </div>
+  <div>
+    <div class="code-block"><div class="code-hdr"><span class="code-lang">Typed IssTheme builder</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> std::sync::<span class="ty">Arc</span>;
+<span class="kw">use</span> iss::{palette, <span class="ty">IssTheme</span>};
+
+<span class="kw">let</span> emerald = <span class="ty">Arc</span>::new(
+    <span class="ty">IssTheme</span>::new()
+        .color(<span class="str">&quot;surface&quot;</span>, palette::ZINC_950)
+        .color(<span class="str">&quot;primary&quot;</span>, palette::EMERALD_400)
+        .color(<span class="str">&quot;fg&quot;</span>, palette::ZINC_50)
+        .color(<span class="str">&quot;border&quot;</span>, palette::ZINC_800)
+        .spacing(<span class="str">&quot;card&quot;</span>, <span class="num">16.0</span>)
+        .radius(<span class="str">&quot;card&quot;</span>, <span class="num">14.0</span>),
+);</code></pre></div>
+  </div>
+</div>
+
+<h2>Live Token Syntax &amp; Fallbacks</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Syntax</th><th>Example</th><th>Behavior</th></tr></thead>
+    <tbody>
+      <tr><td>Shorthand <code>(--var)</code></td><td><code>bg-(--color-surface)</code>, <code>p-(--spacing-card)</code>, <code>rounded-(--radius-card)</code></td><td>Resolves token live from nearest <code>theme_provider</code> or <code>IssViewport::with_theme_tokens</code></td></tr>
+      <tr><td>Alpha modifier <code>(--var)/alpha</code></td><td><code>bg-(--color-primary)/20</code>, <code>hover:bg-(--color-primary)/85</code></td><td>Applies opacity dynamically to resolved token color</td></tr>
+      <tr><td>Fallback <code>[var(--a, fallback)]</code></td><td><code>bg-[var(--color-accent,#2563eb)]</code>, <code>p-[var(--pad,12px)]</code></td><td>Uses fallback value when the custom property is absent</td></tr>
+      <tr><td>Nested <code>var()</code> fallbacks</td><td><code>text-[var(--fg-brand,var(--fg-default,#f8fafc))]</code></td><td>Walks balanced nested <code>var()</code> fallbacks deterministically</td></tr>
+      <tr><td>Typed builder methods</td><td><code>.bg_var("--color-surface")</code>, <code>.bg_var_alpha("--color-primary", 0.2)</code></td><td>Zero-alloc FNV-1a hashed binding on <code>IssStyle</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Runtime Re-Theming with <code>theme_provider</code></h2>
+<div class="code-block"><div class="code-hdr"><span class="code-lang">Live theme_provider subtree</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::{button, text};
+<span class="kw">use</span> iss::{col_tw, theme_provider, tw, <span class="ty">TwExt</span>};
+
+<span class="cm">// Swap `active_theme: Arc&lt;IssTheme&gt;` in app state to re-theme the whole subtree live</span>
+<span class="kw">let</span> view = theme_provider(
+    app.active_theme.clone(),
+    col_tw(
+        [
+            text(<span class="str">&quot;Themed Card&quot;</span>).tw(<span class="mac">tw!</span>(<span class="str">&quot;text-sm font-bold text-(--color-fg)&quot;</span>)),
+            button(text(<span class="str">&quot;Action&quot;</span>).tw(<span class="mac">tw!</span>(<span class="str">&quot;text-xs font-semibold text-zinc-950&quot;</span>)))
+                .on_press(Message::Action)
+                .tw(<span class="mac">tw!</span>(<span class="str">&quot;px-3 py-1.5 rounded-lg bg-(--color-primary) hover:bg-(--color-primary)/85&quot;</span>)),
+        ],
+        <span class="mac">tw!</span>(
+            <span class="str">&quot;p-(--spacing-card) gap-3 rounded-(--radius-card)              bg-(--color-surface) border border-(--color-border)&quot;</span>
+        ),
+    ),
+);</code></pre></div>
+
+<p>Themes compose cleanly via <code>parent.merge(&amp;child)</code> and export back to standard CSS custom properties via <code>theme.to_css_vars()</code>.</p>
+
+<nav class="pager" aria-label="Pagination"><a href="../../core-concepts/dark-mode/"><span class="pager-label">Previous</span><span class="pager-title">&larr; Dark Mode</span></a><a class="pager-next" href="../../utilities/"><span class="pager-label">Next</span><span class="pager-title">All 184 Utilities &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

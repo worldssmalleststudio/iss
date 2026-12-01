@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>font-style for Rust Iced | ISS</title>
+<meta name="description" content="Use Tailwind CSS v4 font-style (italic, not-italic) in Rust Iced with ISS tw!() and iss::typed. Utilities for controlling whether text renders in italic.">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/utilities/font-style/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="font-style for Rust Iced | ISS">
+<meta property="og:description" content="Use Tailwind CSS v4 font-style (italic, not-italic) in Rust Iced with ISS tw!() and iss::typed. Utilities for controlling whether text renders in italic.">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/utilities/font-style/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="font-style for Rust Iced | ISS">
+<meta name="twitter:description" content="Use Tailwind CSS v4 font-style (italic, not-italic) in Rust Iced with ISS tw!() and iss::typed. Utilities for controlling whether text renders in italic.">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"font-style for Rust Iced | ISS","description":"Use Tailwind CSS v4 font-style (italic, not-italic) in Rust Iced with ISS tw!() and iss::typed. Utilities for controlling whether text renders in italic.","url":"https://jagritgumber.github.io/iss/utilities/font-style/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Utilities","item":"https://jagritgumber.github.io/iss/utilities/"},{"@type":"ListItem","position":3,"name":"Typography","item":"https://jagritgumber.github.io/iss/utilities/typography/"},{"@type":"ListItem","position":4,"name":"font-style","item":"https://jagritgumber.github.io/iss/utilities/font-style/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/">Guides</a><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><a href="../../utilities/" class="active">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/"><span>Layout</span><span class="sb-count">19</span></a>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+<ul class="sb-sub">
+<li><a href="../../utilities/font-family/">font-family</a></li>
+<li><a href="../../utilities/font-size/">font-size</a></li>
+<li><a href="../../utilities/font-smoothing/">font-smoothing</a></li>
+<li><a href="../../utilities/font-style/" class="active">font-style</a></li>
+<li><a href="../../utilities/font-weight/">font-weight</a></li>
+<li><a href="../../utilities/font-stretch/">font-stretch</a></li>
+<li><a href="../../utilities/font-variant-numeric/">font-variant-numeric</a></li>
+<li><a href="../../utilities/font-feature-settings/">font-feature-settings</a></li>
+<li><a href="../../utilities/letter-spacing/">letter-spacing</a></li>
+<li><a href="../../utilities/line-clamp/">line-clamp</a></li>
+<li><a href="../../utilities/line-height/">line-height</a></li>
+<li><a href="../../utilities/list-style-image/">list-style-image</a></li>
+<li><a href="../../utilities/list-style-position/">list-style-position</a></li>
+<li><a href="../../utilities/list-style-type/">list-style-type</a></li>
+<li><a href="../../utilities/text-align/">text-align</a></li>
+<li><a href="../../utilities/color/">color</a></li>
+<li><a href="../../utilities/text-decoration-line/">text-decoration-line</a></li>
+<li><a href="../../utilities/text-decoration-color/">text-decoration-color</a></li>
+<li><a href="../../utilities/text-decoration-style/">text-decoration-style</a></li>
+<li><a href="../../utilities/text-decoration-thickness/">text-decoration-thickness</a></li>
+<li><a href="../../utilities/text-underline-offset/">text-underline-offset</a></li>
+<li><a href="../../utilities/text-transform/">text-transform</a></li>
+<li><a href="../../utilities/text-overflow/">text-overflow</a></li>
+<li><a href="../../utilities/text-wrap/">text-wrap</a></li>
+<li><a href="../../utilities/text-indent/">text-indent</a></li>
+<li><a href="../../utilities/tab-size/">tab-size</a></li>
+<li><a href="../../utilities/vertical-align/">vertical-align</a></li>
+<li><a href="../../utilities/white-space/">white-space</a></li>
+<li><a href="../../utilities/word-break/">word-break</a></li>
+<li><a href="../../utilities/overflow-wrap/">overflow-wrap</a></li>
+<li><a href="../../utilities/hyphens/">hyphens</a></li>
+<li><a href="../../utilities/content/">content</a></li>
+</ul>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/"><span>Filters</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../utilities/">Utilities</a><span aria-hidden="true">/</span><a href="../../utilities/typography/">Typography</a><span aria-hidden="true">/</span><span aria-current="page">font-style</span></nav>
+<span class="page-eyebrow">Typography &middot; Utility Reference</span>
+<h1>font-style</h1>
+<p class="lead">Utilities for controlling whether text renders in italic or normal upright style.</p>
+<div class="meta-row">
+  <span class="pill pill-ok">Tailwind CSS v4 Supported</span>
+  <span class="pill"><code>tw!()</code> &amp; <code>iss::typed</code></span>
+  <a class="pill" href="https://tailwindcss.com/docs/font-style" rel="noopener noreferrer" target="_blank">Tailwind v4 Spec &rarr;</a>
+</div>
+
+<h2>Class Reference &amp; Typed Builders</h2>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Tailwind Class</th>
+        <th>CSS Property / Effect</th>
+        <th><code>iss::typed</code> Builder</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><code>italic</code></td><td><code>font-style: italic;</code></td><td><code>.italic()</code></td></tr><tr><td><code>not-italic</code></td><td><code>font-style: normal;</code></td><td><code>.not_italic()</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Usage Examples</h2>
+<div class="two-col">
+  <div><div class="code-block"><div class="code-hdr"><span class="code-lang">tw!() macro</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iced::widget::text;
+<span class="kw">use</span> iss::{tw, <span class="ty">TwExt</span>};
+
+<span class="kw">let</span> quote = text(<span class="str">&quot;Zero unsafe code.&quot;</span>).tw(<span class="mac">tw!</span>(<span class="str">&quot;italic text-sm text-zinc-300&quot;</span>));</code></pre></div></div>
+  <div><div class="code-block"><div class="code-hdr"><span class="code-lang">iss::typed::*</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">use</span> iss::typed::*;
+
+<span class="kw">let</span> style = <span class="ty">IssStyle</span>::new().italic().text_sm();</code></pre></div></div>
+</div>
+
+<h2>ISS Behavior &amp; Notes</h2>
+<ul class="note-list"><li>Maps directly to Iced <code>font::Style::Italic</code> on the native <code>Text</code> fast path.</li></ul>
+
+<h2>Related Utilities</h2>
+<div class="chip-list"><a class="chip" href="../../utilities/font-weight/">font-weight</a><a class="chip" href="../../utilities/font-family/">font-family</a><a class="chip" href="../../utilities/font-stretch/">font-stretch</a></div>
+
+<nav class="pager" aria-label="Pagination"><a href="../../utilities/font-smoothing/"><span class="pager-label">Previous</span><span class="pager-title">&larr; font-smoothing</span></a><a class="pager-next" href="../../utilities/font-weight/"><span class="pager-label">Next</span><span class="pager-title">font-weight &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>

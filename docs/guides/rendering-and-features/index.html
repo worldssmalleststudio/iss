@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rendering Pipeline &amp; Cargo Features (wgpu, tiny-skia) | ISS</title>
+<meta name="description" content="Understand ISS Cargo feature flags (wgpu and tiny-skia), the native Container and Text fast path, and automatic upgrades to IssBox and IssText.">
+<link rel="canonical" href="https://jagritgumber.github.io/iss/guides/rendering-and-features/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ISS Docs">
+<meta property="og:title" content="Rendering Pipeline &amp; Cargo Features (wgpu, tiny-skia) | ISS">
+<meta property="og:description" content="Understand ISS Cargo feature flags (wgpu and tiny-skia), the native Container and Text fast path, and automatic upgrades to IssBox and IssText.">
+<meta property="og:url" content="https://jagritgumber.github.io/iss/guides/rendering-and-features/">
+<meta property="og:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Rendering Pipeline &amp; Cargo Features (wgpu, tiny-skia) | ISS">
+<meta name="twitter:description" content="Understand ISS Cargo feature flags (wgpu and tiny-skia), the native Container and Text fast path, and automatic upgrades to IssBox and IssText.">
+<meta name="twitter:image" content="https://jagritgumber.github.io/iss/assets/og-card.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">
+<script>(function(){try{var t=localStorage.getItem('iss-theme');if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Rendering Pipeline & Cargo Features (wgpu, tiny-skia) | ISS","description":"Understand ISS Cargo feature flags (wgpu and tiny-skia), the native Container and Text fast path, and automatic upgrades to IssBox and IssText.","url":"https://jagritgumber.github.io/iss/guides/rendering-and-features/","image":"https://jagritgumber.github.io/iss/assets/og-card.png","inLanguage":"en","author":{"@type":"Person","name":"Jagrit Gumber","url":"https://github.com/JagritGumber"},"publisher":{"@type":"Person","name":"Jagrit Gumber"},"isPartOf":{"@type":"WebSite","name":"ISS Docs","url":"https://jagritgumber.github.io/iss/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://jagritgumber.github.io/iss/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://jagritgumber.github.io/iss/guides/getting-started/"},{"@type":"ListItem","position":3,"name":"Rendering & Features","item":"https://jagritgumber.github.io/iss/guides/rendering-and-features/"}]}]}</script>
+</head>
+<body data-root="../..">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-left"><button type="button" id="menu-toggle" class="icon-btn menu-btn" aria-label="Toggle navigation" aria-expanded="false">Menu</button><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="ISS logo" width="28" height="28"><span>ISS</span><span class="brand-badge">v0.1</span></a><nav class="topnav" aria-label="Primary"><a href="../../guides/getting-started/" class="active">Guides</a><a href="../../core-concepts/styling-with-utilities/">Core Concepts</a><a href="../../utilities/">Utilities</a><a href="../../guides/parity/">Parity</a></nav></div><div class="topbar-right"><button type="button" id="search-open" class="search-trigger" aria-label="Search documentation"><span class="search-label">Search docs</span><kbd>Ctrl+K</kbd></button><button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Light</button><a class="icon-btn" href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></header>
+<div class="shell">
+<aside class="sidebar" aria-label="Documentation navigation">
+<input id="sidebar-filter" class="sidebar-filter" type="search" placeholder="Filter pages..." aria-label="Filter documentation pages" autocomplete="off" spellcheck="false">
+<div id="sb-results" class="sb-results" hidden></div>
+<div class="sb-group"><div class="sb-heading">Guides</div><ul class="sb-list">
+<li><a href="../../guides/getting-started/">Getting Started</a></li>
+<li><a href="../../guides/native-tw/">Native .tw() Ergonomics</a></li>
+<li><a href="../../guides/typed-builders/">Typed Builders</a></li>
+<li><a href="../../guides/rendering-and-features/" class="active">Rendering &amp; Features</a></li>
+<li><a href="../../guides/parity/">Parity Report (63/63)</a></li>
+<li><a href="../../guides/benchmarks/">Benchmarks &amp; Memory</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Core Concepts</div><ul class="sb-list">
+<li><a href="../../core-concepts/styling-with-utilities/">Styling with Utilities</a></li>
+<li><a href="../../core-concepts/hover-focus-and-other-states/">Hover, Focus &amp; Other States</a></li>
+<li><a href="../../core-concepts/responsive-design/">Responsive Design</a></li>
+<li><a href="../../core-concepts/dark-mode/">Dark Mode</a></li>
+<li><a href="../../core-concepts/theme-variables/">Theme Variables (@theme)</a></li>
+</ul></div>
+<div class="sb-group"><div class="sb-heading">Utilities</div><ul class="sb-list">
+<li><a href="../../utilities/"><span>All Utilities</span><span class="sb-count">184</span></a></li>
+<li><a href="../../utilities/layout/"><span>Layout</span><span class="sb-count">19</span></a>
+</li>
+<li><a href="../../utilities/flexbox-and-grid/"><span>Flexbox &amp; Grid</span><span class="sb-count">24</span></a>
+</li>
+<li><a href="../../utilities/spacing/"><span>Spacing</span><span class="sb-count">2</span></a>
+</li>
+<li><a href="../../utilities/sizing/"><span>Sizing</span><span class="sb-count">12</span></a>
+</li>
+<li><a href="../../utilities/typography/"><span>Typography</span><span class="sb-count">32</span></a>
+</li>
+<li><a href="../../utilities/backgrounds/"><span>Backgrounds</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/borders/"><span>Borders</span><span class="sb-count">8</span></a>
+</li>
+<li><a href="../../utilities/effects/"><span>Effects</span><span class="sb-count">14</span></a>
+</li>
+<li><a href="../../utilities/filters/"><span>Filters</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/tables/"><span>Tables</span><span class="sb-count">4</span></a>
+</li>
+<li><a href="../../utilities/transitions-and-animation/"><span>Transitions &amp; Animation</span><span class="sb-count">6</span></a>
+</li>
+<li><a href="../../utilities/transforms/"><span>Transforms</span><span class="sb-count">11</span></a>
+</li>
+<li><a href="../../utilities/interactivity/"><span>Interactivity</span><span class="sb-count">20</span></a>
+</li>
+<li><a href="../../utilities/svg/"><span>SVG</span><span class="sb-count">3</span></a>
+</li>
+<li><a href="../../utilities/accessibility/"><span>Accessibility</span><span class="sb-count">1</span></a>
+</li>
+</ul></div></aside>
+<main id="main" class="content">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../">Home</a><span aria-hidden="true">/</span><a href="../../guides/getting-started/">Guides</a><span aria-hidden="true">/</span><span aria-current="page">Rendering &amp; Features</span></nav>
+<span class="page-eyebrow">Guide &middot; Architecture</span>
+<h1>Rendering Pipeline &amp; Cargo Features</h1>
+<p class="lead">ISS minimizes widget overhead by routing simple styles straight to native Iced widgets while seamlessly upgrading complex CSS features to custom zero-unsafe renderers.</p>
+
+<h2>Cargo Feature Flags</h2>
+<p>By default, <code>iss</code> enables <code>default = ["wgpu", "tiny-skia"]</code>. Both Iced's GPU backend (<code>wgpu</code>) and CPU-assisted offscreen rasterization (<code>tiny-skia</code> for Gaussian blur, frosted-glass backdrop filters, blend modes, CSS masks, and 3D perspective transforms) work out of the box.</p>
+<div class="two-col">
+  <div>
+    <div class="code-block"><div class="code-hdr"><span class="code-lang">Default features</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">[dependencies]</span>
+<span class="cm"># Default: GPU rendering + full CSS effects/filters/masks</span>
+iss = <span class="str">&quot;0.1.0&quot;</span></code></pre></div>
+  </div>
+  <div>
+    <div class="code-block"><div class="code-hdr"><span class="code-lang">wgpu-only build</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code><span class="kw">[dependencies]</span>
+<span class="cm"># Minimal GPU-only build without tiny-skia raster stack</span>
+iss = { version = <span class="str">&quot;0.1.0&quot;</span>, default-features = <span class="ty">false</span>, features = [<span class="str">&quot;wgpu&quot;</span>] }</code></pre></div>
+  </div>
+</div>
+
+<h2>Fast Path vs Extended Custom Widgets</h2>
+<p>Every compiled style carries a 4-byte <code>FeatureFlags</code> bitmask computed once at compile time (for <code>tw!()</code>) or during builder construction. At <code>view()</code> time, ISS inspects that single 32-bit mask to pick the cheapest renderer:</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Style Complexity</th><th>Widget Emitted</th><th>Runtime Cost</th></tr></thead>
+    <tbody>
+      <tr><td>Padding, width/height, solid bg, uniform border, radius, single shadow</td><td>Native Iced <code>Container</code></td><td>Zero custom wrapper allocation</td></tr>
+      <tr><td>Font size, weight, italic, family, color, line-height, align, truncate</td><td>Native Iced <code>Text</code></td><td>Direct native Iced text shaping</td></tr>
+      <tr><td>Gradients, per-side borders, outlines, inset rings, masks, filters, backdrop blur, 2D/3D transforms</td><td><code>IssBox</code></td><td>Full CSS Paint &amp; Compositing pipeline</td></tr>
+      <tr><td>Decorations (wavy/dotted/dashed), tracking, tabular-nums, line-clamp, text-shadow</td><td><code>IssText</code></td><td>Custom glyph layout + LRU-cached blur</td></tr>
+      <tr><td><code>group</code>, <code>peer</code>, <code>has-*</code>, <code>in-*</code>, <code>aria-*</code>, <code>data-*</code>, <code>@container</code>, <code>dark_scope</code></td><td><code>IssSelectorBox</code> / <code>IssThemeScope</code></td><td>Zero-alloc thread-local context stack</td></tr>
+      <tr><td><code>before:</code>, <code>after:</code>, <code>first-letter:</code>, <code>first-line:</code></td><td><code>IssPseudoBox</code></td><td>In-flow + rounded-clipped absolute overlays</td></tr>
+      <tr><td>CSS Flexbox, 2D CSS Grid, Tables, Vector SVG</td><td><code>IssFlex</code>, <code>IssGrid</code>, <code>IssTable</code>, <code>IssSvg</code></td><td>Spec-faithful Blink/W3C layout passes</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Workspace Crate Split</h2>
+<ul class="note-list">
+  <li><strong><code>iss-core</code>:</strong> Zero-dependency style IR, <code>IssTheme</code> registry, Tailwind CSS v4 parser, typed builders, full Tailwind color palette, and CSS rule emitter.</li>
+  <li><strong><code>iss-macros</code>:</strong> Zero-dependency <code>tw!()</code> proc-macro performing compile-time parsing, validation, typo suggestions, and static <code>.rodata</code> codegen.</li>
+  <li><strong><code>iss</code>:</strong> Iced 0.13 widget integration, <code>TwExt</code>, scoped theme/direction providers, and GPU/raster rendering widgets.</li>
+</ul>
+
+<nav class="pager" aria-label="Pagination"><a href="../../guides/typed-builders/"><span class="pager-label">Previous</span><span class="pager-title">&larr; Typed Builders</span></a><a class="pager-next" href="../../guides/parity/"><span class="pager-label">Next</span><span class="pager-title">Parity Report (63/63) &rarr;</span></a></nav>
+<footer class="footer"><div class="footer-inner"><div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div><div class="footer-links"><a href="../../guides/getting-started/">Getting Started</a><a href="../../utilities/">184 Utilities</a><a href="../../guides/parity/">Parity Report</a><a href="../../guides/benchmarks/">Benchmarks</a><a href="https://github.com/JagritGumber/iss" rel="noopener noreferrer" target="_blank">GitHub</a></div></div></footer>
+</main>
+</div>
+<div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Quick search"><div class="modal-box"><input id="modal-input" class="modal-input" type="search" placeholder="Jump to utility, concept, or guide (e.g. backdrop-blur, grid, @container)..." autocomplete="off" spellcheck="false"><ul id="modal-list" class="modal-list"></ul></div></div>
+<script src="../../assets/docs.js" defer></script>
+</body>
+</html>
