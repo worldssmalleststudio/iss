@@ -334,9 +334,9 @@ impl NowPlayingState {
         };
 
         let play_btn_cls = if self.playing {
-            tw!("w-[40px] h-[40px] rounded-[20px] bg-violet-500 hover:bg-violet-400 active:scale-95 flex items-center justify-center cursor-pointer")
+            tw!("w-[40px] h-[40px] rounded-full bg-violet-500 hover:bg-violet-400 active:scale-95 flex items-center justify-center cursor-pointer")
         } else {
-            tw!("w-[40px] h-[40px] rounded-[20px] bg-fuchsia-200 hover:bg-fuchsia-100 active:scale-95 flex items-center justify-center cursor-pointer")
+            tw!("w-[40px] h-[40px] rounded-full bg-fuchsia-200 hover:bg-fuchsia-100 active:scale-95 flex items-center justify-center cursor-pointer")
         };
 
         let play_svg_cls = if self.playing {

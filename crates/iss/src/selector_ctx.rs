@@ -819,6 +819,7 @@ impl Drop for ChildSelectorGuard {
 
 /// Reads the current thread-local selector stack into a [`SelectorEvalContext`] plus inherited
 /// `(descendant_ops, direct_child_ops)` for the current widget node.
+#[cfg(test)]
 pub(crate) fn snapshot_current_selector_env(
     self_states: NodeStateFlags,
     self_attrs: &[NodeAttr],

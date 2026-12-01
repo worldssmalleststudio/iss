@@ -742,6 +742,68 @@ impl VariantStorage {
         }
         self.ensure_owned_ext().markers.merge(other);
     }
+
+    /// Filters variant ops, extended selector ops (excluding `::before`/`::after` pseudo-elements),
+    /// and theme-variable bindings in place while preserving selector markers (`group`, `peer`,
+    /// `@container`) and avoiding allocation when nothing is removed.
+    pub fn retain_ops(
+        &mut self,
+        keep_op: impl Fn(&StyleOp) -> bool,
+        keep_theme: impl Fn(&ThemeVarBinding) -> bool,
+    ) {
+        match self {
+            Self::None | Self::StaticMarkersOnly(_) => return,
+            Self::Static(s) => {
+                if s.iter().all(|e| keep_op(&e.op)) {
+                    return;
+                }
+                let kept: Vec<VariantEntry> =
+                    s.iter().copied().filter(|e| keep_op(&e.op)).collect();
+                *self = if kept.is_empty() {
+                    Self::None
+                } else {
+                    Self::Owned(kept)
+                };
+                return;
+            }
+            Self::Owned(v) => {
+                v.retain(|e| keep_op(&e.op));
+                if v.is_empty() {
+                    *self = Self::None;
+                }
+                return;
+            }
+            Self::StaticExt(e) => {
+                let all_ok = e.variants.iter().all(|v| keep_op(&v.op))
+                    && e.extended
+                        .iter()
+                        .all(|x| x.chain.contains_pseudo() || keep_op(&x.op))
+                    && e.theme_bindings.iter().all(&keep_theme);
+                if all_ok {
+                    return;
+                }
+            }
+            Self::StaticPseudoOnly(e) => {
+                if e.theme_bindings.iter().all(&keep_theme) {
+                    return;
+                }
+            }
+            Self::OwnedExt(_) => {}
+        }
+        let ext = self.ensure_owned_ext();
+        ext.variants.retain(|v| keep_op(&v.op));
+        ext.extended
+            .retain(|x| x.chain.contains_pseudo() || keep_op(&x.op));
+        ext.theme_bindings.retain(&keep_theme);
+        if ext.extended.is_empty() && ext.markers.is_empty() && ext.theme_bindings.is_empty() {
+            let vars = core::mem::take(&mut ext.variants);
+            *self = if vars.is_empty() {
+                Self::None
+            } else {
+                Self::Owned(vars)
+            };
+        }
+    }
 }
 
 /// Interactive state overrides extracted from `hover:*`, `active:*`, `focus:*`, `focus-visible:*`, `disabled:*` entries.
@@ -751,7 +813,11 @@ pub struct StateStyle {
     pub text_color: Option<IssColor>,
     pub border_color: Option<IssColor>,
     pub border_width: Option<f32>,
+    /// Bitmask of border sides overridden by `border_width` (`bit0=T, bit1=R, bit2=B, bit3=L`; `0` = all 4 when `border_width` is `Some`).
+    pub border_width_mask: u8,
     pub border_radius: Option<[f32; 4]>,
+    /// Bitmask of corners overridden by `border_radius` (`bit0=TL, bit1=TR, bit2=BR, bit3=BL`; `0` = all 4 when `border_radius` is `Some`).
+    pub border_radius_mask: u8,
     pub ring_width: Option<f32>,
     pub ring_color: Option<IssColor>,
     pub outline_width: Option<f32>,
@@ -771,7 +837,9 @@ impl StateStyle {
         text_color: None,
         border_color: None,
         border_width: None,
+        border_width_mask: 0,
         border_radius: None,
+        border_radius_mask: 0,
         ring_width: None,
         ring_color: None,
         outline_width: None,
@@ -804,13 +872,79 @@ impl StateStyle {
             && self.caret_color.is_none()
     }
 
+    /// Resolves effective corner radii by overlaying only the corners explicitly overridden by
+    /// this state onto `base`, inheriting all unspecified corners cleanly.
+    #[inline]
+    pub const fn resolve_border_radius(&self, mut base: [f32; 4]) -> [f32; 4] {
+        if let Some(ov) = self.border_radius {
+            let mask = if self.border_radius_mask == 0 {
+                0b1111
+            } else {
+                self.border_radius_mask
+            };
+            if (mask & 1) != 0 { base[0] = ov[0]; }
+            if (mask & 2) != 0 { base[1] = ov[1]; }
+            if (mask & 4) != 0 { base[2] = ov[2]; }
+            if (mask & 8) != 0 { base[3] = ov[3]; }
+        }
+        base
+    }
+
+    /// Resolves effective per-side border widths by overlaying only the sides explicitly overridden
+    /// by this state onto `base`, inheriting all unspecified sides cleanly.
+    #[inline]
+    pub const fn resolve_border_widths(&self, mut base: [f32; 4]) -> [f32; 4] {
+        if let Some(w) = self.border_width {
+            let mask = if self.border_width_mask == 0 {
+                0b1111
+            } else {
+                self.border_width_mask
+            };
+            if (mask & 1) != 0 { base[0] = w; }
+            if (mask & 2) != 0 { base[1] = w; }
+            if (mask & 4) != 0 { base[2] = w; }
+            if (mask & 8) != 0 { base[3] = w; }
+        }
+        base
+    }
+
     pub fn merge(&self, overlay: &Self) -> Self {
+        let (border_radius, border_radius_mask) = match (self.border_radius, overlay.border_radius)
+        {
+            (None, None) => (None, 0),
+            (Some(a), None) => (Some(a), self.border_radius_mask),
+            (None, Some(b)) => (Some(b), overlay.border_radius_mask),
+            (Some(mut a), Some(b)) => {
+                let om = if overlay.border_radius_mask == 0 {
+                    0b1111
+                } else {
+                    overlay.border_radius_mask
+                };
+                if (om & 1) != 0 { a[0] = b[0]; }
+                if (om & 2) != 0 { a[1] = b[1]; }
+                if (om & 4) != 0 { a[2] = b[2]; }
+                if (om & 8) != 0 { a[3] = b[3]; }
+                let sm = if self.border_radius_mask == 0 {
+                    0b1111
+                } else {
+                    self.border_radius_mask
+                };
+                (Some(a), sm | om)
+            }
+        };
+        let (border_width, border_width_mask) = match (self.border_width, overlay.border_width) {
+            (None, None) => (None, 0),
+            (Some(w), None) => (Some(w), self.border_width_mask),
+            (_, Some(w)) => (Some(w), overlay.border_width_mask),
+        };
         Self {
             bg: overlay.bg.or(self.bg),
             text_color: overlay.text_color.or(self.text_color),
             border_color: overlay.border_color.or(self.border_color),
-            border_width: overlay.border_width.or(self.border_width),
-            border_radius: overlay.border_radius.or(self.border_radius),
+            border_width,
+            border_width_mask,
+            border_radius,
+            border_radius_mask,
             ring_width: overlay.ring_width.or(self.ring_width),
             ring_color: overlay.ring_color.or(self.ring_color),
             outline_width: overlay.outline_width.or(self.outline_width),
@@ -831,14 +965,26 @@ impl StateStyle {
             StyleOp::Bg(c) => self.bg = Some(c),
             StyleOp::TextColor(c) => self.text_color = Some(c),
             StyleOp::BorderColor(c) => self.border_color = Some(c),
-            StyleOp::BorderWidth { px, .. } => self.border_width = Some(px),
-            StyleOp::BorderRadius { mask, px } => {
+            StyleOp::BorderWidth { mask, px } => {
+                self.border_width = Some(px);
+                self.border_width_mask = mask & 0b1111;
+            }
+            StyleOp::BorderWidthLogical { mask, px } => {
+                self.border_width = Some(px);
+                // Logical inline-start (bit0 -> left bit3), inline-end (bit1 -> right bit1) in LTR.
+                let mut phys = 0u8;
+                if (mask & 1) != 0 { phys |= 8; }
+                if (mask & 2) != 0 { phys |= 2; }
+                self.border_width_mask = phys;
+            }
+            StyleOp::BorderRadius { mask, px } | StyleOp::BorderRadiusLogical { mask, px } => {
                 let mut cur = self.border_radius.unwrap_or([0.0; 4]);
                 if (mask & 1) != 0 { cur[0] = px; }
                 if (mask & 2) != 0 { cur[1] = px; }
                 if (mask & 4) != 0 { cur[2] = px; }
                 if (mask & 8) != 0 { cur[3] = px; }
                 self.border_radius = Some(cur);
+                self.border_radius_mask |= mask & 0b1111;
             }
             StyleOp::RingWidth(w) => self.ring_width = Some(w),
             StyleOp::RingColor(c) => self.ring_color = Some(c),

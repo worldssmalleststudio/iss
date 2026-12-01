@@ -482,19 +482,16 @@ where
                 shadow,
             }
         });
-        if !content_is_layout_delegate
-            && !(hot.pad[0].is_some()
-                && hot.pad[1].is_some()
-                && hot.pad[2].is_some()
-                && hot.pad[3].is_some())
-            && !(hot.width.is_some() && hot.height.is_some())
-        {
+        if !content_is_layout_delegate {
             let mut pad_mask = 0u8;
             if hot.pad[0].is_some() { pad_mask |= 1; }
             if hot.pad[1].is_some() { pad_mask |= 2; }
             if hot.pad[2].is_some() { pad_mask |= 4; }
             if hot.pad[3].is_some() { pad_mask |= 8; }
-            return wrap_native_with_hint(c, style, bg_iss, bw_opt, tc_iss, pad_mask);
+            let fully_self_sized = hot.width.is_some() && hot.height.is_some();
+            if style.has_border_radius() || (pad_mask != 0b1111 && !fully_self_sized) {
+                return wrap_native_with_hint(c, style, bg_iss, bw_opt, tc_iss, pad_mask);
+            }
         }
     }
     c.into()
@@ -601,11 +598,55 @@ where
         if hot.pad[2].is_some() { pad_mask |= 4; }
         if hot.pad[3].is_some() { pad_mask |= 8; }
         let fully_self_sized = hot.width.is_some() && hot.height.is_some();
-        if pad_mask != 0b1111 && !fully_self_sized {
+        if style.has_border_radius() || (pad_mask != 0b1111 && !fully_self_sized) {
             return wrap_native_with_hint(c, style, bg_iss, bw_opt, tc_iss, pad_mask);
         }
     }
     c.into()
+}
+
+/// Returns `true` if `style.variants()` contains interactive state overrides that require live
+/// `IssSelectorBox` evaluation (`active:*`, `focus:*`, `disabled:*`, or `hover:*` ops outside
+/// `IssBox`'s `StateStyle` fast path such as transforms, padding, filters, or visibility).
+#[inline]
+pub(crate) fn has_dynamic_box_variants(style: &StyleRef<'_>) -> bool {
+    let vars = style.variants();
+    if vars.is_empty() {
+        return false;
+    }
+    vars.iter().any(|v| {
+        if !v.key.has_states() {
+            return false;
+        }
+        // Non-hover interactive states (`active:`, `focus:`, `focus-visible:`, `disabled:`)
+        if (v.key.0 & VariantKey::STATE_MASK & !VariantKey::HOVER.0) != 0 {
+            return true;
+        }
+        // `hover:*` ops outside `StateStyle` (e.g. `hover:scale-105`, `hover:translate-y-1`, `hover:p-4`)
+        !matches!(
+            v.op,
+            StyleOp::Bg(_)
+                | StyleOp::BgColorKeyword(_)
+                | StyleOp::TextColor(_)
+                | StyleOp::BorderColor(_)
+                | StyleOp::BorderColorKeyword(_)
+                | StyleOp::BorderWidth { .. }
+                | StyleOp::BorderWidthLogical { .. }
+                | StyleOp::BorderRadius { .. }
+                | StyleOp::BorderRadiusLogical { .. }
+                | StyleOp::RingWidth(_)
+                | StyleOp::RingColor(_)
+                | StyleOp::OutlineWidth(_)
+                | StyleOp::OutlineColor(_)
+                | StyleOp::OutlineStyle(_)
+                | StyleOp::OutlineOffset(_)
+                | StyleOp::Shadow(_)
+                | StyleOp::Opacity(_)
+                | StyleOp::Cursor(_)
+                | StyleOp::AccentColor(_)
+                | StyleOp::CaretColor(_)
+        )
+    })
 }
 
 #[inline]
@@ -670,6 +711,7 @@ where
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
         || !forced_state.is_empty()
+        || has_dynamic_box_variants(style)
         || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
     {
         return wrap_in_selector_box(

@@ -219,6 +219,7 @@ pub(crate) struct InteractiveSnapshot {
     border_color: Option<IssColor>,
     base_bw: f32,
     border_radius: Option<[f32; 4]>,
+    ring_width: Option<f32>,
     ring_color: Option<IssColor>,
     shadow: Option<ShadowPreset>,
     opacity: Option<f32>,
@@ -281,6 +282,7 @@ impl InteractiveSnapshot {
             border_color: style.border_color(),
             base_bw,
             border_radius: style.border_radius(),
+            ring_width: style.ring_width(),
             ring_color: style.ring_color(),
             shadow: style.shadow(),
             opacity: style.opacity(),
@@ -371,10 +373,8 @@ impl InteractiveSnapshot {
             Color::TRANSPARENT
         };
 
-        let radius = state_opt
-            .and_then(|s| s.border_radius)
-            .or(self.border_radius)
-            .unwrap_or([0.0; 4]);
+        let base_r = self.border_radius.unwrap_or([0.0; 4]);
+        let radius = state_opt.map_or(base_r, |s| s.resolve_border_radius(base_r));
 
         let shadow = state_opt
             .and_then(|s| s.shadow)
@@ -445,19 +445,24 @@ impl InteractiveSnapshot {
             Color::TRANSPARENT
         };
 
-        if let Some(rw) = state_opt.and_then(|s| s.ring_width).filter(|&w| w > 0.0) {
-            if state_opt.and_then(|s| s.border_width).is_none()
-                && state_opt.and_then(|s| s.border_color).is_none()
+        let state_has_ring = state_opt
+            .is_some_and(|s| s.ring_width.is_some() || s.ring_color.is_some());
+        if state_has_ring
+            && state_opt.and_then(|s| s.border_width).is_none()
+            && state_opt.and_then(|s| s.border_color).is_none()
+        {
+            if let Some(rw) = state_opt
+                .and_then(|s| s.ring_width)
+                .or(self.ring_width)
+                .filter(|&w| w > 0.0)
             {
                 bw = rw;
                 border_color = to_iced_color(self.resolved_ring_color(state_opt));
             }
         }
 
-        let radius = state_opt
-            .and_then(|s| s.border_radius)
-            .or(self.border_radius)
-            .unwrap_or([0.0; 4]);
+        let base_r = self.border_radius.unwrap_or([0.0; 4]);
+        let radius = state_opt.map_or(base_r, |s| s.resolve_border_radius(base_r));
 
         let selection = match self.selection_bg {
             Some(c) => to_iced_color(c),
@@ -518,12 +523,51 @@ where
         content.into()
     };
 
-    let snap = InteractiveSnapshot::from_style(&style);
-    Button::new(inner)
-        .padding(effective_padding(&style))
-        .width(width)
-        .height(height)
-        .style(move |_theme: &Theme, status| snap.button_style(status))
+    if style.has_selector_features()
+        || style.has_unresolved_dark()
+        || style.has_theme_tokens()
+    {
+        let owned = style.clone().into_owned();
+        Button::new(inner)
+            .padding(effective_padding(&style))
+            .width(width)
+            .height(height)
+            .style(move |_theme: &Theme, status| {
+                let self_f = match status {
+                    button::Status::Hovered => {
+                        NodeStateFlags::HOVER.union(NodeStateFlags::ENABLED)
+                    }
+                    button::Status::Pressed => NodeStateFlags::HOVER
+                        .union(NodeStateFlags::ACTIVE)
+                        .union(NodeStateFlags::ENABLED),
+                    button::Status::Disabled => NodeStateFlags::DISABLED,
+                    button::Status::Active => NodeStateFlags::ENABLED,
+                };
+                let (ctx, desc_ops, direct_ops) =
+                    crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                        self_f,
+                        &[],
+                        NodeStateFlags::NONE,
+                        &[],
+                        false,
+                        0,
+                    );
+                let eff = crate::selector_ctx::resolve_cascaded_style(
+                    &owned,
+                    &ctx,
+                    &desc_ops,
+                    &direct_ops,
+                );
+                InteractiveSnapshot::from_style(&eff.as_style_ref()).button_style(status)
+            })
+    } else {
+        let snap = InteractiveSnapshot::from_style(&style);
+        Button::new(inner)
+            .padding(effective_padding(&style))
+            .width(width)
+            .height(height)
+            .style(move |_theme: &Theme, status| snap.button_style(status))
+    }
 }
 
 /// Shared text-input styling helper used by both [`input_tw`] and `TextInput::tw(...)`.
@@ -586,13 +630,15 @@ where
                     }
                 }
             }
-            let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
-                self_f,
-                closure_state.attrs(),
-                NodeStateFlags::NONE,
-                &[],
-                false,
-            );
+            let (ctx, desc_ops, direct_ops) =
+                crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                    self_f,
+                    closure_state.attrs(),
+                    NodeStateFlags::NONE,
+                    &[],
+                    false,
+                    closure_state.theme_scope_raw(),
+                );
             let eff =
                 crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
             InteractiveSnapshot::from_style(&eff.as_style_ref()).input_style(status)

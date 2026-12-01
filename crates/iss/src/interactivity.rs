@@ -467,11 +467,13 @@ where
         }
     });
     let bw = style.uniform_border_width().unwrap_or(1.5);
-    let radius = if style.has_border_radius() {
-        corners_to_radius(style.resolved_border_radius())
+    let radius_arr = if style.has_border_radius() {
+        style.resolved_border_radius()
     } else {
-        Radius::from(4.0)
+        [4.0; 4]
     };
+    let radius = corners_to_radius(radius_arr);
+    let base_opacity = style.opacity();
     let text_color = style.text_color().map(to_iced_color);
     let size = match style.effective_width() {
         Some(iss_core::IssLength::Px(px)) if px > 0.0 => px,
@@ -506,12 +508,13 @@ where
                     self_f = self_f.union(NodeStateFlags::ENABLED);
                 }
                 let (ctx, desc_ops, direct_ops) =
-                    crate::selector_ctx::snapshot_current_selector_env(
+                    crate::selector_ctx::snapshot_current_selector_env_with_theme(
                         self_f,
                         closure_state.attrs(),
                         NodeStateFlags::NONE,
                         &[],
                         false,
+                        closure_state.theme_scope_raw(),
                     );
                 let eff = crate::selector_ctx::resolve_cascaded_style(
                     &owned,
@@ -520,6 +523,13 @@ where
                     &direct_ops,
                 );
                 let er = eff.as_style_ref();
+                let eff_op = er.opacity();
+                let scale_alpha = |mut c: Color| -> Color {
+                    if let Some(op) = eff_op {
+                        c.a = (c.a * op).clamp(0.0, 1.0);
+                    }
+                    c
+                };
                 let eff_accent = match er.accent_color() {
                     Some(AccentColor::Color(c)) => to_iced_color(c),
                     Some(AccentColor::Current) => er
@@ -538,11 +548,11 @@ where
                 let has_explicit_accent = er.accent_color().is_some();
                 let bg = if checked {
                     let base = if has_explicit_accent && !is_appearance_none {
-                        eff_accent
+                        scale_alpha(eff_accent)
                     } else {
-                        eff_bg.unwrap_or(eff_accent)
+                        eff_bg.unwrap_or_else(|| scale_alpha(eff_accent))
                     };
-                    if disabled {
+                    if disabled && eff_op.is_none() {
                         Color {
                             a: base.a * 0.5,
                             ..base
@@ -551,12 +561,14 @@ where
                         base
                     }
                 } else {
-                    eff_bg.unwrap_or(unchecked_bg)
+                    eff_bg.unwrap_or_else(|| scale_alpha(unchecked_bg))
                 };
                 let bcol = er
                     .resolved_border_color(None)
                     .map(to_iced_color)
-                    .unwrap_or_else(|| if checked { eff_accent } else { border_color });
+                    .unwrap_or_else(|| {
+                        scale_alpha(if checked { eff_accent } else { border_color })
+                    });
                 let eff_bw = er.uniform_border_width().unwrap_or(bw);
                 let eff_rad = if er.has_border_radius() {
                     corners_to_radius(er.resolved_border_radius())
@@ -566,10 +578,11 @@ where
                 let eff_tc = er
                     .resolved_text_color(None)
                     .map(to_iced_color)
-                    .or(text_color);
+                    .or_else(|| text_color.map(scale_alpha));
+                let icon_color = scale_alpha(Color::WHITE);
                 checkbox::Style {
                     background: Background::Color(bg),
-                    icon_color: Color::WHITE,
+                    icon_color,
                     border: Border {
                         radius: eff_rad,
                         width: eff_bw,
@@ -579,41 +592,94 @@ where
                 }
             })
     } else {
+        let hover_state = if !style.variants().is_empty() {
+            style.hover_state()
+        } else {
+            iss_core::StateStyle::EMPTY
+        };
+        let disabled_state = if !style.variants().is_empty() {
+            style.disabled_state()
+        } else {
+            iss_core::StateStyle::EMPTY
+        };
+        let has_explicit_accent = style.accent_color().is_some();
         cb.size(size)
             .text_shaping(text::Shaping::Advanced)
             .style(move |_theme: &Theme, status| {
-                let (checked, hovered, disabled) = match status {
-                    checkbox::Status::Active { is_checked } => (is_checked, false, false),
-                    checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
-                    checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
+                let (checked, state_opt, disabled) = match status {
+                    checkbox::Status::Active { is_checked } => (is_checked, None, false),
+                    checkbox::Status::Hovered { is_checked } => {
+                        (is_checked, Some(&hover_state), false)
+                    }
+                    checkbox::Status::Disabled { is_checked } => {
+                        (is_checked, Some(&disabled_state), true)
+                    }
                 };
-                let eff_accent = if hovered {
-                    hover_accent.unwrap_or(accent)
-                } else {
-                    accent
+                let eff_op = state_opt.and_then(|s| s.opacity).or(base_opacity);
+                let scale_alpha = |mut c: Color| -> Color {
+                    if let Some(op) = eff_op {
+                        c.a = (c.a * op).clamp(0.0, 1.0);
+                    }
+                    c
                 };
+                let eff_accent = match state_opt.and_then(|s| s.accent_color) {
+                    Some(AccentColor::Color(c)) => to_iced_color(c),
+                    Some(AccentColor::Current) => state_opt
+                        .and_then(|s| s.text_color)
+                        .map(to_iced_color)
+                        .or(text_color)
+                        .unwrap_or(accent),
+                    _ => {
+                        if matches!(status, checkbox::Status::Hovered { .. }) {
+                            hover_accent.unwrap_or(accent)
+                        } else {
+                            accent
+                        }
+                    }
+                };
+                let state_bg = state_opt.and_then(|s| s.bg).map(to_iced_color);
                 let bg = if checked {
-                    if disabled {
+                    let base = if has_explicit_accent && !is_appearance_none {
+                        scale_alpha(eff_accent)
+                    } else {
+                        scale_alpha(state_bg.unwrap_or(eff_accent))
+                    };
+                    if disabled && eff_op.is_none() {
                         Color {
-                            a: eff_accent.a * 0.5,
-                            ..eff_accent
+                            a: base.a * 0.5,
+                            ..base
                         }
                     } else {
-                        eff_accent
+                        base
                     }
                 } else {
-                    unchecked_bg
+                    scale_alpha(state_bg.unwrap_or(unchecked_bg))
                 };
-                let bcol = if checked { eff_accent } else { border_color };
+                let eff_bw = state_opt.and_then(|s| s.border_width).unwrap_or(bw);
+                let bcol = scale_alpha(
+                    state_opt
+                        .and_then(|s| s.border_color)
+                        .map(to_iced_color)
+                        .unwrap_or_else(|| if checked { eff_accent } else { border_color }),
+                );
+                let eff_rad = corners_to_radius(
+                    state_opt.map_or(radius_arr, |s| s.resolve_border_radius(radius_arr)),
+                );
+                let eff_tc = state_opt
+                    .and_then(|s| s.text_color)
+                    .map(to_iced_color)
+                    .or(text_color)
+                    .map(scale_alpha);
+                let icon_color = scale_alpha(Color::WHITE);
                 checkbox::Style {
                     background: Background::Color(bg),
-                    icon_color: Color::WHITE,
+                    icon_color,
                     border: Border {
-                        radius,
-                        width: bw,
+                        radius: eff_rad,
+                        width: eff_bw,
                         color: bcol,
                     },
-                    text_color,
+                    text_color: eff_tc,
                 }
             })
     };

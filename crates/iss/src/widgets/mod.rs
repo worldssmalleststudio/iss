@@ -10,6 +10,8 @@ pub(crate) use container::{
 };
 #[cfg(test)]
 pub(crate) use text_and_controls::InteractiveSnapshot;
+#[cfg(test)]
+pub(crate) use tw_ext::strip_control_surface_for_outer;
 pub use container::{
     box_tw, box_tw_force_iss_box, box_tw_state, col_tw_force_iss_box, row_tw_force_iss_box,
 };

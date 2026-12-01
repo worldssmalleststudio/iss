@@ -8,7 +8,10 @@ use iced::border::Border;
 use iced::widget::image as widget_image;
 use iced::{mouse, Background, Color, Rectangle, Shadow};
 
-use iss_core::{BorderStyle, ColdEffects, ColdFilters, ColdTransforms, MixBlendMode};
+use iss_core::{
+    BorderStyle, ColdEffects, ColdFilters, ColdTransforms, MixBlendMode, OutlineColor,
+    OutlineStyle, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR,
+};
 
 use crate::decorators::{
     clamp_radii_to_clip_stack, corners_to_radius, has_active_rounded_clip, ChildClampRadiusGuard,
@@ -21,12 +24,22 @@ where
     Renderer: iced::advanced::image::Renderer<Handle = widget_image::Handle> + 'static,
 {
     #[inline]
-    fn has_uniform_solid_border(&self) -> Option<(f32, Color)> {
+    fn has_uniform_solid_border_eff(
+        &self,
+        border_widths: [f32; 4],
+        border_colors: [Color; 4],
+    ) -> Option<(f32, Color)> {
         if self.cfg.border_style != BorderStyle::Solid {
             return None;
         }
-        let bw = self.uniform_border_width()?;
-        let c = self.cfg.border_colors;
+        let bw = border_widths[0];
+        if (bw - border_widths[1]).abs() >= 1e-4
+            || (bw - border_widths[2]).abs() >= 1e-4
+            || (bw - border_widths[3]).abs() >= 1e-4
+        {
+            return None;
+        }
+        let c = border_colors;
         let same_col = (c[0].r - c[1].r).abs() < 1e-4
             && (c[0].g - c[1].g).abs() < 1e-4
             && (c[0].b - c[1].b).abs() < 1e-4
@@ -59,11 +72,21 @@ where
     ) where
         Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
     {
-        if self.cfg.opacity <= 0.001 {
+        let raw_bounds = surface_layout.bounds();
+        let hovered_state = self
+            .cfg
+            .hover_state()
+            .filter(|_| cursor.is_over(raw_bounds));
+        let eff_opacity = hovered_state
+            .and_then(|hs| hs.opacity)
+            .map_or(self.cfg.opacity, |op| op.clamp(0.0, 1.0));
+        if eff_opacity <= 0.001 {
             return;
         }
-        let raw_bounds = surface_layout.bounds();
         let snap_for_outline_or_styled_border = self.cfg.outline.is_some()
+            || hovered_state.is_some_and(|hs| {
+                hs.outline_width.is_some() || hs.outline_style.is_some()
+            })
             || matches!(
                 self.cfg.border_style,
                 BorderStyle::Dashed | BorderStyle::Dotted | BorderStyle::Double
@@ -218,11 +241,22 @@ where
     ) where
         Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
     {
+        let hovered_state = self
+            .cfg
+            .hover_state()
+            .filter(|_| cursor.is_over(bounds));
+        let eff_opacity = hovered_state
+            .and_then(|hs| hs.opacity)
+            .map_or(self.cfg.opacity, |op| op.clamp(0.0, 1.0));
         // CSS `opacity: 0` hides the entire subtree on ALL backends (both `tiny-skia` and `wgpu`)
         // without allocating an offscreen surface.
-        if self.cfg.opacity <= 1e-4 {
+        if eff_opacity <= 1e-4 {
             return;
         }
+        let eff_border_radius = hovered_state
+            .map_or(self.cfg.border_radius, |hs| hs.resolve_border_radius(self.cfg.border_radius));
+        let eff_border_widths = hovered_state
+            .map_or(self.cfg.border_widths, |hs| hs.resolve_border_widths(self.cfg.border_widths));
         let has_mask = self
             .cfg
             .cold_effects
@@ -233,7 +267,7 @@ where
             .cold_filters
             .as_ref()
             .is_some_and(ColdFilters::has_active_element_filter);
-        let needs_subtree_layer = self.cfg.opacity < 0.999 || has_mask || has_element_filter;
+        let needs_subtree_layer = eff_opacity < 0.999 || has_mask || has_element_filter;
 
         // If this element has BOTH a backdrop-filter AND an offscreen subtree layer (opacity/mask/filter),
         // flush the active backdrop BEFORE swapping to the offscreen subtree renderer.
@@ -255,15 +289,19 @@ where
 
         if has_element_filter {
             let filters = self.cfg.cold_filters.as_ref().expect("checked");
-            let current_color = self.cfg.text_color.unwrap_or(style.text_color);
+            let current_color = hovered_state
+                .and_then(|hs| hs.text_color)
+                .map(crate::to_iced_color)
+                .or(self.cfg.text_color)
+                .unwrap_or(style.text_color);
             if crate::filters::draw_subtree_with_filters(
                 renderer,
                 bounds,
-                self.cfg.border_widths,
-                self.cfg.border_radius,
+                eff_border_widths,
+                eff_border_radius,
                 self.cfg.user_pad,
                 current_color,
-                self.cfg.opacity,
+                eff_opacity,
                 self.cfg.cold_effects.as_ref(),
                 filters,
                 viewport,
@@ -288,10 +326,10 @@ where
             && crate::effects::draw_subtree_with_opacity_and_mask(
                 renderer,
                 bounds,
-                self.cfg.border_widths,
-                self.cfg.border_radius,
+                eff_border_widths,
+                eff_border_radius,
                 self.cfg.user_pad,
-                self.cfg.opacity,
+                eff_opacity,
                 self.cfg.cold_effects.as_ref(),
                 viewport,
                 |r, vp| {
@@ -314,7 +352,7 @@ where
         }
 
         let fallback_opacity = if needs_subtree_layer {
-            self.cfg.opacity
+            eff_opacity
         } else {
             1.0
         };
@@ -415,9 +453,6 @@ where
             .cfg
             .hover_state()
             .filter(|_| cursor.is_over(bounds));
-        let fallback_opacity = hovered_state
-            .and_then(|hs| hs.opacity)
-            .map_or(fallback_opacity, |op| op.clamp(0.0, 1.0));
         let resolved_text_color = hovered_state
             .and_then(|hs| hs.text_color)
             .map(crate::to_iced_color)
@@ -448,7 +483,9 @@ where
         } else {
             bounds
         };
-        let eff_radius = clamp_radii_to_clip_stack(bounds, self.cfg.border_radius);
+        let raw_radius = hovered_state
+            .map_or(self.cfg.border_radius, |hs| hs.resolve_border_radius(self.cfg.border_radius));
+        let eff_radius = clamp_radii_to_clip_stack(bounds, raw_radius);
 
         // Real frosted-glass `backdrop-filter` painted BEFORE the element's own surface & children.
         if has_active_backdrop {
@@ -461,7 +498,9 @@ where
                 !flushed_backdrop,
             );
         }
-        let [bt, br, bb, bl] = self.cfg.border_widths;
+        let eff_border_widths = hovered_state
+            .map_or(self.cfg.border_widths, |hs| hs.resolve_border_widths(self.cfg.border_widths));
+        let [bt, br, bb, bl] = eff_border_widths;
         let inner_bounds = Rectangle {
             x: bounds.x + bl,
             y: bounds.y + bt,
@@ -476,12 +515,15 @@ where
         ];
 
         // Custom / colored / multi-layer outer box shadows via `effects.rs`.
+        let eff_shadow_preset = hovered_state
+            .and_then(|hs| hs.shadow)
+            .or(self.cfg.shadow_preset);
         let custom_outer = crate::effects::needs_custom_outer_shadow(
-            self.cfg.shadow_preset,
+            eff_shadow_preset,
             self.cfg.cold_effects.as_ref(),
         );
         if custom_outer {
-            if let Some(preset) = self.cfg.shadow_preset {
+            if let Some(preset) = eff_shadow_preset {
                 let layers = crate::effects::resolve_outer_shadow_layers(
                     preset,
                     self.cfg.cold_effects.as_ref(),
@@ -493,6 +535,8 @@ where
         }
         let quad_shadow = if custom_outer {
             Shadow::default()
+        } else if let Some(hs_sh) = hovered_state.and_then(|hs| hs.shadow) {
+            crate::to_iced_shadow(hs_sh, Some(fallback_opacity))
         } else {
             Shadow {
                 color: scale_color_alpha(self.cfg.shadow.color, fallback_opacity),
@@ -507,16 +551,37 @@ where
             .map(|c| scale_color_alpha(c, fallback_opacity));
         let border_colors = match hovered_state.and_then(|hs| hs.border_color) {
             Some(hc) => [scale_color_alpha(crate::to_iced_color(hc), fallback_opacity); 4],
-            None => self
-                .cfg
-                .border_colors
-                .map(|c| scale_color_alpha(c, fallback_opacity)),
+            None => {
+                if self.cfg.border_widths.iter().any(|&w| w > 0.0) {
+                    self.cfg
+                        .border_colors
+                        .map(|c| scale_color_alpha(c, fallback_opacity))
+                } else if eff_border_widths.iter().any(|&w| w > 0.0) {
+                    [scale_color_alpha(crate::to_iced_color(DEFAULT_BORDER_COLOR), fallback_opacity); 4]
+                } else {
+                    [Color::TRANSPARENT; 4]
+                }
+            }
         };
         let bg_blend = self
             .cfg
             .cold_effects
             .as_ref()
             .and_then(ColdEffects::bg_blend_mode);
+
+        let eff_ring_width = hovered_state
+            .and_then(|hs| hs.ring_width)
+            .unwrap_or(self.cfg.ring_width);
+        let eff_ring_color = hovered_state
+            .and_then(|hs| hs.ring_color)
+            .map(crate::to_iced_color)
+            .unwrap_or_else(|| {
+                if self.cfg.ring_width > 0.0 {
+                    self.cfg.ring_color
+                } else {
+                    crate::to_iced_color(DEFAULT_RING_COLOR)
+                }
+            });
 
         let inset_layers = self
             .cfg
@@ -532,7 +597,7 @@ where
             .unwrap_or(resolved_text_color);
         let has_inset_ring_or_shadow = !inset_layers.is_empty()
             || (self.cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0)
-            || (self.cfg.ring_inset && self.cfg.ring_width > 0.0 && self.cfg.ring_color.a > 0.0);
+            || (self.cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0);
 
         let draw_inset_effects = |renderer: &mut Renderer| {
             if !inset_layers.is_empty() {
@@ -548,13 +613,13 @@ where
                     col,
                 );
             }
-            if self.cfg.ring_inset && self.cfg.ring_width > 0.0 {
-                let col = scale_color_alpha(self.cfg.ring_color, fallback_opacity);
+            if self.cfg.ring_inset && eff_ring_width > 0.0 {
+                let col = scale_color_alpha(eff_ring_color, fallback_opacity);
                 crate::effects::draw_inset_ring(
                     renderer,
                     inner_bounds,
                     inner_radius,
-                    self.cfg.ring_width,
+                    eff_ring_width,
                     col,
                 );
             }
@@ -581,7 +646,9 @@ where
 
         if !self.cfg.clip_rounded && !(self.cfg.clip_x || self.cfg.clip_y) {
             if !has_custom_bg && !has_inset_ring_or_shadow {
-                if let Some((bw, _)) = self.has_uniform_solid_border() {
+                if let Some((bw, _)) =
+                    self.has_uniform_solid_border_eff(eff_border_widths, border_colors)
+                {
                     let bcol = border_colors[0];
                     if bg_color.is_some() || (bw > 0.0 && bcol.a > 0.0) || has_shadow {
                         renderer.fill_quad(
@@ -621,7 +688,7 @@ where
                     crate::borders::draw_borders(
                         renderer,
                         bounds,
-                        self.cfg.border_widths,
+                        eff_border_widths,
                         border_colors,
                         eff_radius,
                         self.cfg.border_style,
@@ -633,7 +700,7 @@ where
                     crate::backgrounds::draw_background(
                         renderer,
                         bounds,
-                        self.cfg.border_widths,
+                        eff_border_widths,
                         self.cfg.user_pad,
                         eff_radius,
                         bg_color,
@@ -679,7 +746,7 @@ where
                 crate::borders::draw_borders(
                     renderer,
                     bounds,
-                    self.cfg.border_widths,
+                    eff_border_widths,
                     border_colors,
                     eff_radius,
                     self.cfg.border_style,
@@ -692,7 +759,7 @@ where
                 crate::backgrounds::draw_background(
                     renderer,
                     bounds,
-                    self.cfg.border_widths,
+                    eff_border_widths,
                     self.cfg.user_pad,
                     eff_radius,
                     bg_color,
@@ -763,7 +830,7 @@ where
             crate::borders::draw_borders(
                 renderer,
                 bounds,
-                self.cfg.border_widths,
+                eff_border_widths,
                 border_colors,
                 eff_radius,
                 self.cfg.border_style,
@@ -772,11 +839,43 @@ where
         }
 
         // CSS outline (`outline-*` + `outline-offset-*`) drawn outside border box with zero layout shift
-        if let Some((ow, ostyle, ocol, ooffset)) = self.cfg.outline {
+        let eff_outline = {
+            let resolve_ocol = |oc: OutlineColor| match oc {
+                OutlineColor::Color(c) => crate::to_iced_color(c),
+                OutlineColor::Current | OutlineColor::Inherit => {
+                    resolved_text_color
+                }
+            };
+            match (self.cfg.outline, hovered_state) {
+                (Some((bw, bs, bc, bo)), Some(hs)) => {
+                    let ow = hs.outline_width.unwrap_or(bw);
+                    let os = hs.outline_style.unwrap_or(bs);
+                    let oc = hs.outline_color.map_or(bc, resolve_ocol);
+                    let oo = hs.outline_offset.unwrap_or(bo);
+                    (ow > 0.0 && os != OutlineStyle::None).then_some((ow, os, oc, oo))
+                }
+                (Some(base), None) => Some(base),
+                (None, Some(hs)) => {
+                    let os = hs.outline_style.unwrap_or(OutlineStyle::Solid);
+                    let ow = hs
+                        .outline_width
+                        .unwrap_or(if hs.outline_style.is_some() { 1.0 } else { 0.0 });
+                    if ow > 0.0 && os != OutlineStyle::None {
+                        let oc = hs.outline_color.map_or(resolved_text_color, resolve_ocol);
+                        let oo = hs.outline_offset.unwrap_or(0.0);
+                        Some((ow, os, oc, oo))
+                    } else {
+                        None
+                    }
+                }
+                (None, None) => None,
+            }
+        };
+        if let Some((ow, ostyle, ocol, ooffset)) = eff_outline {
             crate::borders::draw_outline(
                 renderer,
                 bounds,
-                self.cfg.border_radius,
+                raw_radius,
                 ow,
                 ostyle,
                 scale_color_alpha(ocol, fallback_opacity),
@@ -786,13 +885,13 @@ where
         }
 
         // Outer ring (`ring-*` when not `ring-inset`) drawn outside border box with zero layout shift
-        if !self.cfg.ring_inset && self.cfg.ring_width > 0.0 && self.cfg.ring_color.a > 0.0 {
-            let expanded = bounds.expand(self.cfg.ring_width);
+        if !self.cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0 {
+            let expanded = bounds.expand(eff_ring_width);
             let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
-            let outer_r = self.cfg.border_radius.map(|r| {
+            let outer_r = raw_radius.map(|r| {
                 let eff = r.min(max_r);
                 if eff > 0.0 {
-                    eff + self.cfg.ring_width
+                    eff + eff_ring_width
                 } else {
                     0.0
                 }
@@ -801,8 +900,8 @@ where
                 renderer::Quad {
                     bounds: expanded,
                     border: Border {
-                        color: scale_color_alpha(self.cfg.ring_color, fallback_opacity),
-                        width: self.cfg.ring_width,
+                        color: scale_color_alpha(eff_ring_color, fallback_opacity),
+                        width: eff_ring_width,
                         radius: corners_to_radius(outer_r),
                     },
                     shadow: Shadow::default(),

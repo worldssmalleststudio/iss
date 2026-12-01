@@ -141,15 +141,6 @@ where
         clip_rect.intersection(viewport)
     }
 
-    pub(super) fn uniform_border_width(&self) -> Option<f32> {
-        let [t, r, b, l] = self.cfg.border_widths;
-        if (t - r).abs() < 1e-4 && (r - b).abs() < 1e-4 && (b - l).abs() < 1e-4 {
-            Some(t)
-        } else {
-            None
-        }
-    }
-
     fn layout_surface(
         &self,
         child_tree: &mut Tree,

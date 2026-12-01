@@ -32,7 +32,7 @@ impl StatesDemo {
             format!("Deployed ({})", self.clicks)
         };
 
-        let hover_btn = button(text(deploy_lbl).tw(tw!("text-xs font-semibold text-white")))
+        let hover_btn = button(text(deploy_lbl).tw(tw!("w-full text-center text-xs font-semibold text-white")))
             .on_press(Msg::StatePrimaryClick)
             .tw(tw!("w-32 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 active:scale-95 active:bg-violet-700 border border-violet-400/30 flex items-center justify-center cursor-pointer"));
 
@@ -43,7 +43,7 @@ impl StatesDemo {
         };
         let focus_btn = button(
             text(if self.focused { "Focused" } else { "Focus Me" })
-                .tw(tw!("text-xs font-semibold text-white")),
+                .tw(tw!("w-full text-center text-xs font-semibold text-white")),
         )
         .on_press(Msg::ToggleFocusDemo)
         .tw_state(
@@ -51,7 +51,7 @@ impl StatesDemo {
             focus_state,
         );
 
-        let disabled_btn = button(text("Disabled").tw(tw!("text-xs font-medium text-zinc-400")))
+        let disabled_btn = button(text("Disabled").tw(tw!("w-full text-center text-xs font-medium text-zinc-400")))
             .tw(tw!("w-32 py-2 rounded-xl bg-zinc-800 border border-white/10 opacity-50 flex items-center justify-center cursor-not-allowed"));
 
         let group_card = col_tw(

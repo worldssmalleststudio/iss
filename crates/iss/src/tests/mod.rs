@@ -6,3 +6,4 @@ mod m17_core_states;
 mod m18_states_p2;
 mod m19_responsive_dark;
 mod m20_theme_vars;
+mod state_inheritance;

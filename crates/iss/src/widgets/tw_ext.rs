@@ -134,10 +134,47 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bo
                     | StyleOp::Scale(_)
                     | StyleOp::ScaleX(_)
                     | StyleOp::ScaleY(_)
+                    | StyleOp::ScaleZ(_)
+                    | StyleOp::Scale3d
+                    | StyleOp::ScaleNone
                     | StyleOp::Rotate(_)
+                    | StyleOp::RotateX(_)
+                    | StyleOp::RotateY(_)
+                    | StyleOp::RotateZ(_)
+                    | StyleOp::RotateNone
+                    | StyleOp::Translate(_)
                     | StyleOp::TranslateX(_)
                     | StyleOp::TranslateY(_)
+                    | StyleOp::TranslateZ(_)
+                    | StyleOp::Translate3d
+                    | StyleOp::TranslateNone
+                    | StyleOp::Skew(_)
+                    | StyleOp::SkewX(_)
+                    | StyleOp::SkewY(_)
+                    | StyleOp::Zoom(_)
+                    | StyleOp::ZoomNormal
                     | StyleOp::RingWidth(_)
+                    | StyleOp::RingColor(_)
+                    | StyleOp::RingInset
+                    | StyleOp::InsetRingWidth(_)
+                    | StyleOp::InsetRingColor(_)
+                    | StyleOp::OutlineWidth(_)
+                    | StyleOp::OutlineColor(_)
+                    | StyleOp::OutlineStyle(_)
+                    | StyleOp::OutlineOffset(_)
+                    | StyleOp::Margin { .. }
+                    | StyleOp::MarginLogical { .. }
+                    | StyleOp::FilterBlur(_)
+                    | StyleOp::FilterBrightness(_)
+                    | StyleOp::FilterContrast(_)
+                    | StyleOp::FilterGrayscale(_)
+                    | StyleOp::FilterSaturate(_)
+                    | StyleOp::FilterHueRotate(_)
+                    | StyleOp::FilterInvert(_)
+                    | StyleOp::FilterSepia(_)
+                    | StyleOp::BackdropBlur(_)
+                    | StyleOp::BackdropBrightness(_)
+                    | StyleOp::BackdropContrast(_)
             ) {
                 return true;
             }
@@ -146,17 +183,101 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bo
     false
 }
 
-/// Builds an outer-only `IssStyle` stripping surface properties already rendered by the native widget.
-fn strip_control_surface_for_outer(style: &StyleRef<'_>) -> IssStyle {
+/// Returns `true` if `op` is a control-surface property already owned by a native Iced widget
+/// (`Button`, `TextInput`, `Checkbox`) and therefore must be stripped from its outer wrapper
+/// (across base, `variants`, and `extended_variants`) so the outer box never paints a duplicate
+/// or square surface behind the rounded native control on state transitions.
+#[inline]
+fn is_control_surface_op(op: &StyleOp, strip_pad: bool) -> bool {
+    match op {
+        StyleOp::Bg(_)
+        | StyleOp::BgColorKeyword(_)
+        | StyleOp::BorderColor(_)
+        | StyleOp::BorderSideColor { .. }
+        | StyleOp::BorderSideColorLogical { .. }
+        | StyleOp::BorderSideColorKeyword { .. }
+        | StyleOp::BorderSideColorKeywordLogical { .. }
+        | StyleOp::BorderColorKeyword(_)
+        | StyleOp::BorderWidth { .. }
+        | StyleOp::BorderWidthLogical { .. }
+        | StyleOp::BorderStyle(_)
+        | StyleOp::Shadow(_)
+        | StyleOp::ShadowColor(_)
+        | StyleOp::ShadowAlpha(_)
+        | StyleOp::ShadowCustom(_)
+        | StyleOp::Opacity(_)
+        | StyleOp::Width(_)
+        | StyleOp::Height(_)
+        | StyleOp::InlineSize(_)
+        | StyleOp::BlockSize(_)
+        | StyleOp::TextColor(_)
+        | StyleOp::TextColorKeyword(_)
+        | StyleOp::AccentColor(_)
+        | StyleOp::CaretColor(_) => true,
+        StyleOp::Pad { .. } | StyleOp::PadLogical { .. } => strip_pad,
+        _ => false,
+    }
+}
+
+/// Returns `true` if a theme-variable binding targets a control-surface property owned by the
+/// native widget rather than the outer wrapper.
+#[inline]
+fn is_control_surface_theme_target(target: ThemeVarTarget, strip_pad: bool) -> bool {
+    match target {
+        ThemeVarTarget::Bg
+        | ThemeVarTarget::TextColor
+        | ThemeVarTarget::BorderColor
+        | ThemeVarTarget::BorderSideColor
+        | ThemeVarTarget::BorderSideColorLogical
+        | ThemeVarTarget::BorderWidth
+        | ThemeVarTarget::BorderWidthLogical
+        | ThemeVarTarget::ShadowColor
+        | ThemeVarTarget::BoxShadow
+        | ThemeVarTarget::Width
+        | ThemeVarTarget::Height
+        | ThemeVarTarget::InlineSize
+        | ThemeVarTarget::BlockSize
+        | ThemeVarTarget::AccentColor
+        | ThemeVarTarget::CaretColor => true,
+        ThemeVarTarget::Pad | ThemeVarTarget::PadLogical => strip_pad,
+        _ => false,
+    }
+}
+
+/// Builds an outer-only `IssStyle` stripping base AND conditional/variant surface properties
+/// already rendered by the native widget (`bg`, `border`, `shadow`, `opacity`, `width`/`height`,
+/// and optionally `pad`) while **preserving `border_radius`** (plus `outline`, `ring`, `transform`,
+/// `cursor`, `margin`, `backdrop-filter`, `markers`, and `::before`/`::after`) so outer rings,
+/// outlines, and clips follow the control's rounded corners without painting a ghost surface.
+pub(crate) fn strip_control_surface_for_outer(style: &StyleRef<'_>, keep_pad: bool) -> IssStyle {
+    let strip_pad = !keep_pad;
     let mut outer = style.clone().into_owned();
-    outer.hot.pad = [OptF32::NONE; 4];
+    if strip_pad {
+        outer.hot.pad = [OptF32::NONE; 4];
+    }
     outer.hot.border_width = [OptF32::NONE; 4];
-    outer.hot.border_radius = [OptF32::NONE; 4];
+    // Preserve `outer.hot.border_radius` so outer `outline-*`, `ring-*`, `backdrop-blur-*`,
+    // and rounded clipping match the native control's rounded corners.
     outer.hot.flags.set_has_bg(false);
     outer.hot.flags.set_has_border_color(false);
     outer.hot.flags.set_shadow(None);
+    outer.hot.opacity = OptF32::NONE;
     outer.hot.width = None;
     outer.hot.height = None;
+    if outer.cold.border_ref().is_some() {
+        let bo = outer.cold.make_mut_border();
+        bo.side_color_meta = 0;
+        bo.border_color_keyword = None;
+        bo.border_style = None;
+    }
+    if outer.cold.effects_ref().is_some() {
+        let ef = outer.cold.make_mut_effects();
+        ef.outer_shadow_custom = CompactShadow::ZERO;
+    }
+    outer.variants.retain_ops(
+        |op| !is_control_surface_op(op, strip_pad),
+        |b| !is_control_surface_theme_target(b.target, strip_pad),
+    );
     outer.recompute_features();
     outer
 }
@@ -247,13 +368,15 @@ where
                     }
                 }
             }
-            let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
-                self_f,
-                closure_state.attrs(),
-                NodeStateFlags::NONE,
-                &[],
-                false,
-            );
+            let (ctx, desc_ops, direct_ops) =
+                crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                    self_f,
+                    closure_state.attrs(),
+                    NodeStateFlags::NONE,
+                    &[],
+                    false,
+                    closure_state.theme_scope_raw(),
+                );
             let eff =
                 crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
             InteractiveSnapshot::from_style(&eff.as_style_ref()).button_style(status)
@@ -261,7 +384,7 @@ where
     if style.is_clipped() {
         styled = styled.clip(true);
     }
-    let outer = strip_control_surface_for_outer(style);
+    let outer = strip_control_surface_for_outer(style, false);
     wrap_in_styled_container_with_state(
         styled.into(),
         &outer.as_style_ref(),
@@ -297,6 +420,7 @@ where
     if style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
+        || !state.is_empty()
     {
         return style_native_button_selector(btn, style, state);
     }
@@ -311,7 +435,7 @@ where
         styled = styled.clip(true);
     }
     if control_needs_outer_wrapper(style, &state) {
-        let outer = strip_control_surface_for_outer(style);
+        let outer = strip_control_surface_for_outer(style, false);
         wrap_in_styled_container_with_state(
             styled.into(),
             &outer.as_style_ref(),
@@ -500,7 +624,7 @@ where
     );
 
     if control_needs_outer_wrapper(style, &state) {
-        let outer = strip_control_surface_for_outer(style);
+        let outer = strip_control_surface_for_outer(style, false);
         wrap_in_styled_container_with_state(
             styled.into(),
             &outer.as_style_ref(),
@@ -565,11 +689,7 @@ where
     let styled = apply_checkbox_style(cb, style, &state);
 
     if control_needs_outer_wrapper(style, &state) || style.has_padding() {
-        let mut outer = strip_control_surface_for_outer(style);
-        if style.has_padding() {
-            outer.hot.pad = style.hot().pad;
-            outer.recompute_features();
-        }
+        let outer = strip_control_surface_for_outer(style, true);
         wrap_in_styled_container_with_state(
             styled.into(),
             &outer.as_style_ref(),
@@ -647,17 +767,24 @@ where
     } else {
         container_features
     };
-    let has_hover = !style.variants().is_empty()
-        && style
-            .variants()
-            .iter()
-            .any(|v| v.key.contains(VariantKey::HOVER));
+    let has_interactive_variants = !style.variants().is_empty()
+        && style.variants().iter().any(|v| v.key.has_states());
     if state.is_empty()
         && !style.has_selector_features()
+        && !style.has_unresolved_dark()
+        && !style.has_theme_tokens()
+        && !style.has_before_or_after()
         && eff_features.is_none()
-        && !has_hover
+        && !has_interactive_variants
     {
-        return apply_native_container_fast(c, style, align_x, align_y, false, false);
+        return apply_native_container_fast(
+            c,
+            style,
+            align_x,
+            align_y,
+            false,
+            style.has_border_radius(),
+        );
     }
     wrap_in_styled_container_with_state(
         c.into(),
@@ -717,8 +844,14 @@ where
     }
     let mut scroller = apply_scrollable_style(scroller, style, false);
 
+    let has_interactive_variants = !style.variants().is_empty()
+        && style.variants().iter().any(|v| v.key.has_states());
     let needs_outer = !state.is_empty()
         || style.has_selector_features()
+        || style.has_unresolved_dark()
+        || style.has_theme_tokens()
+        || style.has_before_or_after()
+        || has_interactive_variants
         || style.has_padding()
         || style.has_margin()
         || style.bg().is_some()
