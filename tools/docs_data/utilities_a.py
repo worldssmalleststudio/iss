@@ -312,7 +312,7 @@ UTILITIES_A: list[dict] = [
             ("object-top / bottom", "object-position: top / bottom;", ".object_top() / .object_bottom()"),
             ("object-left / right", "object-position: left / right;", ".object_left() / .object_right()"),
             ("object-top-left .. object-bottom-right", "object-position: top left .. bottom right;", ".object_top_left()"),
-            ("object-[25%_75%]", "object-position: 25% 75%;", ".object_center()"),
+            ("object-left-top / object-right-bottom", "Alias corner positions;", ".object_top_left() / .object_bottom_right()"),
         ],
         'use iss::{image_tw, tw};\n\nlet portrait = image_tw(handle, tw!("size-24 object-cover object-top rounded-full"));',
         'use iss::typed::*;\n\nlet portrait = image_tw(handle, IssStyle::new().size(24).object_cover().object_top().rounded_full());',

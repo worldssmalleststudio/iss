@@ -1,6 +1,6 @@
 (()=>{
 const d=document,r=d.documentElement,base=d.body.getAttribute("data-root")||".";
-let idx=null,prom=null;
+let idx=null,prom=null,prevFocus=null;
 const load=()=>idx?Promise.resolve(idx):(prom=prom||fetch(base+"/assets/search-index.json").then(x=>x.ok?x.json():[]).then(a=>(idx=Array.isArray(a)?a:[])).catch(()=>[]));
 const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function search(q,lim){
@@ -45,25 +45,39 @@ if(sbIn&&sbRes){
 }
 const modal=d.getElementById("search-modal"),mIn=d.getElementById("modal-input"),mList=d.getElementById("modal-list"),oBtn=d.getElementById("search-open");
 let sel=0;
+function markSel(ls,i){
+  ls.forEach((a,j)=>{a.classList.toggle("sel",j===i);a.setAttribute("aria-selected",String(j===i));});
+  ls[i]?.scrollIntoView({block:"nearest"});
+}
 function renderM(){
   if(!mList)return;
   const h=search(mIn?mIn.value:"",14);sel=0;
-  mList.innerHTML=h.length?h.map((x,i)=>'<li><a href="'+base+"/"+x.u+'"'+(i===0?' class="sel"':"")+'><span>'+esc(x.t)+'</span><span class="modal-sec">'+esc(x.s)+"</span></a></li>").join(""):'<li class="modal-empty">No matches found</li>';
+  mList.innerHTML=h.length?h.map((x,i)=>'<li role="none"><a role="option" aria-selected="'+(i===0)+'" href="'+base+"/"+x.u+'"'+(i===0?' class="sel"':"")+'><span>'+esc(x.t)+'</span><span class="modal-sec">'+esc(x.s)+"</span></a></li>").join(""):'<li class="modal-empty">No matches found</li>';
 }
-const openM=()=>{if(!modal)return;modal.hidden=false;load().then(()=>{renderM();mIn&&(mIn.focus(),mIn.select());});};
-const closeM=()=>{if(modal)modal.hidden=true;};
+const openM=()=>{
+  if(!modal)return;
+  prevFocus=d.activeElement;
+  modal.hidden=false;
+  load().then(()=>{renderM();mIn&&(mIn.focus(),mIn.select());});
+};
+const closeM=()=>{
+  if(!modal||modal.hidden)return;
+  modal.hidden=true;
+  if(prevFocus&&typeof prevFocus.focus==="function"){prevFocus.focus();}
+  prevFocus=null;
+};
 oBtn&&oBtn.addEventListener("click",openM);
 modal&&modal.addEventListener("click",e=>{if(e.target===modal)closeM();});
 if(mIn){
   mIn.addEventListener("input",renderM);
   mIn.addEventListener("keydown",e=>{
-    const ls=mList?mList.querySelectorAll("a"):[];
+    const ls=mList?Array.from(mList.querySelectorAll("a")):[];
     if((e.key==="ArrowDown"||e.key==="ArrowUp")&&ls.length){
-      e.preventDefault();ls[sel]?.classList.remove("sel");
+      e.preventDefault();
       sel=(sel+(e.key==="ArrowDown"?1:-1)+ls.length)%ls.length;
-      ls[sel].classList.add("sel");ls[sel].scrollIntoView({block:"nearest"});
+      markSel(ls,sel);
     }else if(e.key==="Enter"&&ls[sel]){e.preventDefault();location.href=ls[sel].href;}
-    else if(e.key==="Escape")closeM();
+    else if(e.key==="Escape"){e.preventDefault();closeM();}
   });
 }
 d.addEventListener("keydown",e=>{

@@ -29,7 +29,7 @@ if SCRIPT_DIR not in sys.path:
 
 from docs_data.assets import DOCS_JS, STYLE_CSS, render_og_card
 from docs_data.guides import build_core_concepts, build_guides
-from docs_data.templates import code_block, rel_href, render_docs_page, render_landing_page
+from docs_data.templates import code_block, rel_href, render_404_page, render_docs_page, render_landing_page
 from docs_data.utilities_a import SECTIONS_A, UTILITIES_A
 from docs_data.utilities_b import SECTIONS_B, UTILITIES_B
 
@@ -423,9 +423,11 @@ def generate_site(base_url: str, output_dir: str, force_og: bool = False) -> dic
     )
     write_text(os.path.join(output_dir, "sitemap.xml"), sitemap_xml)
 
-    # Write robots.txt
+    # Write robots.txt, GitHub Pages .nojekyll, and branded 404.html (excluded from sitemap.xml)
     robots_txt = f"User-agent: *\nAllow: /\nSitemap: {base_url}/sitemap.xml\n"
     write_text(os.path.join(output_dir, "robots.txt"), robots_txt)
+    write_text(os.path.join(output_dir, ".nojekyll"), "")
+    write_text(os.path.join(output_dir, "404.html"), render_404_page(base_url))
 
     return {
         "pages": len(sitemap_urls),
@@ -446,13 +448,21 @@ class _PageInspector(HTMLParser):
         self.in_jsonld = False
         self.jsonld_parts: list[str] = []
         self.jsonld_blocks: list[str] = []
+        self.in_sidebar = False
+        self.has_skip_link = False
+        self.has_main_id = False
+        self.sidebar_aria_current = 0
         self.metas: dict[str, str] = {}
         self.canonical: str | None = None
         self.links: list[tuple[str, str, str]] = []  # (tag, attr, value)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         ad = {k: (v or "") for k, v in attrs}
-        if tag == "title":
+        if tag == "aside" and "sidebar" in ad.get("class", "").split():
+            self.in_sidebar = True
+        elif tag == "main" and ad.get("id") == "main":
+            self.has_main_id = True
+        elif tag == "title":
             self.in_title = True
         elif tag == "meta":
             key = ad.get("name") or ad.get("property")
@@ -471,11 +481,17 @@ class _PageInspector(HTMLParser):
                 self.links.append((tag, "src", ad["src"]))
         elif tag == "a" and "href" in ad:
             self.links.append((tag, "href", ad["href"]))
+            if "skip-link" in ad.get("class", "").split() and ad["href"] == "#main":
+                self.has_skip_link = True
+            if self.in_sidebar and ad.get("aria-current") == "page":
+                self.sidebar_aria_current += 1
         elif tag == "img" and "src" in ad:
             self.links.append((tag, "src", ad["src"]))
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "title":
+        if tag == "aside":
+            self.in_sidebar = False
+        elif tag == "title":
             self.in_title = False
         elif tag == "script" and self.in_jsonld:
             self.in_jsonld = False
@@ -486,6 +502,92 @@ class _PageInspector(HTMLParser):
             self.title_parts.append(data)
         if self.in_jsonld:
             self.jsonld_parts.append(data)
+
+
+def _hex_to_rgb(hex_color: str) -> tuple[float, float, float]:
+    h = hex_color.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return tuple(int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def _rel_luminance(rgb: tuple[float, float, float]) -> float:
+    def lin(c: float) -> float:
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(x) for x in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _wcag_contrast(fg_hex: str, bg_hex: str) -> float:
+    l1 = _rel_luminance(_hex_to_rgb(fg_hex))
+    l2 = _rel_luminance(_hex_to_rgb(bg_hex))
+    return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+
+
+def _blend_rgba_over(rgba_str: str, bg_hex: str) -> str:
+    m = re.match(r"rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)", rgba_str)
+    if not m:
+        return rgba_str
+    fr, fg, fb = int(m.group(1)) / 255.0, int(m.group(2)) / 255.0, int(m.group(3)) / 255.0
+    a = float(m.group(4))
+    br, bg, bb = _hex_to_rgb(bg_hex)
+    r = round((fr * a + br * (1.0 - a)) * 255)
+    g = round((fg * a + bg * (1.0 - a)) * 255)
+    b = round((fb * a + bb * (1.0 - a)) * 255)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def _verify_wcag_contrast(css_text: str, errors: list[str]) -> tuple[float, float, int]:
+    """Mathematically verify >= 4.5:1 WCAG 2.1 AA contrast for both dark and light themes."""
+    dark_m = re.search(r':root,\[data-theme="dark"\]\{([^}]+)\}', css_text)
+    light_m = re.search(r'\[data-theme="light"\]\{([^}]+)\}', css_text)
+    if not dark_m or not light_m:
+        errors.append("style.css missing dark or light theme CSS variable block")
+        return (0.0, 0.0, 0)
+
+    def parse_vars(block: str) -> dict[str, str]:
+        return {k.strip(): v.strip() for k, v in re.findall(r"(--[a-z0-9-]+)\s*:\s*([^;]+)", block)}
+
+    mins: dict[str, float] = {}
+    pairs_checked = 0
+    for theme_name, block in (("dark", dark_m.group(1)), ("light", light_m.group(1))):
+        v = parse_vars(block)
+        accent_soft = _blend_rgba_over(v["--accent-soft"], v["--bg"])
+        ok_soft = _blend_rgba_over(v["--ok-soft"], v["--bg"])
+        pairs = [
+            ("ink/bg", v["--ink"], v["--bg"]),
+            ("ink/surface", v["--ink"], v["--surface"]),
+            ("ink/surface-2", v["--ink"], v["--surface-2"]),
+            ("ink-muted/bg", v["--ink-muted"], v["--bg"]),
+            ("ink-muted/surface", v["--ink-muted"], v["--surface"]),
+            ("ink-muted/surface-2", v["--ink-muted"], v["--surface-2"]),
+            ("ink-soft/bg", v["--ink-soft"], v["--bg"]),
+            ("ink-soft/bg-alt", v["--ink-soft"], v["--bg-alt"]),
+            ("ink-soft/surface", v["--ink-soft"], v["--surface"]),
+            ("accent/bg", v["--accent"], v["--bg"]),
+            ("accent/surface", v["--accent"], v["--surface"]),
+            ("accent/surface-2", v["--accent"], v["--surface-2"]),
+            ("accent/accent-soft", v["--accent"], accent_soft),
+            ("white/accent-strong", "#ffffff", v["--accent-strong"]),
+            ("ok/ok-soft", v["--ok"], ok_soft),
+            ("ink/code-bg", v["--ink"], v["--code-bg"]),
+            ("syn-kw/code-bg", v["--syn-kw"], v["--code-bg"]),
+            ("syn-str/code-bg", v["--syn-str"], v["--code-bg"]),
+            ("syn-ty/code-bg", v["--syn-ty"], v["--code-bg"]),
+            ("syn-mac/code-bg", v["--syn-mac"], v["--code-bg"]),
+            ("syn-cm/code-bg", v["--syn-cm"], v["--code-bg"]),
+            ("syn-num/code-bg", v["--syn-num"], v["--code-bg"]),
+        ]
+        min_ratio = 21.0
+        for label, fg, bg in pairs:
+            ratio = _wcag_contrast(fg, bg)
+            pairs_checked += 1
+            if ratio < min_ratio:
+                min_ratio = ratio
+            if ratio < 4.5:
+                errors.append(f"WCAG AA contrast failure ({theme_name} {label}): {fg} on {bg} = {ratio:.2f}:1 (< 4.5:1)")
+        mins[theme_name] = min_ratio
+    return (mins["dark"], mins["light"], pairs_checked)
 
 
 def _extract_iss_builder_methods() -> set[str]:
@@ -550,13 +652,14 @@ def check_site(base_url: str, output_dir: str) -> int:
     # 2. Verify all typed builder methods against crates/iss-core/src/builder/*.rs
     typed_checked = _verify_typed_examples(errors)
 
-    # 3. Walk docs/ files
+    # 3. Walk docs/ files (separating 212 indexable site pages from branded 404.html)
     html_files: list[str] = []
     wasm_files: list[str] = []
     for root, _, files in os.walk(output_dir):
         for fn in sorted(files):
             full = os.path.join(root, fn)
-            if fn.endswith(".html"):
+            rel_f = os.path.relpath(full, output_dir)
+            if fn.endswith(".html") and rel_f != "404.html":
                 html_files.append(full)
             if fn.endswith(".wasm"):
                 wasm_files.append(full)
@@ -566,6 +669,29 @@ def check_site(base_url: str, output_dir: str) -> int:
         errors.append(f"WASM files forbidden in docs/: {wasm_files}")
     if len(html_files) != 212:
         errors.append(f"Expected 212 static HTML pages, found {len(html_files)}")
+
+    nojekyll_path = os.path.join(output_dir, ".nojekyll")
+    if not os.path.isfile(nojekyll_path):
+        errors.append("Missing docs/.nojekyll")
+
+    not_found_path = os.path.join(output_dir, "404.html")
+    if not os.path.isfile(not_found_path):
+        errors.append("Missing docs/404.html")
+    else:
+        with open(not_found_path, encoding="utf-8") as f:
+            nf_insp = _PageInspector()
+            nf_insp.feed(f.read())
+        if nf_insp.metas.get("robots") != "noindex":
+            errors.append("docs/404.html missing <meta name=\"robots\" content=\"noindex\">")
+        if not nf_insp.has_skip_link or not nf_insp.has_main_id:
+            errors.append("docs/404.html missing skip-link or #main landmark")
+        for tag, attr, val in nf_insp.links:
+            if not val or val.startswith("#") or val.startswith(("http://", "https://")):
+                continue
+            resolved = os.path.normpath(os.path.join(output_dir, val))
+            target_file = os.path.join(resolved, "index.html") if (val.endswith("/") or os.path.isdir(resolved)) else resolved
+            if not os.path.isfile(target_file):
+                errors.append(f"404.html: broken internal {tag}[{attr}]={val!r}")
 
     # 4. Inspect every HTML page
     titles: dict[str, str] = {}
@@ -587,6 +713,11 @@ def check_site(base_url: str, output_dir: str) -> int:
 
         inspector = _PageInspector()
         inspector.feed(text)
+
+        if not inspector.has_skip_link or not inspector.has_main_id:
+            errors.append(f"{rel_file}: missing skip-link or <main id=\"main\">")
+        if rel_file != "index.html" and inspector.sidebar_aria_current < 1:
+            errors.append(f"{rel_file}: missing aria-current=\"page\" on active sidebar link")
 
         title = "".join(inspector.title_parts).strip()
         desc = inspector.metas.get("description", "").strip()
@@ -682,6 +813,8 @@ def check_site(base_url: str, output_dir: str) -> int:
                 errors.append(
                     f"sitemap.xml URL mismatch: sitemap has {len(sitemap_locs)}, pages have {len(canonicals)}"
                 )
+            if any("404" in u for u in sitemap_locs):
+                errors.append("sitemap.xml must NOT contain 404.html")
         except ET.ParseError as exc:
             errors.append(f"Invalid XML in sitemap.xml: {exc}")
 
@@ -694,8 +827,15 @@ def check_site(base_url: str, output_dir: str) -> int:
         if expected_line not in rtxt:
             errors.append(f"robots.txt missing `{expected_line}`")
 
-    # 6. Verify assets & byte budgets
-    css_size = os.path.getsize(os.path.join(output_dir, "assets", "style.css"))
+    # 6. Verify assets, WCAG AA contrast, reduced motion, & byte budgets
+    css_path = os.path.join(output_dir, "assets", "style.css")
+    with open(css_path, encoding="utf-8") as f:
+        css_text = f.read()
+    dark_min_c, light_min_c, wcag_pairs = _verify_wcag_contrast(css_text, errors)
+    if "prefers-reduced-motion:reduce" not in css_text:
+        errors.append("style.css missing @media(prefers-reduced-motion:reduce)")
+
+    css_size = os.path.getsize(css_path)
     js_size = os.path.getsize(os.path.join(output_dir, "assets", "docs.js"))
     idx_size = os.path.getsize(os.path.join(output_dir, "assets", "search-index.json"))
     og_path = os.path.join(output_dir, "assets", "og-card.png")
@@ -713,6 +853,8 @@ def check_site(base_url: str, output_dir: str) -> int:
     if og_size < 1000:
         errors.append(f"og-card.png missing or too small: {og_size} B")
     else:
+        if og_size >= 100 * 1024:
+            errors.append(f"og-card.png exceeds 100 KB budget: {og_size} B")
         with open(og_path, "rb") as f:
             sig = f.read(24)
         if sig[:8] != b"\x89PNG\r\n\x1a\n":
@@ -763,10 +905,12 @@ def check_site(base_url: str, output_dir: str) -> int:
     print(f"Valid JSON-LD      : {jsonld_count} blocks")
     print(f"Sitemap 1:1 match  : {len(sitemap_locs)} / {len(html_files)}")
     print(f"Typed API checks   : {typed_checked} builder calls verified against crates/iss-core")
+    print(f"WCAG 2.1 AA        : {wcag_pairs} pairs verified (min dark={dark_min_c:.2f}:1, min light={light_min_c:.2f}:1, >=4.5:1)")
+    print(f"GitHub Pages       : .nojekyll present, 404.html present (noindex, excluded from sitemap)")
     print(f"style.css          : {css_size:,} B ({css_size / 1024:.2f} KB / 14 KB max)")
     print(f"docs.js            : {js_size:,} B ({js_size / 1024:.2f} KB / 6 KB max)")
     print(f"search-index.json  : {idx_size:,} B ({idx_size / 1024:.2f} KB / 35 KB max)")
-    print(f"og-card.png        : {og_size:,} B (1200x630 PNG)")
+    print(f"og-card.png        : {og_size:,} B ({og_size / 1024:.2f} KB / 100 KB max, 1200x630 PNG)")
     print(f"Mean HTML size     : {mean_html:,.0f} B ({mean_html / 1024:.2f} KB raw, {mean_gz / 1024:.2f} KB gzip)")
     print(f"Max HTML size      : {max_html:,} B ({max_html / 1024:.2f} KB raw)")
     print(f"WASM bytes         : 0 B")
