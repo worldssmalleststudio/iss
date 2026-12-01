@@ -3,7 +3,9 @@ export interface IssWasmInitOutput {
 }
 
 export interface IssWasmModule {
-  default: (input?: string | URL | Request) => Promise<IssWasmInitOutput>;
+  default: (
+    input?: { module_or_path: string | URL | Request } | string | URL | Request,
+  ) => Promise<IssWasmInitOutput>;
   load_font: (bytes: Uint8Array) => void;
   PreviewApp: new (
     demoId: string,
@@ -67,7 +69,7 @@ export function loadIssWasm(baseUrl: string): Promise<LoadedWasm> {
     const wasmUrl = `${cleanBase}/wasm/iss_web_preview_bg.wasm`;
     const mod = (await import(/* @vite-ignore */ jsUrl)) as IssWasmModule;
     const [initOut, fontBufs] = await Promise.all([
-      mod.default(wasmUrl),
+      mod.default({ module_or_path: wasmUrl }),
       Promise.all(
         FONT_FILES.map(async (f) => {
           const resp = await fetch(`${cleanBase}/fonts/${f}`);

@@ -26,6 +26,14 @@ export default defineConfig({
       head: [
         {
           tag: 'link',
+          attrs: { rel: 'icon', href: '/iss/favicon.svg', type: 'image/svg+xml' },
+        },
+        {
+          tag: 'link',
+          attrs: { rel: 'icon', href: '/iss/favicon.ico', sizes: 'any' },
+        },
+        {
+          tag: 'link',
           attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         },
         {

@@ -301,6 +301,14 @@ export default defineConfig({{
       head: [
         {{
           tag: 'link',
+          attrs: {{ rel: 'icon', href: '/iss/favicon.svg', type: 'image/svg+xml' }},
+        }},
+        {{
+          tag: 'link',
+          attrs: {{ rel: 'icon', href: '/iss/favicon.ico', sizes: 'any' }},
+        }},
+        {{
+          tag: 'link',
           attrs: {{ rel: 'preconnect', href: 'https://fonts.googleapis.com' }},
         }},
         {{
@@ -1900,6 +1908,26 @@ def generate_og_card() -> None:
         print(f"Re-quantized {out_path} ({os.path.getsize(out_path) / 1024.0:.1f} KB)")
 
 
+def generate_favicon_ico() -> None:
+    """Render a crisp multi-size (16/32/48) Royal Orchid favicon.ico matching favicon.svg."""
+    from PIL import Image, ImageDraw
+
+    out_path = os.path.join(WEBSITE_DIR, "public", "favicon.ico")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+
+    # 4x supersampled 512x512 master matching website/public/favicon.svg geometry
+    sz = 512
+    img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img, "RGBA")
+    draw.rounded_rectangle([24, 24, 488, 488], radius=144, fill=(124, 58, 237, 255))
+    draw.polygon([(154, 116), (400, 116), (346, 236), (100, 236)], fill=(255, 255, 255, 255))
+    draw.polygon([(166, 276), (412, 276), (358, 396), (112, 396)], fill=(245, 208, 254, 255))
+    draw.polygon([(222, 236), (290, 236), (274, 276), (206, 276)], fill=(255, 255, 255, 255))
+
+    img.save(out_path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
+    print(f"Generated {out_path} ({os.path.getsize(out_path)} bytes)")
+
+
 def main() -> None:
     utilities_by_section: dict[str, list[dict]] = defaultdict(list)
     for u in ALL_UTILITIES:
@@ -1916,6 +1944,7 @@ def main() -> None:
     write_guides()
     write_core_concepts()
     write_utilities(utilities_by_section)
+    generate_favicon_ico()
     generate_og_card()
     print(
         f"Synced Starlight content: 1 home + 6 guides + 5 core concepts + 1 utilities index + {len(ALL_UTILITIES)} utility pages."

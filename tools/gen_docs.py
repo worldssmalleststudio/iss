@@ -65,6 +65,8 @@ def verify_docs() -> None:
     required = [
         os.path.join(DOCS_DIR, ".nojekyll"),
         os.path.join(DOCS_DIR, "404.html"),
+        os.path.join(DOCS_DIR, "favicon.svg"),
+        os.path.join(DOCS_DIR, "favicon.ico"),
         os.path.join(DOCS_DIR, "sitemap-index.xml"),
         os.path.join(DOCS_DIR, "pagefind"),
         os.path.join(DOCS_DIR, "assets", "og-card.png"),
@@ -86,7 +88,7 @@ def verify_docs() -> None:
 
         def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
             for k, v in attrs:
-                if k in ("href", "src") and v:
+                if k in ("href", "src", "data-frame-src") and v:
                     self.refs.append((tag, v))
 
     html_files: list[str] = []
@@ -142,8 +144,13 @@ def verify_docs() -> None:
                     cand = os.path.join(cand, "index.html")
                 if not os.path.exists(cand):
                     errors.append(f"broken link {val} in {hf}")
+            elif clean == "/iss":
+                if not os.path.exists(os.path.join(DOCS_DIR, "index.html")):
+                    errors.append(f"broken link {val} in {hf}")
             elif clean.startswith("/"):
                 errors.append(f"unprefixed root link {val} in {hf}")
+            else:
+                errors.append(f"relative link {val} in {hf}")
 
     if errors:
         for err in errors[:20]:
