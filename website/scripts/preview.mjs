@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 /**
- * Local static preview server for built ISS Starlight docs (`../docs` mounted at `/iss`).
+ * Local static preview server for built ISS Starlight docs (`../docs` mounted at `/`).
  *
- * Mirrors GitHub Pages (`trailingSlash: 'ignore'`, `/iss/*` base path, Pagefind chunks, WASM/fonts)
- * while also answering root `/favicon.ico` (200) and redirecting `/` -> `/iss/` (302) so local
- * browser favicon/root probes never log spurious 404s.
+ * Mirrors Cloudflare Pages (`https://iss.worldssmalleststudio.com/`, root `/`, Pagefind chunks,
+ * WASM/fonts, immutable asset MIME types) and 302-redirects legacy `/iss` or `/iss/*` tabs to `/`.
  */
 
 import http from 'node:http';
@@ -14,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DOCS_DIR = path.resolve(__dirname, '../../docs');
-const BASE = '/iss';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -113,27 +111,22 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Root convenience: redirect `/` -> `/iss/` and serve root `/favicon.ico` & `/favicon.svg`
-  if (pathname === '/') {
-    res.writeHead(302, { Location: `${BASE}/` });
+  // Legacy convenience: redirect old `/iss` or `/iss/*` tabs cleanly to `/` or `/*`.
+  if (pathname === '/iss' || pathname === '/iss/') {
+    res.writeHead(302, { Location: '/' });
     res.end();
     return;
   }
-  if (pathname === '/favicon.ico' || pathname === '/favicon.svg') {
-    const iconPath = path.join(DOCS_DIR, pathname.slice(1));
-    if (fs.existsSync(iconPath)) {
-      sendFile(res, iconPath, 200, isHead);
-      return;
-    }
+  if (pathname.startsWith('/iss/')) {
+    res.writeHead(302, { Location: pathname.slice('/iss'.length) });
+    res.end();
+    return;
   }
 
-  if (pathname === BASE || pathname.startsWith(`${BASE}/`)) {
-    const rel = pathname.slice(BASE.length) || '/';
-    const filePath = resolveDocFile(rel);
-    if (filePath) {
-      sendFile(res, filePath, 200, isHead);
-      return;
-    }
+  const filePath = resolveDocFile(pathname);
+  if (filePath) {
+    sendFile(res, filePath, 200, isHead);
+    return;
   }
 
   const notFound = path.join(DOCS_DIR, '404.html');
@@ -146,5 +139,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`ISS docs preview running at http://${host}:${port}${BASE}/`);
+  console.log(`ISS docs preview running at http://${host}:${port}/`);
 });

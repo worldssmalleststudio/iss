@@ -280,8 +280,8 @@ def write_astro_config(utilities_by_section: dict[str, list[dict]]) -> None:
 import starlight from '@astrojs/starlight';
 
 export default defineConfig({{
-  site: 'https://worldssmalleststudio.github.io',
-  base: '/iss',
+  site: 'https://iss.worldssmalleststudio.com',
+  base: '/',
   outDir: '../docs',
   trailingSlash: 'ignore',
   integrations: [
@@ -308,11 +308,11 @@ export default defineConfig({{
       head: [
         {{
           tag: 'link',
-          attrs: {{ rel: 'icon', href: '/iss/favicon.svg', type: 'image/svg+xml' }},
+          attrs: {{ rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' }},
         }},
         {{
           tag: 'link',
-          attrs: {{ rel: 'icon', href: '/iss/favicon.ico', sizes: 'any' }},
+          attrs: {{ rel: 'icon', href: '/favicon.ico', sizes: 'any' }},
         }},
         {{
           tag: 'link',
@@ -341,7 +341,7 @@ export default defineConfig({{
           tag: 'meta',
           attrs: {{
             property: 'og:image',
-            content: 'https://worldssmalleststudio.github.io/iss/assets/og-card.png',
+            content: 'https://iss.worldssmalleststudio.com/assets/og-card.png',
           }},
         }},
         {{
@@ -360,7 +360,7 @@ export default defineConfig({{
           tag: 'meta',
           attrs: {{
             name: 'twitter:image',
-            content: 'https://worldssmalleststudio.github.io/iss/assets/og-card.png',
+            content: 'https://iss.worldssmalleststudio.com/assets/og-card.png',
           }},
         }},
       ],
@@ -588,22 +588,22 @@ const CARD: TwStyle = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl sha
   <LinkCard
     title="Styling Native Widgets"
     description="Cheat sheet for container, button, text, text_input, checkbox, scrollable, svg, and multi-child layouts."
-    href="/iss/guides/native-tw/"
+    href="/guides/native-tw/"
   />
   <LinkCard
     title="Reusable Styles & .mix()"
     description="Share const styles, compose button variants with .mix(), and build clean widget helpers."
-    href="/iss/guides/reusable-styles/"
+    href="/guides/reusable-styles/"
   />
   <LinkCard
     title="Arbitrary Values & Escape Hatches"
     description="Use exact pixels, hex colors, calc(), opacity modifiers, and raw Iced overrides."
-    href="/iss/guides/arbitrary-values/"
+    href="/guides/arbitrary-values/"
   />
   <LinkCard
     title="Browse Utilities"
     description="Look up any Tailwind CSS v4 utility class and its iss::typed equivalent."
-    href="/iss/utilities/"
+    href="/utilities/"
   />
 </CardGrid>
 """
@@ -1179,7 +1179,7 @@ error: tw! error: unknown Tailwind class 'hovr:bg-zinc-800' (did you mean 'hover
 error: tw! error: unknown Tailwind class 'bg-violet-550' (hint: valid Tailwind color shades are 50, 100..900, 950)
 ```
 
-Note that `tw!()` expects a **single string literal** (`tw!("p-4 bg-zinc-900")`). If you want to split a long style across variables or compose conditional classes, use [`.mix()`](/iss/guides/reusable-styles/).
+Note that `tw!()` expects a **single string literal** (`tw!("p-4 bg-zinc-900")`). If you want to split a long style across variables or compose conditional classes, use [`.mix()`](/guides/reusable-styles/).
 
 ## 2. Common Tailwind v3 to v4 Renames
 
@@ -1710,12 +1710,12 @@ def write_utilities(utilities_by_section: dict[str, list[dict]]) -> None:
     util_by_slug = {u["slug"]: u for u in ALL_UTILITIES}
     section_by_slug = {s["slug"]: s for s in ALL_SECTIONS}
 
-    # Master utilities directory page (/iss/utilities/)
+    # Master utilities directory page (/utilities/)
     sec_blocks = []
     for idx, sec in enumerate(ALL_SECTIONS, start=1):
         items = utilities_by_section[sec["slug"]]
         links = " · ".join(
-            f"[{u['title']}](/iss/utilities/{u['slug']}/)" for u in items
+            f"[{u['title']}](/utilities/{u['slug']}/)" for u in items
         )
         sec_blocks.append(
             f"## {idx}. {sec['title']}\n\n{strip_em_dashes(sec['summary'])}\n\n{links}\n"
@@ -1793,7 +1793,7 @@ Every utility page below includes a rendered Iced preview, compile-time `tw!()` 
         for rslug in u["related"]:
             target = util_by_slug.get(rslug)
             if target:
-                related_links.append(f"[{target['title']}](/iss/utilities/{rslug}/)")
+                related_links.append(f"[{target['title']}](/utilities/{rslug}/)")
         related_section = ""
         if related_links:
             related_section = "\n## Related Utilities\n\n" + " · ".join(related_links) + "\n"

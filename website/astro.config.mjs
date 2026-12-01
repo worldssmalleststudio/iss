@@ -2,8 +2,8 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 export default defineConfig({
-  site: 'https://worldssmalleststudio.github.io',
-  base: '/iss',
+  site: 'https://iss.worldssmalleststudio.com',
+  base: '/',
   outDir: '../docs',
   trailingSlash: 'ignore',
   integrations: [
@@ -30,11 +30,11 @@ export default defineConfig({
       head: [
         {
           tag: 'link',
-          attrs: { rel: 'icon', href: '/iss/favicon.svg', type: 'image/svg+xml' },
+          attrs: { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
         },
         {
           tag: 'link',
-          attrs: { rel: 'icon', href: '/iss/favicon.ico', sizes: 'any' },
+          attrs: { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
         },
         {
           tag: 'link',
@@ -63,7 +63,7 @@ export default defineConfig({
           tag: 'meta',
           attrs: {
             property: 'og:image',
-            content: 'https://worldssmalleststudio.github.io/iss/assets/og-card.png',
+            content: 'https://iss.worldssmalleststudio.com/assets/og-card.png',
           },
         },
         {
@@ -82,7 +82,7 @@ export default defineConfig({
           tag: 'meta',
           attrs: {
             name: 'twitter:image',
-            content: 'https://worldssmalleststudio.github.io/iss/assets/og-card.png',
+            content: 'https://iss.worldssmalleststudio.com/assets/og-card.png',
           },
         },
       ],

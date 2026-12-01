@@ -64,6 +64,8 @@ def verify_docs() -> None:
     # 2. Verify required static files
     required = [
         os.path.join(DOCS_DIR, ".nojekyll"),
+        os.path.join(DOCS_DIR, "_headers"),
+        os.path.join(DOCS_DIR, "robots.txt"),
         os.path.join(DOCS_DIR, "404.html"),
         os.path.join(DOCS_DIR, "favicon.svg"),
         os.path.join(DOCS_DIR, "favicon.ico"),
@@ -116,12 +118,23 @@ def verify_docs() -> None:
         if os.path.exists(os.path.join(DOCS_DIR, retired_dir)):
             errors.append(f"retired directory still present: docs/{retired_dir}")
 
+    for meta_file in ("robots.txt", "sitemap-index.xml", "sitemap-0.xml"):
+        mp = os.path.join(DOCS_DIR, meta_file)
+        if os.path.exists(mp):
+            mtxt = open(mp, encoding="utf-8").read()
+            if "worldssmalleststudio.github.io" in mtxt:
+                errors.append(f"stale github.io URL in docs/{meta_file}")
+            if "https://iss.worldssmalleststudio.com" not in mtxt:
+                errors.append(f"missing iss.worldssmalleststudio.com domain in docs/{meta_file}")
+
     for hf in sorted(html_files):
         txt = open(hf, encoding="utf-8").read()
         if "\u2014" in txt or "&mdash;" in txt:
             errors.append(f"em-dash in {hf}")
         if "JagritGumber/iss" in txt:
             errors.append(f"stale JagritGumber/iss URL in {hf}")
+        if "worldssmalleststudio.github.io" in txt:
+            errors.append(f"stale worldssmalleststudio.github.io URL in {hf}")
         if "starlight-theme-select" in txt:
             errors.append(f"theme switcher still present in {hf}")
         for marker in retired_markers:
@@ -139,18 +152,15 @@ def verify_docs() -> None:
             clean = val.split("#", 1)[0].split("?", 1)[0]
             if not clean:
                 continue
-            if clean.startswith("/iss/"):
-                rel = unquote(clean[len("/iss/"):])
-                cand = os.path.join(DOCS_DIR, rel)
+            if clean == "/iss" or clean.startswith("/iss/"):
+                errors.append(f"stale /iss subpath link {val} in {hf}")
+            elif clean.startswith("/"):
+                rel = unquote(clean.lstrip("/"))
+                cand = os.path.join(DOCS_DIR, rel) if rel else os.path.join(DOCS_DIR, "index.html")
                 if os.path.isdir(cand):
                     cand = os.path.join(cand, "index.html")
                 if not os.path.exists(cand):
                     errors.append(f"broken link {val} in {hf}")
-            elif clean == "/iss":
-                if not os.path.exists(os.path.join(DOCS_DIR, "index.html")):
-                    errors.append(f"broken link {val} in {hf}")
-            elif clean.startswith("/"):
-                errors.append(f"unprefixed root link {val} in {hf}")
             else:
                 errors.append(f"relative link {val} in {hf}")
 

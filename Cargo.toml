@@ -14,8 +14,8 @@ edition = "2021"
 authors = ["Jagrit Gumber"]
 license = "MIT"
 repository = "https://github.com/worldssmalleststudio/iss"
-homepage = "https://worldssmalleststudio.github.io/iss/"
-documentation = "https://worldssmalleststudio.github.io/iss/"
+homepage = "https://iss.worldssmalleststudio.com/"
+documentation = "https://iss.worldssmalleststudio.com/"
 description = "ISS (Iced Style Sheet): Pure Tailwind CSS v4 utility styling engine for Iced"
 
 [profile.release]

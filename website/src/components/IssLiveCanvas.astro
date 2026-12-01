@@ -4,7 +4,7 @@ import Icon from './Icon.astro';
 interface Props {
   /** Demo identifier registered in crates/iss-web-preview */
   demoId: string;
-  /** Instant 0ms @2x WebP poster filename under /iss/renders/ */
+  /** Instant 0ms @2x WebP poster filename under /renders/ */
   poster: string;
   /** Logical canvas width matching the Rust preview viewport */
   width: number;
@@ -80,7 +80,7 @@ const posterSrc = `${base}/renders/${poster}`;
         demoId: host.dataset.demoId || 'vault-card',
         logicalWidth: Number(host.dataset.width || '520'),
         logicalHeight: Number(host.dataset.height || '184'),
-        baseUrl: host.dataset.base || '/iss',
+        baseUrl: host.dataset.base ?? '',
         onHydrated: () => {
           if (label) label.textContent = 'Live ISS';
         },

@@ -217,7 +217,7 @@ const HERO_PRESETS = {
     studio.dataset.bound = '1';
 
     const presets = JSON.parse(studio.dataset.presets || '{}');
-    const baseUrl = studio.dataset.base || '/iss';
+    const baseUrl = studio.dataset.base ?? '';
     const codeSlot = document.getElementById('issHeroCode');
     const imgSlot = document.getElementById('issHeroImg') as HTMLImageElement | null;
     const stage = document.getElementById('issHeroStage');
