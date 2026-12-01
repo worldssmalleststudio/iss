@@ -6,6 +6,7 @@
 
 pub mod hero_concepts;
 pub mod interactive;
+pub mod studio_theme;
 pub mod utilities_a;
 pub mod utilities_b;
 pub mod utilities_c;
@@ -24,8 +25,8 @@ use iss::{to_iced_color, IssColor};
 use crate::fixtures::ParityNode;
 use crate::harness::{ensure_pinned_fonts_loaded, write_png_rgba, RgbaImage};
 
-/// Deep Royal Orchid dusk stage canvas color (`#12111a`).
-pub const STAGE_BG: IssColor = IssColor::from_hex_u32(0x12111a);
+/// Deep Royal Orchid dusk stage canvas color (`#111018`).
+pub const STAGE_BG: IssColor = studio_theme::STUDIO_BG;
 
 /// Specification for a single rendered documentation preview image.
 pub struct PreviewSpec {
@@ -172,29 +173,9 @@ pub fn rgb_variance(img: &RgbaImage) -> f64 {
     var / (n as f64 * 3.0)
 }
 
-/// Reusable helper: labeled tile row for clean utility comparison previews.
-pub(crate) fn labeled_tile(label: &'static str, body: ParityNode) -> ParityNode {
-    ParityNode::col(
-        "flex-1 h-full p-2.5 gap-2 bg-[#1a1825] border border-white/10 rounded-xl items-center justify-between",
-        vec![
-            ParityNode::box_with(
-                "w-full flex-1 flex items-center justify-center overflow-hidden",
-                body,
-            ),
-            ParityNode::text(label, "font-mono text-[11px] font-medium text-violet-300"),
-        ],
-    )
-}
-
-/// Reusable helper: horizontal row of labeled comparison tiles.
+/// Reusable helper: horizontal row of labeled comparison tiles over the Royal Orchid Dusk backdrop.
 pub(crate) fn compare_row(tiles: Vec<(&'static str, ParityNode)>) -> ParityNode {
-    ParityNode::row(
-        "w-full h-full p-3 gap-2.5 bg-[#12111a] items-stretch",
-        tiles
-            .into_iter()
-            .map(|(lbl, body)| labeled_tile(lbl, body))
-            .collect(),
-    )
+    studio_theme::studio_compare_row(tiles)
 }
 
 /// Collects every preview spec across Hero, Concepts, Interactive frames, and all 184 utilities.

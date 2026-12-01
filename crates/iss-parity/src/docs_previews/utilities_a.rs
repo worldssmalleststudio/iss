@@ -1,149 +1,158 @@
 //! Real `iced_tiny_skia` previews for Sections 1-4 (Layout, Flexbox & Grid, Spacing, Sizing: 57 utilities).
+//!
+//! Styled with the singular Royal Orchid Dusk studio system (`studio_theme.rs`).
 
 use crate::fixtures::ParityNode;
 
+use super::studio_theme::{
+    studio_art_panel, studio_compact_card, studio_ruler_row, studio_tile,
+};
 use super::{compare_row, PreviewSpec};
 
-fn pill(txt: &'static str, cls: &'static str) -> ParityNode {
-    ParityNode::box_with(cls, ParityNode::text(txt, "text-[11px] font-semibold text-white"))
+fn pill(txt: &'static str, active: bool, size_cls: &'static str) -> ParityNode {
+    studio_tile(txt, active, size_cls)
 }
 
 fn mini_grid(cls: &'static str, count: usize) -> ParityNode {
-    let colors = [
-        "bg-violet-600",
-        "bg-purple-500",
-        "bg-fuchsia-500",
-        "bg-indigo-500",
-        "bg-violet-500",
-        "bg-pink-500",
-    ];
-    let labels = ["1", "2", "3", "4", "5", "6"];
+    let labels = ["01", "02", "03", "04", "05", "06"];
     let children = (0..count)
         .map(|i| {
-            ParityNode::box_with(
-                match i % colors.len() {
-                    0 => "p-1.5 rounded-md bg-violet-600 flex items-center justify-center",
-                    1 => "p-1.5 rounded-md bg-purple-500 flex items-center justify-center",
-                    2 => "p-1.5 rounded-md bg-fuchsia-500 flex items-center justify-center",
-                    3 => "p-1.5 rounded-md bg-indigo-500 flex items-center justify-center",
-                    4 => "p-1.5 rounded-md bg-violet-500 flex items-center justify-center",
-                    _ => "p-1.5 rounded-md bg-pink-500 flex items-center justify-center",
-                },
-                ParityNode::text(labels[i % labels.len()], "text-[10px] font-bold text-white"),
-            )
+            let active = i == 0;
+            let tile_cls = if active {
+                "p-1.5 rounded-lg bg-violet-600 border border-violet-400/35 shadow-sm flex items-center justify-center"
+            } else {
+                "p-1.5 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"
+            };
+            studio_tile(labels[i % labels.len()], active, tile_cls)
         })
         .collect();
-    ParityNode::grid(cls, children)
+    ParityNode::box_with(
+        "w-full p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30",
+        ParityNode::grid(cls, children),
+    )
+}
+
+fn masonry_note(outer_cls: &'static str, title: &'static str, meta: &'static str) -> ParityNode {
+    ParityNode::box_with(
+        outer_cls,
+        ParityNode::col(
+            "w-full h-full px-2 py-1 bg-[#221f33] justify-center gap-0.5",
+            vec![
+                ParityNode::text(title, "text-[9px] font-semibold text-[#f2f0f7] leading-tight"),
+                ParityNode::text(meta, "font-mono text-[8px] text-[#a5a0b8] leading-tight"),
+            ],
+        ),
+    )
 }
 
 fn layout_specs() -> Vec<PreviewSpec> {
     vec![
         PreviewSpec::util("util-aspect-ratio", compare_row(vec![
-            ("aspect-square", ParityNode::box_with("h-20 aspect-square rounded-lg bg-linear-to-br from-violet-600 to-fuchsia-400 flex items-center justify-center", ParityNode::text("1:1", "text-xs font-bold text-white"))),
-            ("aspect-video", ParityNode::box_with("w-36 aspect-video rounded-lg bg-linear-to-br from-violet-600 to-fuchsia-400 flex items-center justify-center", ParityNode::text("16:9", "text-xs font-bold text-white"))),
-            ("aspect-4/3", ParityNode::box_with("w-28 aspect-4/3 rounded-lg bg-linear-to-br from-indigo-500 to-violet-400 flex items-center justify-center", ParityNode::text("4:3", "text-xs font-bold text-white"))),
+            ("aspect-square · 1:1", studio_art_panel(0, "h-20 aspect-square rounded-xl overflow-hidden border border-white/10 shadow-md")),
+            ("aspect-video · 16:9", studio_art_panel(1, "w-36 aspect-video rounded-xl overflow-hidden border border-white/10 shadow-md")),
+            ("aspect-4/3 · 4:3", studio_art_panel(2, "w-28 aspect-4/3 rounded-xl overflow-hidden border border-white/10 shadow-md")),
         ])),
         PreviewSpec::util("util-columns", compare_row(vec![
             ("columns-2 gap-2", ParityNode::columns("w-full columns-2 gap-2", vec![
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-violet-600"),
-                ParityNode::empty_box("w-full h-12 mb-1.5 rounded bg-purple-500"),
-                ParityNode::empty_box("w-full h-10 mb-1.5 rounded bg-fuchsia-400"),
-                ParityNode::empty_box("w-full h-7 rounded bg-indigo-500"),
+                studio_art_panel(0, "w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-11 mb-1.5 rounded-lg overflow-hidden border border-white/8", "Release Notes", "v0.1.0 · Dusk"),
+                studio_art_panel(1, "w-full h-10 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-10 rounded-lg overflow-hidden border border-white/8", "Glass Blur", "16ms · SIMD"),
             ])),
             ("columns-3 gap-1.5", ParityNode::columns("w-full columns-3 gap-1.5", vec![
-                ParityNode::empty_box("w-full h-10 mb-1.5 rounded bg-violet-600"),
-                ParityNode::empty_box("w-full h-7 mb-1.5 rounded bg-purple-500"),
-                ParityNode::empty_box("w-full h-12 mb-1.5 rounded bg-fuchsia-400"),
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-indigo-500"),
-                ParityNode::empty_box("w-full h-9 mb-1.5 rounded bg-violet-400"),
-                ParityNode::empty_box("w-full h-6 rounded bg-pink-400"),
+                studio_art_panel(0, "w-full h-10 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "Tokens", "Dusk UI"),
+                studio_art_panel(1, "w-full h-12 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "Layouts", "Flex/Grid"),
+                studio_art_panel(2, "w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "Glass", "Blur XL"),
             ])),
         ])),
         PreviewSpec::util("util-break-after", compare_row(vec![
             ("break-after-auto", ParityNode::columns("w-full columns-2 gap-2", vec![
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-violet-600 break-after-auto"),
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-purple-500"),
-                ParityNode::empty_box("w-full h-8 rounded bg-fuchsia-400"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-violet-400/35 break-after-auto", "01 Intro", "auto"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "02 Body", "flow"),
+                studio_art_panel(0, "w-full h-9 rounded-lg overflow-hidden border border-white/10"),
             ])),
             ("break-after-column", ParityNode::columns("w-full columns-2 gap-2", vec![
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-violet-600 break-after-column"),
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-purple-500"),
-                ParityNode::empty_box("w-full h-8 rounded bg-fuchsia-400"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-violet-400/45 break-after-column", "01 Stop", "break-after"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "02 Next", "col 2"),
+                studio_art_panel(1, "w-full h-9 rounded-lg overflow-hidden border border-white/10"),
             ])),
         ])),
         PreviewSpec::util("util-break-before", compare_row(vec![
             ("break-before-auto", ParityNode::columns("w-full columns-2 gap-2", vec![
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-violet-600"),
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-purple-500 break-before-auto"),
-                ParityNode::empty_box("w-full h-8 rounded bg-fuchsia-400"),
+                studio_art_panel(0, "w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-violet-400/35 break-before-auto", "02 Auto", "col 1"),
+                masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Tail", "col 2"),
             ])),
             ("break-before-column", ParityNode::columns("w-full columns-2 gap-2", vec![
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-violet-600"),
-                ParityNode::empty_box("w-full h-8 mb-1.5 rounded bg-purple-500 break-before-column"),
-                ParityNode::empty_box("w-full h-8 rounded bg-fuchsia-400"),
+                studio_art_panel(1, "w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-violet-400/45 break-before-column", "02 New Col", "break-before"),
+                masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Tail", "col 2"),
             ])),
         ])),
         PreviewSpec::util("util-break-inside", compare_row(vec![
             ("break-inside-auto", ParityNode::columns("w-full columns-2 gap-2", vec![
-                ParityNode::empty_box("w-full h-10 mb-1.5 rounded bg-violet-600"),
-                ParityNode::empty_box("w-full h-12 mb-1.5 rounded bg-purple-500 break-inside-auto"),
-                ParityNode::empty_box("w-full h-9 rounded bg-fuchsia-400"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "01 Card", "col 1"),
+                studio_art_panel(0, "w-full h-11 mb-1.5 rounded-lg overflow-hidden border border-violet-400/35 break-inside-auto"),
+                masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Card", "col 2"),
             ])),
             ("break-inside-avoid", ParityNode::columns("w-full columns-2 gap-2", vec![
-                ParityNode::empty_box("w-full h-10 mb-1.5 rounded bg-violet-600"),
-                ParityNode::empty_box("w-full h-12 mb-1.5 rounded bg-purple-500 break-inside-avoid"),
-                ParityNode::empty_box("w-full h-9 rounded bg-fuchsia-400"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "01 Card", "col 1"),
+                studio_art_panel(1, "w-full h-11 mb-1.5 rounded-lg overflow-hidden border border-violet-400/45 break-inside-avoid"),
+                masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Card", "intact"),
             ])),
         ])),
         PreviewSpec::util("util-box-decoration-break", compare_row(vec![
-            ("box-decoration-slice", ParityNode::inline_box("Hello\nWorld", "px-2.5 py-1 text-xs font-semibold text-white bg-linear-to-r from-violet-600 to-fuchsia-400 rounded-md box-decoration-slice")),
-            ("box-decoration-clone", ParityNode::inline_box("Hello\nWorld", "px-2.5 py-1 text-xs font-semibold text-white bg-linear-to-r from-violet-600 to-fuchsia-400 rounded-md box-decoration-clone")),
+            ("box-decoration-slice", ParityNode::inline_box("Royal Orchid\nDusk Glass", "px-2.5 py-1 text-xs font-semibold text-white bg-linear-to-r from-violet-600 to-fuchsia-300 rounded-md box-decoration-slice")),
+            ("box-decoration-clone", ParityNode::inline_box("Royal Orchid\nDusk Glass", "px-2.5 py-1 text-xs font-semibold text-white bg-linear-to-r from-violet-600 to-fuchsia-300 rounded-md box-decoration-clone")),
         ])),
         PreviewSpec::util("util-box-sizing", compare_row(vec![
-            ("box-border", ParityNode::box_with("w-28 h-16 p-3 border-4 border-fuchsia-300 bg-violet-600 rounded-lg box-border flex items-center justify-center", ParityNode::text("112x64", "font-mono text-[10px] text-white"))),
-            ("box-content", ParityNode::box_with("w-24 h-12 p-2.5 border-4 border-fuchsia-300 bg-purple-600 rounded-lg box-content flex items-center justify-center", ParityNode::text("content", "font-mono text-[10px] text-white"))),
+            ("box-border", ParityNode::box_with("w-28 h-16 p-3 border-4 border-violet-400/80 bg-[#221f33] rounded-xl box-border flex items-center justify-center shadow-md", ParityNode::text("112 × 64", "font-mono text-[10px] font-semibold text-[#f2f0f7]"))),
+            ("box-content", ParityNode::box_with("w-24 h-12 p-2.5 border-4 border-fuchsia-300/80 bg-[#221f33] rounded-xl box-content flex items-center justify-center shadow-md", ParityNode::text("content", "font-mono text-[10px] font-semibold text-[#f5d0fe]"))),
         ])),
         PreviewSpec::util("util-display", compare_row(vec![
-            ("flex gap-1.5", ParityNode::row("flex gap-1.5", vec![
-                pill("A", "w-8 h-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("B", "w-8 h-8 rounded bg-purple-500 flex items-center justify-center"),
-                pill("C", "w-8 h-8 rounded bg-fuchsia-400 flex items-center justify-center"),
-            ])),
+            ("flex gap-1.5", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("flex gap-1.5", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 border border-violet-400/35 flex items-center justify-center"),
+                pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
             ("grid grid-cols-2", mini_grid("w-24 grid-cols-2 gap-1.5", 4)),
-            ("hidden", ParityNode::row("gap-1.5 items-center", vec![
-                pill("1", "w-8 h-8 rounded bg-violet-600 flex items-center justify-center"),
-                ParityNode::empty_box("hidden w-8 h-8 bg-rose-500"),
-                pill("3", "w-8 h-8 rounded bg-fuchsia-400 flex items-center justify-center"),
-            ])),
+            ("hidden", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-1.5 items-center", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 border border-violet-400/35 flex items-center justify-center"),
+                ParityNode::empty_box("hidden w-8 h-8 bg-violet-500"),
+                pill("03", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-float", compare_row(vec![
-            ("float-left", ParityNode::flow("w-full p-2 bg-white/5 rounded-lg", vec![
-                ParityNode::empty_box("float-left w-12 h-10 mr-2 rounded bg-violet-500"),
-                ParityNode::text("Floated left content block wraps cleanly.", "text-[11px] text-zinc-200"),
+            ("float-left", ParityNode::flow("w-full p-2.5 bg-[#221f33] border border-white/8 rounded-xl", vec![
+                studio_art_panel(0, "float-left w-12 h-10 mr-2.5 rounded-lg overflow-hidden border border-white/10"),
+                ParityNode::text("Floated left media wraps body text cleanly.", "text-[10px] text-[#a5a0b8]"),
             ])),
-            ("float-right", ParityNode::flow("w-full p-2 bg-white/5 rounded-lg", vec![
-                ParityNode::empty_box("float-right w-12 h-10 ml-2 rounded bg-fuchsia-400"),
-                ParityNode::text("Floated right content block wraps cleanly.", "text-[11px] text-zinc-200"),
+            ("float-right", ParityNode::flow("w-full p-2.5 bg-[#221f33] border border-white/8 rounded-xl", vec![
+                studio_art_panel(1, "float-right w-12 h-10 ml-2.5 rounded-lg overflow-hidden border border-white/10"),
+                ParityNode::text("Floated right media wraps body text cleanly.", "text-[10px] text-[#a5a0b8]"),
             ])),
         ])),
         PreviewSpec::util("util-clear", compare_row(vec![
-            ("clear-none", ParityNode::flow("w-full p-2 bg-white/5 rounded-lg", vec![
-                ParityNode::empty_box("float-left w-10 h-10 mr-2 rounded bg-violet-500"),
-                ParityNode::empty_box("w-16 h-6 rounded bg-fuchsia-400 clear-none"),
+            ("clear-none", ParityNode::flow("w-full p-2.5 bg-[#221f33] border border-white/8 rounded-xl", vec![
+                studio_art_panel(0, "float-left w-10 h-10 mr-2 rounded-lg overflow-hidden border border-white/10"),
+                ParityNode::box_with("w-20 h-6 px-2 rounded-md bg-violet-600/35 border border-violet-400/40 clear-none flex items-center", ParityNode::text("inline", "font-mono text-[9px] text-[#f2f0f7]")),
             ])),
-            ("clear-left", ParityNode::flow("w-full p-2 bg-white/5 rounded-lg", vec![
-                ParityNode::empty_box("float-left w-10 h-8 mr-2 mb-1 rounded bg-violet-500"),
-                ParityNode::empty_box("w-full h-5 rounded bg-fuchsia-400 clear-left"),
+            ("clear-left", ParityNode::flow("w-full p-2.5 bg-[#221f33] border border-white/8 rounded-xl", vec![
+                studio_art_panel(1, "float-left w-10 h-8 mr-2 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                ParityNode::box_with("w-full h-5 px-2 rounded-md bg-violet-600/35 border border-violet-400/40 clear-left flex items-center", ParityNode::text("cleared below", "font-mono text-[9px] text-[#f5d0fe]")),
             ])),
         ])),
         PreviewSpec::util("util-isolation", compare_row(vec![
-            ("isolation-auto", ParityNode::stack("w-36 h-20 rounded-lg overflow-hidden bg-linear-to-r from-amber-300 via-fuchsia-400 to-cyan-300", vec![
+            ("isolation-auto", ParityNode::stack("w-36 h-20 rounded-xl overflow-hidden border border-white/10 bg-linear-to-r from-amber-300 via-fuchsia-400 to-cyan-300 shadow-md", vec![
                 ParityNode::stack("absolute inset-0 isolation-auto", vec![
                     ParityNode::empty_box("absolute top-4 left-7 w-12 h-12 rounded-full bg-violet-600"),
                     ParityNode::empty_box("absolute top-4 left-16 w-12 h-12 rounded-full bg-white mix-blend-difference"),
                 ]),
             ])),
-            ("isolate", ParityNode::stack("w-36 h-20 rounded-lg overflow-hidden bg-linear-to-r from-amber-300 via-fuchsia-400 to-cyan-300", vec![
+            ("isolate", ParityNode::stack("w-36 h-20 rounded-xl overflow-hidden border border-white/10 bg-linear-to-r from-amber-300 via-fuchsia-400 to-cyan-300 shadow-md", vec![
                 ParityNode::stack("absolute inset-0 isolate", vec![
                     ParityNode::empty_box("absolute top-4 left-7 w-12 h-12 rounded-full bg-violet-600"),
                     ParityNode::empty_box("absolute top-4 left-16 w-12 h-12 rounded-full bg-white mix-blend-difference"),
@@ -151,77 +160,77 @@ fn layout_specs() -> Vec<PreviewSpec> {
             ])),
         ])),
         PreviewSpec::util("util-object-fit", compare_row(vec![
-            ("object-cover", ParityNode::box_with("w-28 h-20 rounded-lg overflow-hidden bg-zinc-900 border border-white/10", ParityNode::test_image("w-full h-full object-cover"))),
-            ("object-contain", ParityNode::box_with("w-28 h-20 rounded-lg overflow-hidden bg-zinc-900 border border-white/10", ParityNode::test_image("w-full h-full object-contain"))),
-            ("object-fill", ParityNode::box_with("w-28 h-20 rounded-lg overflow-hidden bg-zinc-900 border border-white/10", ParityNode::test_image("w-full h-full object-fill"))),
+            ("object-cover", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden bg-[#14121f] border border-white/10 shadow-md", ParityNode::test_image("w-full h-full object-cover"))),
+            ("object-contain", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden bg-[#14121f] border border-white/10 shadow-md", ParityNode::test_image("w-full h-full object-contain"))),
+            ("object-fill", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden bg-[#14121f] border border-white/10 shadow-md", ParityNode::test_image("w-full h-full object-fill"))),
         ])),
         PreviewSpec::util("util-object-position", compare_row(vec![
-            ("object-left-top", ParityNode::box_with("w-28 h-20 rounded-lg overflow-hidden bg-zinc-900 border border-white/10", ParityNode::test_image("w-full h-full object-none object-left-top"))),
-            ("object-center", ParityNode::box_with("w-28 h-20 rounded-lg overflow-hidden bg-zinc-900 border border-white/10", ParityNode::test_image("w-full h-full object-none object-center"))),
-            ("object-right-bottom", ParityNode::box_with("w-28 h-20 rounded-lg overflow-hidden bg-zinc-900 border border-white/10", ParityNode::test_image("w-full h-full object-none object-right-bottom"))),
+            ("object-left-top", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden bg-[#14121f] border border-white/10 shadow-md", ParityNode::test_image("w-full h-full object-none object-left-top"))),
+            ("object-center", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden bg-[#14121f] border border-white/10 shadow-md", ParityNode::test_image("w-full h-full object-none object-center"))),
+            ("object-right-bottom", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden bg-[#14121f] border border-white/10 shadow-md", ParityNode::test_image("w-full h-full object-none object-right-bottom"))),
         ])),
         PreviewSpec::util("util-overflow", compare_row(vec![
-            ("overflow-hidden", ParityNode::box_with("w-28 h-16 p-2 rounded-lg bg-zinc-800 border border-violet-400/50 overflow-hidden", ParityNode::empty_box("w-36 h-20 rounded-md bg-linear-to-r from-violet-600 to-fuchsia-400"))),
-            ("overflow-clip", ParityNode::box_with("w-28 h-16 p-2 rounded-lg bg-zinc-800 border border-fuchsia-300/50 overflow-clip", ParityNode::empty_box("w-36 h-20 rounded-md bg-linear-to-r from-indigo-500 to-pink-400"))),
+            ("overflow-hidden", ParityNode::box_with("w-32 h-16 p-2 rounded-xl bg-[#221f33] border border-violet-400/40 overflow-hidden shadow-md", studio_art_panel(0, "w-44 h-20 rounded-lg overflow-hidden"))),
+            ("overflow-clip", ParityNode::box_with("w-32 h-16 p-2 rounded-xl bg-[#221f33] border border-fuchsia-300/40 overflow-clip shadow-md", studio_art_panel(1, "w-44 h-20 rounded-lg overflow-hidden"))),
         ])),
         PreviewSpec::util("util-overscroll-behavior", compare_row(vec![
-            ("overscroll-auto", ParityNode::col("w-32 h-20 p-2 gap-1 rounded-lg bg-white/5 border border-white/15 overscroll-auto", vec![
-                ParityNode::empty_box("w-full h-4 rounded bg-violet-600/80"),
-                ParityNode::empty_box("w-full h-4 rounded bg-purple-500/70"),
-                ParityNode::empty_box("w-full h-4 rounded bg-fuchsia-400/60"),
+            ("overscroll-auto", ParityNode::col("w-32 h-20 p-2 gap-1 rounded-xl bg-[#221f33] border border-white/8 overscroll-auto", vec![
+                ParityNode::box_with("w-full h-4 px-1.5 rounded bg-violet-600/35 flex items-center", ParityNode::text("Row 01", "font-mono text-[8px] text-[#f2f0f7]")),
+                ParityNode::box_with("w-full h-4 px-1.5 rounded bg-white/5 flex items-center", ParityNode::text("Row 02", "font-mono text-[8px] text-[#a5a0b8]")),
+                ParityNode::box_with("w-full h-4 px-1.5 rounded bg-white/5 flex items-center", ParityNode::text("Row 03", "font-mono text-[8px] text-[#a5a0b8]")),
             ])),
-            ("overscroll-contain", ParityNode::col("w-32 h-20 p-2 gap-1 rounded-lg bg-white/5 border border-violet-400/50 overscroll-contain", vec![
-                ParityNode::empty_box("w-full h-4 rounded bg-violet-600"),
-                ParityNode::empty_box("w-full h-4 rounded bg-purple-500"),
-                ParityNode::empty_box("w-full h-4 rounded bg-fuchsia-400"),
+            ("overscroll-contain", ParityNode::col("w-32 h-20 p-2 gap-1 rounded-xl bg-[#221f33] border border-violet-400/40 overscroll-contain", vec![
+                ParityNode::box_with("w-full h-4 px-1.5 rounded bg-violet-600/45 flex items-center", ParityNode::text("Row 01", "font-mono text-[8px] text-[#f2f0f7]")),
+                ParityNode::box_with("w-full h-4 px-1.5 rounded bg-white/5 flex items-center", ParityNode::text("Row 02", "font-mono text-[8px] text-[#a5a0b8]")),
+                ParityNode::box_with("w-full h-4 px-1.5 rounded bg-white/5 flex items-center", ParityNode::text("Row 03", "font-mono text-[8px] text-[#a5a0b8]")),
             ])),
-            ("overscroll-none", ParityNode::col("w-32 h-20 p-2 gap-1 rounded-lg bg-white/5 border border-fuchsia-300/50 overscroll-none", vec![
-                ParityNode::empty_box("w-full h-4 rounded bg-indigo-500"),
-                ParityNode::empty_box("w-full h-4 rounded bg-violet-500"),
-                ParityNode::empty_box("w-full h-4 rounded bg-pink-400"),
+            ("overscroll-none", ParityNode::col("w-32 h-20 p-2 gap-1 rounded-xl bg-[#221f33] border border-fuchsia-300/40 overscroll-none", vec![
+                ParityNode::box_with("w-full h-4 px-1.5 rounded bg-violet-600/55 flex items-center", ParityNode::text("Row 01", "font-mono text-[8px] text-[#f2f0f7]")),
+                ParityNode::box_with("w-full h-4 px-1.5 rounded bg-white/5 flex items-center", ParityNode::text("Row 02", "font-mono text-[8px] text-[#a5a0b8]")),
+                ParityNode::box_with("w-full h-4 px-1.5 rounded bg-white/5 flex items-center", ParityNode::text("Row 03", "font-mono text-[8px] text-[#a5a0b8]")),
             ])),
         ])),
         PreviewSpec::util("util-position", compare_row(vec![
-            ("relative", ParityNode::stack("w-32 h-20 rounded-lg bg-white/5 border border-white/10 relative", vec![
-                ParityNode::box_with("w-16 h-9 rounded-md bg-violet-600 flex items-center justify-center", ParityNode::text("Flow", "text-[10px] font-bold text-white")),
+            ("relative", ParityNode::stack("w-36 h-20 p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/35 relative", vec![
+                ParityNode::box_with("w-20 h-9 rounded-lg bg-[#232034] border border-white/10 shadow-md flex items-center justify-center", ParityNode::text("Static Flow", "font-mono text-[9px] font-semibold text-[#c4b5fd]")),
             ])),
-            ("absolute bottom-2 right-2", ParityNode::stack("w-32 h-20 rounded-lg bg-white/5 border border-white/10 relative", vec![
-                ParityNode::box_with("absolute bottom-2 right-2 px-2.5 py-1 rounded-md bg-fuchsia-400", ParityNode::text("Pinned", "text-[10px] font-bold text-zinc-950")),
+            ("absolute bottom-2 right-2", ParityNode::stack("w-36 h-20 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/35 relative", vec![
+                ParityNode::box_with("absolute bottom-2 right-2 px-2.5 py-1.5 rounded-lg bg-violet-600 shadow-lg border border-violet-400/35", ParityNode::text("Pinned", "font-mono text-[9px] font-semibold text-white")),
             ])),
         ])),
         PreviewSpec::util("util-top-right-bottom-left", compare_row(vec![
-            ("top-2 left-2", ParityNode::stack("w-28 h-20 rounded-lg bg-white/5 border border-white/10 relative", vec![
-                ParityNode::empty_box("absolute top-2 left-2 w-9 h-9 rounded-md bg-violet-600"),
+            ("top-2 left-2", ParityNode::stack("w-28 h-20 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/35 relative", vec![
+                studio_tile("01", true, "absolute top-2 left-2 w-9 h-9 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"),
             ])),
-            ("inset-x-3 bottom-2", ParityNode::stack("w-28 h-20 rounded-lg bg-white/5 border border-white/10 relative", vec![
-                ParityNode::empty_box("absolute inset-x-3 bottom-2 h-6 rounded-md bg-purple-500"),
+            ("inset-x-3 bottom-2", ParityNode::stack("w-28 h-20 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/35 relative", vec![
+                studio_tile("bar", true, "absolute inset-x-3 bottom-2 h-6 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"),
             ])),
-            ("inset-2", ParityNode::stack("w-28 h-20 rounded-lg bg-white/5 border border-white/10 relative", vec![
-                ParityNode::empty_box("absolute inset-2 rounded-md bg-fuchsia-400/80"),
+            ("inset-2", ParityNode::stack("w-28 h-20 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/35 relative", vec![
+                studio_art_panel(0, "absolute inset-2 rounded-lg overflow-hidden border border-white/12 shadow-md"),
             ])),
         ])),
         PreviewSpec::util("util-visibility", compare_row(vec![
-            ("visible", ParityNode::row("gap-1.5", vec![
-                pill("1", "w-8 h-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("2", "w-8 h-8 rounded bg-purple-500 visible flex items-center justify-center"),
-                pill("3", "w-8 h-8 rounded bg-fuchsia-400 flex items-center justify-center"),
-            ])),
-            ("invisible", ParityNode::row("gap-1.5", vec![
-                pill("1", "w-8 h-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("2", "w-8 h-8 rounded bg-purple-500 invisible flex items-center justify-center"),
-                pill("3", "w-8 h-8 rounded bg-fuchsia-400 flex items-center justify-center"),
-            ])),
-            ("collapse", ParityNode::row("gap-1.5", vec![
-                pill("1", "w-8 h-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("2", "w-8 h-8 rounded bg-purple-500 collapse flex items-center justify-center"),
-                pill("3", "w-8 h-8 rounded bg-fuchsia-400 flex items-center justify-center"),
-            ])),
+            ("visible", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-1.5", vec![
+                pill("01", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("02", true, "w-8 h-8 rounded-lg bg-violet-600 border border-violet-400/35 visible flex items-center justify-center"),
+                pill("03", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("invisible", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-1.5", vec![
+                pill("01", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("02", true, "w-8 h-8 rounded-lg bg-violet-600 invisible flex items-center justify-center"),
+                pill("03", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("collapse", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-1.5", vec![
+                pill("01", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("02", true, "w-8 h-8 rounded-lg bg-violet-600 collapse flex items-center justify-center"),
+                pill("03", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-z-index", compare_row(vec![
-            ("z-10 / z-20 / z-30", ParityNode::stack("w-48 h-20 relative", vec![
-                ParityNode::box_with("absolute top-2 left-6 w-14 h-14 rounded-xl bg-indigo-600 border-2 border-[#1a1825] z-10 flex items-center justify-center", ParityNode::text("z-10", "font-mono text-[10px] font-bold text-white")),
-                ParityNode::box_with("absolute top-3 left-16 w-14 h-14 rounded-xl bg-violet-600 border-2 border-[#1a1825] z-20 flex items-center justify-center", ParityNode::text("z-20", "font-mono text-[10px] font-bold text-white")),
-                ParityNode::box_with("absolute top-4 left-26 w-14 h-14 rounded-xl bg-fuchsia-400 border-2 border-[#1a1825] z-30 flex items-center justify-center", ParityNode::text("z-30", "font-mono text-[10px] font-bold text-zinc-950")),
+            ("z-10 / z-20 / z-30", ParityNode::stack("w-56 h-20 relative", vec![
+                ParityNode::box_with("absolute top-2 left-6 w-16 h-14 rounded-xl bg-[#232034] border border-white/12 shadow-lg z-10 flex items-center justify-center", ParityNode::text("z-10", "font-mono text-[10px] font-semibold text-[#a5a0b8]")),
+                ParityNode::box_with("absolute top-3 left-18 w-16 h-14 rounded-xl bg-[#322456] border border-violet-400/35 shadow-xl z-20 flex items-center justify-center", ParityNode::text("z-20", "font-mono text-[10px] font-semibold text-[#c4b5fd]")),
+                ParityNode::box_with("absolute top-4 left-30 w-16 h-14 rounded-xl bg-violet-600 border border-fuchsia-200/40 shadow-2xl z-30 flex items-center justify-center", ParityNode::text("z-30", "font-mono text-[10px] font-bold text-white")),
             ])),
         ])),
     ]
@@ -230,94 +239,94 @@ fn layout_specs() -> Vec<PreviewSpec> {
 fn flex_grid_specs() -> Vec<PreviewSpec> {
     vec![
         PreviewSpec::util("util-flex-basis", compare_row(vec![
-            ("basis-1/4 / 1/4 / 1/2", ParityNode::row("w-full gap-1.5", vec![
-                pill("1/4", "basis-1/4 h-11 rounded-lg bg-violet-600 flex items-center justify-center"),
-                pill("1/4", "basis-1/4 h-11 rounded-lg bg-purple-500 flex items-center justify-center"),
-                pill("1/2", "basis-1/2 h-11 rounded-lg bg-fuchsia-400 flex items-center justify-center"),
-            ])),
+            ("basis-1/4 · 1/4 · 1/2", ParityNode::box_with("w-full p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full gap-1.5", vec![
+                pill("1/4", false, "basis-1/4 h-11 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("1/4", false, "basis-1/4 h-11 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("1/2", true, "basis-1/2 h-11 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-flex-direction", compare_row(vec![
-            ("flex-row", ParityNode::flex("flex-row gap-1.5", vec![
-                pill("1", "w-8 h-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("2", "w-8 h-8 rounded bg-purple-500 flex items-center justify-center"),
-                pill("3", "w-8 h-8 rounded bg-fuchsia-400 flex items-center justify-center"),
-            ])),
-            ("flex-row-reverse", ParityNode::flex("flex-row-reverse gap-1.5", vec![
-                pill("1", "w-8 h-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("2", "w-8 h-8 rounded bg-purple-500 flex items-center justify-center"),
-                pill("3", "w-8 h-8 rounded bg-fuchsia-400 flex items-center justify-center"),
-            ])),
-            ("flex-col", ParityNode::flex("flex-col gap-1", vec![
-                pill("1", "w-14 h-6 rounded bg-violet-600 flex items-center justify-center"),
-                pill("2", "w-14 h-6 rounded bg-purple-500 flex items-center justify-center"),
-                pill("3", "w-14 h-6 rounded bg-fuchsia-400 flex items-center justify-center"),
-            ])),
+            ("flex-row", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::flex("flex-row gap-1.5", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 border border-violet-400/35 flex items-center justify-center"),
+                pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("flex-row-reverse", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::flex("flex-row-reverse gap-1.5", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 border border-violet-400/35 flex items-center justify-center"),
+                pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("flex-col", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::flex("flex-col gap-1", vec![
+                pill("01", true, "w-14 h-6 rounded-lg bg-violet-600 border border-violet-400/35 flex items-center justify-center"),
+                pill("02", false, "w-14 h-6 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-14 h-6 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-flex-wrap", compare_row(vec![
-            ("flex-nowrap", ParityNode::flex("w-36 flex-row flex-nowrap gap-1.5 overflow-hidden", vec![
-                pill("1", "w-11 h-8 rounded bg-violet-600 shrink-0 flex items-center justify-center"),
-                pill("2", "w-11 h-8 rounded bg-purple-500 shrink-0 flex items-center justify-center"),
-                pill("3", "w-11 h-8 rounded bg-fuchsia-400 shrink-0 flex items-center justify-center"),
-                pill("4", "w-11 h-8 rounded bg-indigo-500 shrink-0 flex items-center justify-center"),
-            ])),
-            ("flex-wrap", ParityNode::flex("w-36 flex-row flex-wrap gap-1.5", vec![
-                pill("1", "w-11 h-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("2", "w-11 h-8 rounded bg-purple-500 flex items-center justify-center"),
-                pill("3", "w-11 h-8 rounded bg-fuchsia-400 flex items-center justify-center"),
-                pill("4", "w-11 h-8 rounded bg-indigo-500 flex items-center justify-center"),
-            ])),
+            ("flex-nowrap", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::flex("w-36 flex-row flex-nowrap gap-1.5 overflow-hidden", vec![
+                pill("01", true, "w-11 h-8 rounded-lg bg-violet-600 shrink-0 flex items-center justify-center"),
+                pill("02", false, "w-11 h-8 rounded-lg bg-[#232034] border border-white/8 shrink-0 flex items-center justify-center"),
+                pill("03", false, "w-11 h-8 rounded-lg bg-[#232034] border border-white/8 shrink-0 flex items-center justify-center"),
+                pill("04", false, "w-11 h-8 rounded-lg bg-[#232034] border border-white/8 shrink-0 flex items-center justify-center"),
+            ]))),
+            ("flex-wrap", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::flex("w-36 flex-row flex-wrap gap-1.5", vec![
+                pill("01", true, "w-11 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-11 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-11 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("04", false, "w-11 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-flex", compare_row(vec![
-            ("flex-none / flex-1 / flex-auto", ParityNode::row("w-full gap-2", vec![
-                pill("none", "w-14 flex-none h-11 rounded-lg bg-indigo-600 flex items-center justify-center"),
-                pill("flex-1", "flex-1 h-11 rounded-lg bg-violet-600 flex items-center justify-center"),
-                pill("flex-1", "flex-1 h-11 rounded-lg bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("flex-none · flex-1 · flex-1", ParityNode::box_with("w-full p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full gap-2", vec![
+                pill("none", false, "w-14 flex-none h-11 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("flex-1", true, "flex-1 h-11 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"),
+                pill("flex-1", false, "flex-1 h-11 rounded-lg bg-[#2b2542] border border-violet-400/25 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-flex-grow", compare_row(vec![
-            ("grow-0 / grow / grow-0", ParityNode::row("w-full gap-2", vec![
-                pill("0", "w-14 grow-0 h-11 rounded-lg bg-indigo-600 flex items-center justify-center"),
-                pill("grow", "grow h-11 rounded-lg bg-violet-600 flex items-center justify-center"),
-                pill("0", "w-14 grow-0 h-11 rounded-lg bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("grow-0 · grow · grow-0", ParityNode::box_with("w-full p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full gap-2", vec![
+                pill("0", false, "w-14 grow-0 h-11 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("grow", true, "grow h-11 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"),
+                pill("0", false, "w-14 grow-0 h-11 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-flex-shrink", compare_row(vec![
-            ("shrink / shrink-0", ParityNode::row("w-56 gap-2", vec![
-                pill("shrink", "w-28 shrink h-11 rounded-lg bg-indigo-600 flex items-center justify-center"),
-                pill("shrink-0", "w-28 shrink-0 h-11 rounded-lg bg-violet-600 flex items-center justify-center"),
-                pill("shrink", "w-28 shrink h-11 rounded-lg bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("shrink · shrink-0 · shrink", ParityNode::box_with("p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-56 gap-2", vec![
+                pill("shrink", false, "w-28 shrink h-11 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("shrink-0", true, "w-28 shrink-0 h-11 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"),
+                pill("shrink", false, "w-28 shrink h-11 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-order", compare_row(vec![
-            ("order-last / order-first", ParityNode::row("gap-2", vec![
-                pill("1 (last)", "order-last px-3 h-10 rounded-lg bg-indigo-600 flex items-center justify-center"),
-                pill("2", "px-3 h-10 rounded-lg bg-violet-600 flex items-center justify-center"),
-                pill("3 (first)", "order-first px-3 h-10 rounded-lg bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("order-first · default · order-last", ParityNode::box_with("p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-2", vec![
+                pill("01 (last)", false, "order-last px-3 h-10 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("02", false, "px-3 h-10 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03 (first)", true, "order-first px-3 h-10 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-grid-template-columns", compare_row(vec![
             ("grid-cols-2", mini_grid("w-full grid-cols-2 gap-1.5", 4)),
             ("grid-cols-3", mini_grid("w-full grid-cols-3 gap-1.5", 6)),
         ])),
         PreviewSpec::util("util-grid-column", compare_row(vec![
-            ("col-span-2 / col-span-full", ParityNode::grid("w-full grid-cols-3 gap-1.5", vec![
-                pill("col-span-2", "col-span-2 h-9 rounded-md bg-violet-600 flex items-center justify-center"),
-                pill("1", "h-9 rounded-md bg-purple-500 flex items-center justify-center"),
-                pill("col-span-full", "col-span-full h-9 rounded-md bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("col-span-2 · col-span-full", ParityNode::box_with("w-full p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full grid-cols-3 gap-1.5", vec![
+                pill("col-span-2", true, "col-span-2 h-9 rounded-lg bg-violet-600 border border-violet-400/35 shadow-sm flex items-center justify-center"),
+                pill("02", false, "h-9 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("col-span-full", false, "col-span-full h-9 rounded-lg bg-[#2e244d] border border-violet-400/30 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-grid-template-rows", compare_row(vec![
             ("grid-rows-2 grid-flow-col", mini_grid("w-full h-24 grid-rows-2 grid-flow-col gap-1.5", 6)),
             ("grid-rows-3 grid-flow-col", mini_grid("w-full h-24 grid-rows-3 grid-flow-col gap-1.5", 6)),
         ])),
         PreviewSpec::util("util-grid-row", compare_row(vec![
-            ("row-span-2", ParityNode::grid("w-full h-24 grid-cols-3 grid-rows-2 gap-1.5", vec![
-                pill("row-span-2", "row-span-2 rounded-md bg-violet-600 flex items-center justify-center"),
-                pill("2", "rounded-md bg-purple-500 flex items-center justify-center"),
-                pill("3", "rounded-md bg-fuchsia-500 flex items-center justify-center"),
-                pill("4", "rounded-md bg-indigo-500 flex items-center justify-center"),
-                pill("5", "rounded-md bg-violet-400 flex items-center justify-center"),
-            ])),
+            ("row-span-2", ParityNode::box_with("w-full p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-24 grid-cols-3 grid-rows-2 gap-1.5", vec![
+                pill("row-span-2", true, "row-span-2 rounded-lg bg-violet-600 border border-violet-400/35 shadow-sm flex items-center justify-center"),
+                pill("02", false, "rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("04", false, "rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("05", false, "rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-grid-auto-flow", compare_row(vec![
             ("grid-flow-row", mini_grid("w-full grid-cols-3 grid-flow-row gap-1.5", 6)),
@@ -332,135 +341,135 @@ fn flex_grid_specs() -> Vec<PreviewSpec> {
             ("auto-rows-min", mini_grid("w-full h-24 grid-cols-2 auto-rows-min gap-1.5", 4)),
         ])),
         PreviewSpec::util("util-gap", compare_row(vec![
-            ("gap-1", ParityNode::row("gap-1", vec![
-                ParityNode::empty_box("w-8 h-9 rounded bg-violet-600"),
-                ParityNode::empty_box("w-8 h-9 rounded bg-purple-500"),
-                ParityNode::empty_box("w-8 h-9 rounded bg-fuchsia-400"),
-            ])),
-            ("gap-3", ParityNode::row("gap-3", vec![
-                ParityNode::empty_box("w-8 h-9 rounded bg-violet-600"),
-                ParityNode::empty_box("w-8 h-9 rounded bg-purple-500"),
-                ParityNode::empty_box("w-8 h-9 rounded bg-fuchsia-400"),
-            ])),
-            ("gap-6", ParityNode::row("gap-6", vec![
-                ParityNode::empty_box("w-8 h-9 rounded bg-violet-600"),
-                ParityNode::empty_box("w-8 h-9 rounded bg-purple-500"),
-                ParityNode::empty_box("w-8 h-9 rounded bg-fuchsia-400"),
-            ])),
+            ("gap-1 · 4px", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-1", vec![
+                pill("01", true, "w-7 h-9 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-7 h-9 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-7 h-9 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("gap-3 · 12px", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-3", vec![
+                pill("01", true, "w-7 h-9 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-7 h-9 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-7 h-9 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("gap-6 · 24px", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-6", vec![
+                pill("01", true, "w-7 h-9 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-7 h-9 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-7 h-9 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-justify-content", compare_row(vec![
-            ("justify-start", ParityNode::row("w-full gap-1.5 justify-start", vec![
-                ParityNode::empty_box("w-7 h-8 rounded bg-violet-600"),
-                ParityNode::empty_box("w-7 h-8 rounded bg-fuchsia-400"),
-            ])),
-            ("justify-center", ParityNode::row("w-full gap-1.5 justify-center", vec![
-                ParityNode::empty_box("w-7 h-8 rounded bg-violet-600"),
-                ParityNode::empty_box("w-7 h-8 rounded bg-fuchsia-400"),
-            ])),
-            ("justify-between", ParityNode::row("w-full gap-1.5 justify-between", vec![
-                ParityNode::empty_box("w-7 h-8 rounded bg-violet-600"),
-                ParityNode::empty_box("w-7 h-8 rounded bg-fuchsia-400"),
-            ])),
+            ("justify-start", ParityNode::box_with("w-full p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full gap-1.5 justify-start", vec![
+                pill("01", true, "w-7 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-7 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("justify-center", ParityNode::box_with("w-full p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full gap-1.5 justify-center", vec![
+                pill("01", true, "w-7 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-7 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("justify-between", ParityNode::box_with("w-full p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full gap-1.5 justify-between", vec![
+                pill("01", true, "w-7 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-7 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-justify-items", compare_row(vec![
-            ("justify-items-start", ParityNode::grid("w-full grid-cols-2 gap-1.5 justify-items-start", vec![
-                ParityNode::empty_box("w-8 h-8 rounded bg-violet-600"),
-                ParityNode::empty_box("w-8 h-8 rounded bg-purple-500"),
-            ])),
-            ("justify-items-center", ParityNode::grid("w-full grid-cols-2 gap-1.5 justify-items-center", vec![
-                ParityNode::empty_box("w-8 h-8 rounded bg-violet-600"),
-                ParityNode::empty_box("w-8 h-8 rounded bg-purple-500"),
-            ])),
-            ("justify-items-end", ParityNode::grid("w-full grid-cols-2 gap-1.5 justify-items-end", vec![
-                ParityNode::empty_box("w-8 h-8 rounded bg-violet-600"),
-                ParityNode::empty_box("w-8 h-8 rounded bg-purple-500"),
-            ])),
+            ("justify-items-start", ParityNode::box_with("w-full p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full grid-cols-2 gap-1.5 justify-items-start", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("justify-items-center", ParityNode::box_with("w-full p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full grid-cols-2 gap-1.5 justify-items-center", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("justify-items-end", ParityNode::box_with("w-full p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full grid-cols-2 gap-1.5 justify-items-end", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-justify-self", compare_row(vec![
-            ("justify-self-start / center / end", ParityNode::grid("w-full grid-cols-3 gap-2", vec![
-                pill("start", "w-16 h-10 justify-self-start rounded-lg bg-violet-600 flex items-center justify-center"),
-                pill("center", "w-16 h-10 justify-self-center rounded-lg bg-purple-500 flex items-center justify-center"),
-                pill("end", "w-16 h-10 justify-self-end rounded-lg bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("justify-self-start · center · end", ParityNode::box_with("w-full p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full grid-cols-3 gap-2", vec![
+                pill("start", false, "w-16 h-10 justify-self-start rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("center", true, "w-16 h-10 justify-self-center rounded-lg bg-violet-600 border border-violet-400/35 shadow-sm flex items-center justify-center"),
+                pill("end", false, "w-16 h-10 justify-self-end rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-align-content", compare_row(vec![
-            ("content-start", ParityNode::grid("w-full h-24 grid-cols-2 gap-1.5 content-start", vec![
-                ParityNode::empty_box("h-6 rounded bg-violet-600"),
-                ParityNode::empty_box("h-6 rounded bg-purple-500"),
-                ParityNode::empty_box("h-6 rounded bg-fuchsia-400"),
-                ParityNode::empty_box("h-6 rounded bg-indigo-500"),
-            ])),
-            ("content-center", ParityNode::grid("w-full h-24 grid-cols-2 gap-1.5 content-center", vec![
-                ParityNode::empty_box("h-6 rounded bg-violet-600"),
-                ParityNode::empty_box("h-6 rounded bg-purple-500"),
-                ParityNode::empty_box("h-6 rounded bg-fuchsia-400"),
-                ParityNode::empty_box("h-6 rounded bg-indigo-500"),
-            ])),
-            ("content-between", ParityNode::grid("w-full h-24 grid-cols-2 gap-1.5 content-between", vec![
-                ParityNode::empty_box("h-6 rounded bg-violet-600"),
-                ParityNode::empty_box("h-6 rounded bg-purple-500"),
-                ParityNode::empty_box("h-6 rounded bg-fuchsia-400"),
-                ParityNode::empty_box("h-6 rounded bg-indigo-500"),
-            ])),
+            ("content-start", ParityNode::box_with("w-full h-24 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-2 gap-1.5 content-start", vec![
+                pill("01", true, "h-6 rounded-md bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("04", false, "h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("content-center", ParityNode::box_with("w-full h-24 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-2 gap-1.5 content-center", vec![
+                pill("01", true, "h-6 rounded-md bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("04", false, "h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("content-between", ParityNode::box_with("w-full h-24 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-2 gap-1.5 content-between", vec![
+                pill("01", true, "h-6 rounded-md bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("04", false, "h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-align-items", compare_row(vec![
-            ("items-start", ParityNode::row("w-full h-20 gap-1.5 justify-center items-start", vec![
-                ParityNode::empty_box("w-7 h-7 rounded bg-violet-600"),
-                ParityNode::empty_box("w-7 h-12 rounded bg-purple-500"),
-                ParityNode::empty_box("w-7 h-9 rounded bg-fuchsia-400"),
-            ])),
-            ("items-center", ParityNode::row("w-full h-20 gap-1.5 justify-center items-center", vec![
-                ParityNode::empty_box("w-7 h-7 rounded bg-violet-600"),
-                ParityNode::empty_box("w-7 h-12 rounded bg-purple-500"),
-                ParityNode::empty_box("w-7 h-9 rounded bg-fuchsia-400"),
-            ])),
-            ("items-end", ParityNode::row("w-full h-20 gap-1.5 justify-center items-end", vec![
-                ParityNode::empty_box("w-7 h-7 rounded bg-violet-600"),
-                ParityNode::empty_box("w-7 h-12 rounded bg-purple-500"),
-                ParityNode::empty_box("w-7 h-9 rounded bg-fuchsia-400"),
-            ])),
+            ("items-start", ParityNode::box_with("w-full h-20 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full h-full gap-1.5 justify-center items-start", vec![
+                pill("01", true, "w-7 h-7 rounded-md bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-7 h-12 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-7 h-9 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("items-center", ParityNode::box_with("w-full h-20 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full h-full gap-1.5 justify-center items-center", vec![
+                pill("01", true, "w-7 h-7 rounded-md bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-7 h-12 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-7 h-9 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("items-end", ParityNode::box_with("w-full h-20 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full h-full gap-1.5 justify-center items-end", vec![
+                pill("01", true, "w-7 h-7 rounded-md bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-7 h-12 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("03", false, "w-7 h-9 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-align-self", compare_row(vec![
-            ("self-start / self-center / self-end", ParityNode::row("w-full h-24 gap-3 justify-center", vec![
-                pill("start", "w-16 h-9 self-start rounded-lg bg-violet-600 flex items-center justify-center"),
-                pill("center", "w-16 h-9 self-center rounded-lg bg-purple-500 flex items-center justify-center"),
-                pill("end", "w-16 h-9 self-end rounded-lg bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("self-start · self-center · self-end", ParityNode::box_with("w-full h-24 p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("w-full h-full gap-3 justify-center", vec![
+                pill("start", false, "w-16 h-9 self-start rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("center", true, "w-16 h-9 self-center rounded-lg bg-violet-600 border border-violet-400/35 shadow-sm flex items-center justify-center"),
+                pill("end", false, "w-16 h-9 self-end rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-place-content", compare_row(vec![
-            ("place-content-start", ParityNode::grid("w-full h-24 grid-cols-2 gap-1.5 place-content-start", vec![
-                ParityNode::empty_box("w-10 h-6 rounded bg-violet-600"),
-                ParityNode::empty_box("w-10 h-6 rounded bg-fuchsia-400"),
-            ])),
-            ("place-content-center", ParityNode::grid("w-full h-24 grid-cols-2 gap-1.5 place-content-center", vec![
-                ParityNode::empty_box("w-10 h-6 rounded bg-violet-600"),
-                ParityNode::empty_box("w-10 h-6 rounded bg-fuchsia-400"),
-            ])),
-            ("place-content-end", ParityNode::grid("w-full h-24 grid-cols-2 gap-1.5 place-content-end", vec![
-                ParityNode::empty_box("w-10 h-6 rounded bg-violet-600"),
-                ParityNode::empty_box("w-10 h-6 rounded bg-fuchsia-400"),
-            ])),
+            ("place-content-start", ParityNode::box_with("w-full h-24 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-2 gap-1.5 place-content-start", vec![
+                pill("01", true, "w-10 h-6 rounded-md bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-10 h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("place-content-center", ParityNode::box_with("w-full h-24 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-2 gap-1.5 place-content-center", vec![
+                pill("01", true, "w-10 h-6 rounded-md bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-10 h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("place-content-end", ParityNode::box_with("w-full h-24 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-2 gap-1.5 place-content-end", vec![
+                pill("01", true, "w-10 h-6 rounded-md bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-10 h-6 rounded-md bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-place-items", compare_row(vec![
-            ("place-items-start", ParityNode::grid("w-full h-24 grid-cols-2 gap-1.5 place-items-start", vec![
-                ParityNode::empty_box("w-8 h-8 rounded bg-violet-600"),
-                ParityNode::empty_box("w-8 h-8 rounded bg-fuchsia-400"),
-            ])),
-            ("place-items-center", ParityNode::grid("w-full h-24 grid-cols-2 gap-1.5 place-items-center", vec![
-                ParityNode::empty_box("w-8 h-8 rounded bg-violet-600"),
-                ParityNode::empty_box("w-8 h-8 rounded bg-fuchsia-400"),
-            ])),
-            ("place-items-end", ParityNode::grid("w-full h-24 grid-cols-2 gap-1.5 place-items-end", vec![
-                ParityNode::empty_box("w-8 h-8 rounded bg-violet-600"),
-                ParityNode::empty_box("w-8 h-8 rounded bg-fuchsia-400"),
-            ])),
+            ("place-items-start", ParityNode::box_with("w-full h-24 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-2 gap-1.5 place-items-start", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("place-items-center", ParityNode::box_with("w-full h-24 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-2 gap-1.5 place-items-center", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
+            ("place-items-end", ParityNode::box_with("w-full h-24 p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-2 gap-1.5 place-items-end", vec![
+                pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center"),
+                pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-place-self", compare_row(vec![
-            ("place-self-start / center / end", ParityNode::grid("w-full h-24 grid-cols-3 gap-2", vec![
-                pill("start", "w-14 h-9 place-self-start rounded-lg bg-violet-600 flex items-center justify-center"),
-                pill("center", "w-14 h-9 place-self-center rounded-lg bg-purple-500 flex items-center justify-center"),
-                pill("end", "w-14 h-9 place-self-end rounded-lg bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("place-self-start · center · end", ParityNode::box_with("w-full h-24 p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::grid("w-full h-full grid-cols-3 gap-2", vec![
+                pill("start", false, "w-14 h-9 place-self-start rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+                pill("center", true, "w-14 h-9 place-self-center rounded-lg bg-violet-600 border border-violet-400/35 shadow-sm flex items-center justify-center"),
+                pill("end", false, "w-14 h-9 place-self-end rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
+            ]))),
         ])),
     ]
 }
@@ -469,99 +478,99 @@ fn spacing_sizing_specs() -> Vec<PreviewSpec> {
     vec![
         // Section 3: Spacing (2)
         PreviewSpec::util("util-padding", compare_row(vec![
-            ("p-2", ParityNode::box_with("p-2 bg-violet-500/25 border border-dashed border-violet-400/60 rounded-lg", pill("Box", "px-3 py-1.5 rounded bg-violet-600"))),
-            ("p-4", ParityNode::box_with("p-4 bg-violet-500/25 border border-dashed border-violet-400/60 rounded-lg", pill("Box", "px-3 py-1.5 rounded bg-purple-500"))),
-            ("p-6", ParityNode::box_with("p-6 bg-violet-500/25 border border-dashed border-violet-400/60 rounded-lg", pill("Box", "px-3 py-1.5 rounded bg-fuchsia-500"))),
+            ("p-2 · 8px", ParityNode::box_with("p-2 bg-violet-500/14 border border-dashed border-violet-400/45 rounded-xl", studio_compact_card("Deploy", "px-2.5 py-1.5 gap-1.5 bg-[#221f33] border border-white/10 rounded-lg shadow-md items-center"))),
+            ("p-4 · 16px", ParityNode::box_with("p-4 bg-violet-500/14 border border-dashed border-violet-400/45 rounded-xl", studio_compact_card("Deploy", "px-2.5 py-1.5 gap-1.5 bg-[#221f33] border border-white/10 rounded-lg shadow-md items-center"))),
+            ("p-6 · 24px", ParityNode::box_with("p-6 bg-violet-500/14 border border-dashed border-violet-400/45 rounded-xl", studio_compact_card("Deploy", "px-2.5 py-1.5 gap-1.5 bg-[#221f33] border border-white/10 rounded-lg shadow-md items-center"))),
         ])),
         PreviewSpec::util("util-margin", compare_row(vec![
-            ("m-2", ParityNode::box_with("bg-fuchsia-400/15 border border-dashed border-fuchsia-300/45 rounded-lg", pill("m-2", "m-2 px-3 py-1.5 rounded bg-violet-600"))),
-            ("m-4", ParityNode::box_with("bg-fuchsia-400/15 border border-dashed border-fuchsia-300/45 rounded-lg", pill("m-4", "m-4 px-3 py-1.5 rounded bg-purple-500"))),
-            ("m-6", ParityNode::box_with("bg-fuchsia-400/15 border border-dashed border-fuchsia-300/45 rounded-lg", pill("m-6", "m-6 px-3 py-1.5 rounded bg-fuchsia-500"))),
+            ("m-2 · 8px", ParityNode::box_with("bg-violet-500/12 border border-dashed border-violet-400/45 rounded-xl", studio_compact_card("Card", "m-2 px-2.5 py-1.5 gap-1.5 bg-[#221f33] border border-white/10 rounded-lg shadow-md items-center"))),
+            ("m-4 · 16px", ParityNode::box_with("bg-violet-500/12 border border-dashed border-violet-400/45 rounded-xl", studio_compact_card("Card", "m-4 px-2.5 py-1.5 gap-1.5 bg-[#221f33] border border-white/10 rounded-lg shadow-md items-center"))),
+            ("m-6 · 24px", ParityNode::box_with("bg-violet-500/12 border border-dashed border-violet-400/45 rounded-xl", studio_compact_card("Card", "m-6 px-2.5 py-1.5 gap-1.5 bg-[#221f33] border border-white/10 rounded-lg shadow-md items-center"))),
         ])),
         // Section 4: Sizing (12)
         PreviewSpec::util("util-width", compare_row(vec![
-            ("w-16 / w-28 / w-full", ParityNode::col("w-full gap-2", vec![
-                pill("w-16", "w-16 h-6 rounded bg-violet-600 flex items-center justify-center"),
-                pill("w-28", "w-28 h-6 rounded bg-purple-500 flex items-center justify-center"),
-                pill("w-full", "w-full h-6 rounded bg-fuchsia-500 flex items-center justify-center"),
+            ("w-16 · w-28 · w-full", ParityNode::col("w-full gap-1.5", vec![
+                studio_ruler_row("w-16 h-6 rounded-md bg-violet-600/75 flex items-center justify-center", "64px"),
+                studio_ruler_row("w-28 h-6 rounded-md bg-violet-600 flex items-center justify-center", "112px"),
+                studio_ruler_row("w-full h-6 rounded-md bg-linear-to-r from-violet-600 to-fuchsia-300 flex items-center justify-center", "100%"),
             ])),
         ])),
         PreviewSpec::util("util-min-width", compare_row(vec![
-            ("min-w-16 / min-w-28 / min-w-44", ParityNode::col("w-full gap-2 items-start", vec![
-                pill("min-w-16", "min-w-16 h-6 px-2 rounded bg-violet-600 flex items-center justify-center"),
-                pill("min-w-28", "min-w-28 h-6 px-2 rounded bg-purple-500 flex items-center justify-center"),
-                pill("min-w-44", "min-w-44 h-6 px-2 rounded bg-fuchsia-500 flex items-center justify-center"),
+            ("min-w-16 · min-w-28 · min-w-44", ParityNode::col("w-full gap-1.5 items-start", vec![
+                studio_ruler_row("min-w-16 h-6 px-2 rounded-md bg-violet-600/75 flex items-center justify-center", "min-w-16"),
+                studio_ruler_row("min-w-28 h-6 px-2 rounded-md bg-violet-600 flex items-center justify-center", "min-w-28"),
+                studio_ruler_row("min-w-44 h-6 px-2 rounded-md bg-linear-to-r from-violet-600 to-fuchsia-300 flex items-center justify-center", "min-w-44"),
             ])),
         ])),
         PreviewSpec::util("util-max-width", compare_row(vec![
-            ("max-w-24 / max-w-40 / max-w-full", ParityNode::col("w-full gap-2 items-start", vec![
-                pill("max-w-24", "w-full max-w-24 h-6 rounded bg-violet-600 flex items-center justify-center"),
-                pill("max-w-40", "w-full max-w-40 h-6 rounded bg-purple-500 flex items-center justify-center"),
-                pill("max-w-full", "w-full max-w-full h-6 rounded bg-fuchsia-500 flex items-center justify-center"),
+            ("max-w-24 · max-w-40 · max-w-full", ParityNode::col("w-full gap-1.5 items-start", vec![
+                studio_ruler_row("w-full max-w-24 h-6 rounded-md bg-violet-600/75 flex items-center justify-center", "96px"),
+                studio_ruler_row("w-full max-w-40 h-6 rounded-md bg-violet-600 flex items-center justify-center", "160px"),
+                studio_ruler_row("w-full max-w-full h-6 rounded-md bg-linear-to-r from-violet-600 to-fuchsia-300 flex items-center justify-center", "full"),
             ])),
         ])),
         PreviewSpec::util("util-height", compare_row(vec![
-            ("h-8 / h-14 / h-24", ParityNode::row("gap-3 items-end", vec![
-                pill("h-8", "w-14 h-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("h-14", "w-14 h-14 rounded bg-purple-500 flex items-center justify-center"),
-                pill("h-24", "w-14 h-24 rounded bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("h-8 · h-14 · h-24", ParityNode::box_with("px-4 py-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-3 items-end", vec![
+                pill("32px", false, "w-14 h-8 rounded-lg bg-[#232034] border border-white/10 flex items-center justify-center"),
+                pill("56px", false, "w-14 h-14 rounded-lg bg-[#2f2550] border border-violet-400/30 flex items-center justify-center"),
+                pill("96px", true, "w-14 h-24 rounded-lg bg-linear-to-t from-violet-600 to-fuchsia-300 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-min-height", compare_row(vec![
-            ("min-h-8 / min-h-14 / min-h-24", ParityNode::row("gap-3 items-end", vec![
-                pill("8", "w-16 min-h-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("14", "w-16 min-h-14 rounded bg-purple-500 flex items-center justify-center"),
-                pill("24", "w-16 min-h-24 rounded bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("min-h-8 · min-h-14 · min-h-24", ParityNode::box_with("px-4 py-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-3 items-end", vec![
+                pill("8", false, "w-14 min-h-8 rounded-lg bg-[#232034] border border-white/10 flex items-center justify-center"),
+                pill("14", false, "w-14 min-h-14 rounded-lg bg-[#2f2550] border border-violet-400/30 flex items-center justify-center"),
+                pill("24", true, "w-14 min-h-24 rounded-lg bg-linear-to-t from-violet-600 to-fuchsia-300 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-max-height", compare_row(vec![
-            ("max-h-10 / max-h-16 / max-h-24", ParityNode::row("gap-3 items-end", vec![
-                pill("10", "w-16 h-24 max-h-10 rounded bg-violet-600 flex items-center justify-center"),
-                pill("16", "w-16 h-24 max-h-16 rounded bg-purple-500 flex items-center justify-center"),
-                pill("24", "w-16 h-24 max-h-24 rounded bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("max-h-10 · max-h-16 · max-h-24", ParityNode::box_with("px-4 py-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-3 items-end", vec![
+                pill("10", false, "w-14 h-24 max-h-10 rounded-lg bg-[#232034] border border-white/10 flex items-center justify-center"),
+                pill("16", false, "w-14 h-24 max-h-16 rounded-lg bg-[#2f2550] border border-violet-400/30 flex items-center justify-center"),
+                pill("24", true, "w-14 h-24 max-h-24 rounded-lg bg-linear-to-t from-violet-600 to-fuchsia-300 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-inline-size", compare_row(vec![
-            ("inline-16 / inline-32 / inline-full", ParityNode::col("w-full gap-2 items-start", vec![
-                pill("inline-16", "inline-16 h-6 rounded bg-violet-600 flex items-center justify-center"),
-                pill("inline-32", "inline-32 h-6 rounded bg-purple-500 flex items-center justify-center"),
-                pill("inline-full", "inline-full h-6 rounded bg-fuchsia-500 flex items-center justify-center"),
+            ("inline-16 · inline-32 · inline-full", ParityNode::col("w-full gap-1.5 items-start", vec![
+                studio_ruler_row("inline-16 h-6 rounded-md bg-violet-600/75 flex items-center justify-center", "inline-16"),
+                studio_ruler_row("inline-32 h-6 rounded-md bg-violet-600 flex items-center justify-center", "inline-32"),
+                studio_ruler_row("inline-full h-6 rounded-md bg-linear-to-r from-violet-600 to-fuchsia-300 flex items-center justify-center", "inline-full"),
             ])),
         ])),
         PreviewSpec::util("util-min-inline-size", compare_row(vec![
-            ("min-inline-16 / min-inline-32 / min-inline-48", ParityNode::col("w-full gap-2 items-start", vec![
-                pill("16", "min-inline-16 h-6 px-2 rounded bg-violet-600 flex items-center justify-center"),
-                pill("32", "min-inline-32 h-6 px-2 rounded bg-purple-500 flex items-center justify-center"),
-                pill("48", "min-inline-48 h-6 px-2 rounded bg-fuchsia-500 flex items-center justify-center"),
+            ("min-inline-16 · 32 · 48", ParityNode::col("w-full gap-1.5 items-start", vec![
+                studio_ruler_row("min-inline-16 h-6 px-2 rounded-md bg-violet-600/75 flex items-center justify-center", "16"),
+                studio_ruler_row("min-inline-32 h-6 px-2 rounded-md bg-violet-600 flex items-center justify-center", "32"),
+                studio_ruler_row("min-inline-48 h-6 px-2 rounded-md bg-linear-to-r from-violet-600 to-fuchsia-300 flex items-center justify-center", "48"),
             ])),
         ])),
         PreviewSpec::util("util-max-inline-size", compare_row(vec![
-            ("max-inline-24 / max-inline-40 / max-inline-full", ParityNode::col("w-full gap-2 items-start", vec![
-                pill("24", "inline-full max-inline-24 h-6 rounded bg-violet-600 flex items-center justify-center"),
-                pill("40", "inline-full max-inline-40 h-6 rounded bg-purple-500 flex items-center justify-center"),
-                pill("full", "inline-full max-inline-full h-6 rounded bg-fuchsia-500 flex items-center justify-center"),
+            ("max-inline-24 · 40 · full", ParityNode::col("w-full gap-1.5 items-start", vec![
+                studio_ruler_row("inline-full max-inline-24 h-6 rounded-md bg-violet-600/75 flex items-center justify-center", "24"),
+                studio_ruler_row("inline-full max-inline-40 h-6 rounded-md bg-violet-600 flex items-center justify-center", "40"),
+                studio_ruler_row("inline-full max-inline-full h-6 rounded-md bg-linear-to-r from-violet-600 to-fuchsia-300 flex items-center justify-center", "full"),
             ])),
         ])),
         PreviewSpec::util("util-block-size", compare_row(vec![
-            ("block-8 / block-14 / block-24", ParityNode::row("gap-3 items-end", vec![
-                pill("8", "w-14 block-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("14", "w-14 block-14 rounded bg-purple-500 flex items-center justify-center"),
-                pill("24", "w-14 block-24 rounded bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("block-8 · block-14 · block-24", ParityNode::box_with("px-4 py-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-3 items-end", vec![
+                pill("8", false, "w-14 block-8 rounded-lg bg-[#232034] border border-white/10 flex items-center justify-center"),
+                pill("14", false, "w-14 block-14 rounded-lg bg-[#2f2550] border border-violet-400/30 flex items-center justify-center"),
+                pill("24", true, "w-14 block-24 rounded-lg bg-linear-to-t from-violet-600 to-fuchsia-300 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-min-block-size", compare_row(vec![
-            ("min-block-8 / min-block-14 / min-block-24", ParityNode::row("gap-3 items-end", vec![
-                pill("8", "w-14 min-block-8 rounded bg-violet-600 flex items-center justify-center"),
-                pill("14", "w-14 min-block-14 rounded bg-purple-500 flex items-center justify-center"),
-                pill("24", "w-14 min-block-24 rounded bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("min-block-8 · 14 · 24", ParityNode::box_with("px-4 py-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-3 items-end", vec![
+                pill("8", false, "w-14 min-block-8 rounded-lg bg-[#232034] border border-white/10 flex items-center justify-center"),
+                pill("14", false, "w-14 min-block-14 rounded-lg bg-[#2f2550] border border-violet-400/30 flex items-center justify-center"),
+                pill("24", true, "w-14 min-block-24 rounded-lg bg-linear-to-t from-violet-600 to-fuchsia-300 flex items-center justify-center"),
+            ]))),
         ])),
         PreviewSpec::util("util-max-block-size", compare_row(vec![
-            ("max-block-10 / max-block-16 / max-block-24", ParityNode::row("gap-3 items-end", vec![
-                pill("10", "w-14 block-24 max-block-10 rounded bg-violet-600 flex items-center justify-center"),
-                pill("16", "w-14 block-24 max-block-16 rounded bg-purple-500 flex items-center justify-center"),
-                pill("24", "w-14 block-24 max-block-24 rounded bg-fuchsia-500 flex items-center justify-center"),
-            ])),
+            ("max-block-10 · 16 · 24", ParityNode::box_with("px-4 py-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-3 items-end", vec![
+                pill("10", false, "w-14 block-24 max-block-10 rounded-lg bg-[#232034] border border-white/10 flex items-center justify-center"),
+                pill("16", false, "w-14 block-24 max-block-16 rounded-lg bg-[#2f2550] border border-violet-400/30 flex items-center justify-center"),
+                pill("24", true, "w-14 block-24 max-block-24 rounded-lg bg-linear-to-t from-violet-600 to-fuchsia-300 flex items-center justify-center"),
+            ]))),
         ])),
     ]
 }

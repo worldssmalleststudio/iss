@@ -7,6 +7,7 @@ use iss::{IssColor, IssNodeState, IssTheme, IssThemeMode, SvgLineCap, SvgLineJoi
 
 use crate::fixtures::ParityNode;
 
+use super::studio_theme::{studio_art_panel, studio_backdrop};
 use super::{PreviewSpec, STAGE_BG};
 
 const HERO_BG: IssColor = IssColor::from_hex_u32(0x0f0d18);
@@ -232,40 +233,46 @@ fn hero_audio_mixer() -> PreviewSpec {
 }
 
 fn getting_started_vault_card() -> PreviewSpec {
-    let vault = ParityNode::box_with(
-        "w-full h-full p-6 bg-[#12111a] flex items-center justify-center",
+    let vault = studio_backdrop(ParityNode::box_with(
+        "w-full h-full p-6 flex items-center justify-center",
         ParityNode::native_container(
-            "w-[400px] p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-xl",
+            "w-[412px] p-5 bg-[#1a1826] border border-white/10 rounded-2xl shadow-2xl",
             ParityNode::row(
-                "w-full items-center justify-between gap-3",
+                "w-full items-center justify-between gap-3.5",
                 vec![
-                    ParityNode::col(
-                        "gap-0.5",
+                    ParityNode::row(
+                        "items-center gap-3",
                         vec![
-                            ParityNode::native_text("Vault", "text-base font-bold text-white"),
-                            ParityNode::native_text(
-                                "Encrypted keyring locked",
-                                "text-xs text-zinc-400",
+                            studio_art_panel(0, "w-10 h-10 rounded-xl overflow-hidden shadow-md border border-white/10"),
+                            ParityNode::col(
+                                "gap-0.5",
+                                vec![
+                                    ParityNode::native_text("Vault", "text-base font-bold text-[#f2f0f7]"),
+                                    ParityNode::native_text(
+                                        "Encrypted keyring locked",
+                                        "text-xs text-[#a5a0b8]",
+                                    ),
+                                ],
                             ),
                         ],
                     ),
                     ParityNode::native_button(
-                        "px-4 py-2 bg-amber-400 rounded-lg",
-                        ParityNode::native_text("Unlock", "text-sm font-semibold text-zinc-950"),
+                        "px-4 py-2 bg-violet-600 rounded-xl shadow-lg shadow-violet-600/35",
+                        ParityNode::native_text("Unlock", "text-sm font-semibold text-white"),
                     ),
                 ],
             ),
         ),
-    );
+    ));
     PreviewSpec::custom("getting-started-vault-card", 520, 176, STAGE_BG, vault)
 }
 
 fn concepts_hover_focus() -> PreviewSpec {
-    let btn_cls = "px-4 py-2.5 rounded-xl bg-violet-600 text-white border border-violet-400/30 hover:bg-violet-500 hover:shadow-lg hover:shadow-violet-500/40 focus:outline-2 focus:outline-fuchsia-300 focus:outline-offset-2 active:scale-95 active:bg-violet-700";
+    let btn_cls = "px-4 py-2 rounded-xl bg-violet-600 text-white border border-violet-400/30 hover:bg-violet-500 hover:shadow-lg hover:shadow-violet-500/40 focus:outline-2 focus:outline-fuchsia-300 focus:outline-offset-2 active:scale-95 active:bg-violet-700";
 
     let tile = |label: &'static str, state: IssNodeState| {
         ParityNode::col(
-            "flex-1 h-full p-3 gap-3 bg-[#1a1825] border border-white/10 rounded-xl items-center justify-between",
+            "flex-1 h-full p-3 gap-2.5 bg-[#1a1826] border border-white/8 rounded-2xl shadow-lg items-center justify-between",
             vec![
                 ParityNode::box_with(
                     "flex-1 w-full flex items-center justify-center",
@@ -275,76 +282,74 @@ fn concepts_hover_focus() -> PreviewSpec {
                         ParityNode::text("Deploy", "text-xs font-semibold text-white"),
                     ),
                 ),
-                ParityNode::text(label, "font-mono text-[11px] text-violet-300"),
+                ParityNode::text(label, "font-mono text-[10px] font-medium text-[#c4b5fd]"),
             ],
         )
     };
 
-    let root = ParityNode::row(
-        "w-full h-full p-3 gap-2.5 bg-[#12111a] items-stretch",
+    let root = studio_backdrop(ParityNode::row(
+        "w-full h-full p-3 gap-2.5 items-stretch",
         vec![
             tile("default", IssNodeState::new()),
             tile("hover:", IssNodeState::new().hovered()),
             tile("focus:", IssNodeState::new().focused()),
             tile("active:", IssNodeState::new().active()),
         ],
-    );
+    ));
     PreviewSpec::custom("concepts-hover-focus", 520, 184, STAGE_BG, root)
 }
 
 fn concepts_responsive() -> PreviewSpec {
     let responsive_card = ParityNode::flex(
-        "w-full p-3 gap-2.5 flex-col md:flex-row bg-[#1f1c2e] border border-white/10 rounded-xl items-center",
+        "w-full p-3 gap-2.5 flex-col md:flex-row bg-[#221f33] border border-white/8 rounded-xl shadow-md items-center",
         vec![
-            ParityNode::empty_box(
-                "w-full md:w-14 h-10 md:h-14 rounded-lg bg-linear-to-br from-violet-500 to-fuchsia-300",
-            ),
+            studio_art_panel(1, "w-full md:w-14 h-10 md:h-14 rounded-lg overflow-hidden shadow-sm"),
             ParityNode::col(
                 "flex-1 gap-1",
                 vec![
-                    ParityNode::text("Adaptive Card", "text-xs font-semibold text-white"),
-                    ParityNode::text("flex-col md:flex-row", "font-mono text-[10px] text-violet-300"),
+                    ParityNode::text("Adaptive Card", "text-xs font-semibold text-[#f2f0f7]"),
+                    ParityNode::text("flex-col md:flex-row", "font-mono text-[10px] text-[#c4b5fd]"),
                 ],
             ),
         ],
     );
 
-    let root = ParityNode::row(
-        "w-full h-full p-3 gap-3 bg-[#12111a] items-stretch",
+    let root = studio_backdrop(ParityNode::row(
+        "w-full h-full p-3 gap-3 items-stretch",
         vec![
             ParityNode::col(
-                "w-[175px] h-full p-2.5 gap-2 bg-[#1a1825] border border-white/10 rounded-xl justify-between",
+                "w-[178px] h-full p-2.5 gap-2 bg-[#1a1826] border border-white/8 rounded-2xl shadow-lg justify-between",
                 vec![
                     ParityNode::viewport_scope(360.0, responsive_card.clone()),
-                    ParityNode::text("viewport 360px", "font-mono text-[11px] text-violet-300"),
+                    ParityNode::text("viewport 360px", "font-mono text-[10px] text-[#a5a0b8]"),
                 ],
             ),
             ParityNode::col(
-                "flex-1 h-full p-2.5 gap-2 bg-[#1a1825] border border-white/10 rounded-xl justify-between",
+                "flex-1 h-full p-2.5 gap-2 bg-[#1a1826] border border-white/8 rounded-2xl shadow-lg justify-between",
                 vec![
                     ParityNode::box_with(
                         "w-full flex-1 flex items-center",
                         ParityNode::viewport_scope(840.0, responsive_card),
                     ),
-                    ParityNode::text("viewport 840px (md:)", "font-mono text-[11px] text-violet-300"),
+                    ParityNode::text("viewport 840px (md:)", "font-mono text-[10px] text-[#c4b5fd]"),
                 ],
             ),
         ],
-    );
+    ));
     PreviewSpec::custom("concepts-responsive", 520, 196, STAGE_BG, root)
 }
 
 fn concepts_dark_mode() -> PreviewSpec {
     let themed_card = ParityNode::col(
-        "w-full p-3.5 gap-2 rounded-xl bg-white dark:bg-[#1b1828] border border-zinc-200 dark:border-white/10 shadow-md",
+        "w-full p-3.5 gap-2 rounded-xl bg-white dark:bg-[#1e1b2d] border border-zinc-200 dark:border-white/8 shadow-md",
         vec![
             ParityNode::text(
                 "Surface Token",
-                "text-sm font-semibold text-zinc-900 dark:text-zinc-100",
+                "text-sm font-semibold text-zinc-900 dark:text-[#f2f0f7]",
             ),
             ParityNode::text(
                 "One style resolves both modes.",
-                "text-xs text-zinc-600 dark:text-zinc-400",
+                "text-xs text-zinc-600 dark:text-[#a5a0b8]",
             ),
             ParityNode::box_with(
                 "px-3 py-1.5 rounded-lg bg-violet-600 dark:bg-violet-500",
@@ -353,60 +358,58 @@ fn concepts_dark_mode() -> PreviewSpec {
         ],
     );
 
-    let root = ParityNode::row(
-        "w-full h-full p-3 gap-3 bg-[#12111a] items-stretch",
+    let root = studio_backdrop(ParityNode::row(
+        "w-full h-full p-3 gap-3 items-stretch",
         vec![
             ParityNode::col(
-                "flex-1 h-full p-2.5 gap-2 bg-[#ebe7f5] rounded-xl justify-between",
+                "flex-1 h-full p-2.5 gap-2 bg-[#ebe7f5] rounded-2xl shadow-lg justify-between",
                 vec![
                     ParityNode::ScopedTheme {
                         mode: IssThemeMode::Class,
                         is_dark: Some(false),
                         child: Box::new(themed_card.clone()),
                     },
-                    ParityNode::text("light_scope", "font-mono text-[11px] text-violet-800"),
+                    ParityNode::text("light_scope", "font-mono text-[10px] font-medium text-violet-900"),
                 ],
             ),
             ParityNode::col(
-                "flex-1 h-full p-2.5 gap-2 bg-[#161420] border border-white/10 rounded-xl justify-between",
+                "flex-1 h-full p-2.5 gap-2 bg-[#1a1826] border border-white/8 rounded-2xl shadow-lg justify-between",
                 vec![
                     ParityNode::ScopedTheme {
                         mode: IssThemeMode::Class,
                         is_dark: Some(true),
                         child: Box::new(themed_card),
                     },
-                    ParityNode::text("dark_scope", "font-mono text-[11px] text-violet-300"),
+                    ParityNode::text("dark_scope", "font-mono text-[10px] font-medium text-[#c4b5fd]"),
                 ],
             ),
         ],
-    );
+    ));
     PreviewSpec::custom("concepts-dark-mode", 520, 200, STAGE_BG, root)
 }
 
 fn concepts_theme_vars() -> PreviewSpec {
     let custom_theme = Arc::new(IssTheme::from_css_vars(
-        "@theme { --color-brand: #7c3aed; --color-orchid: #f5d0fe; --color-surface: #1b1729; --radius-card: 16px; }",
+        "@theme { --color-brand: #7c3aed; --color-orchid: #f5d0fe; --color-surface: #1a1826; --radius-card: 16px; }",
     ));
 
     let root = ParityNode::ThemeTokens {
         theme: custom_theme,
-        child: Box::new(ParityNode::box_with(
-            "w-full h-full p-4 bg-[#12111a] flex items-center justify-center",
+        child: Box::new(studio_backdrop(ParityNode::box_with(
+            "w-full h-full p-4 flex items-center justify-center",
             ParityNode::row(
-                "w-[460px] p-4 gap-4 bg-(--color-surface) border border-white/10 rounded-(--radius-card) shadow-xl items-center justify-between",
+                "w-[464px] p-4 gap-4 bg-(--color-surface) border border-white/10 rounded-(--radius-card) shadow-2xl items-center justify-between",
                 vec![
                     ParityNode::row(
                         "gap-3 items-center",
                         vec![
-                            ParityNode::empty_box(
-                                "w-11 h-11 rounded-(--radius-card) bg-(--color-brand) shadow-md",
-                            ),
+                            studio_art_panel(2, "w-11 h-11 rounded-(--radius-card) overflow-hidden shadow-md border border-white/10"),
                             ParityNode::col(
                                 "gap-0.5",
                                 vec![
                                     ParityNode::text(
                                         "@theme Design Tokens",
-                                        "text-sm font-semibold text-white",
+                                        "text-sm font-semibold text-[#f2f0f7]",
                                     ),
                                     ParityNode::text(
                                         "--color-brand / --radius-card",
@@ -417,12 +420,12 @@ fn concepts_theme_vars() -> PreviewSpec {
                         ],
                     ),
                     ParityNode::box_with(
-                        "px-3.5 py-2 rounded-lg bg-(--color-brand)",
+                        "px-3.5 py-2 rounded-xl bg-(--color-brand) shadow-md",
                         ParityNode::text("Themed", "text-xs font-semibold text-white"),
                     ),
                 ],
             ),
-        )),
+        ))),
     };
     PreviewSpec::custom("concepts-theme-vars", 520, 168, STAGE_BG, root)
 }

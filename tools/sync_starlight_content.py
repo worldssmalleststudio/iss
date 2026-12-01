@@ -458,36 +458,36 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let status = if unlocked {
         row_tw(
             [
-                box_tw(Space::new(0, 0), tw!("w-2 h-2 rounded-full bg-emerald-400")),
-                text("Keyring unlocked").tw(tw!("text-xs font-medium text-emerald-300")),
+                box_tw(Space::new(0, 0), tw!("w-2 h-2 rounded-full bg-fuchsia-300")),
+                text("Keyring unlocked").tw(tw!("text-xs font-medium text-[#f5d0fe]")),
             ],
             tw!("items-center gap-1.5"),
         )
     } else {
-        text("Encrypted keyring locked").tw(tw!("text-xs text-zinc-400"))
+        text("Encrypted keyring locked").tw(tw!("text-xs text-[#a5a0b8]"))
     };
 
     let action = if unlocked {
-        button(text("Lock").tw(tw!("text-sm font-semibold text-zinc-950")))
+        button(text("Lock").tw(tw!("text-sm font-semibold text-[#f2f0f7]")))
             .on_press(Message::ToggleLock)
-            .tw(tw!("px-4 py-2 bg-emerald-400 hover:bg-emerald-300 active:bg-emerald-500 rounded-lg cursor-pointer"))
+            .tw(tw!("px-4 py-2 bg-[#2a2442] hover:bg-[#362e54] active:bg-[#221d36] border border-violet-400/35 rounded-xl cursor-pointer"))
     } else {
-        button(text("Unlock").tw(tw!("text-sm font-semibold text-zinc-950")))
+        button(text("Unlock").tw(tw!("text-sm font-semibold text-white")))
             .on_press(Message::ToggleLock)
-            .tw(tw!("px-4 py-2 bg-amber-400 hover:bg-amber-300 active:bg-amber-500 rounded-lg cursor-pointer"))
+            .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-xl shadow-lg shadow-violet-600/35 cursor-pointer"))
     };
 
     container(row_tw(
         [
-            col_tw([text("Vault").tw(tw!("text-base font-bold text-white")), status], tw!("gap-0.5")),
+            col_tw([text("Vault").tw(tw!("text-base font-bold text-[#f2f0f7]")), status], tw!("gap-0.5")),
             action,
         ],
-        tw!("w-full items-center justify-between gap-3"),
+        tw!("w-full items-center justify-between gap-3.5"),
     ))
     .tw(if unlocked {
-        tw!("w-[400px] p-5 bg-zinc-900 border border-emerald-500/40 rounded-2xl shadow-xl")
+        tw!("w-[412px] p-5 bg-[#1a1826] border border-violet-400/40 rounded-2xl shadow-2xl")
     } else {
-        tw!("w-[400px] p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-xl")
+        tw!("w-[412px] p-5 bg-[#1a1826] border border-white/10 rounded-2xl shadow-2xl")
     })
 }
 ```
@@ -504,60 +504,64 @@ enum Message {
 
 fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let card = IssStyle::new()
-        .w_px(400.0)
+        .w_px(412.0)
         .p(5)
-        .bg(palette::ZINC_900)
+        .bg(IssColor::hex(0x1a1826))
         .border()
-        .border_color(if unlocked { palette::EMERALD_500.alpha(0.4) } else { palette::ZINC_800 })
+        .border_color(if unlocked { palette::VIOLET_400.alpha(0.4) } else { palette::WHITE.alpha(0.1) })
         .rounded_2xl()
-        .shadow_xl();
+        .shadow_2xl();
 
     let btn_style = if unlocked {
         IssStyle::new()
             .px(4)
             .py(2)
-            .bg(palette::EMERALD_400)
-            .hover(|s| s.bg(palette::EMERALD_300))
-            .active(|s| s.bg(palette::EMERALD_500))
-            .rounded_lg()
+            .bg(IssColor::hex(0x2a2442))
+            .hover(|s| s.bg(IssColor::hex(0x362e54)))
+            .active(|s| s.bg(IssColor::hex(0x221d36)))
+            .border()
+            .border_color(palette::VIOLET_400.alpha(0.35))
+            .rounded_xl()
             .cursor_pointer()
     } else {
         IssStyle::new()
             .px(4)
             .py(2)
-            .bg(palette::AMBER_400)
-            .hover(|s| s.bg(palette::AMBER_300))
-            .active(|s| s.bg(palette::AMBER_500))
-            .rounded_lg()
+            .bg(palette::VIOLET_600)
+            .hover(|s| s.bg(palette::VIOLET_500))
+            .active(|s| s.bg(palette::VIOLET_700))
+            .rounded_xl()
+            .shadow_lg()
+            .shadow_color(palette::VIOLET_600.alpha(0.35))
             .cursor_pointer()
     };
 
     let status = if unlocked {
         row_tw(
             [
-                box_tw(Space::new(0, 0), IssStyle::new().w(2).h(2).rounded_full().bg(palette::EMERALD_400)),
-                text("Keyring unlocked").tw(IssStyle::new().text_xs().font_medium().text_color(palette::EMERALD_300)),
+                box_tw(Space::new(0, 0), IssStyle::new().w(2).h(2).rounded_full().bg(palette::FUCHSIA_300)),
+                text("Keyring unlocked").tw(IssStyle::new().text_xs().font_medium().text_color(IssColor::hex(0xf5d0fe))),
             ],
             IssStyle::new().items_center().gap(1.5),
         )
     } else {
-        text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(palette::ZINC_400))
+        text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(IssColor::hex(0xa5a0b8)))
     };
 
     container(row_tw(
         [
             col_tw(
                 [
-                    text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(palette::WHITE)),
+                    text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(IssColor::hex(0xf2f0f7))),
                     status,
                 ],
                 IssStyle::new().gap(0.5),
             ),
-            button(text(if unlocked { "Lock" } else { "Unlock" }).tw(IssStyle::new().text_sm().font_semibold().text_color(palette::ZINC_950)))
+            button(text(if unlocked { "Lock" } else { "Unlock" }).tw(IssStyle::new().text_sm().font_semibold().text_color(palette::WHITE)))
                 .on_press(Message::ToggleLock)
                 .tw(btn_style),
         ],
-        IssStyle::new().w_full().items_center().justify_between().gap(3),
+        IssStyle::new().w_full().items_center().justify_between().gap(3.5),
     ))
     .tw(card)
 }
