@@ -4,7 +4,7 @@ description: "Utilities for rotating an element in 2D or around individual 3D X,
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Utilities for rotating an element in 2D or around individual 3D X, Y, and Z axes.
 
@@ -13,9 +13,13 @@ Utilities for rotating an element in 2D or around individual 3D X, Y, and Z axes
   <a class="iss-pill" href="https://tailwindcss.com/docs/rotate" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
 </div>
 
-<IssPreview
+<IssLiveCanvas
+  demoId="util-rotate"
+  poster="rotate-6.webp"
+  width={520}
+  height={188}
   alt="Real Iced + ISS render demonstrating rotate"
-  frames={[{"label": "rotate-0", "src": "rotate-0.webp", "twClass": "rotate-0", "typedCall": ".rotate(0.0)"}, {"label": "rotate-6", "src": "rotate-6.webp", "twClass": "rotate-6", "typedCall": ".rotate(6.0)"}, {"label": "rotate-12", "src": "rotate-12.webp", "twClass": "rotate-12", "typedCall": ".rotate(12.0)"}, {"label": "rotate-45", "src": "rotate-45.webp", "twClass": "rotate-45", "typedCall": ".rotate(45.0)"}]}
+  caption="Click angle presets to rotate the live Iced widget"
 />
 
 ## Examples

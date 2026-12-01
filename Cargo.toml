@@ -5,6 +5,7 @@ members = [
     "crates/iss-macros",
     "crates/iss",
     "crates/iss-parity",
+    "crates/iss-web-preview",
 ]
 
 [workspace.package]
@@ -19,3 +20,11 @@ description = "ISS (Iced Style Sheet): Pure Tailwind CSS v4 utility styling engi
 
 [profile.release]
 lto = "thin"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

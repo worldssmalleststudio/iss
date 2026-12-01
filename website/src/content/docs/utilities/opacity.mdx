@@ -4,7 +4,7 @@ description: "Utilities for controlling whole-subtree alpha compositing opacity 
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Utilities for controlling whole-subtree alpha compositing opacity from 0 to 100.
 
@@ -13,9 +13,13 @@ Utilities for controlling whole-subtree alpha compositing opacity from 0 to 100.
   <a class="iss-pill" href="https://tailwindcss.com/docs/opacity" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
 </div>
 
-<IssPreview
+<IssLiveCanvas
+  demoId="util-opacity"
+  poster="opacity-100.webp"
+  width={520}
+  height={188}
   alt="Real Iced + ISS render demonstrating opacity"
-  frames={[{"label": "opacity-25", "src": "opacity-25.webp", "twClass": "opacity-25", "typedCall": ".opacity(0.25)"}, {"label": "opacity-50", "src": "opacity-50.webp", "twClass": "opacity-50", "typedCall": ".opacity(0.50)"}, {"label": "opacity-75", "src": "opacity-75.webp", "twClass": "opacity-75", "typedCall": ".opacity(0.75)"}, {"label": "opacity-100", "src": "opacity-100.webp", "twClass": "opacity-100", "typedCall": ".opacity(1.0)"}]}
+  caption="Click pills inside Iced to test live subtree opacity compositing"
 />
 
 ## Examples

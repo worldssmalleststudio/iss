@@ -54,7 +54,7 @@ pub use crate::css::{
 };
 
 // Ladybird-style hard compile-time memory-budget assertions.
-const _: () = assert!(core::mem::size_of::<TwStyle>() == 8);
+const _: () = assert!(core::mem::size_of::<TwStyle>() == core::mem::size_of::<usize>());
 const _: () = assert!(core::mem::size_of::<OptF32>() == 4);
 const _: () = assert!(core::mem::size_of::<StyleFlags>() == 12);
 const _: () = assert!(StyleFlags::FREE_BITS >= 20);
@@ -63,7 +63,7 @@ const _: () = assert!(core::mem::size_of::<IssLength>() == 8);
 const _: () = assert!(core::mem::size_of::<Option<IssLength>>() == 8);
 const _: () = assert!(core::mem::size_of::<StyleOp>() <= 16);
 const _: () = assert!(core::mem::size_of::<HotStyle>() <= 128);
-const _: () = assert!(core::mem::size_of::<ColdStorage>() == 16);
+const _: () = assert!(core::mem::size_of::<ColdStorage>() == 2 * core::mem::size_of::<usize>());
 const _: () = assert!(core::mem::size_of::<ColdLayout>() <= 256);
 const _: () = assert!(core::mem::size_of::<ColdGrid>() <= 208);
 const _: () = assert!(core::mem::size_of::<ColdBackground>() <= 72);

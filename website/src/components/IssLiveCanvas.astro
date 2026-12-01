@@ -1,0 +1,207 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  /** Demo identifier registered in crates/iss-web-preview */
+  demoId: string;
+  /** Instant 0ms @2x WebP poster filename under /iss/renders/ */
+  poster: string;
+  /** Logical canvas width matching the Rust preview viewport */
+  width: number;
+  /** Logical canvas height matching the Rust preview viewport */
+  height: number;
+  /** Accessible description */
+  alt: string;
+  /** Optional interactive hint caption */
+  caption?: string;
+}
+
+const { demoId, poster, width, height, alt, caption } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const posterSrc = `${base}/renders/${poster}`;
+---
+
+<figure
+  class="iss-live-card not-content"
+  data-iss-live-host
+  data-demo-id={demoId}
+  data-width={width}
+  data-height={height}
+  data-base={base}
+>
+  <div class="iss-live-head">
+    <div class="iss-live-badge" data-live-badge>
+      <span class="iss-live-dot" aria-hidden="true"></span>
+      <Icon name="layers" size={13} />
+      <span data-live-label>Static ISS render</span>
+    </div>
+    <span class="iss-live-engine">iced_tiny_skia · wasm</span>
+  </div>
+
+  <div class="iss-live-stage">
+    <div class="iss-live-frame" style={`aspect-ratio: ${width} / ${height}; max-width: ${Math.max(width, 520)}px;`}>
+      <img
+        class="iss-live-poster"
+        src={posterSrc}
+        alt={alt}
+        width={width * 2}
+        height={height * 2}
+        loading="eager"
+        decoding="async"
+      />
+      <canvas
+        class="iss-live-canvas"
+        tabindex="0"
+        aria-label={alt}
+        data-iss-canvas
+      />
+    </div>
+  </div>
+
+  {caption && (
+    <figcaption class="iss-live-foot">
+      <span>{caption}</span>
+    </figcaption>
+  )}
+</figure>
+
+<script>
+  import { mountIssCanvas } from '../lib/iss-wasm-client';
+
+  function initLiveCards() {
+    document.querySelectorAll<HTMLElement>('[data-iss-live-host]').forEach((host) => {
+      if (host.dataset.bound === '1') return;
+      host.dataset.bound = '1';
+      const canvas = host.querySelector<HTMLCanvasElement>('[data-iss-canvas]');
+      const label = host.querySelector<HTMLElement>('[data-live-label]');
+      if (!canvas) return;
+      mountIssCanvas({
+        host,
+        canvas,
+        demoId: host.dataset.demoId || 'vault-card',
+        logicalWidth: Number(host.dataset.width || '520'),
+        logicalHeight: Number(host.dataset.height || '184'),
+        baseUrl: host.dataset.base || '/iss',
+        onHydrated: () => {
+          if (label) label.textContent = 'Live ISS · Interactive';
+        },
+      });
+    });
+  }
+
+  initLiveCards();
+  document.addEventListener('astro:page-load', initLiveCards);
+</script>
+
+<style>
+  .iss-live-card {
+    margin: 1.25rem 0 1.5rem;
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--iss-surface);
+    border: 1px solid var(--iss-line);
+    box-shadow: 0 20px 48px -28px rgba(4, 2, 14, 0.55);
+  }
+
+  .iss-live-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.6rem 0.9rem;
+    border-bottom: 1px solid var(--iss-line);
+    background: rgba(12, 11, 18, 0.35);
+  }
+
+  :global([data-theme='light']) .iss-live-head {
+    background: rgba(245, 243, 250, 0.85);
+  }
+
+  .iss-live-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--sl-color-text-accent);
+  }
+
+  .iss-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--iss-muted);
+    transition: background 180ms ease, box-shadow 180ms ease;
+  }
+
+  .iss-live-card.is-live .iss-live-dot {
+    background: #34d399;
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+  }
+
+  .iss-live-card.is-live .iss-live-badge {
+    color: #a7f3d0;
+  }
+
+  :global([data-theme='light']) .iss-live-card.is-live .iss-live-badge {
+    color: #047857;
+  }
+
+  .iss-live-engine {
+    font-family: var(--sl-font-mono);
+    font-size: 0.68rem;
+    color: var(--iss-muted);
+  }
+
+  .iss-live-stage {
+    background: var(--iss-stage-bg);
+    display: grid;
+    place-items: center;
+    padding: 0.5rem;
+  }
+
+  .iss-live-frame {
+    position: relative;
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .iss-live-poster {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transition: opacity 160ms ease;
+  }
+
+  .iss-live-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    opacity: 0;
+    outline: none;
+    touch-action: pan-y;
+    transition: opacity 160ms ease;
+  }
+
+  .iss-live-card.is-live .iss-live-canvas {
+    opacity: 1;
+  }
+
+  .iss-live-card.is-live .iss-live-poster {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .iss-live-foot {
+    padding: 0.55rem 0.9rem;
+    border-top: 1px solid var(--iss-line);
+    font-size: 0.76rem;
+    color: var(--iss-ink-2);
+  }
+</style>

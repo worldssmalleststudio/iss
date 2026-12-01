@@ -4,7 +4,7 @@ description: "Utilities for controlling outer box shadows, colored shadows, inse
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Utilities for controlling outer box shadows, colored shadows, inset shadows, and outer/inset rings.
 
@@ -13,9 +13,13 @@ Utilities for controlling outer box shadows, colored shadows, inset shadows, and
   <a class="iss-pill" href="https://tailwindcss.com/docs/box-shadow" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
 </div>
 
-<IssPreview
+<IssLiveCanvas
+  demoId="util-box-shadow"
+  poster="shadow-2xl.webp"
+  width={520}
+  height={188}
   alt="Real Iced + ISS render demonstrating box-shadow"
-  frames={[{"label": "shadow-sm", "src": "shadow-sm.webp", "twClass": "shadow-sm", "typedCall": ".shadow_sm()"}, {"label": "shadow-lg", "src": "shadow-lg.webp", "twClass": "shadow-lg", "typedCall": ".shadow_lg()"}, {"label": "shadow-2xl", "src": "shadow-2xl.webp", "twClass": "shadow-2xl", "typedCall": ".shadow_2xl()"}, {"label": "shadow-violet", "src": "shadow-violet.webp", "twClass": "shadow-xl shadow-violet-600/50", "typedCall": ".shadow_xl().shadow_color(...)"}]}
+  caption="Click presets to toggle live ISS drop shadows in iced_tiny_skia"
 />
 
 ## Examples

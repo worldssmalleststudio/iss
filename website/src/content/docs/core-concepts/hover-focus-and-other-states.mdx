@@ -4,14 +4,17 @@ description: Interactive states, named group/<name> and peer/<name>, nth-* struc
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 ISS implements Tailwind CSS v4's full selector engine in Iced: interactive states, named `group` and `peer` combinators, structural child selectors, rendered pseudo-elements, ARIA/data attributes, RTL flipping, and media preferences.
 
-<IssPreview
-  src="concepts-hover-focus.webp"
-  alt="Default, hover, focus, and active states rendered natively by Iced and ISS"
-  caption="Real ISS interactive states rendered through iced_tiny_skia"
+<IssLiveCanvas
+  demoId="concepts-states"
+  poster="concepts-hover-focus.webp"
+  width={520}
+  height={184}
+  alt="Live interactive Rust Iced controls demonstrating hover:, active:, focus:, group-hover:, and disabled:"
+  caption="Hover, press, and click controls below to trigger live ISS state variants in Rust Iced"
 />
 
 ## Interactive & Form States

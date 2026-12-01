@@ -4,14 +4,17 @@ description: Define @theme design tokens with theme!() or IssTheme, propagate li
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Define live design tokens with `IssTheme` or Tailwind CSS v4 `@theme` syntax via `theme!()`, then swap themes at runtime with `theme_provider` without recompiling or re-parsing utilities.
 
-<IssPreview
-  src="concepts-theme-vars.webp"
-  alt="Iced widget styled with @theme custom properties --color-brand, --color-orchid, and --radius-card"
-  caption="Live @theme tokens resolved through theme_provider in iced_tiny_skia"
+<IssLiveCanvas
+  demoId="concepts-theme-vars"
+  poster="concepts-theme-vars.webp"
+  width={520}
+  height={168}
+  alt="Live Rust Iced card mutating IssTheme @theme variables via Violet, Rose, and Emerald swatches"
+  caption="Click Violet, Rose, or Emerald to mutate live IssTheme @theme tokens at runtime"
 />
 
 ## Supported `@theme` Namespaces

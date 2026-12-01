@@ -4,14 +4,17 @@ description: Global dark mode with IssViewport::with_theme plus nested dark_scop
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 ISS supports both global viewport dark mode and arbitrarily nested dark/light subtrees (such as a dark preview card inside a light window) with zero style recompilation.
 
-<IssPreview
-  src="concepts-dark-mode.webp"
-  alt="Identical ISS card rendered inside light_scope and dark_scope subtrees"
-  caption="Same bg-white dark:bg-[#1b1828] card resolved inside light_scope and dark_scope"
+<IssLiveCanvas
+  demoId="concepts-dark-mode"
+  poster="concepts-dark-mode.webp"
+  width={520}
+  height={200}
+  alt="Live interactive Rust Iced card toggling dark_scope and light_scope at runtime"
+  caption="Click Switch to Light / Switch to Dark to toggle live dark_scope resolution inside Rust Iced"
 />
 
 ## 1. Global Dark Mode via `IssViewport`

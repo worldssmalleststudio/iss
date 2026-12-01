@@ -4,8 +4,18 @@ description: Attach Tailwind CSS v4 styles directly to native Iced button, text,
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 `TwExt` attaches ISS styles directly onto native Iced widgets with zero redundant wrapper layers on the fast path, while layout helpers power multi-child CSS Flexbox, Grid, and selector propagation.
+
+<IssLiveCanvas
+  demoId="guide-native-tw"
+  poster="util-accent-color.webp"
+  width={520}
+  height={184}
+  alt="Live interactive native Iced text_input, button, and checkbox styled with .tw()"
+  caption="Type in the input, toggle the checkbox, and click Save directly inside Rust Iced"
+/>
 
 ## Native Widgets Supporting `.tw(...)`
 

@@ -4,7 +4,7 @@ description: "Utilities for blurring pixels behind translucent frosted-glass car
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Utilities for blurring pixels behind translucent frosted-glass cards, popovers, and sidebars.
 
@@ -13,9 +13,13 @@ Utilities for blurring pixels behind translucent frosted-glass cards, popovers, 
   <a class="iss-pill" href="https://tailwindcss.com/docs/backdrop-filter-blur" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
 </div>
 
-<IssPreview
+<IssLiveCanvas
+  demoId="util-backdrop-blur"
+  poster="backdrop-blur-xl.webp"
+  width={520}
+  height={188}
   alt="Real Iced + ISS render demonstrating backdrop-blur"
-  frames={[{"label": "none", "src": "backdrop-blur-none.webp", "twClass": "backdrop-blur-none", "typedCall": ".backdrop_blur_none()"}, {"label": "sm", "src": "backdrop-blur-sm.webp", "twClass": "backdrop-blur-sm", "typedCall": ".backdrop_blur_sm()"}, {"label": "md", "src": "backdrop-blur-md.webp", "twClass": "backdrop-blur-md", "typedCall": ".backdrop_blur_md()"}, {"label": "xl", "src": "backdrop-blur-xl.webp", "twClass": "backdrop-blur-xl", "typedCall": ".backdrop_blur_xl()"}]}
+  caption="Click blur presets to adjust live frosted-glass backdrop filtering in Iced"
 />
 
 ## Examples

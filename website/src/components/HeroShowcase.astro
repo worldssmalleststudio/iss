@@ -32,8 +32,9 @@ const SECTIONS: SectionSummary[] = [
 
 const HERO_PRESETS = {
   player: {
+    demoId: 'now-playing',
     img: `${base}/renders/hero-now-playing.webp`,
-    alt: 'Real Iced + ISS frosted-glass Now Playing widget rendered by iced_tiny_skia',
+    alt: 'Live Rust Iced + ISS frosted-glass Now Playing widget',
     tw: `<span class="tb">container</span>(player)
     .<span class="tb">tw</span>(<span class="tk">tw!</span>(
         <span class="ts">"w-[324px] p-[18px] rounded-[18px]"</span>,
@@ -54,8 +55,9 @@ const HERO_PRESETS = {
 <span class="tb">container</span>(player).<span class="tb">tw</span>(card)`,
   },
   cmd: {
+    demoId: 'command-bar',
     img: `${base}/renders/hero-command-bar.webp`,
-    alt: 'Real Iced + ISS frosted-glass Command Bar widget rendered by iced_tiny_skia',
+    alt: 'Live Rust Iced + ISS frosted-glass Command Bar widget',
     tw: `<span class="tb">container</span>(palette)
     .<span class="tb">tw</span>(<span class="tk">tw!</span>(
         <span class="ts">"w-[336px] rounded-2xl bg-[#110f1b]/78"</span>,
@@ -72,8 +74,9 @@ const HERO_PRESETS = {
         .<span class="tb">backdrop_blur_xl</span>().<span class="tb">shadow_2xl</span>())`,
   },
   mixer: {
+    demoId: 'audio-mixer',
     img: `${base}/renders/hero-audio-mixer.webp`,
-    alt: 'Real Iced + ISS frosted-glass Audio Mixer widget rendered by iced_tiny_skia',
+    alt: 'Live Rust Iced + ISS frosted-glass Audio Mixer widget',
     tw: `<span class="tb">container</span>(channels)
     .<span class="tb">tw</span>(<span class="tk">tw!</span>(
         <span class="ts">"w-[324px] p-[18px] rounded-[18px]"</span>,
@@ -88,7 +91,9 @@ const HERO_PRESETS = {
     typed: `<span class="tb">container</span>(meter)
     .<span class="tb">tw</span>(<span class="tn">IssStyle</span>::<span class="tb">new</span>()
         .<span class="tb">h_px</span>(<span class="tn">7.0</span>).<span class="tb">rounded_full</span>()
-        .<span class="tb">bg_linear_to_r</span>(<span class="tn">palette</span>::VIOLET_600, <span class="tn">palette</span>::FUCHSIA_200))`,
+        .<span class="tb">bg_linear_to_r</span>()
+        .<span class="tb">from_color</span>(<span class="tn">palette</span>::VIOLET_600)
+        .<span class="tb">to_color</span>(<span class="tn">palette</span>::FUCHSIA_200))`,
   },
 };
 ---
@@ -115,7 +120,12 @@ const HERO_PRESETS = {
     </div>
   </div>
 
-  <div class="iss-studio" id="issHeroStudio" data-presets={JSON.stringify(HERO_PRESETS)}>
+  <div
+    class="iss-studio"
+    id="issHeroStudio"
+    data-presets={JSON.stringify(HERO_PRESETS)}
+    data-base={base}
+  >
     <div class="iss-studio-in">
       <div class="iss-bar">
         <div class="iss-tabs" role="tablist" aria-label="Native Iced widget showcases">
@@ -143,19 +153,29 @@ const HERO_PRESETS = {
         <div class="iss-code-side">
           <pre class="iss-code-pre"><code id="issHeroCode" set:html={HERO_PRESETS.player.tw} /></pre>
         </div>
-        <div class="iss-stage-side">
-          <img
-            id="issHeroImg"
-            src={HERO_PRESETS.player.img}
-            alt={HERO_PRESETS.player.alt}
-            width="920"
-            height="592"
-            loading="eager"
-            decoding="async"
-          />
-          <span class="iss-stage-cap">
+        <div class="iss-stage-side" id="issHeroStage">
+          <div class="iss-stage-frame">
+            <img
+              id="issHeroImg"
+              class="iss-stage-poster"
+              src={HERO_PRESETS.player.img}
+              alt={HERO_PRESETS.player.alt}
+              width="920"
+              height="592"
+              loading="eager"
+              decoding="async"
+            />
+            <canvas
+              id="issHeroCanvas"
+              class="iss-stage-canvas"
+              tabindex="0"
+              aria-label="Live interactive Rust Iced preview canvas"
+            />
+          </div>
+          <span class="iss-stage-cap" id="issHeroBadge">
+            <span class="iss-hero-dot" aria-hidden="true"></span>
             <Icon name="layers" size={12} />
-            <span>Rendered by ISS (iced_tiny_skia)</span>
+            <span id="issHeroBadgeText">Static ISS render</span>
           </span>
         </div>
       </div>
@@ -194,20 +214,41 @@ const HERO_PRESETS = {
 </section>
 
 <script>
+  import { mountIssCanvas, type MountedController } from '../lib/iss-wasm-client';
+
   function initHeroShowcase() {
     const studio = document.getElementById('issHeroStudio');
     if (!studio || studio.dataset.bound === '1') return;
     studio.dataset.bound = '1';
 
     const presets = JSON.parse(studio.dataset.presets || '{}');
+    const baseUrl = studio.dataset.base || '/iss';
     const codeSlot = document.getElementById('issHeroCode');
     const imgSlot = document.getElementById('issHeroImg') as HTMLImageElement | null;
+    const stage = document.getElementById('issHeroStage');
+    const canvas = document.getElementById('issHeroCanvas') as HTMLCanvasElement | null;
+    const badgeText = document.getElementById('issHeroBadgeText');
     const tabs = Array.from(studio.querySelectorAll<HTMLButtonElement>('.iss-tab'));
     const apiBtns = Array.from(studio.querySelectorAll<HTMLButtonElement>('.iss-api-seg button'));
 
     let preset = 'player';
     let api: 'tw' | 'typed' =
       localStorage.getItem('starlight-synced-tabs__api') === 'iss::typed' ? 'typed' : 'tw';
+
+    let controller: MountedController | null = null;
+    if (stage && canvas) {
+      controller = mountIssCanvas({
+        host: stage,
+        canvas,
+        demoId: presets[preset]?.demoId || 'now-playing',
+        logicalWidth: 460,
+        logicalHeight: 296,
+        baseUrl,
+        onHydrated: () => {
+          if (badgeText) badgeText.textContent = 'Live ISS · Interactive';
+        },
+      });
+    }
 
     function render() {
       const p = presets[preset];
@@ -216,6 +257,9 @@ const HERO_PRESETS = {
       if (imgSlot) {
         imgSlot.src = p.img;
         imgSlot.alt = p.alt;
+      }
+      if (controller && p.demoId) {
+        controller.setDemo(p.demoId);
       }
       tabs.forEach((b) => {
         const on = b.dataset.preset === preset;
@@ -534,22 +578,69 @@ const HERO_PRESETS = {
     padding: 0.75rem;
   }
 
-  .iss-stage-side img {
-    display: block;
+  .iss-stage-frame {
+    position: relative;
     width: 100%;
     max-width: 490px;
-    height: auto;
+    aspect-ratio: 460 / 296;
     border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .iss-stage-poster {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transition: opacity 160ms ease;
+  }
+
+  .iss-stage-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    opacity: 0;
+    outline: none;
+    touch-action: pan-y;
+    transition: opacity 160ms ease;
+  }
+
+  .iss-stage-side.is-live .iss-stage-canvas {
+    opacity: 1;
+  }
+
+  .iss-stage-side.is-live .iss-stage-poster {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .iss-stage-cap {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
-    margin-top: 0.35rem;
+    gap: 0.4rem;
+    margin-top: 0.45rem;
     font-family: var(--sl-font-mono);
-    font-size: 0.69rem;
-    color: rgba(226, 222, 238, 0.56);
+    font-size: 0.7rem;
+    color: rgba(226, 222, 238, 0.62);
+  }
+
+  .iss-hero-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: rgba(226, 222, 238, 0.35);
+    transition: background 180ms ease, box-shadow 180ms ease;
+  }
+
+  .iss-stage-side.is-live .iss-hero-dot {
+    background: #34d399;
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+  }
+
+  .iss-stage-side.is-live .iss-stage-cap {
+    color: #a7f3d0;
   }
 
   /* Clean Numbered Utilities Directory Grid */

@@ -34,6 +34,59 @@ ALL_UTILITIES = UTILITIES_A + UTILITIES_B
 WEBSITE_DIR = os.path.join(REPO_ROOT, "website")
 DOCS_CONTENT_DIR = os.path.join(WEBSITE_DIR, "src", "content", "docs")
 
+# Live interactive Rust Iced + ISS WASM canvases for select utility pages.
+LIVE_UTILITY_DEMOS: dict[str, dict[str, object]] = {
+    "cursor": {
+        "demoId": "util-cursor",
+        "poster": "util-cursor.webp",
+        "width": 520,
+        "height": 196,
+        "caption": "Hover each tile to inspect live Iced mouse::Interaction CSS cursors",
+    },
+    "background-color": {
+        "demoId": "util-background-color",
+        "poster": "util-background-color.webp",
+        "width": 520,
+        "height": 196,
+        "caption": "Click swatch pills to switch live ISS background colors in Iced",
+    },
+    "opacity": {
+        "demoId": "util-opacity",
+        "poster": "opacity-100.webp",
+        "width": 520,
+        "height": 188,
+        "caption": "Click pills inside Iced to test live subtree opacity compositing",
+    },
+    "box-shadow": {
+        "demoId": "util-box-shadow",
+        "poster": "shadow-2xl.webp",
+        "width": 520,
+        "height": 188,
+        "caption": "Click presets to toggle live ISS drop shadows in iced_tiny_skia",
+    },
+    "backdrop-filter-blur": {
+        "demoId": "util-backdrop-blur",
+        "poster": "backdrop-blur-xl.webp",
+        "width": 520,
+        "height": 188,
+        "caption": "Click blur presets to adjust live frosted-glass backdrop filtering in Iced",
+    },
+    "scale": {
+        "demoId": "util-scale",
+        "poster": "scale-110.webp",
+        "width": 520,
+        "height": 188,
+        "caption": "Click scale presets to transform the live Iced widget",
+    },
+    "rotate": {
+        "demoId": "util-rotate",
+        "poster": "rotate-6.webp",
+        "width": 520,
+        "height": 188,
+        "caption": "Click angle presets to rotate the live Iced widget",
+    },
+}
+
 # Multi-frame interactive real iced_tiny_skia render sets for 17 key utilities.
 INTERACTIVE_FRAMES: dict[str, list[dict[str, str]]] = {
     "padding": [
@@ -329,7 +382,7 @@ description: Add ISS to a Rust Iced project and style native widgets with compil
 ---
 
 import { Tabs, TabItem, CardGrid, LinkCard } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Style native Iced widgets with compile-time validated Tailwind CSS v4 utility classes or strongly typed Rust builders over one shared style IR.
 
@@ -345,86 +398,130 @@ iss = "0.1.0"
 
 ## 2. Style a Native Iced Widget
 
-Import `TwExt` and call `.tw(...)` directly on native Iced widgets such as `container`, `text`, `button`, `text_input`, `checkbox`, and `scrollable`. Use `row_tw`, `col_tw`, `flex_tw`, or `grid_tw` for multi-child layouts.
+Import `TwExt` and call `.tw(...)` directly on native Iced widgets such as `container`, `text`, `button`, `text_input`, `checkbox`, and `scrollable`. Hover and click **Unlock** below to interact with the live Rust Iced widget compiled to WebAssembly.
 
-<IssPreview
-  src="getting-started-vault-card.webp"
-  alt="Vault card widget with amber Unlock button rendered directly by Iced and ISS"
-  caption="Real Iced widget rendered through iced_tiny_skia"
+<IssLiveCanvas
+  demoId="vault-card"
+  poster="getting-started-vault-card.webp"
+  width={520}
+  height={176}
+  alt="Interactive Vault card widget with Unlock button rendered live by Rust Iced and ISS"
+  caption="Hover and click Unlock to toggle live locked/unlocked state in Rust Iced (iced_tiny_skia)"
 />
 
 <Tabs syncKey="api">
   <TabItem label="tw!()">
 ```rust
-use iced::widget::{button, container, text};
-use iss::{col_tw, row_tw, tw, TwExt};
+use iced::widget::{button, container, text, Space};
+use iss::{box_tw, col_tw, row_tw, tw, TwExt};
 
 #[derive(Clone)]
 enum Message {
-    Unlock,
+    ToggleLock,
 }
 
-fn view<'a>() -> iced::Element<'a, Message> {
+fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
+    let status = if unlocked {
+        row_tw(
+            [
+                box_tw(Space::new(0, 0), tw!("w-2 h-2 rounded-full bg-emerald-400")),
+                text("Keyring unlocked").tw(tw!("text-xs font-medium text-emerald-300")),
+            ],
+            tw!("items-center gap-1.5"),
+        )
+    } else {
+        text("Encrypted keyring locked").tw(tw!("text-xs text-zinc-400"))
+    };
+
+    let action = if unlocked {
+        button(text("Lock").tw(tw!("text-sm font-semibold text-zinc-950")))
+            .on_press(Message::ToggleLock)
+            .tw(tw!("px-4 py-2 bg-emerald-400 hover:bg-emerald-300 active:bg-emerald-500 rounded-lg cursor-pointer"))
+    } else {
+        button(text("Unlock").tw(tw!("text-sm font-semibold text-zinc-950")))
+            .on_press(Message::ToggleLock)
+            .tw(tw!("px-4 py-2 bg-amber-400 hover:bg-amber-300 active:bg-amber-500 rounded-lg cursor-pointer"))
+    };
+
     container(row_tw(
         [
-            col_tw(
-                [
-                    text("Vault").tw(tw!("text-base font-bold text-white")),
-                    text("Encrypted keyring locked").tw(tw!("text-xs text-zinc-400")),
-                ],
-                tw!("gap-0.5"),
-            ),
-            button(text("Unlock").tw(tw!("text-sm font-semibold text-zinc-950")))
-                .on_press(Message::Unlock)
-                .tw(tw!("px-4 py-2 bg-amber-400 hover:bg-amber-300 rounded-lg")),
+            col_tw([text("Vault").tw(tw!("text-base font-bold text-white")), status], tw!("gap-0.5")),
+            action,
         ],
         tw!("w-full items-center justify-between gap-3"),
     ))
-    .tw(tw!(
-        "w-full p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg"
-    ))
+    .tw(if unlocked {
+        tw!("w-[400px] p-5 bg-zinc-900 border border-emerald-500/40 rounded-2xl shadow-xl")
+    } else {
+        tw!("w-[400px] p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-xl")
+    })
 }
 ```
   </TabItem>
   <TabItem label="iss::typed">
 ```rust
-use iced::widget::{button, container, text};
+use iced::widget::{button, container, text, Space};
 use iss::typed::*;
 
 #[derive(Clone)]
 enum Message {
-    Unlock,
+    ToggleLock,
 }
 
-fn view<'a>() -> iced::Element<'a, Message> {
+fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let card = IssStyle::new()
-        .w_full()
+        .w_px(400.0)
         .p(5)
         .bg(palette::ZINC_900)
         .border()
-        .border_color(palette::ZINC_800)
+        .border_color(if unlocked { palette::EMERALD_500.alpha(0.4) } else { palette::ZINC_800 })
         .rounded_2xl()
-        .shadow_lg();
+        .shadow_xl();
 
-    let unlock = IssStyle::new()
-        .px(4)
-        .py(2)
-        .bg(palette::AMBER_400)
-        .hover(|s| s.bg(palette::AMBER_300))
-        .rounded_lg();
+    let btn_style = if unlocked {
+        IssStyle::new()
+            .px(4)
+            .py(2)
+            .bg(palette::EMERALD_400)
+            .hover(|s| s.bg(palette::EMERALD_300))
+            .active(|s| s.bg(palette::EMERALD_500))
+            .rounded_lg()
+            .cursor_pointer()
+    } else {
+        IssStyle::new()
+            .px(4)
+            .py(2)
+            .bg(palette::AMBER_400)
+            .hover(|s| s.bg(palette::AMBER_300))
+            .active(|s| s.bg(palette::AMBER_500))
+            .rounded_lg()
+            .cursor_pointer()
+    };
+
+    let status = if unlocked {
+        row_tw(
+            [
+                box_tw(Space::new(0, 0), IssStyle::new().w(2).h(2).rounded_full().bg(palette::EMERALD_400)),
+                text("Keyring unlocked").tw(IssStyle::new().text_xs().font_medium().text_color(palette::EMERALD_300)),
+            ],
+            IssStyle::new().items_center().gap(1.5),
+        )
+    } else {
+        text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(palette::ZINC_400))
+    };
 
     container(row_tw(
         [
             col_tw(
                 [
                     text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(palette::WHITE)),
-                    text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(palette::ZINC_400)),
+                    status,
                 ],
                 IssStyle::new().gap(0.5),
             ),
-            button(text("Unlock").tw(IssStyle::new().text_sm().font_semibold().text_color(palette::ZINC_950)))
-                .on_press(Message::Unlock)
-                .tw(unlock),
+            button(text(if unlocked { "Lock" } else { "Unlock" }).tw(IssStyle::new().text_sm().font_semibold().text_color(palette::ZINC_950)))
+                .on_press(Message::ToggleLock)
+                .tw(btn_style),
         ],
         IssStyle::new().w_full().items_center().justify_between().gap(3),
     ))
@@ -482,8 +579,18 @@ description: Attach Tailwind CSS v4 styles directly to native Iced button, text,
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 `TwExt` attaches ISS styles directly onto native Iced widgets with zero redundant wrapper layers on the fast path, while layout helpers power multi-child CSS Flexbox, Grid, and selector propagation.
+
+<IssLiveCanvas
+  demoId="guide-native-tw"
+  poster="util-accent-color.webp"
+  width={520}
+  height={184}
+  alt="Live interactive native Iced text_input, button, and checkbox styled with .tw()"
+  caption="Type in the input, toggle the checkbox, and click Save directly inside Rust Iced"
+/>
 
 ## Native Widgets Supporting `.tw(...)`
 
@@ -888,14 +995,17 @@ description: Interactive states, named group/<name> and peer/<name>, nth-* struc
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 ISS implements Tailwind CSS v4's full selector engine in Iced: interactive states, named `group` and `peer` combinators, structural child selectors, rendered pseudo-elements, ARIA/data attributes, RTL flipping, and media preferences.
 
-<IssPreview
-  src="concepts-hover-focus.webp"
-  alt="Default, hover, focus, and active states rendered natively by Iced and ISS"
-  caption="Real ISS interactive states rendered through iced_tiny_skia"
+<IssLiveCanvas
+  demoId="concepts-states"
+  poster="concepts-hover-focus.webp"
+  width={520}
+  height={184}
+  alt="Live interactive Rust Iced controls demonstrating hover:, active:, focus:, group-hover:, and disabled:"
+  caption="Hover, press, and click controls below to trigger live ISS state variants in Rust Iced"
 />
 
 ## Interactive & Form States
@@ -1074,14 +1184,17 @@ description: Global dark mode with IssViewport::with_theme plus nested dark_scop
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 ISS supports both global viewport dark mode and arbitrarily nested dark/light subtrees (such as a dark preview card inside a light window) with zero style recompilation.
 
-<IssPreview
-  src="concepts-dark-mode.webp"
-  alt="Identical ISS card rendered inside light_scope and dark_scope subtrees"
-  caption="Same bg-white dark:bg-[#1b1828] card resolved inside light_scope and dark_scope"
+<IssLiveCanvas
+  demoId="concepts-dark-mode"
+  poster="concepts-dark-mode.webp"
+  width={520}
+  height={200}
+  alt="Live interactive Rust Iced card toggling dark_scope and light_scope at runtime"
+  caption="Click Switch to Light / Switch to Dark to toggle live dark_scope resolution inside Rust Iced"
 />
 
 ## 1. Global Dark Mode via `IssViewport`
@@ -1172,14 +1285,17 @@ description: Define @theme design tokens with theme!() or IssTheme, propagate li
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Define live design tokens with `IssTheme` or Tailwind CSS v4 `@theme` syntax via `theme!()`, then swap themes at runtime with `theme_provider` without recompiling or re-parsing utilities.
 
-<IssPreview
-  src="concepts-theme-vars.webp"
-  alt="Iced widget styled with @theme custom properties --color-brand, --color-orchid, and --radius-card"
-  caption="Live @theme tokens resolved through theme_provider in iced_tiny_skia"
+<IssLiveCanvas
+  demoId="concepts-theme-vars"
+  poster="concepts-theme-vars.webp"
+  width={520}
+  height={168}
+  alt="Live Rust Iced card mutating IssTheme @theme variables via Violet, Rose, and Emerald swatches"
+  caption="Click Violet, Rose, or Emerald to mutate live IssTheme @theme tokens at runtime"
 />
 
 ## Supported `@theme` Namespaces
@@ -1308,9 +1424,23 @@ Every utility page below includes a real `iced_tiny_skia` render, compile-time `
 
         title_txt = u["title"]
         alt_txt = f"Real Iced + ISS render demonstrating {title_txt}"
-        cap_txt = f"Real Iced preview for {title_txt}"
-        # Build <IssPreview /> block (interactive multi-frame OR single real ISS render)
-        if slug in INTERACTIVE_FRAMES:
+        cap_txt = f"Static Iced preview for {title_txt}"
+        # Build live WASM canvas OR static <IssPreview /> block
+        if slug in LIVE_UTILITY_DEMOS:
+            spec = LIVE_UTILITY_DEMOS[slug]
+            preview_import = "import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';"
+            preview_block = (
+                f"<IssLiveCanvas\n"
+                f"  demoId={yaml_str(str(spec['demoId']))}\n"
+                f"  poster={yaml_str(str(spec['poster']))}\n"
+                f"  width={{{spec['width']}}}\n"
+                f"  height={{{spec['height']}}}\n"
+                f"  alt={yaml_str(alt_txt)}\n"
+                f"  caption={yaml_str(str(spec['caption']))}\n"
+                f"/>"
+            )
+        elif slug in INTERACTIVE_FRAMES:
+            preview_import = "import IssPreview from '../../../components/IssPreview.astro';"
             frames_json = json.dumps(INTERACTIVE_FRAMES[slug], ensure_ascii=False)
             preview_block = (
                 f"<IssPreview\n"
@@ -1319,6 +1449,7 @@ Every utility page below includes a real `iced_tiny_skia` render, compile-time `
                 f"/>"
             )
         else:
+            preview_import = "import IssPreview from '../../../components/IssPreview.astro';"
             preview_block = (
                 f"<IssPreview\n"
                 f"  src={yaml_str(f'util-{slug}.webp')}\n"
@@ -1357,7 +1488,7 @@ description: {yaml_str(u['summary'])}
 ---
 
 import {{ Tabs, TabItem }} from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+{preview_import}
 
 {strip_em_dashes(u['summary'])}
 

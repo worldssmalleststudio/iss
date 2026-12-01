@@ -4,7 +4,7 @@ description: "Utilities for controlling the solid background fill color with ful
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Utilities for controlling the solid background fill color with full Tailwind palette, /alpha, arbitrary hex, and @theme support.
 
@@ -13,10 +13,13 @@ Utilities for controlling the solid background fill color with full Tailwind pal
   <a class="iss-pill" href="https://tailwindcss.com/docs/background-color" target="_blank" rel="noopener noreferrer">Tailwind v4 Spec</a>
 </div>
 
-<IssPreview
-  src="util-background-color.webp"
+<IssLiveCanvas
+  demoId="util-background-color"
+  poster="util-background-color.webp"
+  width={520}
+  height={196}
   alt="Real Iced + ISS render demonstrating background-color"
-  caption="Real Iced preview for background-color"
+  caption="Click swatch pills to switch live ISS background colors in Iced"
 />
 
 ## Examples

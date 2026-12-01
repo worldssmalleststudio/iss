@@ -4,7 +4,7 @@ description: Add ISS to a Rust Iced project and style native widgets with compil
 ---
 
 import { Tabs, TabItem, CardGrid, LinkCard } from '@astrojs/starlight/components';
-import IssPreview from '../../../components/IssPreview.astro';
+import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
 Style native Iced widgets with compile-time validated Tailwind CSS v4 utility classes or strongly typed Rust builders over one shared style IR.
 
@@ -20,86 +20,130 @@ iss = "0.1.0"
 
 ## 2. Style a Native Iced Widget
 
-Import `TwExt` and call `.tw(...)` directly on native Iced widgets such as `container`, `text`, `button`, `text_input`, `checkbox`, and `scrollable`. Use `row_tw`, `col_tw`, `flex_tw`, or `grid_tw` for multi-child layouts.
+Import `TwExt` and call `.tw(...)` directly on native Iced widgets such as `container`, `text`, `button`, `text_input`, `checkbox`, and `scrollable`. Hover and click **Unlock** below to interact with the live Rust Iced widget compiled to WebAssembly.
 
-<IssPreview
-  src="getting-started-vault-card.webp"
-  alt="Vault card widget with amber Unlock button rendered directly by Iced and ISS"
-  caption="Real Iced widget rendered through iced_tiny_skia"
+<IssLiveCanvas
+  demoId="vault-card"
+  poster="getting-started-vault-card.webp"
+  width={520}
+  height={176}
+  alt="Interactive Vault card widget with Unlock button rendered live by Rust Iced and ISS"
+  caption="Hover and click Unlock to toggle live locked/unlocked state in Rust Iced (iced_tiny_skia)"
 />
 
 <Tabs syncKey="api">
   <TabItem label="tw!()">
 ```rust
-use iced::widget::{button, container, text};
-use iss::{col_tw, row_tw, tw, TwExt};
+use iced::widget::{button, container, text, Space};
+use iss::{box_tw, col_tw, row_tw, tw, TwExt};
 
 #[derive(Clone)]
 enum Message {
-    Unlock,
+    ToggleLock,
 }
 
-fn view<'a>() -> iced::Element<'a, Message> {
+fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
+    let status = if unlocked {
+        row_tw(
+            [
+                box_tw(Space::new(0, 0), tw!("w-2 h-2 rounded-full bg-emerald-400")),
+                text("Keyring unlocked").tw(tw!("text-xs font-medium text-emerald-300")),
+            ],
+            tw!("items-center gap-1.5"),
+        )
+    } else {
+        text("Encrypted keyring locked").tw(tw!("text-xs text-zinc-400"))
+    };
+
+    let action = if unlocked {
+        button(text("Lock").tw(tw!("text-sm font-semibold text-zinc-950")))
+            .on_press(Message::ToggleLock)
+            .tw(tw!("px-4 py-2 bg-emerald-400 hover:bg-emerald-300 active:bg-emerald-500 rounded-lg cursor-pointer"))
+    } else {
+        button(text("Unlock").tw(tw!("text-sm font-semibold text-zinc-950")))
+            .on_press(Message::ToggleLock)
+            .tw(tw!("px-4 py-2 bg-amber-400 hover:bg-amber-300 active:bg-amber-500 rounded-lg cursor-pointer"))
+    };
+
     container(row_tw(
         [
-            col_tw(
-                [
-                    text("Vault").tw(tw!("text-base font-bold text-white")),
-                    text("Encrypted keyring locked").tw(tw!("text-xs text-zinc-400")),
-                ],
-                tw!("gap-0.5"),
-            ),
-            button(text("Unlock").tw(tw!("text-sm font-semibold text-zinc-950")))
-                .on_press(Message::Unlock)
-                .tw(tw!("px-4 py-2 bg-amber-400 hover:bg-amber-300 rounded-lg")),
+            col_tw([text("Vault").tw(tw!("text-base font-bold text-white")), status], tw!("gap-0.5")),
+            action,
         ],
         tw!("w-full items-center justify-between gap-3"),
     ))
-    .tw(tw!(
-        "w-full p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg"
-    ))
+    .tw(if unlocked {
+        tw!("w-[400px] p-5 bg-zinc-900 border border-emerald-500/40 rounded-2xl shadow-xl")
+    } else {
+        tw!("w-[400px] p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-xl")
+    })
 }
 ```
   </TabItem>
   <TabItem label="iss::typed">
 ```rust
-use iced::widget::{button, container, text};
+use iced::widget::{button, container, text, Space};
 use iss::typed::*;
 
 #[derive(Clone)]
 enum Message {
-    Unlock,
+    ToggleLock,
 }
 
-fn view<'a>() -> iced::Element<'a, Message> {
+fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let card = IssStyle::new()
-        .w_full()
+        .w_px(400.0)
         .p(5)
         .bg(palette::ZINC_900)
         .border()
-        .border_color(palette::ZINC_800)
+        .border_color(if unlocked { palette::EMERALD_500.alpha(0.4) } else { palette::ZINC_800 })
         .rounded_2xl()
-        .shadow_lg();
+        .shadow_xl();
 
-    let unlock = IssStyle::new()
-        .px(4)
-        .py(2)
-        .bg(palette::AMBER_400)
-        .hover(|s| s.bg(palette::AMBER_300))
-        .rounded_lg();
+    let btn_style = if unlocked {
+        IssStyle::new()
+            .px(4)
+            .py(2)
+            .bg(palette::EMERALD_400)
+            .hover(|s| s.bg(palette::EMERALD_300))
+            .active(|s| s.bg(palette::EMERALD_500))
+            .rounded_lg()
+            .cursor_pointer()
+    } else {
+        IssStyle::new()
+            .px(4)
+            .py(2)
+            .bg(palette::AMBER_400)
+            .hover(|s| s.bg(palette::AMBER_300))
+            .active(|s| s.bg(palette::AMBER_500))
+            .rounded_lg()
+            .cursor_pointer()
+    };
+
+    let status = if unlocked {
+        row_tw(
+            [
+                box_tw(Space::new(0, 0), IssStyle::new().w(2).h(2).rounded_full().bg(palette::EMERALD_400)),
+                text("Keyring unlocked").tw(IssStyle::new().text_xs().font_medium().text_color(palette::EMERALD_300)),
+            ],
+            IssStyle::new().items_center().gap(1.5),
+        )
+    } else {
+        text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(palette::ZINC_400))
+    };
 
     container(row_tw(
         [
             col_tw(
                 [
                     text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(palette::WHITE)),
-                    text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(palette::ZINC_400)),
+                    status,
                 ],
                 IssStyle::new().gap(0.5),
             ),
-            button(text("Unlock").tw(IssStyle::new().text_sm().font_semibold().text_color(palette::ZINC_950)))
-                .on_press(Message::Unlock)
-                .tw(unlock),
+            button(text(if unlocked { "Lock" } else { "Unlock" }).tw(IssStyle::new().text_sm().font_semibold().text_color(palette::ZINC_950)))
+                .on_press(Message::ToggleLock)
+                .tw(btn_style),
         ],
         IssStyle::new().w_full().items_center().justify_between().gap(3),
     ))

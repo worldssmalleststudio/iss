@@ -68,6 +68,8 @@ def verify_docs() -> None:
         os.path.join(DOCS_DIR, "sitemap-index.xml"),
         os.path.join(DOCS_DIR, "pagefind"),
         os.path.join(DOCS_DIR, "assets", "og-card.png"),
+        os.path.join(DOCS_DIR, "wasm", "iss_web_preview.js"),
+        os.path.join(DOCS_DIR, "wasm", "iss_web_preview_bg.wasm"),
     ]
     for path in required:
         if not os.path.exists(path):
