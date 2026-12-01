@@ -715,5 +715,45 @@ mod pixel_regression {
             4,
             "IssNativeContainer preserves base bg",
         );
+
+        // 10. `rounded-2xl overflow-hidden` MUST clip flush square children (both native `Button::tw`
+        //     top bars like Command Bar's `theme  CYCLE` and solid child `box_tw`) strictly inside
+        //     the parent's rounded-rect arc with ZERO corner bleed (both Active and Hovered!).
+        #[allow(dead_code)]
+        #[derive(Clone)]
+        enum ClipMsg {
+            Click,
+        }
+        let make_cmd_card = || -> Element<'static, ClipMsg, iced::Theme, iced_tiny_skia::Renderer> {
+            let top_bar = button(text("theme").size(12))
+                .on_press(ClipMsg::Click)
+                .tw(tw!("w-full h-[36px] bg-white/30 hover:bg-white/60 border-b border-white/20 cursor-pointer"));
+            let bottom_fill = box_tw(
+                text("").size(12),
+                tw!("w-full h-[44px] bg-rose-500"),
+            );
+            col_tw(
+                [top_bar, bottom_fill],
+                tw!("w-[200px] rounded-2xl overflow-hidden bg-zinc-900 border border-white/15"),
+            )
+        };
+        let (buf_clip_act, b_clip_act) = render_widget(
+            make_cmd_card(),
+            220,
+            100,
+            mouse::Cursor::Unavailable,
+            &[],
+        );
+        assert_corners_are_canvas(&buf_clip_act, 220, b_clip_act, "rounded-2xl overflow-hidden Active");
+        let (buf_clip_hov, b_clip_hov) = render_widget(
+            make_cmd_card(),
+            220,
+            100,
+            mouse::Cursor::Available(Point::new(100.0, 18.0)),
+            &[Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(100.0, 18.0),
+            })],
+        );
+        assert_corners_are_canvas(&buf_clip_hov, 220, b_clip_hov, "rounded-2xl overflow-hidden Hovered top bar");
     }
 }

@@ -472,7 +472,6 @@ where
     } else {
         [4.0; 4]
     };
-    let radius = corners_to_radius(radius_arr);
     let base_opacity = style.opacity();
     let text_color = style.text_color().map(to_iced_color);
     let size = match style.effective_width() {
@@ -570,11 +569,17 @@ where
                         scale_alpha(if checked { eff_accent } else { border_color })
                     });
                 let eff_bw = er.uniform_border_width().unwrap_or(bw);
-                let eff_rad = if er.has_border_radius() {
-                    corners_to_radius(er.resolved_border_radius())
+                let mut eff_rad_arr = if er.has_border_radius() {
+                    er.resolved_border_radius()
                 } else {
-                    radius
+                    radius_arr
                 };
+                if let Some(clamped) = crate::decorators::current_child_clamp_radius() {
+                    for i in 0..4 {
+                        eff_rad_arr[i] = eff_rad_arr[i].max(clamped[i]);
+                    }
+                }
+                let eff_rad = corners_to_radius(eff_rad_arr);
                 let eff_tc = er
                     .resolved_text_color(None)
                     .map(to_iced_color)
@@ -662,9 +667,14 @@ where
                         .map(to_iced_color)
                         .unwrap_or_else(|| if checked { eff_accent } else { border_color }),
                 );
-                let eff_rad = corners_to_radius(
-                    state_opt.map_or(radius_arr, |s| s.resolve_border_radius(radius_arr)),
-                );
+                let mut eff_rad_arr =
+                    state_opt.map_or(radius_arr, |s| s.resolve_border_radius(radius_arr));
+                if let Some(clamped) = crate::decorators::current_child_clamp_radius() {
+                    for i in 0..4 {
+                        eff_rad_arr[i] = eff_rad_arr[i].max(clamped[i]);
+                    }
+                }
+                let eff_rad = corners_to_radius(eff_rad_arr);
                 let eff_tc = state_opt
                     .and_then(|s| s.text_color)
                     .map(to_iced_color)

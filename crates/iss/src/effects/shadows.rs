@@ -78,8 +78,6 @@ pub(super) struct EffectsScratch {
     #[cfg(feature = "tiny-skia")]
     pub(super) pm_bytes: Vec<u8>,
     #[cfg(feature = "tiny-skia")]
-    pub(super) crop_bgra: Vec<u8>,
-    #[cfg(feature = "tiny-skia")]
     pub(super) backdrop_pool: Vec<Vec<u8>>,
     #[cfg(feature = "tiny-skia")]
     pub(super) clip_mask_cache: Vec<tiny_skia::Mask>,
@@ -135,6 +133,90 @@ impl EffectsScratch {
             self.backdrop_pool.push(pm.take());
         }
     }
+}
+
+#[cfg(feature = "tiny-skia")]
+thread_local! {
+    /// Pool of offscreen `iced_tiny_skia::Renderer` instances so their internal `swash` font
+    /// glyph cache and `raster` image cache stay warm across frames instead of re-rasterizing
+    /// every glyph from scratch on every hover/interaction.
+    static OFFSCREEN_RENDERER_POOL: std::cell::RefCell<Vec<iced_tiny_skia::Renderer>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Acquires a cleared offscreen `iced_tiny_skia::Renderer` matching `(default_font, default_size)`
+/// from the thread-local pool, or allocates a fresh one if none match.
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn take_offscreen_renderer(
+    default_font: iced::Font,
+    default_size: iced::Pixels,
+) -> iced_tiny_skia::Renderer {
+    use iced::advanced::renderer::Renderer as _;
+    use iced::advanced::text::Renderer as TextRenderer;
+
+    OFFSCREEN_RENDERER_POOL.with(|pool| {
+        let mut p = pool.borrow_mut();
+        if let Some(pos) = p
+            .iter()
+            .position(|r| r.default_font() == default_font && r.default_size() == default_size)
+        {
+            let mut r = p.remove(pos);
+            r.clear();
+            return r;
+        }
+        iced_tiny_skia::Renderer::new(default_font, default_size)
+    })
+}
+
+/// RAII guard for a pooled offscreen `iced_tiny_skia::Renderer`. Automatically clears and returns
+/// the renderer to the thread-local pool on drop so its `swash` glyph cache and `raster` cache
+/// stay warm across frames and early returns never leak.
+#[cfg(feature = "tiny-skia")]
+pub(crate) struct PooledRenderer(Option<iced_tiny_skia::Renderer>);
+
+#[cfg(feature = "tiny-skia")]
+impl PooledRenderer {
+    pub(crate) fn acquire(default_font: iced::Font, default_size: iced::Pixels) -> Self {
+        Self(Some(take_offscreen_renderer(default_font, default_size)))
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+impl std::ops::Deref for PooledRenderer {
+    type Target = iced_tiny_skia::Renderer;
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("pooled renderer present")
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+impl std::ops::DerefMut for PooledRenderer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().expect("pooled renderer present")
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+impl Drop for PooledRenderer {
+    fn drop(&mut self) {
+        if let Some(r) = self.0.take() {
+            recycle_offscreen_renderer(r);
+        }
+    }
+}
+
+/// Clears and returns an offscreen `iced_tiny_skia::Renderer` to the thread-local pool (max 6).
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn recycle_offscreen_renderer(mut r: iced_tiny_skia::Renderer) {
+    use iced::advanced::renderer::Renderer as _;
+
+    r.clear();
+    OFFSCREEN_RENDERER_POOL.with(|pool| {
+        let mut p = pool.borrow_mut();
+        if p.len() < 6 {
+            p.push(r);
+        }
+    });
 }
 
 #[inline]

@@ -13,6 +13,55 @@ export class PreviewApp {
         wasm.__wbg_previewapp_free(ptr, 0);
     }
     /**
+     * Returns the CSS cursor name from the most recent rendered/checked frame.
+     * @returns {string}
+     */
+    cursor() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.previewapp_cursor(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export3(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    dirty_h() {
+        const ret = wasm.previewapp_dirty_h(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    dirty_w() {
+        const ret = wasm.previewapp_dirty_w(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Dirty physical sub-rectangle written by the last `render_frame()` call.
+     * @returns {number}
+     */
+    dirty_x() {
+        const ret = wasm.previewapp_dirty_x(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    dirty_y() {
+        const ret = wasm.previewapp_dirty_y(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * @returns {boolean}
      */
     is_dirty() {
@@ -26,38 +75,24 @@ export class PreviewApp {
      * @param {boolean} shift
      * @param {boolean} alt
      * @param {boolean} meta
-     * @returns {string}
      */
     key_down(key_name, text, ctrl, shift, alt, meta) {
-        let deferred7_0;
-        let deferred7_1;
+        const val3 = +ctrl;
+        const val4 = +shift;
+        const val5 = +alt;
+        const val6 = +meta;
+        let ptr0, len0, ptr1, len1;
         try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            const val3 = +ctrl;
-            const val4 = +shift;
-            const val5 = +alt;
-            const val6 = +meta;
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(key_name, wasm.__wbindgen_export2, wasm.__wbindgen_export4);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passStringToWasm0(text, wasm.__wbindgen_export2, wasm.__wbindgen_export4);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_export3(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_export3(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            wasm.previewapp_key_down(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4, val5, val6);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            deferred7_0 = r0;
-            deferred7_1 = r1;
-            return getStringFromWasm0(r0, r1);
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-            wasm.__wbindgen_export3(deferred7_0, deferred7_1, 1);
+            ptr0 = passStringToWasm0(key_name, wasm.__wbindgen_export2, wasm.__wbindgen_export4);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(text, wasm.__wbindgen_export2, wasm.__wbindgen_export4);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_export3(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_export3(ptr0, len0 * 1, 1); }
+            throw e;
         }
+        wasm.previewapp_key_down(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4, val5, val6);
     }
     /**
      * @returns {boolean}
@@ -113,102 +148,37 @@ export class PreviewApp {
      * @param {number} x
      * @param {number} y
      * @param {number} button
-     * @returns {string}
      */
     pointer_down(x, y, button) {
-        let deferred1_0;
-        let deferred1_1;
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            wasm.previewapp_pointer_down(retptr, this.__wbg_ptr, x, y, button);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            deferred1_0 = r0;
-            deferred1_1 = r1;
-            return getStringFromWasm0(r0, r1);
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-            wasm.__wbindgen_export3(deferred1_0, deferred1_1, 1);
-        }
+        wasm.previewapp_pointer_down(this.__wbg_ptr, x, y, button);
     }
-    /**
-     * @returns {string}
-     */
     pointer_leave() {
-        let deferred1_0;
-        let deferred1_1;
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            wasm.previewapp_pointer_leave(retptr, this.__wbg_ptr);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            deferred1_0 = r0;
-            deferred1_1 = r1;
-            return getStringFromWasm0(r0, r1);
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-            wasm.__wbindgen_export3(deferred1_0, deferred1_1, 1);
-        }
+        wasm.previewapp_pointer_leave(this.__wbg_ptr);
     }
     /**
      * @param {number} x
      * @param {number} y
-     * @returns {string}
      */
     pointer_move(x, y) {
-        let deferred1_0;
-        let deferred1_1;
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            wasm.previewapp_pointer_move(retptr, this.__wbg_ptr, x, y);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            deferred1_0 = r0;
-            deferred1_1 = r1;
-            return getStringFromWasm0(r0, r1);
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-            wasm.__wbindgen_export3(deferred1_0, deferred1_1, 1);
-        }
+        wasm.previewapp_pointer_move(this.__wbg_ptr, x, y);
     }
     /**
      * @param {number} x
      * @param {number} y
      * @param {number} button
-     * @returns {string}
      */
     pointer_up(x, y, button) {
-        let deferred1_0;
-        let deferred1_1;
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            wasm.previewapp_pointer_up(retptr, this.__wbg_ptr, x, y, button);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            deferred1_0 = r0;
-            deferred1_1 = r1;
-            return getStringFromWasm0(r0, r1);
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-            wasm.__wbindgen_export3(deferred1_0, deferred1_1, 1);
-        }
+        wasm.previewapp_pointer_up(this.__wbg_ptr, x, y, button);
     }
     /**
-     * Renders the current Iced + ISS frame into RGBA8 bytes ready for `ImageData`.
-     * @returns {Uint8Array}
+     * Renders into the persistent `rgba_buf` ONLY if hovered bounds, cursor, widget state, or
+     * drawn primitives actually changed since the previous paint. Returns `true` if new pixels
+     * were written and JS should blit `rgba_ptr()`/`rgba_len()` via `putImageData`.
+     * @returns {boolean}
      */
-    render_rgba() {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            wasm.previewapp_render_rgba(retptr, this.__wbg_ptr);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var v1 = getArrayU8FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export3(r0, r1 * 1, 1);
-            return v1;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
+    render_frame() {
+        const ret = wasm.previewapp_render_frame(this.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * Resizes the logical viewport and physical backing buffer.
@@ -218,6 +188,22 @@ export class PreviewApp {
      */
     resize(logical_width, logical_height, dpr) {
         wasm.previewapp_resize(this.__wbg_ptr, logical_width, logical_height, dpr);
+    }
+    /**
+     * Byte length of the persistent RGBA8 buffer (`physical_width * physical_height * 4`).
+     * @returns {number}
+     */
+    rgba_len() {
+        const ret = wasm.previewapp_rgba_len(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Pointer to the persistent RGBA8 buffer in WASM linear memory (zero-copy view in JS).
+     * @returns {number}
+     */
+    rgba_ptr() {
+        const ret = wasm.previewapp_rgba_ptr(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * Switches the active demo on this canvas (e.g. Hero tab switch).
@@ -321,11 +307,6 @@ function addToExternrefTable0(obj) {
     const idx = wasm.__wbindgen_export();
     wasm.__wbindgen_externrefs.set(idx, obj);
     return idx;
-}
-
-function getArrayU8FromWasm0(ptr, len) {
-    ptr = ptr >>> 0;
-    return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
 }
 
 let cachedDataViewMemory0 = null;

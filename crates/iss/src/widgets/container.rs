@@ -672,11 +672,14 @@ where
 {
     // Ultra-fast single-check path for plain `FeatureFlags::NONE` static boxes:
     // skips selector checks, hidden/sr-only checks, cold layout lookups, and hover scans.
+    // Note: multi-layer/large shadows (`shadow-lg/xl/2xl`) route through `IssBox` so they hit
+    // `SHADOW_CACHE` instead of `iced_tiny_skia`'s uncached per-frame `quad.shadow` blur.
     if style.features().is_none()
         && style.variants().is_empty()
         && forced_state.is_empty()
         && !force_iss_box
         && !skip_user_padding
+        && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
     {
         return build_hot_native_container(content, style, content_is_layout_delegate);
     }
@@ -752,7 +755,12 @@ where
         None
     };
 
-    if !force_iss_box && !skip_user_padding && eff_features.is_none() && hover_state.is_none() {
+    if !force_iss_box
+        && !skip_user_padding
+        && eff_features.is_none()
+        && hover_state.is_none()
+        && !crate::effects::needs_custom_outer_shadow(style.shadow(), style.cold_effects())
+    {
         return apply_native_container_fast(
             Container::new(content),
             style,

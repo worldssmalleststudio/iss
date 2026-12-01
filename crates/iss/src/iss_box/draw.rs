@@ -803,7 +803,13 @@ where
                     });
                     if skip_layer_for_backdrop {
                         draw_content(renderer, &clip_bounds);
-                    } else {
+                    } else if !crate::effects::draw_subtree_rounded_clip(
+                        renderer,
+                        inner_bounds,
+                        inner_radius,
+                        clip_bounds,
+                        |r, vp| draw_content(r, vp),
+                    ) {
                         renderer.with_layer(clip_bounds, |renderer| {
                             draw_content(renderer, &clip_bounds);
                         });

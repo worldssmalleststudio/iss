@@ -1,5 +1,9 @@
+export interface IssWasmInitOutput {
+  memory: WebAssembly.Memory;
+}
+
 export interface IssWasmModule {
-  default: (input?: string | URL | Request) => Promise<unknown>;
+  default: (input?: string | URL | Request) => Promise<IssWasmInitOutput>;
   load_font: (bytes: Uint8Array) => void;
   PreviewApp: new (
     demoId: string,
@@ -16,10 +20,17 @@ export interface IssPreviewInstance {
   physical_height(): number;
   is_dirty(): boolean;
   needs_tick(): boolean;
-  pointer_move(x: number, y: number): string;
-  pointer_down(x: number, y: number, button: number): string;
-  pointer_up(x: number, y: number, button: number): string;
-  pointer_leave(): string;
+  cursor(): string;
+  rgba_ptr(): number;
+  rgba_len(): number;
+  dirty_x(): number;
+  dirty_y(): number;
+  dirty_w(): number;
+  dirty_h(): number;
+  pointer_move(x: number, y: number): void;
+  pointer_down(x: number, y: number, button: number): void;
+  pointer_up(x: number, y: number, button: number): void;
+  pointer_leave(): void;
   key_down(
     key: string,
     text: string,
@@ -27,10 +38,15 @@ export interface IssPreviewInstance {
     shift: boolean,
     alt: boolean,
     meta: boolean,
-  ): string;
+  ): void;
   tick(dtMs: number): boolean;
-  render_rgba(): Uint8Array;
+  render_frame(): boolean;
   free(): void;
+}
+
+interface LoadedWasm {
+  mod: IssWasmModule;
+  memory: WebAssembly.Memory;
 }
 
 const FONT_FILES = [
@@ -41,16 +57,16 @@ const FONT_FILES = [
   'LiberationMono-Regular.ttf',
 ];
 
-let wasmPromise: Promise<IssWasmModule> | null = null;
+let wasmPromise: Promise<LoadedWasm> | null = null;
 
-export function loadIssWasm(baseUrl: string): Promise<IssWasmModule> {
+export function loadIssWasm(baseUrl: string): Promise<LoadedWasm> {
   if (wasmPromise) return wasmPromise;
   const cleanBase = baseUrl.replace(/\/$/, '');
   wasmPromise = (async () => {
     const jsUrl = `${cleanBase}/wasm/iss_web_preview.js`;
     const wasmUrl = `${cleanBase}/wasm/iss_web_preview_bg.wasm`;
     const mod = (await import(/* @vite-ignore */ jsUrl)) as IssWasmModule;
-    const [, fontBufs] = await Promise.all([
+    const [initOut, fontBufs] = await Promise.all([
       mod.default(wasmUrl),
       Promise.all(
         FONT_FILES.map(async (f) => {
@@ -63,7 +79,7 @@ export function loadIssWasm(baseUrl: string): Promise<IssWasmModule> {
     for (const buf of fontBufs) {
       mod.load_font(buf);
     }
-    return mod;
+    return { mod, memory: initOut.memory };
   })();
   return wasmPromise;
 }
@@ -87,49 +103,112 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   const { host, canvas, logicalWidth, logicalHeight, baseUrl, onHydrated } = opts;
   let currentDemo = opts.demoId;
   let app: IssPreviewInstance | null = null;
+  let memory: WebAssembly.Memory | null = null;
   let ctx: CanvasRenderingContext2D | null = null;
+  let imgData: ImageData | null = null;
   let visible = false;
   let destroyed = false;
   let hydrating = false;
-  let rafId = 0;
+  let tickRafId = 0;
+  let moveRafId = 0;
+  let pendingMove: [number, number] | null = null;
   let lastTickTs = 0;
 
-  function drawFrame() {
-    if (!app || !ctx || destroyed) return;
-    const pw = app.physical_width();
-    const ph = app.physical_height();
-    if (canvas.width !== pw || canvas.height !== ph) {
-      canvas.width = pw;
-      canvas.height = ph;
+  function applyCursor(cursor: string) {
+    if (canvas.style.cursor !== cursor) {
+      canvas.style.cursor = cursor;
     }
-    const bytes = app.render_rgba();
-    const imgData = new ImageData(
-      new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-      pw,
-      ph,
-    );
-    ctx.putImageData(imgData, 0, 0);
+  }
+
+  function renderAndBlit() {
+    if (!app || !ctx || !memory || destroyed) return;
+    const t0 = performance.now();
+    const painted = app.render_frame();
+    applyCursor(app.cursor());
+    if (painted) {
+      const pw = app.physical_width();
+      const ph = app.physical_height();
+      let fullBlit = false;
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+        fullBlit = true;
+      }
+      if (!imgData || imgData.width !== pw || imgData.height !== ph) {
+        imgData = ctx.createImageData(pw, ph);
+        fullBlit = true;
+      }
+      const ptr = app.rgba_ptr();
+      const len = app.rgba_len();
+      if (fullBlit) {
+        imgData.data.set(new Uint8ClampedArray(memory.buffer, ptr, len));
+        ctx.putImageData(imgData, 0, 0);
+      } else {
+        const dx = app.dirty_x();
+        const dy = app.dirty_y();
+        const dw = app.dirty_w();
+        const dh = app.dirty_h();
+        if (dw > 0 && dh > 0) {
+          const rowBytes = pw * 4;
+          const startByte = dy * rowBytes;
+          const sliceLen = dh * rowBytes;
+          imgData.data.set(
+            new Uint8ClampedArray(memory.buffer, ptr + startByte, sliceLen),
+            startByte,
+          );
+          ctx.putImageData(imgData, 0, 0, dx, dy, dw, dh);
+        }
+      }
+    }
+    const elapsed = performance.now() - t0;
+    canvas.dataset.lastFrameMs = elapsed.toFixed(2);
+    canvas.dataset.lastPainted = painted ? '1' : '0';
+  }
+
+  function flushPendingMove() {
+    if (moveRafId) {
+      cancelAnimationFrame(moveRafId);
+      moveRafId = 0;
+    }
+    if (!app || !pendingMove) return;
+    const [x, y] = pendingMove;
+    pendingMove = null;
+    app.pointer_move(x, y);
+  }
+
+  function scheduleMoveFrame() {
+    if (moveRafId || destroyed || !app) return;
+    moveRafId = requestAnimationFrame(() => {
+      moveRafId = 0;
+      if (destroyed || !app) return;
+      if (pendingMove) {
+        const [x, y] = pendingMove;
+        pendingMove = null;
+        app.pointer_move(x, y);
+        renderAndBlit();
+      }
+    });
   }
 
   function scheduleTick() {
-    if (rafId || destroyed || !app || !visible || document.hidden) return;
+    if (tickRafId || destroyed || !app || !visible || document.hidden) return;
     if (!app.needs_tick()) return;
     lastTickTs = performance.now();
     const step = (now: number) => {
-      rafId = 0;
+      tickRafId = 0;
       if (destroyed || !app || !visible || document.hidden) return;
       const dt = now - lastTickTs;
       if (dt >= 33) {
         lastTickTs = now;
         if (app.tick(dt)) {
-          drawFrame();
+          renderAndBlit();
         }
       }
       if (app.needs_tick()) {
-        rafId = requestAnimationFrame(step);
+        tickRafId = requestAnimationFrame(step);
       }
     };
-    rafId = requestAnimationFrame(step);
+    tickRafId = requestAnimationFrame(step);
   }
 
   function toLogical(e: PointerEvent): [number, number] {
@@ -139,17 +218,11 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     return [(e.clientX - rect.left) * sx, (e.clientY - rect.top) * sy];
   }
 
-  function applyCursor(cursor: string) {
-    if (canvas.style.cursor !== cursor) {
-      canvas.style.cursor = cursor;
-    }
-  }
-
+  // Coalesce high-frequency pointermove events to at most 1 render per display frame (rAF).
   const onPointerMove = (e: PointerEvent) => {
     if (!app) return;
-    const [x, y] = toLogical(e);
-    applyCursor(app.pointer_move(x, y));
-    if (app.is_dirty()) drawFrame();
+    pendingMove = toLogical(e);
+    scheduleMoveFrame();
   };
 
   const onPointerDown = (e: PointerEvent) => {
@@ -157,24 +230,31 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     if (e.button === 0) {
       canvas.focus({ preventScroll: true });
     }
+    flushPendingMove();
     const [x, y] = toLogical(e);
-    applyCursor(app.pointer_down(x, y, e.button));
-    if (app.is_dirty()) drawFrame();
+    app.pointer_down(x, y, e.button);
+    renderAndBlit();
     scheduleTick();
   };
 
   const onPointerUp = (e: PointerEvent) => {
     if (!app) return;
+    flushPendingMove();
     const [x, y] = toLogical(e);
-    applyCursor(app.pointer_up(x, y, e.button));
-    if (app.is_dirty()) drawFrame();
+    app.pointer_up(x, y, e.button);
+    renderAndBlit();
     scheduleTick();
   };
 
   const onPointerLeave = () => {
     if (!app) return;
-    applyCursor(app.pointer_leave());
-    if (app.is_dirty()) drawFrame();
+    pendingMove = null;
+    if (moveRafId) {
+      cancelAnimationFrame(moveRafId);
+      moveRafId = 0;
+    }
+    app.pointer_leave();
+    renderAndBlit();
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -192,16 +272,16 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       e.key === 'End';
     if (!handledKey) return;
     e.preventDefault();
-    applyCursor(app.key_down(e.key, text, e.ctrlKey, e.shiftKey, e.altKey, e.metaKey));
-    if (app.is_dirty()) drawFrame();
+    app.key_down(e.key, text, e.ctrlKey, e.shiftKey, e.altKey, e.metaKey);
+    renderAndBlit();
   };
 
   const onVisibility = () => {
     if (!document.hidden && visible) {
       scheduleTick();
-    } else if (rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = 0;
+    } else if (tickRafId) {
+      cancelAnimationFrame(tickRafId);
+      tickRafId = 0;
     }
   };
 
@@ -209,18 +289,19 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     if (hydrating || app || destroyed) return;
     hydrating = true;
     try {
-      const mod = await loadIssWasm(baseUrl);
+      const loaded = await loadIssWasm(baseUrl);
       if (destroyed) return;
+      memory = loaded.memory;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       ctx = canvas.getContext('2d', { alpha: false });
-      app = new mod.PreviewApp(currentDemo, logicalWidth, logicalHeight, dpr);
-      drawFrame();
+      app = new loaded.mod.PreviewApp(currentDemo, logicalWidth, logicalHeight, dpr);
+      renderAndBlit();
       host.classList.add('is-live');
       host.dataset.issLive = '1';
-      canvas.addEventListener('pointermove', onPointerMove);
+      canvas.addEventListener('pointermove', onPointerMove, { passive: true });
       canvas.addEventListener('pointerdown', onPointerDown);
       canvas.addEventListener('pointerup', onPointerUp);
-      canvas.addEventListener('pointerleave', onPointerLeave);
+      canvas.addEventListener('pointerleave', onPointerLeave, { passive: true });
       canvas.addEventListener('keydown', onKeyDown);
       document.addEventListener('visibilitychange', onVisibility);
       onHydrated?.();
@@ -242,9 +323,9 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
           } else {
             scheduleTick();
           }
-        } else if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = 0;
+        } else if (tickRafId) {
+          cancelAnimationFrame(tickRafId);
+          tickRafId = 0;
         }
       }
     },
@@ -255,16 +336,26 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   return {
     setDemo(nextId: string) {
       currentDemo = nextId;
+      pendingMove = null;
+      if (moveRafId) {
+        cancelAnimationFrame(moveRafId);
+        moveRafId = 0;
+      }
       if (app) {
         app.set_demo(nextId);
-        drawFrame();
+        renderAndBlit();
         scheduleTick();
       }
     },
     destroy() {
       destroyed = true;
       io.disconnect();
-      if (rafId) cancelAnimationFrame(rafId);
+      if (tickRafId) cancelAnimationFrame(tickRafId);
+      if (moveRafId) cancelAnimationFrame(moveRafId);
+      tickRafId = 0;
+      moveRafId = 0;
+      pendingMove = null;
+      imgData = null;
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
@@ -275,6 +366,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         app.free();
         app = null;
       }
+      memory = null;
     },
   };
 }

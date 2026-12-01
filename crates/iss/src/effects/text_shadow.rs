@@ -181,7 +181,7 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
 
                         // Render the shaped paragraph ONCE in solid white into reused scratch pixmap.
                         let mut tmp_renderer =
-                            iced_tiny_skia::Renderer::new(default_font, default_size);
+                            super::shadows::PooledRenderer::acquire(default_font, default_size);
                         let local_clip = Rectangle {
                             x: 0.0,
                             y: 0.0,

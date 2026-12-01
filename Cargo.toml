@@ -23,8 +23,32 @@ lto = "thin"
 
 [profile.wasm-release]
 inherits = "release"
-opt-level = "z"
+opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[profile.wasm-release.package.tiny-skia]
+opt-level = 3
+
+[profile.wasm-release.package.tiny-skia-path]
+opt-level = 3
+
+[profile.wasm-release.package.iced_tiny_skia]
+opt-level = 3
+
+[profile.wasm-release.package.iced_graphics]
+opt-level = 3
+
+[profile.wasm-release.package.image]
+opt-level = 3
+
+[profile.wasm-release.package.swash]
+opt-level = 3
+
+[profile.wasm-release.package.cosmic-text]
+opt-level = 3
+
+[profile.wasm-release.package.iss]
+opt-level = 3

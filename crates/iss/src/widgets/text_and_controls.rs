@@ -374,7 +374,12 @@ impl InteractiveSnapshot {
         };
 
         let base_r = self.border_radius.unwrap_or([0.0; 4]);
-        let radius = state_opt.map_or(base_r, |s| s.resolve_border_radius(base_r));
+        let mut radius = state_opt.map_or(base_r, |s| s.resolve_border_radius(base_r));
+        if let Some(clamped) = crate::decorators::current_child_clamp_radius() {
+            for i in 0..4 {
+                radius[i] = radius[i].max(clamped[i]);
+            }
+        }
 
         let shadow = state_opt
             .and_then(|s| s.shadow)
@@ -462,7 +467,12 @@ impl InteractiveSnapshot {
         }
 
         let base_r = self.border_radius.unwrap_or([0.0; 4]);
-        let radius = state_opt.map_or(base_r, |s| s.resolve_border_radius(base_r));
+        let mut radius = state_opt.map_or(base_r, |s| s.resolve_border_radius(base_r));
+        if let Some(clamped) = crate::decorators::current_child_clamp_radius() {
+            for i in 0..4 {
+                radius[i] = radius[i].max(clamped[i]);
+            }
+        }
 
         let selection = match self.selection_bg {
             Some(c) => to_iced_color(c),

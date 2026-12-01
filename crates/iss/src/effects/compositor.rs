@@ -2,8 +2,42 @@
 
 #[cfg(feature = "tiny-skia")]
 use std::any::Any;
+use std::cell::Cell;
 #[cfg(feature = "tiny-skia")]
 use std::cell::RefCell;
+
+thread_local! {
+    static RENDER_SCALE: Cell<f32> = const { Cell::new(1.0) };
+}
+
+/// Runs `f` with the active physical pixel scale factor (`1.0` default, e.g. `2.0` on HiDPI/Retina)
+/// so offscreen rounded-clip layers match the parent surface's crisp pixel density.
+pub fn with_render_scale<R>(scale: f32, f: impl FnOnce() -> R) -> R {
+    let clamped = if scale.is_finite() && scale >= 0.5 {
+        scale.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
+    struct Reset(f32);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            RENDER_SCALE.with(|c| c.set(self.0));
+        }
+    }
+    let prev = RENDER_SCALE.with(|c| {
+        let p = c.get();
+        c.set(clamped);
+        p
+    });
+    let _guard = Reset(prev);
+    f()
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+pub(crate) fn current_render_scale() -> f32 {
+    RENDER_SCALE.with(Cell::get)
+}
 
 use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
@@ -18,7 +52,7 @@ use super::blend::blend_rgba;
 #[cfg(feature = "tiny-skia")]
 use super::masks::eval_mask_field;
 #[cfg(feature = "tiny-skia")]
-use super::shadows::{rounded_rect_sdf, EffectsScratch, EFFECTS_SCRATCH};
+use super::shadows::{rounded_rect_sdf, EffectsScratch, PooledRenderer, EFFECTS_SCRATCH};
 
 // ============================================================================
 // 5. Safe Offscreen Subtree Compositor (Opacity, Mask, Mix-Blend-Mode)
@@ -72,6 +106,18 @@ pub(crate) fn downcast_skia_mut<Renderer: 'static>(
     None
 }
 
+/// Compile-time reciprocal table for fast integer un-premultiplication (`(c * LUT[a] + 128) >> 8`).
+#[cfg(feature = "tiny-skia")]
+const UNPREMUL_LUT: [u32; 256] = {
+    let mut lut = [0u32; 256];
+    let mut a = 1u32;
+    while a < 256 {
+        lut[a as usize] = (255 * 256 + a / 2) / a;
+        a += 1;
+    }
+    lut
+};
+
 /// Converts premultiplied BGRA bytes from `tiny_skia::Pixmap` to straight RGBA bytes.
 #[cfg(feature = "tiny-skia")]
 fn bgra_premul_to_rgba_straight(
@@ -81,6 +127,24 @@ fn bgra_premul_to_rgba_straight(
 ) -> Vec<u8> {
     let px_count = src.len() / 4;
     let mut out = vec![0u8; src.len()];
+    if mask.is_none() && opacity >= 0.999 {
+        for (dst, s) in out.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+            let a = s[3];
+            if a == 255 {
+                dst[0] = s[2];
+                dst[1] = s[1];
+                dst[2] = s[0];
+                dst[3] = 255;
+            } else if a != 0 {
+                let scale = UNPREMUL_LUT[a as usize];
+                dst[0] = ((u32::from(s[2]) * scale + 128) >> 8).min(255) as u8;
+                dst[1] = ((u32::from(s[1]) * scale + 128) >> 8).min(255) as u8;
+                dst[2] = ((u32::from(s[0]) * scale + 128) >> 8).min(255) as u8;
+                dst[3] = a;
+            }
+        }
+        return out;
+    }
     for i in 0..px_count {
         let base = i * 4;
         let a = src[base + 3];
@@ -94,11 +158,11 @@ fn bgra_premul_to_rgba_straight(
         let (r, g, b) = if a == 255 {
             (src[base + 2], src[base + 1], src[base])
         } else {
-            let af = f32::from(a) / 255.0;
+            let scale = UNPREMUL_LUT[a as usize];
             (
-                (f32::from(src[base + 2]) / af).round().clamp(0.0, 255.0) as u8,
-                (f32::from(src[base + 1]) / af).round().clamp(0.0, 255.0) as u8,
-                (f32::from(src[base]) / af).round().clamp(0.0, 255.0) as u8,
+                ((u32::from(src[base + 2]) * scale + 128) >> 8).min(255) as u8,
+                ((u32::from(src[base + 1]) * scale + 128) >> 8).min(255) as u8,
+                ((u32::from(src[base]) * scale + 128) >> 8).min(255) as u8,
             )
         };
         let out_a = ((f32::from(a) * m).round().clamp(0.0, 255.0)) as u8;
@@ -127,6 +191,31 @@ fn blend_pixmap_region(
 ) {
     let w = dst.width() as usize;
     let dst_data = dst.data_mut();
+    if mode == MixBlendMode::Normal {
+        for y in y0..y1 {
+            let row = y * w;
+            for x in x0..x1 {
+                let i = (row + x) * 4;
+                let sa = src_data[i + 3] as u32;
+                if sa == 0 {
+                    continue;
+                }
+                if sa == 255 || dst_data[i + 3] == 0 {
+                    dst_data[i..i + 4].copy_from_slice(&src_data[i..i + 4]);
+                    continue;
+                }
+                let inv_sa = 255 - sa;
+                dst_data[i] = (src_data[i] as u32 + (dst_data[i] as u32 * inv_sa + 127) / 255).min(255) as u8;
+                dst_data[i + 1] =
+                    (src_data[i + 1] as u32 + (dst_data[i + 1] as u32 * inv_sa + 127) / 255).min(255) as u8;
+                dst_data[i + 2] =
+                    (src_data[i + 2] as u32 + (dst_data[i + 2] as u32 * inv_sa + 127) / 255).min(255) as u8;
+                dst_data[i + 3] =
+                    (sa + (dst_data[i + 3] as u32 * inv_sa + 127) / 255).min(255) as u8;
+            }
+        }
+        return;
+    }
     for y in y0..y1 {
         let row = y * w;
         for x in x0..x1 {
@@ -229,11 +318,11 @@ where
             return true;
         }
 
-        // Swap in a fresh offscreen `iced_tiny_skia::Renderer` (100% safe, zero `unsafe`).
-        let mut offscreen = iced_tiny_skia::Renderer::new(default_font, default_size);
+        // Swap in a pooled offscreen `iced_tiny_skia::Renderer` (warm glyph/raster caches).
+        let mut offscreen = PooledRenderer::acquire(default_font, default_size);
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut offscreen);
+            std::mem::swap(skia, &mut *offscreen);
         }
 
         let local_vp = Rectangle {
@@ -255,7 +344,7 @@ where
         // Swap parent renderer back before rasterizing `offscreen` using reused thread-local scratch.
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut offscreen);
+            std::mem::swap(skia, &mut *offscreen);
         }
 
         let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
@@ -341,6 +430,283 @@ where
     }
 }
 
+#[cfg(feature = "tiny-skia")]
+struct CachedFlush {
+    key: u64,
+    w: u32,
+    h: u32,
+    bgra: Vec<u8>,
+}
+
+#[cfg(feature = "tiny-skia")]
+struct CachedBackdropImage {
+    key: u64,
+    w: u32,
+    h: u32,
+    handle: widget_image::Handle,
+}
+
+#[cfg(feature = "tiny-skia")]
+thread_local! {
+    static FLUSH_CACHE: RefCell<Vec<CachedFlush>> = const { RefCell::new(Vec::new()) };
+    static STATIC_BACKDROP_CACHE: RefCell<Vec<CachedBackdropImage>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(feature = "tiny-skia")]
+fn can_replay_skia_layers(layers: &[iced_tiny_skia::Layer]) -> bool {
+    use iced_graphics::text::Text;
+
+    for l in layers {
+        if !l.primitives.is_empty() {
+            return false;
+        }
+        for item in &l.text {
+            for t in item.as_slice() {
+                match t {
+                    Text::Paragraph { paragraph, .. } => {
+                        if paragraph.upgrade().is_none() {
+                            return false;
+                        }
+                    }
+                    Text::Editor { editor, .. } => {
+                        if editor.upgrade().is_none() {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+        }
+    }
+    true
+}
+
+#[cfg(feature = "tiny-skia")]
+fn replay_skia_layers(dst: &mut iced_tiny_skia::Renderer, layers: &[iced_tiny_skia::Layer]) {
+    use iced::advanced::image::Renderer as ImageRenderer;
+    use iced::advanced::svg::Renderer as SvgRenderer;
+    use iced::advanced::text::Renderer as TextRenderer;
+    use iced::advanced::Renderer as CoreRenderer;
+    use iced_graphics::text::Text;
+
+    for l in layers {
+        if l.quads.is_empty() && l.images.is_empty() && l.text.is_empty() {
+            continue;
+        }
+        let replay_inner = |r: &mut iced_tiny_skia::Renderer| {
+            for &(quad, bg) in &l.quads {
+                r.fill_quad(quad, bg);
+            }
+            for img in &l.images {
+                match img {
+                    iced_graphics::Image::Raster(image, bounds) => {
+                        r.draw_image(image.clone(), *bounds);
+                    }
+                    iced_graphics::Image::Vector(svg, bounds) => {
+                        r.draw_svg(svg.clone(), *bounds);
+                    }
+                }
+            }
+            for item in &l.text {
+                let item_tf = item.transformation();
+                let item_clip = item.clip_bounds();
+                let replay_item = |r: &mut iced_tiny_skia::Renderer| {
+                    for t in item.as_slice() {
+                        match t {
+                            Text::Paragraph {
+                                paragraph,
+                                position,
+                                color,
+                                clip_bounds,
+                                transformation,
+                            } => {
+                                if let Some(p) = paragraph.upgrade() {
+                                    r.with_transformation(item_tf * *transformation, |r| {
+                                        r.fill_paragraph(&p, *position, *color, *clip_bounds);
+                                    });
+                                }
+                            }
+                            Text::Editor {
+                                editor,
+                                position,
+                                color,
+                                clip_bounds,
+                                transformation,
+                            } => {
+                                if let Some(e) = editor.upgrade() {
+                                    r.with_transformation(item_tf * *transformation, |r| {
+                                        r.fill_editor(&e, *position, *color, *clip_bounds);
+                                    });
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                };
+                if item_clip == Rectangle::INFINITE {
+                    replay_item(r);
+                } else {
+                    r.with_layer(item_clip, replay_item);
+                }
+            }
+        };
+        if l.bounds == Rectangle::INFINITE {
+            replay_inner(dst);
+        } else {
+            dst.with_layer(l.bounds, replay_inner);
+        }
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+#[inline]
+fn hash_bytes_u64(mut h: u64, bytes: &[u8]) -> u64 {
+    let mut chunks = bytes.chunks_exact(8);
+    for c in &mut chunks {
+        h = (h.rotate_left(5) ^ u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+            .wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        let mut tail = [0u8; 8];
+        tail[..rem.len()].copy_from_slice(rem);
+        h = (h.rotate_left(5) ^ u64::from_le_bytes(tail)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    h
+}
+
+/// Fast structural hash over an `iced_tiny_skia` layer stack (quads, image handles, text/primitive
+/// counts) used to skip redundant offscreen software rasterizations when primitives are unchanged.
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn hash_skia_layers(layers: &[iced_tiny_skia::Layer]) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+
+    #[inline]
+    fn mix(h: u64, v: u64) -> u64 {
+        (h.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95)
+    }
+    #[inline]
+    fn mix_rect(mut h: u64, r: Rectangle) -> u64 {
+        h = mix(h, u64::from(r.x.to_bits()));
+        h = mix(h, u64::from(r.y.to_bits()));
+        h = mix(h, u64::from(r.width.to_bits()));
+        mix(h, u64::from(r.height.to_bits()))
+    }
+    #[inline]
+    fn mix_color(mut h: u64, c: Color) -> u64 {
+        h = mix(h, u64::from(c.r.to_bits()));
+        h = mix(h, u64::from(c.g.to_bits()));
+        h = mix(h, u64::from(c.b.to_bits()));
+        mix(h, u64::from(c.a.to_bits()))
+    }
+
+    let mut h = 0x9e37_79b9_7f4a_7c15u64;
+    h = mix(h, layers.len() as u64);
+    for layer in layers {
+        // Bail out if custom primitives or live text exist (only cache pure quad + cached image scenes).
+        if !layer.primitives.is_empty() || !layer.text.is_empty() {
+            return None;
+        }
+        h = mix_rect(h, layer.bounds);
+        h = mix(h, layer.quads.len() as u64);
+        for (q, bg) in &layer.quads {
+            h = mix_rect(h, q.bounds);
+            h = mix_color(h, q.border.color);
+            h = mix(h, u64::from(q.border.width.to_bits()));
+            h = mix(h, u64::from(q.border.radius.top_left.to_bits()));
+            h = mix(h, u64::from(q.border.radius.top_right.to_bits()));
+            h = mix(h, u64::from(q.border.radius.bottom_right.to_bits()));
+            h = mix(h, u64::from(q.border.radius.bottom_left.to_bits()));
+            h = mix_color(h, q.shadow.color);
+            h = mix(h, u64::from(q.shadow.blur_radius.to_bits()));
+            match bg {
+                iced::Background::Color(c) => h = mix_color(h, *c),
+                iced::Background::Gradient(_) => return None,
+            }
+        }
+        h = mix(h, layer.images.len() as u64);
+        for img in &layer.images {
+            match img {
+                iced_graphics::Image::Raster(image, bounds) => {
+                    h = mix_rect(h, *bounds);
+                    let mut dh = std::collections::hash_map::DefaultHasher::new();
+                    image.handle.id().hash(&mut dh);
+                    h = mix(h, dh.finish());
+                }
+                iced_graphics::Image::Vector(svg, bounds) => {
+                    h = mix_rect(h, *bounds);
+                    h = mix(h, svg.handle.id());
+                    if let Some(c) = svg.color {
+                        h = mix_color(h, c);
+                    }
+                }
+            }
+        }
+    }
+    Some(h)
+}
+
+/// Composites a straight-alpha RGBA image directly onto the top active backdrop pixmap at `(bx0, by0)`
+/// using integer Porter-Duff source-over, avoiding a redundant full-canvas `flush_active_backdrop`.
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn blend_rgba_straight_onto_active_backdrop(
+    bx0: usize,
+    by0: usize,
+    img_w: usize,
+    img_h: usize,
+    rgba: &[u8],
+) -> bool {
+    BACKDROP_STACK.with(|s| {
+        let mut stack = s.borrow_mut();
+        let Some(top) = stack.last_mut() else {
+            return false;
+        };
+        let dst_w = top.pixmap.width() as usize;
+        let dst_h = top.pixmap.height() as usize;
+        let dst_data = top.pixmap.data_mut();
+        let max_y = img_h.min(dst_h.saturating_sub(by0));
+        let max_x = img_w.min(dst_w.saturating_sub(bx0));
+        for py in 0..max_y {
+            let srow = py * img_w;
+            let drow = (by0 + py) * dst_w + bx0;
+            for px in 0..max_x {
+                let si = (srow + px) * 4;
+                let sa = rgba[si + 3] as u32;
+                if sa == 0 {
+                    continue;
+                }
+                let di = (drow + px) * 4;
+                let sr = rgba[si] as u32;
+                let sg = rgba[si + 1] as u32;
+                let sb = rgba[si + 2] as u32;
+                if sa == 255 {
+                    dst_data[di] = sb as u8;
+                    dst_data[di + 1] = sg as u8;
+                    dst_data[di + 2] = sr as u8;
+                    dst_data[di + 3] = 255;
+                    continue;
+                }
+                let psr = (sr * sa + 127) / 255;
+                let psg = (sg * sa + 127) / 255;
+                let psb = (sb * sa + 127) / 255;
+                if dst_data[di + 3] == 0 {
+                    dst_data[di] = psb as u8;
+                    dst_data[di + 1] = psg as u8;
+                    dst_data[di + 2] = psr as u8;
+                    dst_data[di + 3] = sa as u8;
+                    continue;
+                }
+                let inv_sa = 255 - sa;
+                dst_data[di] = (psb + (dst_data[di] as u32 * inv_sa + 127) / 255).min(255) as u8;
+                dst_data[di + 1] = (psg + (dst_data[di + 1] as u32 * inv_sa + 127) / 255).min(255) as u8;
+                dst_data[di + 2] = (psr + (dst_data[di + 2] as u32 * inv_sa + 127) / 255).min(255) as u8;
+                dst_data[di + 3] = (sa + (dst_data[di + 3] as u32 * inv_sa + 127) / 255).min(255) as u8;
+            }
+        }
+        true
+    })
+}
+
 /// Flushes pending primitives in the active backdrop group renderer onto the top backdrop pixmap
 /// (reusing thread-local scratch buffers), swaps in a fresh empty group renderer for subsequent
 /// primitives, and returns `true` if a backdrop was flushed.
@@ -360,10 +726,45 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
         )
     });
 
-    let mut prior_skia = iced_tiny_skia::Renderer::new(default_font, default_size);
+    let mut prior_skia = PooledRenderer::acquire(default_font, default_size);
     {
         let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-        std::mem::swap(skia, &mut prior_skia);
+        std::mem::swap(skia, &mut *prior_skia);
+    }
+
+    let layers = prior_skia.layers();
+    if layers.is_empty()
+        || layers
+            .iter()
+            .all(|l| l.quads.is_empty() && l.images.is_empty() && l.text.is_empty() && l.primitives.is_empty())
+    {
+        return true;
+    }
+
+    let flush_key = hash_skia_layers(layers).map(|lh| {
+        (lh.rotate_left(5) ^ ((u64::from(full_w) << 32) | u64::from(full_h)))
+            .wrapping_mul(0x517c_c1b7_2722_0a95)
+    });
+    if let Some(key) = flush_key {
+        let hit = FLUSH_CACHE.with(|fc| {
+            let mut cache = fc.borrow_mut();
+            let pos = cache.iter().position(|e| e.key == key && e.w == full_w && e.h == full_h)?;
+            let entry = cache.remove(pos);
+            BACKDROP_STACK.with(|s| {
+                let mut stack = s.borrow_mut();
+                let top = stack.last_mut().expect("active backdrop");
+                let x0 = top.origin_x.max(0) as usize;
+                let y0 = top.origin_y.max(0) as usize;
+                let x1 = (x0 + top.width as usize).min(full_w as usize);
+                let y1 = (y0 + top.height as usize).min(full_h as usize);
+                blend_pixmap_region(&mut top.pixmap, &entry.bgra, MixBlendMode::Normal, x0, y0, x1, y1);
+            });
+            cache.push(entry);
+            Some(())
+        });
+        if hit.is_some() {
+            return true;
+        }
     }
 
     EFFECTS_SCRATCH.with(|sc_cell| {
@@ -395,6 +796,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                             Color::TRANSPARENT,
                             &[] as &[&str],
                         );
+                        let slice = &sc.pm_bytes[..byte_len];
                         BACKDROP_STACK.with(|s| {
                             let mut stack = s.borrow_mut();
                             let top = stack.last_mut().expect("active backdrop");
@@ -404,7 +806,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                             let y1 = (y0 + top.height as usize).min(full_h as usize);
                             blend_pixmap_region(
                                 &mut top.pixmap,
-                                &sc.pm_bytes[..byte_len],
+                                slice,
                                 MixBlendMode::Normal,
                                 x0,
                                 y0,
@@ -412,6 +814,20 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                                 y1,
                             );
                         });
+                        if let Some(key) = flush_key {
+                            FLUSH_CACHE.with(|fc| {
+                                let mut cache = fc.borrow_mut();
+                                if cache.len() >= 4 {
+                                    cache.remove(0);
+                                }
+                                cache.push(CachedFlush {
+                                    key,
+                                    w: full_w,
+                                    h: full_h,
+                                    bgra: slice.to_vec(),
+                                });
+                            });
+                        }
                     }
                 }
             }
@@ -493,17 +909,17 @@ where
             });
         });
 
-        let mut group_skia = iced_tiny_skia::Renderer::new(default_font, default_size);
+        let mut group_skia = PooledRenderer::acquire(default_font, default_size);
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut group_skia);
+            std::mem::swap(skia, &mut *group_skia);
         }
 
         draw_fn(renderer, viewport);
 
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut group_skia);
+            std::mem::swap(skia, &mut *group_skia);
         }
 
         let mut frame = BACKDROP_STACK.with(|s| s.borrow_mut().pop().expect("balanced backdrop"));
@@ -515,78 +931,303 @@ where
         let out_w = x1.saturating_sub(x0);
         let out_h = y1.saturating_sub(y0);
 
+        let has_outer_clip = clip_radii.is_some_and(|r| r.iter().any(|&v| v > 0.0));
+
+        #[inline]
+        fn crop_bgra_to_rgba(
+            src: &[u8],
+            stride: usize,
+            rx0: usize,
+            ry0: usize,
+            rw: usize,
+            rh: usize,
+        ) -> Vec<u8> {
+            let mut out = vec![0u8; rw * rh * 4];
+            for row_i in 0..rh {
+                let s_row = ((ry0 + row_i) * stride + rx0) * 4;
+                let d_row = row_i * rw * 4;
+                let src_slice = &src[s_row..s_row + rw * 4];
+                let dst_slice = &mut out[d_row..d_row + rw * 4];
+                for (dst, s) in dst_slice.chunks_exact_mut(4).zip(src_slice.chunks_exact(4)) {
+                    let a = s[3];
+                    if a == 255 {
+                        dst[0] = s[2];
+                        dst[1] = s[1];
+                        dst[2] = s[0];
+                        dst[3] = 255;
+                    } else if a != 0 {
+                        let scale = UNPREMUL_LUT[a as usize];
+                        dst[0] = ((u32::from(s[2]) * scale + 128) >> 8).min(255) as u8;
+                        dst[1] = ((u32::from(s[1]) * scale + 128) >> 8).min(255) as u8;
+                        dst[2] = ((u32::from(s[0]) * scale + 128) >> 8).min(255) as u8;
+                        dst[3] = a;
+                    }
+                }
+            }
+            out
+        }
+
+        // Compute tight damage rect of `group_skia` (e.g. only the foreground card) so we
+        // don't rasterize/blend empty background margin around the card on every hover.
+        let tail_bounds = {
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for l in group_skia.layers() {
+                let mut expand = |r: Rectangle| {
+                    min_x = min_x.min(r.x);
+                    min_y = min_y.min(r.y);
+                    max_x = max_x.max(r.x + r.width);
+                    max_y = max_y.max(r.y + r.height);
+                };
+                for (q, _) in &l.quads {
+                    let pad = q.shadow.blur_radius.ceil()
+                        + q.shadow.offset.x.abs().max(q.shadow.offset.y.abs());
+                    expand(Rectangle {
+                        x: q.bounds.x - pad,
+                        y: q.bounds.y - pad,
+                        width: q.bounds.width + pad * 2.0,
+                        height: q.bounds.height + pad * 2.0,
+                    });
+                }
+                for img in &l.images {
+                    match img {
+                        iced_graphics::Image::Raster(_, b)
+                        | iced_graphics::Image::Vector(_, b) => expand(*b),
+                    }
+                }
+                if !l.text.is_empty() || !l.primitives.is_empty() {
+                    expand(l.bounds);
+                }
+            }
+            if min_x.is_finite() && max_x > min_x && max_y > min_y {
+                let tx0 = (min_x.floor() as isize).clamp(x0 as isize, x1 as isize) as usize;
+                let ty0 = (min_y.floor() as isize).clamp(y0 as isize, y1 as isize) as usize;
+                let tx1 = (max_x.ceil() as isize).clamp(tx0 as isize, x1 as isize) as usize;
+                let ty1 = (max_y.ceil() as isize).clamp(ty0 as isize, y1 as isize) as usize;
+                if tx1 > tx0 && ty1 > ty0 {
+                    Some((tx0, ty0, tx1, ty1))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+
+        if !has_outer_clip {
+            // Fast split path: emit the static backdrop (background + orbs + blurred glass) via a
+            // content-addressed cached `Handle` (0 ms decode + 0 ms damage on hover!) and replay
+            // foreground layers directly onto `renderer` (zero intermediate software rasterization
+            // and exact per-widget dirty-rect damage!).
+            let can_replay = can_replay_skia_layers(group_skia.layers());
+            let (bg_handle_opt, fg_opt) = EFFECTS_SCRATCH.with(|sc_cell| {
+                let mut sc = sc_cell.borrow_mut();
+                let stride = full_w as usize;
+
+                let bg_handle = if out_w > 0 && out_h > 0 {
+                    let src = frame.pixmap.data();
+                    let mut key = 0x9e37_79b9_7f4a_7c15u64 ^ ((out_w as u64) << 32) ^ (out_h as u64);
+                    if x0 == 0 && out_w == stride {
+                        let start = y0 * stride * 4;
+                        let end = (y0 + out_h) * stride * 4;
+                        key = hash_bytes_u64(key, &src[start..end]);
+                    } else {
+                        for row_i in 0..out_h {
+                            let s_row = ((y0 + row_i) * stride + x0) * 4;
+                            key = hash_bytes_u64(key, &src[s_row..s_row + out_w * 4]);
+                        }
+                    }
+                    let cached = STATIC_BACKDROP_CACHE.with(|c| {
+                        let mut cache = c.borrow_mut();
+                        let pos = cache.iter().position(|e| {
+                            e.key == key && e.w == out_w as u32 && e.h == out_h as u32
+                        })?;
+                        let entry = cache.remove(pos);
+                        let h = entry.handle.clone();
+                        cache.push(entry);
+                        Some(h)
+                    });
+                    let h = cached.unwrap_or_else(|| {
+                        let rgba = crop_bgra_to_rgba(src, stride, x0, y0, out_w, out_h);
+                        let h = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, rgba);
+                        STATIC_BACKDROP_CACHE.with(|c| {
+                            let mut cache = c.borrow_mut();
+                            if cache.len() >= 4 {
+                                cache.remove(0);
+                            }
+                            cache.push(CachedBackdropImage {
+                                key,
+                                w: out_w as u32,
+                                h: out_h as u32,
+                                handle: h.clone(),
+                            });
+                        });
+                        h
+                    });
+                    Some(h)
+                } else {
+                    None
+                };
+
+                let fg = if can_replay {
+                    None
+                } else {
+                    tail_bounds.and_then(|(tx0, ty0, tx1, ty1)| {
+                        let tw = tx1 - tx0;
+                        let th = ty1 - ty0;
+                        let mut clip_mask = sc.take_clip_mask(full_w, full_h)?;
+                        let pm_slice = sc.borrow_pixmap_bytes(full_w, full_h)?;
+                        let Some(mut tail_pm) =
+                            tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
+                        else {
+                            sc.recycle_clip_mask(clip_mask);
+                            return None;
+                        };
+                        let vp = iced_graphics::Viewport::with_physical_size(
+                            iced::Size::new(full_w, full_h),
+                            1.0,
+                        );
+                        let damage = Rectangle {
+                            x: tx0 as f32,
+                            y: ty0 as f32,
+                            width: tw as f32,
+                            height: th as f32,
+                        };
+                        group_skia.draw(
+                            &mut tail_pm,
+                            &mut clip_mask,
+                            &vp,
+                            &[damage],
+                            Color::TRANSPARENT,
+                            &[] as &[&str],
+                        );
+                        sc.recycle_clip_mask(clip_mask);
+                        let rgba = crop_bgra_to_rgba(&sc.pm_bytes, stride, tx0, ty0, tw, th);
+                        let handle = widget_image::Handle::from_rgba(tw as u32, th as u32, rgba);
+                        Some((handle, tx0, ty0, tw, th))
+                    })
+                };
+
+                sc.recycle_backdrop_pixmap(frame.pixmap);
+                (bg_handle, fg)
+            });
+
+            if let Some(handle) = bg_handle_opt {
+                renderer.draw_image(
+                    adv_image::Image::new(handle)
+                        .filter_method(adv_image::FilterMethod::Nearest)
+                        .snap(true),
+                    Rectangle {
+                        x: x0 as f32,
+                        y: y0 as f32,
+                        width: out_w as f32,
+                        height: out_h as f32,
+                    },
+                );
+            }
+            if can_replay {
+                use iced::advanced::Renderer as CoreRenderer;
+                let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
+                let stage_rect = Rectangle {
+                    x: x0 as f32,
+                    y: y0 as f32,
+                    width: out_w as f32,
+                    height: out_h as f32,
+                };
+                // Push a dedicated layer so foreground quads NEVER merge into `bg_handle`'s
+                // layer (within a single tiny-skia layer, quads draw before images).
+                skia.with_layer(stage_rect, |r| {
+                    replay_skia_layers(r, group_skia.layers());
+                });
+            } else if let Some((handle, tx0, ty0, tw, th)) = fg_opt {
+                renderer.draw_image(
+                    adv_image::Image::new(handle)
+                        .filter_method(adv_image::FilterMethod::Nearest)
+                        .snap(true),
+                    Rectangle {
+                        x: tx0 as f32,
+                        y: ty0 as f32,
+                        width: tw as f32,
+                        height: th as f32,
+                    },
+                );
+            }
+            return true;
+        }
+
         let rgba_opt = EFFECTS_SCRATCH.with(|sc_cell| {
             let mut sc = sc_cell.borrow_mut();
 
-            if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
-                if let Some(byte_len) = (full_w as usize)
-                    .checked_mul(full_h as usize)
-                    .and_then(|n| n.checked_mul(4))
-                {
-                    if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
-                        if let Some(mut tail_pm) =
-                            tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
-                        {
-                            let vp = iced_graphics::Viewport::with_physical_size(
-                                iced::Size::new(full_w, full_h),
-                                1.0,
-                            );
-                            let damage = Rectangle {
-                                x: 0.0,
-                                y: 0.0,
-                                width: full_w as f32,
-                                height: full_h as f32,
-                            };
-                            group_skia.draw(
-                                &mut tail_pm,
-                                &mut clip_mask,
-                                &vp,
-                                &[damage],
-                                Color::TRANSPARENT,
-                                &[] as &[&str],
-                            );
-                            blend_pixmap_region(
-                                &mut frame.pixmap,
-                                &sc.pm_bytes[..byte_len],
-                                MixBlendMode::Normal,
-                                x0,
-                                y0,
-                                x1,
-                                y1,
-                            );
+            if let Some((tx0, ty0, tx1, ty1)) = tail_bounds {
+                if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
+                    if let Some(byte_len) = (full_w as usize)
+                        .checked_mul(full_h as usize)
+                        .and_then(|n| n.checked_mul(4))
+                    {
+                        if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
+                            if let Some(mut tail_pm) =
+                                tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
+                            {
+                                let vp = iced_graphics::Viewport::with_physical_size(
+                                    iced::Size::new(full_w, full_h),
+                                    1.0,
+                                );
+                                let damage = Rectangle {
+                                    x: tx0 as f32,
+                                    y: ty0 as f32,
+                                    width: (tx1 - tx0) as f32,
+                                    height: (ty1 - ty0) as f32,
+                                };
+                                group_skia.draw(
+                                    &mut tail_pm,
+                                    &mut clip_mask,
+                                    &vp,
+                                    &[damage],
+                                    Color::TRANSPARENT,
+                                    &[] as &[&str],
+                                );
+                                blend_pixmap_region(
+                                    &mut frame.pixmap,
+                                    &sc.pm_bytes[..byte_len],
+                                    MixBlendMode::Normal,
+                                    tx0,
+                                    ty0,
+                                    tx1,
+                                    ty1,
+                                );
+                            }
                         }
                     }
+                    sc.recycle_clip_mask(clip_mask);
                 }
-                sc.recycle_clip_mask(clip_mask);
             }
 
             let rgba = if out_w > 0 && out_h > 0 {
-                let src = frame.pixmap.data();
-                let stride = full_w as usize;
-                let crop_len = out_w * out_h * 4;
-                if sc.crop_bgra.len() < crop_len {
-                    sc.crop_bgra.resize(crop_len, 0);
-                }
-                for row_i in 0..out_h {
-                    let s_off = ((y0 + row_i) * stride + x0) * 4;
-                    let d_off = row_i * out_w * 4;
-                    sc.crop_bgra[d_off..d_off + out_w * 4]
-                        .copy_from_slice(&src[s_off..s_off + out_w * 4]);
-                }
-                let mut out = bgra_premul_to_rgba_straight(&sc.crop_bgra[..crop_len], None, 1.0);
+                let mut out =
+                    crop_bgra_to_rgba(frame.pixmap.data(), full_w as usize, x0, y0, out_w, out_h);
                 if let Some(radii) = clip_radii {
-                    if radii.iter().any(|&r| r > 0.0) {
-                        for py in 0..out_h {
-                            let ly = (y0 as f32 + py as f32 + 0.5) - bounds.y;
-                            for px in 0..out_w {
-                                let lx = (x0 as f32 + px as f32 + 0.5) - bounds.x;
-                                let d = rounded_rect_sdf(lx, ly, bounds.width, bounds.height, radii);
-                                let cov = (0.5 - d).clamp(0.0, 1.0);
-                                if cov < 0.999 {
-                                    let idx = (py * out_w + px) * 4 + 3;
-                                    let max_a = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
-                                    out[idx] = out[idx].min(max_a);
-                                }
+                    let max_top = radii[0].max(radii[1]) + 2.0;
+                    let max_bot = radii[2].max(radii[3]) + 2.0;
+                    let max_left = radii[0].max(radii[3]) + 2.0;
+                    let max_right = radii[1].max(radii[2]) + 2.0;
+                    for py in 0..out_h {
+                        let ly = (y0 as f32 + py as f32 + 0.5) - bounds.y;
+                        if ly >= max_top && ly <= (bounds.height - max_bot) {
+                            continue;
+                        }
+                        for px in 0..out_w {
+                            let lx = (x0 as f32 + px as f32 + 0.5) - bounds.x;
+                            if lx >= max_left && lx <= (bounds.width - max_right) {
+                                continue;
+                            }
+                            let d = rounded_rect_sdf(lx, ly, bounds.width, bounds.height, radii);
+                            let cov = (0.5 - d).clamp(0.0, 1.0);
+                            if cov < 0.999 {
+                                let idx = (py * out_w + px) * 4 + 3;
+                                let max_a = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                                out[idx] = out[idx].min(max_a);
                             }
                         }
                     }
@@ -623,6 +1264,193 @@ where
     }
 }
 
+/// Captures a child subtree inside `clip_bounds` and clips every pixel strictly against the
+/// analytical rounded-rectangle SDF of `(inner_bounds, inner_radius)` so NO child (buttons,
+/// top bars, borders, images, text, SVGs) can ever poke square corners outside `overflow-hidden`
+/// + `rounded-*`.
+///
+/// Returns `true` when clipped via software `tiny-skia` offscreen capture; returns `false` on
+/// non-`tiny-skia` (`wgpu`) renderers so callers fall back gracefully to `with_layer` +
+/// `RoundedClipGuard`.
+pub(crate) fn draw_subtree_rounded_clip<Renderer>(
+    renderer: &mut Renderer,
+    inner_bounds: Rectangle,
+    inner_radius: [f32; 4],
+    clip_bounds: Rectangle,
+    draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
+) -> bool
+where
+    Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+{
+    #[cfg(feature = "tiny-skia")]
+    {
+        use iced::advanced::text::Renderer as TextRenderer;
+
+        if inner_radius.iter().all(|&r| r <= 0.05) {
+            return false;
+        }
+        let (default_font, default_size) = {
+            let Some(skia) = downcast_skia_mut(renderer) else {
+                return false;
+            };
+            (skia.default_font(), skia.default_size())
+        };
+
+        let x0 = clip_bounds.x.floor();
+        let y0 = clip_bounds.y.floor();
+        let x1 = (clip_bounds.x + clip_bounds.width).ceil();
+        let y1 = (clip_bounds.y + clip_bounds.height).ceil();
+        let log_w = (x1 - x0).max(0.0);
+        let log_h = (y1 - y0).max(0.0);
+        if log_w < 1.0 || log_h < 1.0 {
+            return true;
+        }
+
+        // Match the active backdrop group's 1x pixel grid when nested inside one, or use the
+        // parent's Retina/HiDPI scale factor outside backdrop groups so clipped text stays crisp.
+        let scale = if has_active_backdrop() {
+            1.0
+        } else {
+            current_render_scale()
+        };
+        let cap_w = (log_w * scale).round().max(1.0) as u32;
+        let cap_h = (log_h * scale).round().max(1.0) as u32;
+
+        let mut offscreen = PooledRenderer::acquire(default_font, default_size);
+        {
+            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
+            std::mem::swap(skia, &mut *offscreen);
+        }
+
+        let local_vp = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: log_w,
+            height: log_h,
+        };
+        renderer.with_transformation(iced::Transformation::translate(-x0, -y0), |r| {
+            draw_fn(r, &clip_bounds);
+        });
+
+        {
+            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
+            std::mem::swap(skia, &mut *offscreen);
+        }
+
+        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            let mut clip_mask = sc.take_clip_mask(cap_w, cap_h)?;
+            let byte_len = (cap_w as usize).checked_mul(cap_h as usize)?.checked_mul(4)?;
+            let pm_slice = sc.borrow_pixmap_bytes(cap_w, cap_h)?;
+            let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, cap_w, cap_h)?;
+            let vp = iced_graphics::Viewport::with_physical_size(
+                iced::Size::new(cap_w, cap_h),
+                f64::from(scale),
+            );
+            offscreen.draw(
+                &mut pixmap,
+                &mut clip_mask,
+                &vp,
+                &[local_vp],
+                Color::TRANSPARENT,
+                &[] as &[&str],
+            );
+            sc.recycle_clip_mask(clip_mask);
+
+            let src = &sc.pm_bytes[..byte_len];
+            let w_us = cap_w as usize;
+            let h_us = cap_h as usize;
+            let mut out = vec![0u8; byte_len];
+
+            let rel_x0 = (inner_bounds.x - x0) * scale;
+            let rel_y0 = (inner_bounds.y - y0) * scale;
+            let rel_w = inner_bounds.width * scale;
+            let rel_h = inner_bounds.height * scale;
+            let r_phys = [
+                inner_radius[0] * scale,
+                inner_radius[1] * scale,
+                inner_radius[2] * scale,
+                inner_radius[3] * scale,
+            ];
+            let max_top_r = r_phys[0].max(r_phys[1]) + 2.0;
+            let max_bot_r = r_phys[2].max(r_phys[3]) + 2.0;
+            let max_left_r = r_phys[0].max(r_phys[3]) + 2.0;
+            let max_right_r = r_phys[1].max(r_phys[2]) + 2.0;
+
+            for py in 0..h_us {
+                let ly = (py as f32 + 0.5) - rel_y0;
+                let near_y_edge = ly < max_top_r || ly > (rel_h - max_bot_r);
+                let row = py * w_us;
+                for px in 0..w_us {
+                    let base = (row + px) * 4;
+                    let a = src[base + 3];
+                    if a == 0 {
+                        continue;
+                    }
+                    let cov = if near_y_edge {
+                        let lx = (px as f32 + 0.5) - rel_x0;
+                        if lx < max_left_r || lx > (rel_w - max_right_r) {
+                            let d = rounded_rect_sdf(lx, ly, rel_w, rel_h, r_phys);
+                            (0.5 - d).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        }
+                    } else {
+                        1.0
+                    };
+                    if cov <= 1e-5 {
+                        continue;
+                    }
+                    let (r, g, b) = if a == 255 {
+                        (src[base + 2], src[base + 1], src[base])
+                    } else {
+                        let scale = UNPREMUL_LUT[a as usize];
+                        (
+                            ((u32::from(src[base + 2]) * scale + 128) >> 8).min(255) as u8,
+                            ((u32::from(src[base + 1]) * scale + 128) >> 8).min(255) as u8,
+                            ((u32::from(src[base]) * scale + 128) >> 8).min(255) as u8,
+                        )
+                    };
+                    let out_a = if cov >= 0.999 {
+                        a
+                    } else {
+                        (f32::from(a) * cov).round().clamp(0.0, 255.0) as u8
+                    };
+                    if out_a == 0 {
+                        continue;
+                    }
+                    out[base] = r;
+                    out[base + 1] = g;
+                    out[base + 2] = b;
+                    out[base + 3] = out_a;
+                }
+            }
+            Some(out)
+        });
+
+        if let Some(rgba) = rgba {
+            let handle = widget_image::Handle::from_rgba(cap_w, cap_h, rgba);
+            renderer.draw_image(
+                adv_image::Image::new(handle)
+                    .filter_method(adv_image::FilterMethod::Nearest)
+                    .snap(true),
+                Rectangle {
+                    x: x0,
+                    y: y0,
+                    width: log_w,
+                    height: log_h,
+                },
+            );
+        }
+        true
+    }
+    #[cfg(not(feature = "tiny-skia"))]
+    {
+        let _ = (renderer, inner_bounds, inner_radius, clip_bounds, draw_fn);
+        false
+    }
+}
+
 /// Flushes pending primitives into the active backdrop, renders the blended element into an
 /// isolated offscreen pixmap, and blends it onto the active backdrop with exact CSS `mix-blend-mode`.
 pub(crate) fn draw_with_mix_blend<Renderer>(
@@ -652,11 +1480,11 @@ where
             )
         });
 
-        // 1. Swap out current group renderer (holds siblings behind us) and swap in a fresh one for us.
-        let mut prior_skia = iced_tiny_skia::Renderer::new(default_font, default_size);
+        // 1. Swap out current group renderer (holds siblings behind us) and swap in a pooled one for us.
+        let mut prior_skia = PooledRenderer::acquire(default_font, default_size);
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut prior_skia);
+            std::mem::swap(skia, &mut *prior_skia);
         }
 
         // Flush `prior_skia` onto the backdrop pixmap using `SourceOver` via reused scratch.
@@ -716,11 +1544,11 @@ where
         // 2. Render THIS blended element into the fresh `renderer` (which is now empty!).
         draw_fn(renderer, viewport);
 
-        // 3. Swap out THIS element's renderer and swap in a fresh empty one for subsequent siblings.
-        let mut elem_skia = iced_tiny_skia::Renderer::new(default_font, default_size);
+        // 3. Swap out THIS element's renderer and swap in a pooled empty one for subsequent siblings.
+        let mut elem_skia = PooledRenderer::acquire(default_font, default_size);
         {
             let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut elem_skia);
+            std::mem::swap(skia, &mut *elem_skia);
         }
 
         // 4. Rasterize `elem_skia` and blend over `backdrop` using exact `mode` via reused scratch!

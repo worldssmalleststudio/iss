@@ -5,7 +5,7 @@ export default defineConfig({
   site: 'https://worldssmalleststudio.github.io',
   base: '/iss',
   outDir: '../docs',
-  trailingSlash: 'always',
+  trailingSlash: 'ignore',
   integrations: [
     starlight({
       title: 'ISS',

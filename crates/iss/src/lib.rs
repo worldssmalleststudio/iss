@@ -69,6 +69,7 @@ pub use crate::animations::{
 };
 pub use crate::container_query::{with_container_width, ContainerQueryFrame, ContainerQueryStack};
 pub use crate::decorators::IssRoundedClip;
+pub use crate::effects::with_render_scale;
 pub use crate::flex_grid::{IssFlex, IssGrid};
 pub use crate::interactivity::{
     checkbox_tw, cursor_to_iced_interaction, cursor_with_custom_to_iced_interaction,

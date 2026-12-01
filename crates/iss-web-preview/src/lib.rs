@@ -1,9 +1,10 @@
 //! Real live Rust Iced 0.13 + ISS WebAssembly interactive preview runtime.
 //!
-//! Drives `iced_runtime::UserInterface` + `iced_tiny_skia::Renderer` directly into
-//! an offscreen `tiny_skia::Pixmap` and returns RGBA8 bytes for blitting onto an
-//! HTML5 2D `<canvas>`. Zero `winit` / `wgpu` overhead, zero scroll hijacking,
-//! and zero idle CPU when no animation is active.
+//! Drives Iced widgets (`Tree`, `Layout`, `Widget::on_event/mouse_interaction/draw`) and
+//! `iced_tiny_skia::Renderer` directly into a persistent offscreen `tiny_skia::Pixmap`,
+//! exposing a zero-copy RGBA8 buffer pointer for blitting onto an HTML5 2D `<canvas>`.
+//! Zero `winit` / `wgpu` overhead, zero scroll hijacking, zero per-frame 1.5 MB copies,
+//! and zero redundant rasterization when hover/widget state has not changed.
 
 pub mod demos;
 
@@ -11,12 +12,14 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use iced::advanced::clipboard::{self, Clipboard};
-use iced::advanced::renderer;
+use iced::advanced::layout::{Layout, Limits};
+use iced::advanced::renderer::{self, Renderer as _};
+use iced::advanced::widget::Tree;
+use iced::advanced::Shell;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::mouse::{self, Button, Cursor, Interaction};
 use iced::{Event, Font, Pixels, Point, Rectangle, Size, Theme};
 use iced_graphics::Viewport;
-use iced_runtime::user_interface::{Cache, UserInterface};
 use iss::to_iced_color;
 use wasm_bindgen::prelude::*;
 
@@ -24,7 +27,7 @@ use crate::demos::{DemoState, Msg};
 
 static FAMILIES_SET: AtomicBool = AtomicBool::new(false);
 
-/// Minimal no-op clipboard implementation for headless `UserInterface::update`.
+/// Minimal no-op clipboard implementation for headless `Widget::on_event`.
 struct NoopClipboard;
 
 impl Clipboard for NoopClipboard {
@@ -74,20 +77,65 @@ pub fn interaction_to_css(interaction: Interaction) -> &'static str {
     }
 }
 
+#[inline]
+fn fx_mix(h: u64, v: u64) -> u64 {
+    (h.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
+
+#[inline]
+fn hash_rect(mut h: u64, r: Rectangle) -> u64 {
+    h = fx_mix(h, u64::from(r.x.to_bits()));
+    h = fx_mix(h, u64::from(r.y.to_bits()));
+    h = fx_mix(h, u64::from(r.width.to_bits()));
+    fx_mix(h, u64::from(r.height.to_bits()))
+}
+
+/// Walks the layout tree in microseconds to fingerprint the exact stack of widget bounds
+/// currently under `cursor`. Moving the mouse within the same hovered widget or over empty
+/// space produces the exact same hash and skips `Widget::draw` + software rasterization!
+fn hash_hit_layout(layout: Layout<'_>, cursor: Cursor) -> u64 {
+    fn walk(layout: Layout<'_>, pos: Point, depth: u64, h: &mut u64) {
+        let b = layout.bounds();
+        if !b.contains(pos) {
+            return;
+        }
+        *h = fx_mix(*h, depth);
+        *h = hash_rect(*h, b);
+        for (i, child) in layout.children().enumerate() {
+            walk(child, pos, depth.wrapping_mul(31).wrapping_add(i as u64 + 1), h);
+        }
+    }
+    let Some(pos) = cursor.position() else {
+        return 0;
+    };
+    let mut h = 0x243f_6a88_85a3_08d3u64;
+    walk(layout, pos, 1, &mut h);
+    h
+}
+
 /// Interactive Iced + ISS preview instance mounted onto a single HTML5 `<canvas>`.
 #[wasm_bindgen]
 pub struct PreviewApp {
     demo: DemoState,
     logical_width: u32,
     logical_height: u32,
+    requested_dpr: f32,
     dpr: f32,
     cursor: Cursor,
     renderer: iced_tiny_skia::Renderer,
-    cache: Option<Cache>,
+    tree: Option<Tree>,
+    prev_layers: Vec<iced_tiny_skia::Layer>,
+    /// Keeps strong `Arc` refs to the previous frame's `Paragraph`s alive until the next
+    /// `damage::diff` finishes so `Weak::upgrade()` succeeds even when multi-pass flex layout
+    /// triggers `Arc::make_mut` during measurement.
+    prev_paragraphs: Vec<iced_graphics::text::Paragraph>,
     pixmap: tiny_skia::Pixmap,
     clip_mask: tiny_skia::Mask,
     rgba_buf: Vec<u8>,
+    dirty_px: [u32; 4],
     dirty: bool,
+    force_repaint: bool,
+    last_hit_hash: u64,
     last_interaction: Interaction,
 }
 
@@ -103,11 +151,12 @@ impl PreviewApp {
     ) -> Result<PreviewApp, JsValue> {
         let demo = DemoState::from_id(demo_id)
             .ok_or_else(|| JsValue::from_str(&format!("unknown ISS preview demo: {demo_id}")))?;
-        let dpr = dpr.clamp(1.0, 2.0);
+        let req_dpr = dpr.clamp(1.0, 2.0);
+        let eff_dpr = Self::effective_dpr(&demo, req_dpr);
         let lw = logical_width.max(1);
         let lh = logical_height.max(1);
-        let pw = ((lw as f32) * dpr).round().max(1.0) as u32;
-        let ph = ((lh as f32) * dpr).round().max(1.0) as u32;
+        let pw = ((lw as f32) * eff_dpr).round().max(1.0) as u32;
+        let ph = ((lh as f32) * eff_dpr).round().max(1.0) as u32;
 
         let pixmap = tiny_skia::Pixmap::new(pw, ph)
             .ok_or_else(|| JsValue::from_str("failed to allocate tiny-skia pixmap"))?;
@@ -118,14 +167,20 @@ impl PreviewApp {
             demo,
             logical_width: lw,
             logical_height: lh,
-            dpr,
+            requested_dpr: req_dpr,
+            dpr: eff_dpr,
             cursor: Cursor::Unavailable,
             renderer: iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0)),
-            cache: Some(Cache::new()),
+            tree: None,
+            prev_layers: Vec::new(),
+            prev_paragraphs: Vec::new(),
             pixmap,
             clip_mask,
             rgba_buf: vec![0; (pw * ph * 4) as usize],
+            dirty_px: [0, 0, pw, ph],
             dirty: true,
+            force_repaint: true,
+            last_hit_hash: u64::MAX,
             last_interaction: Interaction::None,
         })
     }
@@ -134,9 +189,19 @@ impl PreviewApp {
     pub fn set_demo(&mut self, demo_id: &str) -> Result<(), JsValue> {
         let demo = DemoState::from_id(demo_id)
             .ok_or_else(|| JsValue::from_str(&format!("unknown ISS preview demo: {demo_id}")))?;
+        let eff_dpr = Self::effective_dpr(&demo, self.requested_dpr);
         self.demo = demo;
-        self.cache = Some(Cache::new());
+        if (eff_dpr - self.dpr).abs() >= 0.01 {
+            self.dpr = eff_dpr;
+            self.reallocate_buffers();
+        }
+        self.renderer.clear();
+        self.tree = None;
+        self.prev_layers.clear();
+        self.prev_paragraphs.clear();
         self.dirty = true;
+        self.force_repaint = true;
+        self.last_hit_hash = u64::MAX;
         self.last_interaction = Interaction::None;
         Ok(())
     }
@@ -145,22 +210,24 @@ impl PreviewApp {
     pub fn resize(&mut self, logical_width: u32, logical_height: u32, dpr: f32) {
         let lw = logical_width.max(1);
         let lh = logical_height.max(1);
-        let dpr = dpr.clamp(1.0, 2.0);
-        if lw == self.logical_width && lh == self.logical_height && (dpr - self.dpr).abs() < 0.01 {
+        let req_dpr = dpr.clamp(1.0, 2.0);
+        let eff_dpr = Self::effective_dpr(&self.demo, req_dpr);
+        self.requested_dpr = req_dpr;
+        if lw == self.logical_width
+            && lh == self.logical_height
+            && (eff_dpr - self.dpr).abs() < 0.01
+        {
             return;
         }
         self.logical_width = lw;
         self.logical_height = lh;
-        self.dpr = dpr;
-        let pw = self.physical_width();
-        let ph = self.physical_height();
-        if let (Some(pm), Some(cm)) = (tiny_skia::Pixmap::new(pw, ph), tiny_skia::Mask::new(pw, ph))
-        {
-            self.pixmap = pm;
-            self.clip_mask = cm;
-            self.rgba_buf.resize((pw * ph * 4) as usize, 0);
-        }
+        self.dpr = eff_dpr;
+        self.reallocate_buffers();
+        self.prev_layers.clear();
+        self.prev_paragraphs.clear();
         self.dirty = true;
+        self.force_repaint = true;
+        self.last_hit_hash = u64::MAX;
     }
 
     pub fn physical_width(&self) -> u32 {
@@ -172,20 +239,49 @@ impl PreviewApp {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty || self.force_repaint
     }
 
     pub fn needs_tick(&self) -> bool {
         self.demo.needs_tick()
     }
 
-    pub fn pointer_move(&mut self, x: f32, y: f32) -> String {
-        let pos = Point::new(x, y);
-        self.cursor = Cursor::Available(pos);
-        self.dispatch_event(Event::Mouse(mouse::Event::CursorMoved { position: pos }))
+    /// Returns the CSS cursor name from the most recent rendered/checked frame.
+    pub fn cursor(&self) -> String {
+        interaction_to_css(self.last_interaction).to_owned()
     }
 
-    pub fn pointer_down(&mut self, x: f32, y: f32, button: u8) -> String {
+    /// Pointer to the persistent RGBA8 buffer in WASM linear memory (zero-copy view in JS).
+    pub fn rgba_ptr(&self) -> *const u8 {
+        self.rgba_buf.as_ptr()
+    }
+
+    /// Byte length of the persistent RGBA8 buffer (`physical_width * physical_height * 4`).
+    pub fn rgba_len(&self) -> usize {
+        self.rgba_buf.len()
+    }
+
+    /// Dirty physical sub-rectangle written by the last `render_frame()` call.
+    pub fn dirty_x(&self) -> u32 {
+        self.dirty_px[0]
+    }
+    pub fn dirty_y(&self) -> u32 {
+        self.dirty_px[1]
+    }
+    pub fn dirty_w(&self) -> u32 {
+        self.dirty_px[2]
+    }
+    pub fn dirty_h(&self) -> u32 {
+        self.dirty_px[3]
+    }
+
+    pub fn pointer_move(&mut self, x: f32, y: f32) {
+        let pos = Point::new(x, y);
+        self.cursor = Cursor::Available(pos);
+        self.dispatch_event(Event::Mouse(mouse::Event::CursorMoved { position: pos }), false);
+    }
+
+    pub fn pointer_down(&mut self, x: f32, y: f32, button: u8) {
         let pos = Point::new(x, y);
         self.cursor = Cursor::Available(pos);
         let btn = match button {
@@ -193,10 +289,10 @@ impl PreviewApp {
             2 => Button::Right,
             _ => Button::Left,
         };
-        self.dispatch_event(Event::Mouse(mouse::Event::ButtonPressed(btn)))
+        self.dispatch_event(Event::Mouse(mouse::Event::ButtonPressed(btn)), true);
     }
 
-    pub fn pointer_up(&mut self, x: f32, y: f32, button: u8) -> String {
+    pub fn pointer_up(&mut self, x: f32, y: f32, button: u8) {
         let pos = Point::new(x, y);
         self.cursor = Cursor::Available(pos);
         let btn = match button {
@@ -204,12 +300,12 @@ impl PreviewApp {
             2 => Button::Right,
             _ => Button::Left,
         };
-        self.dispatch_event(Event::Mouse(mouse::Event::ButtonReleased(btn)))
+        self.dispatch_event(Event::Mouse(mouse::Event::ButtonReleased(btn)), true);
     }
 
-    pub fn pointer_leave(&mut self) -> String {
+    pub fn pointer_leave(&mut self) {
         self.cursor = Cursor::Unavailable;
-        self.dispatch_event(Event::Mouse(mouse::Event::CursorLeft))
+        self.dispatch_event(Event::Mouse(mouse::Event::CursorLeft), false);
     }
 
     pub fn key_down(
@@ -220,7 +316,7 @@ impl PreviewApp {
         shift: bool,
         alt: bool,
         meta: bool,
-    ) -> String {
+    ) {
         let mut mods = Modifiers::empty();
         if ctrl {
             mods.insert(Modifiers::CTRL);
@@ -258,84 +354,259 @@ impl PreviewApp {
             None
         };
 
-        self.dispatch_event(Event::Keyboard(keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: keyboard::key::Physical::Unidentified(
-                keyboard::key::NativeCode::Unidentified,
-            ),
-            location: keyboard::Location::Standard,
-            modifiers: mods,
-            text: typed,
-        }))
+        self.dispatch_event(
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: mods,
+                text: typed,
+            }),
+            true,
+        );
     }
 
     /// Advances running animations (e.g. `Now Playing` progress bar). Returns `true` if dirty.
     pub fn tick(&mut self, dt_ms: f32) -> bool {
         if self.demo.tick(dt_ms.clamp(0.0, 120.0)) {
             self.dirty = true;
+            self.force_repaint = true;
             true
         } else {
             false
         }
     }
 
-    /// Renders the current Iced + ISS frame into RGBA8 bytes ready for `ImageData`.
-    pub fn render_rgba(&mut self) -> Vec<u8> {
+    /// Renders into the persistent `rgba_buf` ONLY if hovered bounds, cursor, widget state, or
+    /// drawn primitives actually changed since the previous paint. Returns `true` if new pixels
+    /// were written and JS should blit `rgba_ptr()`/`rgba_len()` via `putImageData`.
+    pub fn render_frame(&mut self) -> bool {
+        if !self.dirty && !self.force_repaint {
+            return false;
+        }
         let viewport = self.viewport();
-        let cache = self.cache.take().unwrap_or_default();
+        let log_size = viewport.logical_size();
+        let vp_rect = Rectangle::with_size(log_size);
+        let limits = Limits::new(Size::ZERO, log_size);
+
         let elem = self.demo.view();
-        let mut ui = UserInterface::build(
-            elem,
-            viewport.logical_size(),
-            cache,
-            &mut self.renderer,
-        );
-        self.last_interaction = ui.draw(
-            &mut self.renderer,
-            &Theme::Dark,
-            &renderer::Style::default(),
+        let mut tree = match self.tree.take() {
+            Some(mut t) => {
+                t.diff(&elem);
+                t
+            }
+            None => Tree::new(&elem),
+        };
+        let node = elem.as_widget().layout(&mut tree, &self.renderer, &limits);
+        let layout = Layout::new(&node);
+
+        let hit_hash = hash_hit_layout(layout, self.cursor);
+        let interaction = elem.as_widget().mouse_interaction(
+            &tree,
+            layout,
             self.cursor,
+            &vp_rect,
+            &self.renderer,
         );
-        self.cache = Some(ui.into_cache());
+        let prev_interaction = self.last_interaction;
+        self.last_interaction = interaction;
+        self.dirty = false;
 
-        let damage = Rectangle::with_size(viewport.logical_size());
+        // Ultra-fast skip when mouse moved over the exact same widget stack & cursor with no
+        // state mutations: skips `Widget::draw`, backdrop/blur passes, rasterization, and blit!
+        if !self.force_repaint && hit_hash == self.last_hit_hash && interaction == prev_interaction {
+            self.tree = Some(tree);
+            return false;
+        }
+        self.last_hit_hash = hit_hash;
+
+        // CRITICAL: Always clear the tiny-skia layer stack before `Widget::draw` so primitives,
+        // semi-transparent surfaces, and raster blur images never accumulate across frames.
+        self.renderer.clear();
+
+        let dpr = self.dpr;
+        iss::with_render_scale(dpr, || {
+            elem.as_widget().draw(
+                &tree,
+                &mut self.renderer,
+                &Theme::Dark,
+                &renderer::Style::default(),
+                layout,
+                self.cursor,
+                &vp_rect,
+            );
+        });
+        self.tree = Some(tree);
+
+        let pw = self.pixmap.width();
+        let ph = self.pixmap.height();
+
+        let (damage_logical, px_x0, px_y0, px_x1, px_y1, full_clear) = if self.prev_layers.is_empty()
+        {
+            let curr_layers = self.renderer.layers();
+            self.prev_paragraphs = Self::collect_paragraphs(curr_layers);
+            self.prev_layers = curr_layers.to_vec();
+            (vp_rect, 0u32, 0u32, pw, ph, true)
+        } else {
+            let curr_layers = self.renderer.layers();
+            let raw_damage = iced_graphics::damage::diff(
+                &self.prev_layers,
+                curr_layers,
+                |layer| vec![layer.bounds],
+                iced_tiny_skia::Layer::damage,
+            );
+            if raw_damage.is_empty() {
+                self.force_repaint = false;
+                return false;
+            }
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for r in &raw_damage {
+                if let Some(inter) = r.intersection(&vp_rect) {
+                    min_x = min_x.min(inter.x);
+                    min_y = min_y.min(inter.y);
+                    max_x = max_x.max(inter.x + inter.width);
+                    max_y = max_y.max(inter.y + inter.height);
+                }
+            }
+            if !min_x.is_finite() || max_x <= min_x || max_y <= min_y {
+                self.force_repaint = false;
+                return false;
+            }
+            // Pad by 8 logical px to cover border AA and small native quad shadows.
+            let pad = 8.0_f32;
+            let lx0 = (min_x - pad).max(0.0);
+            let ly0 = (min_y - pad).max(0.0);
+            let lx1 = (max_x + pad).min(log_size.width);
+            let ly1 = (max_y + pad).min(log_size.height);
+
+            let x0 = (lx0 * dpr).floor().max(0.0) as u32;
+            let y0 = (ly0 * dpr).floor().max(0.0) as u32;
+            let x1 = (lx1 * dpr).ceil().min(pw as f32) as u32;
+            let y1 = (ly1 * dpr).ceil().min(ph as f32) as u32;
+            if x1 <= x0 || y1 <= y0 {
+                self.force_repaint = false;
+                return false;
+            }
+            let aligned = Rectangle {
+                x: (x0 as f32) / dpr,
+                y: (y0 as f32) / dpr,
+                width: ((x1 - x0) as f32) / dpr,
+                height: ((y1 - y0) as f32) / dpr,
+            };
+            self.prev_paragraphs = Self::collect_paragraphs(curr_layers);
+            self.prev_layers = curr_layers.to_vec();
+            (aligned, x0, y0, x1, y1, false)
+        };
+        self.force_repaint = false;
+        self.dirty_px = [px_x0, px_y0, px_x1 - px_x0, px_y1 - px_y0];
+
         let bg = to_iced_color(self.demo.canvas_bg());
-
+        if full_clear {
+            self.pixmap.fill(tiny_skia::Color::TRANSPARENT);
+        }
         self.renderer.draw(
             &mut self.pixmap.as_mut(),
             &mut self.clip_mask,
             &viewport,
-            &[damage],
+            &[damage_logical],
             bg,
             &[] as &[&str],
         );
 
-        // Un-premultiply tiny-skia BGRA into straight RGBA8 for HTML5 2D ImageData.
-        self.rgba_buf.clear();
-        for px in self.pixmap.data().chunks_exact(4) {
-            let [b, g, r, a] = [px[0], px[1], px[2], px[3]];
-            let (r, g, b) = if a == 0 {
-                (0, 0, 0)
-            } else if a == 255 {
-                (r, g, b)
-            } else {
-                let af = f32::from(a) / 255.0;
-                (
-                    (f32::from(r) / af).round().min(255.0) as u8,
-                    (f32::from(g) / af).round().min(255.0) as u8,
-                    (f32::from(b) / af).round().min(255.0) as u8,
-                )
-            };
-            self.rgba_buf.extend_from_slice(&[r, g, b, a]);
+        // Un-premultiply ONLY the damaged physical sub-rectangle from tiny-skia BGRA into straight
+        // RGBA8 inside `self.rgba_buf` (zero heap allocations, integer reciprocal LUT).
+        const UNPREMUL_LUT: [u32; 256] = {
+            let mut lut = [0u32; 256];
+            let mut a = 1u32;
+            while a < 256 {
+                lut[a as usize] = (255 * 256 + a / 2) / a;
+                a += 1;
+            }
+            lut
+        };
+        let src = self.pixmap.data();
+        if self.rgba_buf.len() != src.len() {
+            self.rgba_buf.resize(src.len(), 0);
         }
-
-        self.dirty = false;
-        self.rgba_buf.clone()
+        let row_bytes = (pw as usize) * 4;
+        let col_start = (px_x0 as usize) * 4;
+        let col_end = (px_x1 as usize) * 4;
+        for y in (px_y0 as usize)..(px_y1 as usize) {
+            let row_off = y * row_bytes;
+            let src_row = &src[row_off + col_start..row_off + col_end];
+            let dst_row = &mut self.rgba_buf[row_off + col_start..row_off + col_end];
+            for (dst, px) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+                let [b, g, r, a] = [px[0], px[1], px[2], px[3]];
+                if a == 255 {
+                    dst[0] = r;
+                    dst[1] = g;
+                    dst[2] = b;
+                    dst[3] = 255;
+                } else if a == 0 {
+                    dst[0] = 0;
+                    dst[1] = 0;
+                    dst[2] = 0;
+                    dst[3] = 0;
+                } else {
+                    let scale = UNPREMUL_LUT[a as usize];
+                    dst[0] = ((u32::from(r) * scale + 128) >> 8).min(255) as u8;
+                    dst[1] = ((u32::from(g) * scale + 128) >> 8).min(255) as u8;
+                    dst[2] = ((u32::from(b) * scale + 128) >> 8).min(255) as u8;
+                    dst[3] = a;
+                }
+            }
+        }
+        true
     }
 }
 
 impl PreviewApp {
+    fn collect_paragraphs(
+        layers: &[iced_tiny_skia::Layer],
+    ) -> Vec<iced_graphics::text::Paragraph> {
+        let mut out = Vec::new();
+        for l in layers {
+            for item in &l.text {
+                for t in item.as_slice() {
+                    if let iced_graphics::text::Text::Paragraph { paragraph, .. } = t {
+                        if let Some(p) = paragraph.upgrade() {
+                            out.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn reallocate_buffers(&mut self) {
+        let pw = self.physical_width();
+        let ph = self.physical_height();
+        if let (Some(pm), Some(cm)) = (tiny_skia::Pixmap::new(pw, ph), tiny_skia::Mask::new(pw, ph))
+        {
+            self.pixmap = pm;
+            self.clip_mask = cm;
+            self.rgba_buf.resize((pw * ph * 4) as usize, 0);
+            self.dirty_px = [0, 0, pw, ph];
+        }
+    }
+    /// Full-stage frosted-glass Hero demos (`Now Playing`, `Command Bar`, `Audio Mixer`) composite
+    /// inside `run_backdrop_group_clipped` at 1x logical pixels, so pixel-doubling that 1x raster
+    /// on CPU at 2x adds 4x rasterization + blit cost with zero sharpness gain. All non-backdrop
+    /// demos (Getting Started, States, Dark Mode, Native `.tw()`, Utilities) render at full HiDPI.
+    fn effective_dpr(demo: &DemoState, requested_dpr: f32) -> f32 {
+        match demo {
+            DemoState::NowPlaying(_) | DemoState::CommandBar(_) | DemoState::AudioMixer(_) => 1.0,
+            _ => requested_dpr.clamp(1.0, 2.0),
+        }
+    }
+
     fn viewport(&self) -> Viewport {
         Viewport::with_physical_size(
             Size::new(self.physical_width(), self.physical_height()),
@@ -343,57 +614,47 @@ impl PreviewApp {
         )
     }
 
-    fn dispatch_event(&mut self, event: Event) -> String {
-        let viewport = self.viewport();
-        let cache = self.cache.take().unwrap_or_default();
+    fn dispatch_event(&mut self, event: Event, force_if_captured: bool) {
+        let log_size = self.viewport().logical_size();
+        let vp_rect = Rectangle::with_size(log_size);
+        let limits = Limits::new(Size::ZERO, log_size);
         let mut messages: Vec<Msg> = Vec::new();
         let mut clipboard = NoopClipboard;
 
-        let mut ui = UserInterface::build(
-            self.demo.view(),
-            viewport.logical_size(),
-            cache,
-            &mut self.renderer,
-        );
-        let (_state, statuses) = ui.update(
-            &[event],
-            self.cursor,
-            &mut self.renderer,
-            &mut clipboard,
-            &mut messages,
-        );
-        let mut cache = ui.into_cache();
+        let mut elem = self.demo.view();
+        let mut tree = match self.tree.take() {
+            Some(mut t) => {
+                t.diff(&elem);
+                t
+            }
+            None => Tree::new(&elem),
+        };
+        let node = elem.as_widget().layout(&mut tree, &self.renderer, &limits);
+        let status = {
+            let mut shell = Shell::new(&mut messages);
+            elem.as_widget_mut().on_event(
+                &mut tree,
+                event,
+                Layout::new(&node),
+                self.cursor,
+                &self.renderer,
+                &mut clipboard,
+                &mut shell,
+                &vp_rect,
+            )
+        };
+        self.tree = Some(tree);
+        drop(elem);
 
         let had_messages = !messages.is_empty();
         for msg in messages {
             self.demo.update(msg);
         }
 
-        // Rebuild briefly to query accurate live mouse::Interaction after state updates.
-        let mut ui2 = UserInterface::build(
-            self.demo.view(),
-            viewport.logical_size(),
-            cache,
-            &mut self.renderer,
-        );
-        let interaction = ui2.draw(
-            &mut self.renderer,
-            &Theme::Dark,
-            &renderer::Style::default(),
-            self.cursor,
-        );
-        cache = ui2.into_cache();
-        self.cache = Some(cache);
-
-        let captured = statuses
-            .iter()
-            .any(|s| matches!(s, iced::event::Status::Captured));
-        if had_messages || captured || interaction != self.last_interaction || self.cursor != Cursor::Unavailable {
-            self.dirty = true;
-        }
-        // Always mark dirty on pointer move / leave so hover transitions repaint immediately.
+        let captured = matches!(status, iced::event::Status::Captured);
         self.dirty = true;
-        self.last_interaction = interaction;
-        interaction_to_css(interaction).to_owned()
+        if had_messages || (force_if_captured && captured) {
+            self.force_repaint = true;
+        }
     }
 }

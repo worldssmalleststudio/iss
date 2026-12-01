@@ -776,6 +776,7 @@ where
         && !style.has_before_or_after()
         && eff_features.is_none()
         && !has_interactive_variants
+        && !crate::effects::needs_custom_outer_shadow(style.shadow(), style.cold_effects())
     {
         return apply_native_container_fast(
             c,
