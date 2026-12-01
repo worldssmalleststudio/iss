@@ -74,7 +74,7 @@ impl StatesDemo {
                     tw!("w-full items-center justify-between gap-2"),
                 ),
             ],
-            tw!("w-[468px] p-4 gap-3 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl shadow-md"),
+            tw!("w-[468px] p-4 gap-3 bg-[#1a1924] border border-white/8 rounded-2xl shadow-md"),
         );
 
         box_tw(

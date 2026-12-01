@@ -29,7 +29,7 @@ fn util_shell<'a>(stage: UiElement<'a>, footer: UiElement<'a>) -> UiElement<'a> 
         [
             box_tw(
                 stage,
-                tw!("w-full flex-1 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl flex items-center justify-center overflow-hidden p-3"),
+                tw!("w-full flex-1 bg-[#1a1924] border border-white/8 rounded-2xl flex items-center justify-center overflow-hidden p-3"),
             ),
             footer,
         ],
@@ -41,13 +41,11 @@ fn art_card<'a>(outer_cls: iss::TwStyle) -> UiElement<'a> {
     box_tw(
         col_tw(
             [
+                box_tw(Space::new(0, 0), tw!("w-full h-[3px] bg-[#7c3aed]")),
+                box_tw(Space::new(0, 0), tw!("w-full flex-1 bg-[#222030]")),
                 box_tw(
-                    Space::new(0, 0),
-                    tw!("w-full flex-1 bg-radial-[at_28%_28%] from-[#f5d0fe] via-[#7c3aed] to-[#1a1333]"),
-                ),
-                box_tw(
-                    box_tw(Space::new(0, 0), tw!("w-[55%] h-1 rounded-full bg-fuchsia-200/75")),
-                    tw!("w-full h-[26%] px-2 bg-[#111018]/78 border-t border-white/10 flex items-center"),
+                    box_tw(Space::new(0, 0), tw!("w-[55%] h-1 rounded-full bg-white/22")),
+                    tw!("w-full h-[28%] px-2 bg-[#16151f] border-t border-white/8 flex items-center"),
                 ),
             ],
             tw!("w-full h-full overflow-hidden"),

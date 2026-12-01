@@ -4,7 +4,7 @@
 
 use crate::fixtures::ParityNode;
 
-use super::studio_theme::{studio_art_panel, studio_backdrop_art};
+use super::studio_theme::{studio_art_panel, studio_backdrop_art, studio_color_art};
 use super::{compare_row, PreviewSpec};
 
 fn backdrop_tile(glass_cls: &'static str) -> ParityNode {
@@ -16,7 +16,7 @@ fn backdrop_tile(glass_cls: &'static str) -> ParityNode {
 }
 
 fn filter_card(cls: &'static str) -> ParityNode {
-    studio_art_panel(1, cls)
+    studio_color_art(1, cls)
 }
 
 fn effects_specs() -> Vec<PreviewSpec> {
@@ -56,42 +56,42 @@ fn effects_specs() -> Vec<PreviewSpec> {
             ("bg-blend-overlay", ParityNode::empty_box("w-28 h-20 rounded-xl border border-white/10 bg-fuchsia-400 bg-linear-to-br from-violet-700 to-indigo-900 bg-blend-overlay")),
         ])),
         PreviewSpec::util("util-mask-clip", compare_row(vec![
-            ("mask-clip-border", studio_art_panel(0, "w-26 h-16 p-2 border-4 border-fuchsia-300/60 rounded-xl overflow-hidden mask-r-from-45% mask-clip-border")),
-            ("mask-clip-content", studio_art_panel(0, "w-26 h-16 p-2 border-4 border-fuchsia-300/60 rounded-xl overflow-hidden mask-r-from-45% mask-clip-content")),
+            ("mask-clip-border", studio_color_art(0, "w-26 h-16 p-2 border-4 border-fuchsia-300/60 rounded-xl overflow-hidden mask-r-from-45% mask-clip-border")),
+            ("mask-clip-content", studio_color_art(0, "w-26 h-16 p-2 border-4 border-fuchsia-300/60 rounded-xl overflow-hidden mask-r-from-45% mask-clip-content")),
         ])),
         PreviewSpec::util("util-mask-composite", compare_row(vec![
-            ("mask-add", studio_art_panel(1, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-40% mask-add")),
-            ("mask-intersect", studio_art_panel(1, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-40% mask-r-from-40% mask-intersect")),
+            ("mask-add", studio_color_art(1, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-40% mask-add")),
+            ("mask-intersect", studio_color_art(1, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-40% mask-r-from-40% mask-intersect")),
         ])),
         PreviewSpec::util("util-mask-image", compare_row(vec![
-            ("mask-b-from-45%", studio_art_panel(2, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-45%")),
-            ("mask-r-from-45%", studio_art_panel(2, "w-28 h-20 rounded-xl overflow-hidden mask-r-from-45%")),
-            ("mask-radial", studio_art_panel(2, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50%")),
+            ("mask-b-from-45%", studio_color_art(2, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-45%")),
+            ("mask-r-from-45%", studio_color_art(2, "w-28 h-20 rounded-xl overflow-hidden mask-r-from-45%")),
+            ("mask-radial", studio_color_art(2, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50%")),
         ])),
         PreviewSpec::util("util-mask-mode", compare_row(vec![
-            ("mask-alpha", studio_art_panel(3, "w-28 h-20 rounded-xl overflow-hidden mask-r-from-40% mask-alpha")),
-            ("mask-luminance", studio_art_panel(3, "w-28 h-20 rounded-xl overflow-hidden mask-r-from-40% mask-luminance")),
+            ("mask-alpha", studio_color_art(3, "w-28 h-20 rounded-xl overflow-hidden mask-r-from-40% mask-alpha")),
+            ("mask-luminance", studio_color_art(3, "w-28 h-20 rounded-xl overflow-hidden mask-r-from-40% mask-luminance")),
         ])),
         PreviewSpec::util("util-mask-origin", compare_row(vec![
-            ("mask-origin-border", studio_art_panel(4, "w-26 h-16 p-2 border-4 border-white/30 rounded-xl overflow-hidden mask-b-from-45% mask-origin-border")),
-            ("mask-origin-content", studio_art_panel(4, "w-26 h-16 p-2 border-4 border-white/30 rounded-xl overflow-hidden mask-b-from-45% mask-origin-content")),
+            ("mask-origin-border", studio_color_art(4, "w-26 h-16 p-2 border-4 border-white/30 rounded-xl overflow-hidden mask-b-from-45% mask-origin-border")),
+            ("mask-origin-content", studio_color_art(4, "w-26 h-16 p-2 border-4 border-white/30 rounded-xl overflow-hidden mask-b-from-45% mask-origin-content")),
         ])),
         PreviewSpec::util("util-mask-position", compare_row(vec![
-            ("mask-left", studio_art_panel(5, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-45% mask-left")),
-            ("mask-center", studio_art_panel(5, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-45% mask-center")),
-            ("mask-right", studio_art_panel(5, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-45% mask-right")),
+            ("mask-left", studio_color_art(5, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-45% mask-left")),
+            ("mask-center", studio_color_art(5, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-45% mask-center")),
+            ("mask-right", studio_color_art(5, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-45% mask-right")),
         ])),
         PreviewSpec::util("util-mask-repeat", compare_row(vec![
-            ("mask-no-repeat", studio_art_panel(0, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50% mask-size-[48px_48px] mask-no-repeat")),
-            ("mask-repeat", studio_art_panel(0, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50% mask-size-[32px_32px] mask-repeat")),
+            ("mask-no-repeat", studio_color_art(0, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50% mask-size-[48px_48px] mask-no-repeat")),
+            ("mask-repeat", studio_color_art(0, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50% mask-size-[32px_32px] mask-repeat")),
         ])),
         PreviewSpec::util("util-mask-size", compare_row(vec![
-            ("mask-cover", studio_art_panel(1, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50% mask-cover")),
-            ("mask-contain", studio_art_panel(1, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50% mask-contain")),
+            ("mask-cover", studio_color_art(1, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50% mask-cover")),
+            ("mask-contain", studio_color_art(1, "w-28 h-20 rounded-xl overflow-hidden mask-radial-from-50% mask-contain")),
         ])),
         PreviewSpec::util("util-mask-type", compare_row(vec![
-            ("mask-type-alpha", studio_art_panel(2, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-40% mask-type-alpha")),
-            ("mask-type-luminance", studio_art_panel(2, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-40% mask-type-luminance")),
+            ("mask-type-alpha", studio_color_art(2, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-40% mask-type-alpha")),
+            ("mask-type-luminance", studio_color_art(2, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-40% mask-type-luminance")),
         ])),
     ]
 }

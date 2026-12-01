@@ -18,10 +18,10 @@ pub fn studio_backdrop(child: ParityNode) -> ParityNode {
     ParityNode::box_with("w-full h-full overflow-hidden bg-[#111018]", child)
 }
 
-/// Framed smoked-dusk comparison tile with subtle internal Royal Orchid dusk lighting and quiet caption.
+/// Framed matte comparison tile on the flat `#111018` stage with quiet monospace caption.
 pub fn studio_labeled_tile(label: &'static str, body: ParityNode) -> ParityNode {
     ParityNode::col(
-        "flex-1 h-full p-2.5 gap-2 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl items-center justify-between",
+        "flex-1 h-full p-2.5 gap-2 bg-[#1a1924] border border-white/8 rounded-2xl items-center justify-between",
         vec![
             ParityNode::box_with(
                 "w-full flex-1 flex items-center justify-center overflow-hidden",
@@ -32,7 +32,7 @@ pub fn studio_labeled_tile(label: &'static str, body: ParityNode) -> ParityNode 
     )
 }
 
-/// Horizontal row of framed smoked-dusk comparison tiles over the seamless `#111018` backdrop.
+/// Horizontal row of framed matte comparison tiles over the seamless `#111018` backdrop.
 pub fn studio_compare_row(tiles: Vec<(&'static str, ParityNode)>) -> ParityNode {
     studio_backdrop(ParityNode::row(
         "w-full h-full p-3.5 gap-2.5 items-stretch",
@@ -49,7 +49,7 @@ pub fn studio_frame_shell(badge: &'static str, body: ParityNode) -> ParityNode {
         "w-full h-full p-3.5 gap-2.5 items-center justify-between",
         vec![
             ParityNode::box_with(
-                "w-full flex-1 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl flex items-center justify-center overflow-hidden p-3",
+                "w-full flex-1 bg-[#1a1924] border border-white/8 rounded-2xl flex items-center justify-center overflow-hidden p-3",
                 body,
             ),
             ParityNode::text(badge, "font-mono text-[11px] font-medium text-[#c4b5fd]"),
@@ -83,12 +83,53 @@ pub fn studio_card(
     )
 }
 
-/// Rich layered Royal Orchid Dusk abstract art panel rendered natively in ISS.
+/// Clean, restrained matte UI surface block rendered natively in ISS.
 ///
-/// Uses multi-stop radial/linear/conic orchid/indigo/dusk gradients paired with a sleek frosted
-/// bottom horizon strip so media/filter/mask/transform/columns previews look like studio UI art
-/// instead of blank flat rectangles (and keeps zero overlapping siblings for clean layout audits).
+/// Uses calm tonal matte elevation (`#222030` / `#242233`), a quiet `#16151f` base bar, and a
+/// single surgical Royal Orchid (`#7c3aed` / `#a78bfa`) accent strip (zero background gradients).
 pub fn studio_art_panel(seed: u8, size_cls: &'static str) -> ParityNode {
+    let (accent_cls, body_cls, bar_cls) = match seed % 4 {
+        0 => (
+            "w-full h-[3px] bg-[#7c3aed]",
+            "w-full flex-1 bg-[#222030]",
+            "w-[58%] h-1 rounded-full bg-white/22",
+        ),
+        1 => (
+            "w-full h-[3px] bg-[#a78bfa]/75",
+            "w-full flex-1 bg-[#242233]",
+            "w-[48%] h-1 rounded-full bg-white/20",
+        ),
+        2 => (
+            "w-full h-[3px] bg-[#7c3aed]/80",
+            "w-full flex-1 bg-[#1f1d2c]",
+            "w-[64%] h-1 rounded-full bg-white/22",
+        ),
+        _ => (
+            "w-full h-[3px] bg-[#a78bfa]/65",
+            "w-full flex-1 bg-[#232131]",
+            "w-[52%] h-1 rounded-full bg-white/20",
+        ),
+    };
+
+    ParityNode::box_with(
+        size_cls,
+        ParityNode::col(
+            "w-full h-full overflow-hidden",
+            vec![
+                ParityNode::empty_box(accent_cls),
+                ParityNode::empty_box(body_cls),
+                ParityNode::box_with(
+                    "w-full h-[28%] px-2 bg-[#16151f] border-t border-white/8 flex items-center",
+                    ParityNode::empty_box(bar_cls),
+                ),
+            ],
+        ),
+    )
+}
+
+/// Rich color motif reserved strictly for utilities that demonstrate visual filters, masks, or
+/// blur effects where high-contrast color gradients make the effect clearly legible.
+pub fn studio_color_art(seed: u8, size_cls: &'static str) -> ParityNode {
     let (top_cls, bar_cls) = match seed % 6 {
         0 => (
             "w-full flex-1 bg-radial-[at_28%_28%] from-[#f5d0fe] via-[#7c3aed] to-[#1a1333]",

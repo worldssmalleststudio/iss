@@ -5,8 +5,8 @@
 use crate::fixtures::ParityNode;
 
 use super::studio_theme::{
-    studio_art_panel, studio_backdrop_art, studio_frame_shell, studio_mini_deploy_card,
-    studio_tile, studio_transform_ghost,
+    studio_art_panel, studio_backdrop_art, studio_color_art, studio_frame_shell,
+    studio_mini_deploy_card, studio_tile, studio_transform_ghost,
 };
 use super::PreviewSpec;
 
@@ -192,7 +192,7 @@ fn border_style_frame(name: &'static str, box_cls: &'static str, badge: &'static
 }
 
 fn filter_blur_frame(name: &'static str, blur_cls: &'static str, badge: &'static str) -> PreviewSpec {
-    let body = studio_art_panel(4, blur_cls);
+    let body = studio_color_art(4, blur_cls);
     PreviewSpec::frame(name, studio_frame_shell(badge, body))
 }
 
