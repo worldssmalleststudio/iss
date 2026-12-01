@@ -15,8 +15,8 @@ Utilities for controlling the stroke color of text decorations.
 
 <IssPreview
   src="util-text-decoration-color.webp"
-  alt="Real Iced + ISS render demonstrating text-decoration-color"
-  caption="Static Iced preview for text-decoration-color"
+  alt="Iced + ISS preview demonstrating text-decoration-color"
+  caption="ISS preview for text-decoration-color"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().underline().decoration_color(palette::SKY_400).decor
 | `decoration-sky-400/70` | `Alpha-modified decoration color;` | `.decoration_color(palette::SKY_400.alpha(0.7))` |
 | `decoration-inherit / current / transparent` | `Keyword decoration colors;` | `.decoration_current()` |
 | `decoration-(--color-accent)` | `text-decoration-color: var(--color-accent);` | `.decoration_color_var("--color-accent")` |
-
-## Behavior Notes
-
-- Pairs with `underline`, `overline`, or `line-through`.
 
 ## Related Utilities
 

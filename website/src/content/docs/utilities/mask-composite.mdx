@@ -15,8 +15,8 @@ Utilities for controlling how multiple mask layers combine via Porter-Duff compo
 
 <IssPreview
   src="util-mask-composite.webp"
-  alt="Real Iced + ISS render demonstrating mask-composite"
-  caption="Static Iced preview for mask-composite"
+  alt="Iced + ISS preview demonstrating mask-composite"
+  caption="ISS preview for mask-composite"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().mask_x_from_pct(80.0).mask_y_from_pct(80.0).mask_int
 | `mask-subtract` | `mask-composite: subtract;` | `.mask_subtract()` |
 | `mask-intersect` | `mask-composite: intersect;` | `.mask_intersect()` |
 | `mask-exclude` | `mask-composite: exclude;` | `.mask_exclude()` |
-
-## Behavior Notes
-
-- Allows combining edge fade masks (e.g. horizontal and vertical fades simultaneously) cleanly.
 
 ## Related Utilities
 

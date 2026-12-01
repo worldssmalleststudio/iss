@@ -15,8 +15,8 @@ Utilities for blending the strength of active backdrop filters from 0% to 100%.
 
 <IssPreview
   src="util-backdrop-filter-opacity.webp"
-  alt="Real Iced + ISS render demonstrating backdrop-opacity"
-  caption="Static Iced preview for backdrop-opacity"
+  alt="Iced + ISS preview demonstrating backdrop-opacity"
+  caption="ISS preview for backdrop-opacity"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().backdrop_blur_md().backdrop_opacity(80);
 | --- | --- | --- |
 | `backdrop-opacity-0 .. backdrop-opacity-100` | `backdrop-filter: opacity(0 .. 1);` | `.backdrop_opacity(60)` |
 | `backdrop-opacity-[0.8]` | `backdrop-filter: opacity(0.8);` | `.backdrop_opacity_factor(0.8)` |
-
-## Behavior Notes
-
-- Interpolates cleanly between the unfiltered backdrop and the filtered glass result.
 
 ## Related Utilities
 

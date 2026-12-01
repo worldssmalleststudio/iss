@@ -15,8 +15,8 @@ Utilities for styling the accent fill color of native checkboxes and form contro
 
 <IssPreview
   src="util-accent-color.webp"
-  alt="Real Iced + ISS render demonstrating accent-color"
-  caption="Static Iced preview for accent-color"
+  alt="Iced + ISS preview demonstrating accent-color"
+  caption="ISS preview for accent-color"
 />
 
 ## Examples
@@ -48,10 +48,6 @@ let style = IssStyle::new().accent(palette::BLUE_500);
 | `accent-<color>-<shade>` | `accent-color: <palette>;` | `.accent(palette::BLUE_500)` |
 | `accent-auto / inherit / current / transparent` | `Keyword accent colors;` | `.accent_auto()` |
 | `accent-[#2563eb] / accent-(--color-primary)` | `Arbitrary and @theme accents;` | `.accent_var("--color-primary")` |
-
-## Behavior Notes
-
-- Wired directly into native `checkbox(...).tw(...)` and `checkbox_tw`.
 
 ## Related Utilities
 

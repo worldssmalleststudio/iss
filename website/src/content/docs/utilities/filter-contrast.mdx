@@ -15,8 +15,8 @@ Utilities for adjusting element color contrast via W3C CSS Filter Effects matric
 
 <IssPreview
   src="util-filter-contrast.webp"
-  alt="Real Iced + ISS render demonstrating contrast"
-  caption="Static Iced preview for contrast"
+  alt="Iced + ISS preview demonstrating contrast"
+  caption="ISS preview for contrast"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().contrast(125).saturate(110);
 | `contrast-0 / 50 / 75` | `filter: contrast(0 .. 0.75);` | `.contrast(75)` |
 | `contrast-100 / 125 / 150 / 200` | `filter: contrast(1 .. 2);` | `.contrast(125)` |
 | `contrast-[1.15]` | `filter: contrast(1.15);` | `.contrast_factor(1.15)` |
-
-## Behavior Notes
-
-- Composes in a single fused 4x5 color matrix pass alongside brightness, saturate, grayscale, sepia, invert, and hue-rotate.
 
 ## Related Utilities
 

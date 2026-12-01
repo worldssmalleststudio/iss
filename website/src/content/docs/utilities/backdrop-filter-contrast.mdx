@@ -15,8 +15,8 @@ Utilities for adjusting contrast of the backdrop behind a translucent element.
 
 <IssPreview
   src="util-backdrop-filter-contrast.webp"
-  alt="Real Iced + ISS render demonstrating backdrop-contrast"
-  caption="Static Iced preview for backdrop-contrast"
+  alt="Iced + ISS preview demonstrating backdrop-contrast"
+  caption="ISS preview for backdrop-contrast"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().backdrop_blur_md().backdrop_contrast(125);
 | `backdrop-contrast-50 / 75 / 100` | `backdrop-filter: contrast(0.5 .. 1);` | `.backdrop_contrast(75)` |
 | `backdrop-contrast-125 / 150 / 200` | `backdrop-filter: contrast(1.25 .. 2);` | `.backdrop_contrast(125)` |
 | `backdrop-contrast-[1.15]` | `backdrop-filter: contrast(1.15);` | `.backdrop_contrast_factor(1.15)` |
-
-## Behavior Notes
-
-- Composes inside the same backdrop color-matrix pass as brightness and saturate.
 
 ## Related Utilities
 

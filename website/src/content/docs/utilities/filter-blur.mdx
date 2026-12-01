@@ -14,7 +14,7 @@ Utilities for applying separable Gaussian blur filters to an element and its chi
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating blur"
+  alt="Iced + ISS preview demonstrating blur"
   frames={[{"label": "blur-none", "src": "blur-none.webp", "twClass": "blur-none", "typedCall": ".blur_none()"}, {"label": "blur-xs", "src": "blur-xs.webp", "twClass": "blur-xs", "typedCall": ".blur_xs()"}, {"label": "blur-sm", "src": "blur-sm.webp", "twClass": "blur-sm", "typedCall": ".blur_sm()"}, {"label": "blur-md", "src": "blur-md.webp", "twClass": "blur-md", "typedCall": ".blur_md()"}]}
 />
 
@@ -46,10 +46,6 @@ let style = IssStyle::new().blur_sm().hover(|s| s.blur_none());
 | `blur-xs / sm / md / lg` | `filter: blur(4px / 8px / 12px / 16px);` | `.blur_sm() / .blur_md()` |
 | `blur-xl / 2xl / 3xl` | `filter: blur(24px / 40px / 64px);` | `.blur_xl()` |
 | `blur-[6px]` | `filter: blur(6px);` | `.blur_px(6)` |
-
-## Behavior Notes
-
-- Implemented with a separable Gaussian kernel (`sigma = R`) matching Chromium Blink blur falloff.
 
 ## Related Utilities
 

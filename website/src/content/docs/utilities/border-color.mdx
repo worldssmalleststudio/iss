@@ -15,8 +15,8 @@ Utilities for controlling uniform, per-side, logical border colors, and divider 
 
 <IssPreview
   src="util-border-color.webp"
-  alt="Real Iced + ISS render demonstrating border-color"
-  caption="Static Iced preview for border-color"
+  alt="Iced + ISS preview demonstrating border-color"
+  caption="ISS preview for border-color"
 />
 
 ## Examples
@@ -51,7 +51,7 @@ let style = IssStyle::new().border().border_color(palette::ZINC_800).hover(|s| s
 
 ## Behavior Notes
 
-- Defaults to Tailwind v4 `currentColor` behavior when `border` is specified without an explicit color.
+- Defaults to `currentColor` when `border` is set without an explicit color, matching Tailwind v4.
 
 ## Related Utilities
 

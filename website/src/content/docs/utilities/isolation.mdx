@@ -15,8 +15,8 @@ Utilities for controlling whether an element creates an explicit stacking and bl
 
 <IssPreview
   src="util-isolation.webp"
-  alt="Real Iced + ISS render demonstrating isolation"
-  caption="Static Iced preview for isolation"
+  alt="Iced + ISS preview demonstrating isolation"
+  caption="ISS preview for isolation"
 />
 
 ## Examples
@@ -48,8 +48,7 @@ let style = IssStyle::new().relative().isolate().p(4);
 
 ## Behavior Notes
 
-- Prevents child `mix-blend-*` layers from blending against pixels behind the isolated container.
-- Also scopes negative child `-z-*` layers inside the container.
+- `isolate` prevents child `mix-blend-*` layers from blending with content behind the container and scopes negative `-z-*` children.
 
 ## Related Utilities
 

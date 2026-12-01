@@ -15,8 +15,8 @@ Utilities for setting the maximum height constraint of an element.
 
 <IssPreview
   src="util-max-height.webp"
-  alt="Real Iced + ISS render demonstrating max-height"
-  caption="Static Iced preview for max-height"
+  alt="Iced + ISS preview demonstrating max-height"
+  caption="ISS preview for max-height"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().max_h(72).overflow_y_auto().rounded_lg();
 | `max-h-none / max-h-full / max-h-screen` | `max-height: none / 100% / 100vh;` | `.max_h_none() / .max_h_full()` |
 | `max-h-fit / max-h-dvh` | `Intrinsic and dynamic viewport max-height;` | `.max_h_fit()` |
 | `max-h-[420px]` | `max-height: 420px;` | `.max_h_px(420)` |
-
-## Behavior Notes
-
-- Pairs cleanly with `overflow-y-auto` for bounded dropdowns and command palettes.
 
 ## Related Utilities
 

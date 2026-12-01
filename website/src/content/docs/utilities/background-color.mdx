@@ -18,7 +18,7 @@ Utilities for controlling the solid background fill color with full Tailwind pal
   poster="util-background-color.webp"
   width={520}
   height={196}
-  alt="Real Iced + ISS render demonstrating background-color"
+  alt="Iced + ISS preview demonstrating background-color"
   caption="Click swatch pills to switch live ISS background colors in Iced"
 />
 
@@ -51,11 +51,6 @@ let style = IssStyle::new().p(5).bg(palette::WHITE).dark(|s| s.bg(palette::ZINC_
 | `bg-transparent / inherit / current` | `Keyword background colors;` | `.bg_transparent() / .bg_current()` |
 | `bg-[#0d0f14]` | `Arbitrary hex/rgb/hsl/oklch color;` | `.bg(IssColor::hex(0x0D0F14))` |
 | `bg-(--color-surface)` | `background-color: var(--color-surface);` | `.bg_var("--color-surface")` |
-
-## Behavior Notes
-
-- Runs on the zero-overhead native Iced `Container` fast path when combined with uniform borders and radius.
-- Supports live `@theme` variables and dynamic alpha via `bg-(--color-primary)/20`.
 
 ## Related Utilities
 

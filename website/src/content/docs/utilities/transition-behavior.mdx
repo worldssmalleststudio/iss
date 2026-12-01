@@ -15,8 +15,8 @@ Utilities for controlling whether discrete CSS properties can participate in tra
 
 <IssPreview
   src="util-transition-behavior.webp"
-  alt="Real Iced + ISS render demonstrating transition-behavior"
-  caption="Static Iced preview for transition-behavior"
+  alt="Iced + ISS preview demonstrating transition-behavior"
+  caption="ISS preview for transition-behavior"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().transition_all().transition_discrete().duration_200(
 | --- | --- | --- |
 | `transition-normal` | `transition-behavior: normal;` | `.transition_normal()` |
 | `transition-discrete` | `transition-behavior: allow-discrete;` | `.transition_discrete()` |
-
-## Behavior Notes
-
-- Pairs with Tailwind CSS v4 `starting:` rules and discrete visibility toggles.
 
 ## Related Utilities
 

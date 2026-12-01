@@ -15,8 +15,8 @@ Utilities for selecting condensed or expanded width faces of a font family.
 
 <IssPreview
   src="util-font-stretch.webp"
-  alt="Real Iced + ISS render demonstrating font-stretch"
-  caption="Static Iced preview for font-stretch"
+  alt="Iced + ISS preview demonstrating font-stretch"
+  caption="ISS preview for font-stretch"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().font_stretch_condensed().text_sm().font_bold();
 | `font-stretch-normal` | `font-stretch: 100%;` | `.font_stretch_normal()` |
 | `font-stretch-semi-expanded .. ultra-expanded` | `font-stretch: 112.5% .. 200%;` | `.font_stretch_expanded()` |
 | `font-stretch-75% / font-stretch-[125%]` | `Percentage font-stretch;` | `.font_stretch_pct(125)` |
-
-## Behavior Notes
-
-- Wired directly to Iced `font::Stretch` via `to_iced_stretch`.
 
 ## Related Utilities
 

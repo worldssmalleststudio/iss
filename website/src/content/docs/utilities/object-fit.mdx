@@ -15,8 +15,8 @@ Utilities for controlling how an image or replaced media widget scales to fit it
 
 <IssPreview
   src="util-object-fit.webp"
-  alt="Real Iced + ISS render demonstrating object-fit"
-  caption="Static Iced preview for object-fit"
+  alt="Iced + ISS preview demonstrating object-fit"
+  caption="ISS preview for object-fit"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let thumb = image_tw(handle, IssStyle::new().w(48).h(32).object_cover().rounded_
 
 ## Behavior Notes
 
-- Use `image_tw(handle, style)` for full CSS `object-fit` + `object-position` cropping with rounded clip support.
+- Use `image_tw(handle, style)` for CSS `object-fit` and `object-position` cropping with rounded corners.
 
 ## Related Utilities
 

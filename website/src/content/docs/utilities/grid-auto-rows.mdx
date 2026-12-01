@@ -15,8 +15,8 @@ Utilities for controlling the size of implicitly created grid rows.
 
 <IssPreview
   src="util-grid-auto-rows.webp"
-  alt="Real Iced + ISS render demonstrating grid-auto-rows"
-  caption="Static Iced preview for grid-auto-rows"
+  alt="Iced + ISS preview demonstrating grid-auto-rows"
+  caption="ISS preview for grid-auto-rows"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let board = grid_tw(cells, IssStyle::new().grid_cols(4).auto_rows_px(56).gap(2))
 | `auto-rows-max` | `grid-auto-rows: max-content;` | `.auto_rows_max()` |
 | `auto-rows-fr` | `grid-auto-rows: minmax(0, 1fr);` | `.auto_rows_fr()` |
 | `auto-rows-[48px]` | `grid-auto-rows: 48px;` | `.auto_rows_px(48)` |
-
-## Behavior Notes
-
-- Guarantees uniform row heights across dynamically generated rows in `grid_tw`.
 
 ## Related Utilities
 

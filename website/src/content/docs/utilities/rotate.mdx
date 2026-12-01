@@ -18,7 +18,7 @@ Utilities for rotating an element in 2D or around individual 3D X, Y, and Z axes
   poster="rotate-6.webp"
   width={520}
   height={188}
-  alt="Real Iced + ISS render demonstrating rotate"
+  alt="Iced + ISS preview demonstrating rotate"
   caption="Click angle presets to rotate the live Iced widget"
 />
 
@@ -50,10 +50,6 @@ let style = IssStyle::new().rotate(3).hover(|s| s.rotate_none()).origin_center()
 | `rotate-none` | `rotate: none;` | `.rotate_none()` |
 | `rotate-x-<deg> / rotate-y-<deg> / rotate-z-<deg>` | `3D axis rotations;` | `.rotate_x(20) / .rotate_y(30)` |
 | `rotate-[15deg]` | `Arbitrary rotation angle;` | `.rotate(15)` |
-
-## Behavior Notes
-
-- Composes independently with `translate-*` and `scale-*` in CSS Transforms Level 2 order.
 
 ## Related Utilities
 

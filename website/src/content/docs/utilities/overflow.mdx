@@ -15,8 +15,8 @@ Utilities for controlling how content that exceeds an element's box is clipped o
 
 <IssPreview
   src="util-overflow.webp"
-  alt="Real Iced + ISS render demonstrating overflow"
-  caption="Static Iced preview for overflow"
+  alt="Iced + ISS preview demonstrating overflow"
+  caption="ISS preview for overflow"
 />
 
 ## Examples
@@ -52,8 +52,8 @@ let style = IssStyle::new().h(64).overflow_y_auto().overflow_x_hidden().rounded_
 
 ## Behavior Notes
 
-- `overflow-hidden` with `rounded-*` applies true rounded corner clipping via `IssRoundedClip`.
-- `overflow-y-auto` and `overflow-x-auto` automatically attach Iced scrollbars styled by `scrollbar-*` utilities.
+- Combine `overflow-hidden` with `rounded-*` to clip flush child headers, images, and buttons cleanly to the rounded corners.
+- `overflow-y-auto` and `overflow-x-auto` attach scrollable regions that honor `scrollbar-*` utilities.
 
 ## Related Utilities
 

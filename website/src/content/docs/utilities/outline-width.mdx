@@ -15,8 +15,8 @@ Utilities for painting focus rings and outlines outside the border box with zero
 
 <IssPreview
   src="util-outline-width.webp"
-  alt="Real Iced + ISS render demonstrating outline-width"
-  caption="Static Iced preview for outline-width"
+  alt="Iced + ISS preview demonstrating outline-width"
+  caption="ISS preview for outline-width"
 />
 
 ## Examples
@@ -49,7 +49,7 @@ let style = IssStyle::new().focus_visible(|s| s.outline_2().outline_color(palett
 
 ## Behavior Notes
 
-- Outlines never alter widget box geometry or shift neighboring elements during layout.
+- Outlines paint outside the border box without shifting layout geometry.
 
 ## Related Utilities
 

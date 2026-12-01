@@ -15,8 +15,8 @@ Utilities for controlling how backgrounds, borders, and padding render across fr
 
 <IssPreview
   src="util-box-decoration-break.webp"
-  alt="Real Iced + ISS render demonstrating box-decoration-break"
-  caption="Static Iced preview for box-decoration-break"
+  alt="Iced + ISS preview demonstrating box-decoration-break"
+  caption="ISS preview for box-decoration-break"
 />
 
 ## Examples
@@ -48,7 +48,7 @@ let style = IssStyle::new().px(2).py(0.5).bg(palette::BLUE_600).box_decoration_c
 
 ## Behavior Notes
 
-- `box-decoration-clone` paints full padding, border, and background on every wrapped line fragment; `slice` treats the fragments as one continuous box.
+- `box-decoration-clone` paints padding, border, and background on every wrapped line fragment; `slice` treats them as one continuous box.
 
 ## Related Utilities
 

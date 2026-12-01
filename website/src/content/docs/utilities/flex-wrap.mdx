@@ -15,8 +15,8 @@ Utilities for controlling whether flex items wrap onto multiple lines.
 
 <IssPreview
   src="util-flex-wrap.webp"
-  alt="Real Iced + ISS render demonstrating flex-wrap"
-  caption="Static Iced preview for flex-wrap"
+  alt="Iced + ISS preview demonstrating flex-wrap"
+  caption="ISS preview for flex-wrap"
 />
 
 ## Examples
@@ -48,7 +48,7 @@ let tags = flex_tw(chips, IssStyle::new().w_full().flex_row().flex_wrap().gap(2)
 
 ## Behavior Notes
 
-- Handled by `IssFlex` (`flex_tw`) with multi-line cross-axis alignment via `content-*`.
+- Use `flex_tw` for multi-line wrapping; control cross-axis line packing with `content-*`.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for controlling how an element is positioned in normal flow or overlay
 
 <IssPreview
   src="util-position.webp"
-  alt="Real Iced + ISS render demonstrating position"
-  caption="Static Iced preview for position"
+  alt="Iced + ISS preview demonstrating position"
+  caption="ISS preview for position"
 />
 
 ## Examples
@@ -54,7 +54,7 @@ let badge_style = IssStyle::new().absolute().top(2).right(2).z_10();
 ## Behavior Notes
 
 - Use `stack_tw` to layer `absolute` overlays inside a `relative` anchor container.
-- Note that the typed builder method for `static` is `.pos_static()` because `static` is a Rust keyword.
+- The typed builder method for `static` is `.pos_static()` because `static` is a Rust keyword.
 
 ## Related Utilities
 

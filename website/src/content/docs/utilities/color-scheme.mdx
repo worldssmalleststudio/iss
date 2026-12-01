@@ -15,8 +15,8 @@ Utilities for declaring light or dark system control color schemes on a subtree.
 
 <IssPreview
   src="util-color-scheme.webp"
-  alt="Real Iced + ISS render demonstrating color-scheme"
-  caption="Static Iced preview for color-scheme"
+  alt="Iced + ISS preview demonstrating color-scheme"
+  caption="ISS preview for color-scheme"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().scheme_light().dark(|s| s.scheme_dark());
 | `scheme-dark / scheme-light` | `color-scheme: dark / light;` | `.scheme_dark() / .scheme_light()` |
 | `scheme-light-dark` | `color-scheme: light dark;` | `.scheme_light_dark()` |
 | `scheme-only-dark / scheme-only-light` | `color-scheme: only dark / only light;` | `.scheme_only_dark()` |
-
-## Behavior Notes
-
-- Pairs cleanly with `dark_scope` and `light_scope`.
 
 ## Related Utilities
 

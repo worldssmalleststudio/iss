@@ -15,8 +15,8 @@ Utilities for controlling whether padding and borders are included in an element
 
 <IssPreview
   src="util-box-sizing.webp"
-  alt="Real Iced + ISS render demonstrating box-sizing"
-  caption="Static Iced preview for box-sizing"
+  alt="Iced + ISS preview demonstrating box-sizing"
+  caption="ISS preview for box-sizing"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().size(32).p(4).border_4().box_border();
 | --- | --- | --- |
 | `box-border` | `box-sizing: border-box;` | `.box_border()` |
 | `box-content` | `box-sizing: content-box;` | `.box_content()` |
-
-## Behavior Notes
-
-- ISS follows Tailwind CSS v4 defaults (`box-border`) while supporting explicit `box-content` expansion in layout measurement.
 
 ## Related Utilities
 

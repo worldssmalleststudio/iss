@@ -15,8 +15,8 @@ Utilities for enriching or muting color saturation of the backdrop behind transl
 
 <IssPreview
   src="util-backdrop-filter-saturate.webp"
-  alt="Real Iced + ISS render demonstrating backdrop-saturate"
-  caption="Static Iced preview for backdrop-saturate"
+  alt="Iced + ISS preview demonstrating backdrop-saturate"
+  caption="ISS preview for backdrop-saturate"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().backdrop_blur_xl().backdrop_saturate(150);
 | --- | --- | --- |
 | `backdrop-saturate-0 / 50 / 100 / 150 / 200` | `backdrop-filter: saturate(0 .. 2);` | `.backdrop_saturate(150)` |
 | `backdrop-saturate-[1.8]` | `backdrop-filter: saturate(1.8);` | `.backdrop_saturate_factor(1.8)` |
-
-## Behavior Notes
-
-- Pairing `backdrop-blur-lg` with `backdrop-saturate-150` produces rich desktop glass panels.
 
 ## Related Utilities
 

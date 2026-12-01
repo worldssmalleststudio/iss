@@ -15,8 +15,8 @@ Utilities for boosting or reducing color saturation on an element subtree.
 
 <IssPreview
   src="util-filter-saturate.webp"
-  alt="Real Iced + ISS render demonstrating saturate"
-  caption="Static Iced preview for saturate"
+  alt="Iced + ISS preview demonstrating saturate"
+  caption="ISS preview for saturate"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().saturate(125);
 | --- | --- | --- |
 | `saturate-0 / 50 / 100 / 150 / 200` | `filter: saturate(0 .. 2);` | `.saturate(150)` |
 | `saturate-[1.25]` | `filter: saturate(1.25);` | `.saturate_factor(1.25)` |
-
-## Behavior Notes
-
-- Dynamic Tailwind v4 syntax supports any integer saturation percentage.
 
 ## Related Utilities
 

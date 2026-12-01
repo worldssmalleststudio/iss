@@ -15,8 +15,8 @@ Utilities for configuring scroll snapping axes and strictness on a scroll contai
 
 <IssPreview
   src="util-scroll-snap-type.webp"
-  alt="Real Iced + ISS render demonstrating scroll-snap-type"
-  caption="Static Iced preview for scroll-snap-type"
+  alt="Iced + ISS preview demonstrating scroll-snap-type"
+  caption="ISS preview for scroll-snap-type"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().w_full().overflow_x_auto().snap_x().snap_mandatory()
 | `snap-x / snap-y / snap-both` | `Snap axis;` | `.snap_x() / .snap_y() / .snap_both()` |
 | `snap-mandatory` | `Strict snapping to nearest target;` | `.snap_mandatory()` |
 | `snap-proximity` | `Proximity snapping (default);` | `.snap_proximity()` |
-
-## Behavior Notes
-
-- Composes order-independently (`snap-mandatory snap-x` and `snap-x snap-mandatory` produce identical IR).
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for controlling the vertical leading (line height) of text blocks.
 
 <IssPreview
   src="util-line-height.webp"
-  alt="Real Iced + ISS render demonstrating line-height"
-  caption="Static Iced preview for line-height"
+  alt="Iced + ISS preview demonstrating line-height"
+  caption="ISS preview for line-height"
 />
 
 ## Examples
@@ -48,10 +48,6 @@ let style = IssStyle::new().text_sm().leading_relaxed();
 | `leading-normal / relaxed / loose` | `line-height: 1.5 / 1.625 / 2;` | `.leading_normal() / .leading_relaxed()` |
 | `leading-[22px]` | `line-height: 22px;` | `.leading_px(22)` |
 | `leading-(--leading-body)` | `line-height: var(--leading-body);` | `.leading_var("--leading-body")` |
-
-## Behavior Notes
-
-- Supports both relative multipliers (`leading-relaxed`) and exact pixel line heights (`leading-6` = 24px) on native Iced `Text`.
 
 ## Related Utilities
 

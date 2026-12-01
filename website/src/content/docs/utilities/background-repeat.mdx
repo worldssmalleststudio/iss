@@ -15,8 +15,8 @@ Utilities for controlling how background images tile across horizontal and verti
 
 <IssPreview
   src="util-background-repeat.webp"
-  alt="Real Iced + ISS render demonstrating background-repeat"
-  caption="Static Iced preview for background-repeat"
+  alt="Iced + ISS preview demonstrating background-repeat"
+  caption="ISS preview for background-repeat"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().bg_no_repeat().bg_center().bg_cover();
 | `bg-no-repeat` | `background-repeat: no-repeat;` | `.bg_no_repeat()` |
 | `bg-repeat-x / bg-repeat-y` | `background-repeat: repeat-x / repeat-y;` | `.bg_repeat_x() / .bg_repeat_y()` |
 | `bg-repeat-round / bg-repeat-space` | `background-repeat: round / space;` | `.bg_repeat_round() / .bg_repeat_space()` |
-
-## Behavior Notes
-
-- Works cleanly with `bg-size-*` and tiled procedural gradient patterns inside `IssBox`.
 
 ## Related Utilities
 

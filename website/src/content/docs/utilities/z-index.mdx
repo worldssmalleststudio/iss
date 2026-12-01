@@ -15,8 +15,8 @@ Utilities for controlling the vertical stacking order of positioned layers.
 
 <IssPreview
   src="util-z-index.webp"
-  alt="Real Iced + ISS render demonstrating z-index"
-  caption="Static Iced preview for z-index"
+  alt="Iced + ISS preview demonstrating z-index"
+  caption="ISS preview for z-index"
 />
 
 ## Examples
@@ -50,8 +50,7 @@ let style = IssStyle::new().absolute().z_40().rounded_xl().shadow_xl();
 
 ## Behavior Notes
 
-- `stack_tw` sorts overlapping children by resolved `z-index` with stable document-order tie-breaking.
-- Supports negative z-index layers such as `-z-10` inside an isolated container.
+- `stack_tw` sorts overlapping children by `z-index` with stable document-order tie-breaking; wrap in `isolate` when using negative `-z-*` layers.
 
 ## Related Utilities
 

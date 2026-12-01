@@ -15,8 +15,8 @@ Utilities for inverting the colors of the backdrop visible behind an element.
 
 <IssPreview
   src="util-backdrop-filter-invert.webp"
-  alt="Real Iced + ISS render demonstrating backdrop-invert"
-  caption="Static Iced preview for backdrop-invert"
+  alt="Iced + ISS preview demonstrating backdrop-invert"
+  caption="ISS preview for backdrop-invert"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().backdrop_invert();
 | `backdrop-invert` | `backdrop-filter: invert(100%);` | `.backdrop_invert()` |
 | `backdrop-invert-0` | `backdrop-filter: invert(0%);` | `.backdrop_invert_0()` |
 | `backdrop-invert-50` | `backdrop-filter: invert(50%);` | `.backdrop_invert_pct(50.0)` |
-
-## Behavior Notes
-
-- Executes inside the backdrop color-matrix pipeline in `IssBox`.
 
 ## Related Utilities
 

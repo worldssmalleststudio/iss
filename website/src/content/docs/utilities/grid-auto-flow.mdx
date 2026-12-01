@@ -15,8 +15,8 @@ Utilities for controlling how auto-placed items fill cells in a CSS Grid.
 
 <IssPreview
   src="util-grid-auto-flow.webp"
-  alt="Real Iced + ISS render demonstrating grid-auto-flow"
-  caption="Static Iced preview for grid-auto-flow"
+  alt="Iced + ISS preview demonstrating grid-auto-flow"
+  caption="ISS preview for grid-auto-flow"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let bento = grid_tw(tiles, IssStyle::new().grid_cols(4).grid_flow_dense().gap(3)
 
 ## Behavior Notes
 
-- `grid-flow-dense` backfills earlier open grid slots when a wider `col-span-*` item wraps to the next row.
+- `grid-flow-dense` backfills earlier open slots when a wider `col-span-*` child wraps to the next row.
 
 ## Related Utilities
 

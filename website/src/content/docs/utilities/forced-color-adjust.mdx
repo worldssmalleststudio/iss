@@ -15,8 +15,8 @@ Utilities for opting elements out of OS forced high-contrast color overrides, pl
 
 <IssPreview
   src="util-forced-color-adjust.webp"
-  alt="Real Iced + ISS render demonstrating forced-color-adjust"
-  caption="Static Iced preview for forced-color-adjust"
+  alt="Iced + ISS preview demonstrating forced-color-adjust"
+  caption="ISS preview for forced-color-adjust"
 />
 
 ## Examples
@@ -52,8 +52,7 @@ let swatch_style = IssStyle::new().forced_color_adjust_none().size(4).rounded_fu
 
 ## Behavior Notes
 
-- `sr-only` and `not-sr-only` support responsive toggling (for example `sr-only md:not-sr-only`) with zero visual or layout footprint when hidden.
-- Combine with `forced-colors:` media preference variants for high-contrast themes.
+- `sr-only` collapses visual and layout footprint while remaining toggleable responsively (for example `sr-only md:not-sr-only`).
 
 ## Related Utilities
 

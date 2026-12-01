@@ -15,8 +15,8 @@ Utilities for controlling whether users can highlight and select text inside an 
 
 <IssPreview
   src="util-user-select.webp"
-  alt="Real Iced + ISS render demonstrating user-select"
-  caption="Static Iced preview for user-select"
+  alt="Iced + ISS preview demonstrating user-select"
+  caption="ISS preview for user-select"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().font_mono().select_all();
 | `select-text` | `user-select: text;` | `.select_text()` |
 | `select-all` | `user-select: all;` | `.select_all()` |
 | `select-auto` | `user-select: auto;` | `.select_auto()` |
-
-## Behavior Notes
-
-- Use `select-none` on interactive button labels and drag handles, and `select-all` on copyable tokens.
 
 ## Related Utilities
 

@@ -83,24 +83,24 @@ export default defineConfig({
         "slug": "guides/getting-started"
       },
       {
-        "label": "Native .tw() Ergonomics",
+        "label": "Styling Native Widgets",
         "slug": "guides/native-tw"
       },
       {
-        "label": "Typed Builders",
+        "label": "Reusable Styles & .mix()",
+        "slug": "guides/reusable-styles"
+      },
+      {
+        "label": "Arbitrary Values & Escape Hatches",
+        "slug": "guides/arbitrary-values"
+      },
+      {
+        "label": "Typed Rust Builders",
         "slug": "guides/typed-builders"
       },
       {
-        "label": "Rendering & Features",
-        "slug": "guides/rendering-and-features"
-      },
-      {
-        "label": "Parity Report",
-        "slug": "guides/parity"
-      },
-      {
-        "label": "Benchmarks & Memory",
-        "slug": "guides/benchmarks"
+        "label": "Troubleshooting & Compiler Errors",
+        "slug": "guides/troubleshooting"
       }
     ]
   },

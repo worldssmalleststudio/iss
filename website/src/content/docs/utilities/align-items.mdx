@@ -14,7 +14,7 @@ Utilities for aligning flex and grid items along the cross or block axis.
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating align-items"
+  alt="Iced + ISS preview demonstrating align-items"
   frames={[{"label": "items-start", "src": "items-start.webp", "twClass": "items-start", "typedCall": ".items_start()"}, {"label": "items-center", "src": "items-center.webp", "twClass": "items-center", "typedCall": ".items_center()"}, {"label": "items-end", "src": "items-end.webp", "twClass": "items-end", "typedCall": ".items_end()"}]}
 />
 
@@ -46,10 +46,6 @@ let line = row_tw([icon, label], IssStyle::new().items_center().gap(2));
 | `items-center` | `align-items: center;` | `.items_center()` |
 | `items-baseline` | `align-items: baseline;` | `.items_baseline()` |
 | `items-stretch` | `align-items: stretch;` | `.items_stretch()` |
-
-## Behavior Notes
-
-- Override per-child with `self-*`.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for controlling the rendered dimensions of background images and gradi
 
 <IssPreview
   src="util-background-size.webp"
-  alt="Real Iced + ISS render demonstrating background-size"
-  caption="Static Iced preview for background-size"
+  alt="Iced + ISS preview demonstrating background-size"
+  caption="ISS preview for background-size"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let style = IssStyle::new().bg_repeat().bg_size_px(24, 24);
 
 ## Behavior Notes
 
-- Uses Tailwind v4 `bg-[length:...]` syntax so size values never conflict with arbitrary colors.
+- Use `bg-[length:...]` for arbitrary dimensions so ISS disambiguates them from arbitrary colors.
 
 ## Related Utilities
 

@@ -18,7 +18,7 @@ Utilities for setting all 36 named Tailwind CSS v4 mouse cursors, wired directly
   poster="util-cursor.webp"
   width={520}
   height={196}
-  alt="Real Iced + ISS render demonstrating cursor"
+  alt="Iced + ISS preview demonstrating cursor"
   caption="Hover each tile to inspect live Iced mouse::Interaction CSS cursors"
 />
 
@@ -52,10 +52,6 @@ let style = IssStyle::new().cursor_default().hover(|s| s.cursor_pointer());
 | `cursor-ew-resize / ns-resize / col-resize / row-resize` | `Resize handle cursors;` | `.cursor_col_resize()` |
 | `cursor-zoom-in / zoom-out / crosshair / copy` | `Canvas & tool cursors;` | `.cursor_crosshair()` |
 | `cursor-[url(hand.cur),pointer]` | `Arbitrary cursor expression;` | `.cursor_custom("url(hand.cur),pointer")` |
-
-## Behavior Notes
-
-- Wired directly into `IssBox::mouse_interaction`, including `hover:cursor-*` routing even when no base cursor is set.
 
 ## Related Utilities
 

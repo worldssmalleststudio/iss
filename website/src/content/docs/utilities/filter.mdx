@@ -15,8 +15,8 @@ Utilities for enabling, resetting, or passing arbitrary CSS filter pipelines on 
 
 <IssPreview
   src="util-filter.webp"
-  alt="Real Iced + ISS render demonstrating filter"
-  caption="Static Iced preview for filter"
+  alt="Iced + ISS preview demonstrating filter"
+  caption="ISS preview for filter"
 />
 
 ## Examples
@@ -48,8 +48,7 @@ let style = IssStyle::new().blur_xs().grayscale().hover(|s| s.filter_none());
 
 ## Behavior Notes
 
-- Compose individual filter classes (`blur-*`, `brightness-*`, `contrast-*`, `drop-shadow-*`) or clear them in a variant with `hover:filter-none`.
-- Requires the default `tiny-skia` feature for offscreen raster filtering.
+- Clear inherited filters in a state variant with `hover:filter-none`; requires the default `tiny-skia` Cargo feature.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for painting Tailwind CSS v4 Gaussian-blurred shadows directly behind 
 
 <IssPreview
   src="util-text-shadow.webp"
-  alt="Real Iced + ISS render demonstrating text-shadow"
-  caption="Static Iced preview for text-shadow"
+  alt="Iced + ISS preview demonstrating text-shadow"
+  caption="ISS preview for text-shadow"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().text_4xl().font_extrabold().text_shadow_lg().text_sh
 | `text-shadow-none / initial` | `Clear text shadow;` | `.text_shadow_none()` |
 | `text-shadow-sky-500/50` | `Colored + alpha text shadow;` | `.text_shadow_color(palette::SKY_500.alpha(0.5))` |
 | `text-shadow-[0_2px_8px_rgba(0,0,0,0.6)]` | `Arbitrary text shadow;` | `.text_shadow_custom(0.0, 2.0, 8.0, palette::BLACK.alpha(0.6))` |
-
-## Behavior Notes
-
-- Rendered by `IssText` with an LRU-cached separable Gaussian blur pass.
 
 ## Related Utilities
 

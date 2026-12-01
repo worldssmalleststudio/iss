@@ -15,8 +15,8 @@ Utilities for controlling how scroll chaining behaves at the boundary of a scrol
 
 <IssPreview
   src="util-overscroll-behavior.webp"
-  alt="Real Iced + ISS render demonstrating overscroll-behavior"
-  caption="Static Iced preview for overscroll-behavior"
+  alt="Iced + ISS preview demonstrating overscroll-behavior"
+  caption="ISS preview for overscroll-behavior"
 />
 
 ## Examples
@@ -49,7 +49,7 @@ let style = IssStyle::new().h(80).overflow_y_auto().overscroll_contain();
 
 ## Behavior Notes
 
-- Prevents wheel events from bubbling out of nested scrollable panes when the inner pane reaches its top or bottom boundary.
+- `overscroll-contain` stops wheel scroll events from bubbling to outer scrollables when the inner pane reaches its boundary.
 
 ## Related Utilities
 

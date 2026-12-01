@@ -18,7 +18,7 @@ Utilities for blurring pixels behind translucent frosted-glass cards, popovers, 
   poster="backdrop-blur-xl.webp"
   width={520}
   height={188}
-  alt="Real Iced + ISS render demonstrating backdrop-blur"
+  alt="Iced + ISS preview demonstrating backdrop-blur"
   caption="Click blur presets to adjust live frosted-glass backdrop filtering in Iced"
 />
 
@@ -60,8 +60,7 @@ let style = IssStyle::new()
 
 ## Behavior Notes
 
-- Uses Blink-faithful pixel-snapped mirror-edge Gaussian blur so glass edges never suffer dark vignette bleed.
-- Pair with translucent `bg-*/alpha` (e.g. `bg-zinc-900/60`) so the blurred backdrop shows through.
+- Pair with a translucent fill like `bg-zinc-900/60` so the blurred backdrop shows through; requires the default `tiny-skia` Cargo feature.
 
 ## Related Utilities
 

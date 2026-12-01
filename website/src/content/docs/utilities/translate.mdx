@@ -15,8 +15,8 @@ Utilities for translating an element along X, Y, or Z axes using spacing units, 
 
 <IssPreview
   src="util-translate.webp"
-  alt="Real Iced + ISS render demonstrating translate"
-  caption="Static Iced preview for translate"
+  alt="Iced + ISS preview demonstrating translate"
+  caption="ISS preview for translate"
 />
 
 ## Examples
@@ -51,7 +51,7 @@ let style = IssStyle::new().absolute().top(0).right(0).translate_x_frac(1, 2).tr
 
 ## Behavior Notes
 
-- Fractional translations (`-translate-x-1/2`) resolve relative to the element's own measured width and height.
+- Fractional offsets like `-translate-x-1/2` resolve against the element's own measured size.
 
 ## Related Utilities
 

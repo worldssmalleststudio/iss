@@ -15,8 +15,8 @@ Logical utilities for setting the maximum inline-axis dimension of an element.
 
 <IssPreview
   src="util-max-inline-size.webp"
-  alt="Real Iced + ISS render demonstrating max-inline-size"
-  caption="Static Iced preview for max-inline-size"
+  alt="Iced + ISS preview demonstrating max-inline-size"
+  caption="ISS preview for max-inline-size"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().inline_full().max_inline_lg().mx_auto().p(5);
 | `max-inline-3xs .. max-inline-7xl` | `Container scale max inline widths;` | `.max_inline_md()` |
 | `max-inline-none / max-inline-full` | `max-inline-size: none / 100%;` | `.max_inline_none() / .max_inline_full()` |
 | `max-inline-[600px]` | `max-inline-size: 600px;` | `.max_inline_px(600)` |
-
-## Behavior Notes
-
-- Logical counterpart to `max-w-*`.
 
 ## Related Utilities
 

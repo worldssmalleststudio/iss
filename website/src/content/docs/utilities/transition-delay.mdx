@@ -15,8 +15,8 @@ Utilities for delaying the start of a CSS transition in milliseconds.
 
 <IssPreview
   src="util-transition-delay.webp"
-  alt="Real Iced + ISS render demonstrating transition-delay"
-  caption="Static Iced preview for transition-delay"
+  alt="Iced + ISS preview demonstrating transition-delay"
+  caption="ISS preview for transition-delay"
 />
 
 ## Examples
@@ -49,7 +49,7 @@ let style = IssStyle::new().transition_opacity().duration(200).delay(150);
 
 ## Behavior Notes
 
-- Honored by `interpolate_styles` before interpolation begins.
+- Honored automatically by `interpolate_styles(from, to, elapsed_ms)`.
 
 ## Related Utilities
 

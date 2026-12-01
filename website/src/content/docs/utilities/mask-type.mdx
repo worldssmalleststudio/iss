@@ -15,8 +15,8 @@ Utilities for declaring whether an SVG mask source defaults to alpha or luminanc
 
 <IssPreview
   src="util-mask-type.webp"
-  alt="Real Iced + ISS render demonstrating mask-type"
-  caption="Static Iced preview for mask-type"
+  alt="Iced + ISS preview demonstrating mask-type"
+  caption="ISS preview for mask-type"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().mask_type_luminance();
 | --- | --- | --- |
 | `mask-type-alpha` | `mask-type: alpha;` | `.mask_type_alpha()` |
 | `mask-type-luminance` | `mask-type: luminance;` | `.mask_type_luminance()` |
-
-## Behavior Notes
-
-- Used alongside `mask-match` to select the mask channel interpretation.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for controlling the focal position of background images and gradients.
 
 <IssPreview
   src="util-background-position.webp"
-  alt="Real Iced + ISS render demonstrating background-position"
-  caption="Static Iced preview for background-position"
+  alt="Iced + ISS preview demonstrating background-position"
+  caption="ISS preview for background-position"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let style = IssStyle::new().bg_radial().bg_top_right().p(5);
 
 ## Behavior Notes
 
-- Uses Tailwind v4 `bg-[position:...]` disambiguation for arbitrary x/y offsets.
+- Use `bg-[position:...]` for arbitrary offsets so ISS disambiguates them from arbitrary colors.
 
 ## Related Utilities
 

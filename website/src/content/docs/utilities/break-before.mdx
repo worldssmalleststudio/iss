@@ -15,8 +15,8 @@ Utilities for controlling how a column or page should break immediately before a
 
 <IssPreview
   src="util-break-before.webp"
-  alt="Real Iced + ISS render demonstrating break-before"
-  caption="Static Iced preview for break-before"
+  alt="Iced + ISS preview demonstrating break-before"
+  caption="ISS preview for break-before"
 />
 
 ## Examples
@@ -52,8 +52,7 @@ let style = IssStyle::new().mb(2).break_before_column();
 
 ## Behavior Notes
 
-- Evaluated inside `columns_tw` so section headers can start cleanly at the top of the next column.
-- Combine with `break-inside-avoid-column` on cards below the heading.
+- Applies to direct children of `columns_tw` so headings start at the top of the next column.
 
 ## Related Utilities
 

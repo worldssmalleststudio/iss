@@ -15,8 +15,8 @@ Utilities for controlling the vanishing point of a 3D perspective container.
 
 <IssPreview
   src="util-perspective-origin.webp"
-  alt="Real Iced + ISS render demonstrating perspective-origin"
-  caption="Static Iced preview for perspective-origin"
+  alt="Iced + ISS preview demonstrating perspective-origin"
+  caption="ISS preview for perspective-origin"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().perspective_normal().perspective_origin_top();
 | `perspective-origin-top / bottom / left / right` | `Edge vanishing points;` | `.perspective_origin_top()` |
 | `perspective-origin-top-left .. bottom-right` | `Corner vanishing points;` | `.perspective_origin_top_left()` |
 | `perspective-origin-[30%_70%]` | `Arbitrary vanishing point;` | `.perspective_origin(BgCoord::Pct(30.0), BgCoord::Pct(70.0))` |
-
-## Behavior Notes
-
-- Combines with `perspective-*` and 3D `rotate-x-*` / `rotate-y-*`.
 
 ## Related Utilities
 

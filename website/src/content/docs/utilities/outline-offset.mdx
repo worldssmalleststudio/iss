@@ -15,8 +15,8 @@ Utilities for controlling the gap between an element's border edge and its outli
 
 <IssPreview
   src="util-outline-offset.webp"
-  alt="Real Iced + ISS render demonstrating outline-offset"
-  caption="Static Iced preview for outline-offset"
+  alt="Iced + ISS preview demonstrating outline-offset"
+  caption="ISS preview for outline-offset"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().outline_2().outline_color(palette::SKY_400).outline_
 | `outline-offset-0 / 1 / 2 / 4 / 8` | `outline-offset: 0px .. 8px;` | `.outline_offset_2()` |
 | `-outline-offset-2` | `Negative inset outline offset;` | `.outline_offset(-2)` |
 | `outline-offset-[3px]` | `outline-offset: 3px;` | `.outline_offset_px(3)` |
-
-## Behavior Notes
-
-- Positive offsets expand the outline outward (increasing corner radii cleanly); negative offsets draw inside the border box.
 
 ## Related Utilities
 

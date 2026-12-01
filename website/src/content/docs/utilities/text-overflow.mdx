@@ -15,8 +15,8 @@ Utilities for controlling how single-line overflowing text is truncated or clipp
 
 <IssPreview
   src="util-text-overflow.webp"
-  alt="Real Iced + ISS render demonstrating text-overflow"
-  caption="Static Iced preview for text-overflow"
+  alt="Iced + ISS preview demonstrating text-overflow"
+  caption="ISS preview for text-overflow"
 />
 
 ## Examples
@@ -49,8 +49,7 @@ let style = IssStyle::new().w(48).truncate().text_sm();
 
 ## Behavior Notes
 
-- `truncate` works on the native Iced `Text` fast path using Iced's built-in ellipsis shaping.
-- For multi-line truncation, use `line-clamp-*`.
+- `truncate` handles single-line ellipsis truncation; use `line-clamp-*` for multi-line truncation.
 
 ## Related Utilities
 

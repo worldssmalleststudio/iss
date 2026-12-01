@@ -15,8 +15,8 @@ Utilities for shearing an element along the X or Y axis by a degree angle.
 
 <IssPreview
   src="util-skew.webp"
-  alt="Real Iced + ISS render demonstrating skew"
-  caption="Static Iced preview for skew"
+  alt="Iced + ISS preview demonstrating skew"
+  caption="ISS preview for skew"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().px(4).py(1).bg(palette::BLUE_600).skew_x(-12);
 | `skew-x-<deg> / -skew-x-<deg>` | `transform: skewX(<deg>);` | `.skew_x(12) / .skew_x(-6)` |
 | `skew-y-<deg> / -skew-y-<deg>` | `transform: skewY(<deg>);` | `.skew_y(6)` |
 | `skew-x-[15deg]` | `Arbitrary skew angle;` | `.skew_x(15)` |
-
-## Behavior Notes
-
-- Composes smoothly with `translate-*`, `rotate-*`, and `scale-*`.
 
 ## Related Utilities
 

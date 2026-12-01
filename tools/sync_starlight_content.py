@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Generate Astro Starlight configuration and MDX docs pages for ISS.
 
-Reads structured utility metadata from tools/docs_data/ and PARITY.md, emits:
+Reads structured utility metadata from tools/docs_data/, emits:
   - website/astro.config.mjs (with 15 collapsible utility sidebar groups)
-  - website/src/content/docs/index.mdx (Hero v2 splash page)
-  - website/src/content/docs/guides/*.mdx (6 guides)
+  - website/src/content/docs/index.mdx (Hero splash page)
+  - website/src/content/docs/guides/*.mdx (6 practical guides)
   - website/src/content/docs/core-concepts/*.mdx (5 core concepts)
   - website/src/content/docs/utilities/*.mdx (directory + all 184 utilities)
   - website/public/assets/og-card.png (1200x630 Royal Orchid Dusk OG card, <= 80 KB)
@@ -24,7 +24,6 @@ REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-from docs_data.guides import parse_parity_md
 from docs_data.utilities_a import SECTIONS_A, UTILITIES_A
 from docs_data.utilities_b import SECTIONS_B, UTILITIES_B
 
@@ -62,7 +61,7 @@ LIVE_UTILITY_DEMOS: dict[str, dict[str, object]] = {
         "poster": "shadow-2xl.webp",
         "width": 520,
         "height": 188,
-        "caption": "Click presets to toggle live ISS drop shadows in iced_tiny_skia",
+        "caption": "Click presets to toggle live ISS drop shadows in Iced",
     },
     "backdrop-filter-blur": {
         "demoId": "util-backdrop-blur",
@@ -250,11 +249,11 @@ def write_astro_config(utilities_by_section: dict[str, list[dict]]) -> None:
             "label": "Guides",
             "items": [
                 {"label": "Getting Started", "slug": "guides/getting-started"},
-                {"label": "Native .tw() Ergonomics", "slug": "guides/native-tw"},
-                {"label": "Typed Builders", "slug": "guides/typed-builders"},
-                {"label": "Rendering & Features", "slug": "guides/rendering-and-features"},
-                {"label": "Parity Report", "slug": "guides/parity"},
-                {"label": "Benchmarks & Memory", "slug": "guides/benchmarks"},
+                {"label": "Styling Native Widgets", "slug": "guides/native-tw"},
+                {"label": "Reusable Styles & .mix()", "slug": "guides/reusable-styles"},
+                {"label": "Arbitrary Values & Escape Hatches", "slug": "guides/arbitrary-values"},
+                {"label": "Typed Rust Builders", "slug": "guides/typed-builders"},
+                {"label": "Troubleshooting & Compiler Errors", "slug": "guides/troubleshooting"},
             ],
         },
         {
@@ -281,7 +280,7 @@ export default defineConfig({{
   site: 'https://worldssmalleststudio.github.io',
   base: '/iss',
   outDir: '../docs',
-  trailingSlash: 'always',
+  trailingSlash: 'ignore',
   integrations: [
     starlight({{
       title: 'ISS',
@@ -375,20 +374,26 @@ import HeroShowcase from '../../components/HeroShowcase.astro';
 
 
 def write_guides() -> None:
+    # Remove retired internal/meta guide pages if present from older builds.
+    for retired in ("parity.mdx", "benchmarks.mdx", "rendering-and-features.mdx"):
+        stale_path = os.path.join(DOCS_CONTENT_DIR, "guides", retired)
+        if os.path.exists(stale_path):
+            os.remove(stale_path)
+
     # 1. Getting Started
     getting_started = """---
 title: Getting Started
-description: Add ISS to a Rust Iced project and style native widgets with compile-time tw!() classes or iss::typed builders.
+description: Install ISS in a Rust Iced app, configure Cargo features, and style your first interactive widget with tw!() or iss::typed.
 ---
 
 import { Tabs, TabItem, CardGrid, LinkCard } from '@astrojs/starlight/components';
 import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
-Style native Iced widgets with compile-time validated Tailwind CSS v4 utility classes or strongly typed Rust builders over one shared style IR.
+Style native Rust Iced widgets with compile-time validated Tailwind CSS v4 utility classes (`tw!()`) or strongly typed Rust builders (`iss::typed::*`).
 
 ## 1. Install ISS
 
-Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iss`. Default features enable both `wgpu` and `tiny-skia` so gradients, masks, filters, and transforms render out of the box.
+Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iss`.
 
 ```toml
 [dependencies]
@@ -396,9 +401,23 @@ iced = "0.13"
 iss = "0.1.0"
 ```
 
-## 2. Style a Native Iced Widget
+### Cargo Features
 
-Import `TwExt` and call `.tw(...)` directly on native Iced widgets such as `container`, `text`, `button`, `text_input`, `checkbox`, and `scrollable`. Hover and click **Unlock** below to interact with the live Rust Iced widget compiled to WebAssembly.
+Default features enable both `wgpu` and `tiny-skia` so gradients, frosted glass (`backdrop-blur-*`), masks, and filters work out of the box.
+
+| Feature | Included by Default | What It Enables |
+| --- | --- | --- |
+| `default` (`wgpu` + `tiny-skia`) | Yes | GPU rendering plus frosted glass (`backdrop-blur-*`), blur filters, blend modes, CSS masks, and rounded child clipping |
+| `wgpu` | Yes | Minimal GPU-only build (`default-features = false, features = ["wgpu"]`) if your app does not need blur or masks |
+| `tiny-skia` | Yes | Software renderer (`default-features = false, features = ["tiny-skia"]`) for CPU-only, headless, or WebAssembly builds |
+
+:::tip[Frosted glass (`backdrop-blur-*`)]
+To render translucent frosted glass over background content, wrap the background and glass panel in an `isolate` container (`stack_tw` or `box_tw`) and give the glass card a translucent fill such as `bg-[#120f1d]/62 backdrop-blur-xl`.
+:::
+
+## 2. Style Your First Widget
+
+Import `TwExt` and call `.tw(...)` directly on built-in Iced widgets (`container`, `text`, `button`, `text_input`, `checkbox`, `scrollable`). Hover and click **Unlock** below to test the live Iced widget in your browser.
 
 <IssLiveCanvas
   demoId="vault-card"
@@ -406,7 +425,7 @@ Import `TwExt` and call `.tw(...)` directly on native Iced widgets such as `cont
   width={520}
   height={176}
   alt="Interactive Vault card widget with Unlock button rendered live by Rust Iced and ISS"
-  caption="Hover and click Unlock to toggle live locked/unlocked state in Rust Iced (iced_tiny_skia)"
+  caption="Hover and click Unlock to toggle locked and unlocked state"
 />
 
 <Tabs syncKey="api">
@@ -533,15 +552,14 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
 
 ## 3. Compile-Time Validation
 
-`tw!()` parses every utility class during compilation and folds static styles into `.rodata`. Unknown classes or typos fail at compile time with closest-match suggestions.
+`tw!()` parses and validates every class name at compile time, so typos fail during `cargo check` with closest-match suggestions instead of failing silently at runtime.
 
 ```rust
 use iss::{tw, TwStyle};
 
-// 8-byte Copy handle backed by static .rodata
 const CARD: TwStyle = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl shadow-md");
 
-// Compile-time error: unknown Tailwind class `bg-banana-500`
+// Compile-time error: unknown Tailwind class 'bg-banana-500'
 // let bad = tw!("p-4 bg-banana-500");
 ```
 
@@ -549,39 +567,39 @@ const CARD: TwStyle = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl sha
 
 <CardGrid>
   <LinkCard
-    title="Native .tw() Ergonomics"
-    description="Attach styles directly to native widgets or upgrade cleanly to flex_tw and grid_tw."
+    title="Styling Native Widgets"
+    description="Cheat sheet for container, button, text, text_input, checkbox, scrollable, svg, and multi-child layouts."
     href="/iss/guides/native-tw/"
   />
   <LinkCard
-    title="Typed Builders"
-    description="Use iss::typed::* and iss::short::* for full rust-analyzer autocomplete."
-    href="/iss/guides/typed-builders/"
+    title="Reusable Styles & .mix()"
+    description="Share const styles, compose button variants with .mix(), and build clean widget helpers."
+    href="/iss/guides/reusable-styles/"
   />
   <LinkCard
-    title="Hover, Focus & States"
-    description="Compose interactive states, group/peer combinators, and rendered pseudo-elements."
-    href="/iss/core-concepts/hover-focus-and-other-states/"
+    title="Arbitrary Values & Escape Hatches"
+    description="Use exact pixels, hex colors, calc(), opacity modifiers, and raw Iced overrides."
+    href="/iss/guides/arbitrary-values/"
   />
   <LinkCard
     title="Browse Utilities"
-    description="Explore every utility section with real Iced renders and reference tables."
+    description="Look up any Tailwind CSS v4 utility class and its iss::typed equivalent."
     href="/iss/utilities/"
   />
 </CardGrid>
 """
     write_text(os.path.join(DOCS_CONTENT_DIR, "guides", "getting-started.mdx"), getting_started)
 
-    # 2. Native .tw() Ergonomics
+    # 2. Styling Native Widgets
     native_tw = """---
-title: Native .tw() Ergonomics
-description: Attach Tailwind CSS v4 styles directly to native Iced button, text, container, text_input, checkbox, scrollable, and svg widgets via TwExt.
+title: Styling Native Widgets
+description: Practical cheat sheet for styling built-in Iced widgets with .tw() and composing multi-child layouts with row_tw, col_tw, flex_tw, and grid_tw.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
-`TwExt` attaches ISS styles directly onto native Iced widgets with zero redundant wrapper layers on the fast path, while layout helpers power multi-child CSS Flexbox, Grid, and selector propagation.
+Call `.tw(...)` on any native Iced widget after importing `TwExt`, and use ISS layout helpers (`row_tw`, `col_tw`, `flex_tw`, `grid_tw`) for multi-child containers.
 
 <IssLiveCanvas
   demoId="guide-native-tw"
@@ -589,26 +607,26 @@ import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
   width={520}
   height={184}
   alt="Live interactive native Iced text_input, button, and checkbox styled with .tw()"
-  caption="Type in the input, toggle the checkbox, and click Save directly inside Rust Iced"
+  caption="Type in the input, toggle the checkbox, and click Save"
 />
 
-## Native Widgets Supporting `.tw(...)`
+## Native Widget Cheat Sheet
 
-Any widget implementing `TwExt` accepts compile-time `tw!("...")`, typed `IssStyle` builders, viewport-resolved `vp.tw(...)`, or dynamic `&str` classes via `IntoIss`.
+Every widget below accepts compile-time `tw!("...")`, typed `IssStyle` builders, or viewport-resolved `vp.tw(...)`.
 
-| Iced Widget | Direct Native Styling | Automatic Upgrade |
+| Iced Widget | Common Classes | Notes |
 | --- | --- | --- |
-| `container(...)` | Padding, sizing, solid background, uniform border, radius, single shadow | Gradients, per-side borders, masks, backdrop filters, transforms, pseudo-elements, `@container` |
-| `text(...)` | Font family, weight, italic, size, line-height, color, alignment, wrapping | Decorations, letter-spacing, tabular-nums, line-clamp, text-shadow, `first-letter:` |
-| `button(...)` | Padding, colors, borders, radius, `hover:` / `active:` / `disabled:` states | Outer margin, ring, outline, transforms, cursor/pointer-events, group/peer selectors |
-| `text_input(...)` | Padding, background, border, radius, `focus:`, `placeholder:`, `caret-*`, `field-sizing-*` | Outer box effects, masks, transforms, selector chains |
-| `checkbox(...)` | `accent-*`, `appearance-*`, `checked:`, borders, radius | Outer margin, ring, outline, transforms, group/peer selectors |
-| `scrollable(...)` | `overflow-*`, `scrollbar-thin/none`, `scrollbar-thumb-*`, `scrollbar-track-*` | `scrollbar-gutter`, scroll-padding, outer box effects |
-| `svg(...)` / `Element` | Sizing, opacity, box decoration, vector handle styling | Use `svg_tw` / `svg_handle_tw` for CSS `fill-*` and `stroke-*` |
+| `container(...)` | `p-*`, `w-*`, `h-*`, `bg-*`, `bg-linear-to-*`, `border`, `rounded-*`, `shadow-*`, `backdrop-blur-*`, `overflow-hidden` | Add `overflow-hidden` when flush children touch `rounded-*` corners |
+| `button(...)` | `px-*`, `py-*`, `bg-*`, `hover:*`, `active:*`, `disabled:*`, `border`, `rounded-*`, `cursor-pointer` | Hover/active overrides automatically inherit base `rounded-*`, `border`, and `shadow-*` |
+| `text(...)` | `text-sm`, `font-semibold`, `italic`, `leading-*`, `tracking-*`, `text-*`, `underline`, `truncate`, `line-clamp-*` | Wrap text inside `button(text("Save").tw(...))` to style button label typography |
+| `text_input(...)` | `px-*`, `py-*`, `bg-*`, `border`, `focus:border-*`, `placeholder:*`, `caret-*`, `rounded-*` | Use `.tw_state(...)` to drive `invalid:*` validation styles |
+| `checkbox(...)` | `accent-*`, `border`, `rounded-*`, `checked:*`, `cursor-pointer` | `accent-*` sets the checked box fill color |
+| `scrollable(...)` | `overflow-y-auto`, `scrollbar-thin`, `scrollbar-none`, `scrollbar-thumb-*`, `scrollbar-track-*` | Pair with `max-h-*` or `min-h-0` inside flex columns |
+| `svg(...)` | `w-*`, `h-*`, `opacity-*` | Use `svg_tw` / `svg_handle_tw` for CSS `fill-*` and `stroke-*` |
 
 ## Controlled State Styling with `.tw_state(...)`
 
-Pass an explicit `IssNodeState` for deterministic interactive states such as form validation or custom focus management.
+Pass an explicit `IssNodeState` when a state comes from your app model (such as form validation or selection).
 
 <Tabs syncKey="api">
   <TabItem label="tw!()">
@@ -619,13 +637,13 @@ use iss::{tw, IssNodeState, TwExt};
 let input = text_input("Email", &state.email)
     .on_input(Message::EmailChanged)
     .tw_state(
-        tw!("px-3 py-2 bg-zinc-900 border border-zinc-700 invalid:border-rose-500 rounded-lg"),
+        tw!("px-3 py-2 bg-zinc-900 border border-zinc-700 focus:border-violet-400 invalid:border-rose-500 rounded-lg"),
         if state.email_valid { IssNodeState::EMPTY } else { IssNodeState::INVALID },
     );
 
 let save_btn = button(text("Save").tw(tw!("text-sm font-medium text-white")))
     .on_press(Message::Save)
-    .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-lg"));
+    .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-lg cursor-pointer"));
 ```
   </TabItem>
   <TabItem label="iss::typed">
@@ -639,6 +657,7 @@ let input_style = IssStyle::new()
     .bg(palette::ZINC_900)
     .border()
     .border_color(palette::ZINC_700)
+    .focus(|s| s.border_color(palette::VIOLET_400))
     .invalid(|s| s.border_color(palette::ROSE_500))
     .rounded_lg();
 
@@ -648,7 +667,8 @@ let save_style = IssStyle::new()
     .bg(palette::VIOLET_600)
     .hover(|s| s.bg(palette::VIOLET_500))
     .active(|s| s.bg(palette::VIOLET_700))
-    .rounded_lg();
+    .rounded_lg()
+    .cursor_pointer();
 
 let input = text_input("Email", &state.email)
     .on_input(Message::EmailChanged)
@@ -661,30 +681,379 @@ let save_btn = button(text("Save").tw(IssStyle::new().text_sm().font_medium().te
   </TabItem>
 </Tabs>
 
-## Multi-Child Layout Helpers
+## Multi-Child Layouts: `row_tw`, `col_tw`, `flex_tw`, `grid_tw`
 
-Because Iced keeps the child vectors inside `Row` and `Column` private, ISS provides dedicated multi-child constructors:
+Iced keeps the children inside `Row` and `Column` private, so ISS provides layout helpers that handle `gap-*`, `justify-*`, `items-*`, wrapping, 2D grids, `divide-*`, and structural child selectors (`first:*`, `odd:*`, `peer-*`).
 
-- `row_tw` / `col_tw`: Horizontal and vertical stacks with `gap-*`, `divide-*`, `space-x/y-*`, `first:*`, `last:*`, `odd:*`, `peer-*`, and `*:*`.
-- `flex_tw`: Full CSS Flexbox (`flex-wrap`, `flex-row-reverse`, `basis-*`, `grow-*`, `shrink-*`, `order-*`, `content-*`, `self-*`).
-- `grid_tw`: Full 2D CSS Grid (`grid-cols-*`, `grid-rows-*`, `col-span-*`, `col-start/end-*`, `grid-flow-dense`, `auto-rows-*`, `place-*`).
-- `list_tw`, `table_tw`, `columns_tw`, `stack_tw`: Specialized lists, tables, multi-column masonry, and positioned overlay stacks.
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::{button, container, text};
+use iss::{col_tw, flex_tw, grid_tw, row_tw, tw, TwExt};
+
+// Horizontal toolbar with spaced actions
+let toolbar = row_tw(
+    [
+        text("Releases").tw(tw!("text-base font-semibold text-white")),
+        button(text("New").tw(tw!("text-xs font-semibold text-white")))
+            .on_press(Message::NewRelease)
+            .tw(tw!("px-3 py-1.5 bg-violet-600 hover:bg-violet-500 rounded-lg cursor-pointer")),
+    ],
+    tw!("w-full items-center justify-between gap-4"),
+);
+
+// Wrapping tag bar
+let tags = flex_tw(
+    [
+        container(text("v0.1.0").tw(tw!("text-xs text-violet-200"))).tw(tw!("px-2.5 py-1 bg-violet-500/20 rounded-full")),
+        container(text("iced 0.13").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
+        container(text("tailwind v4").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
+    ],
+    tw!("flex-row flex-wrap gap-2"),
+);
+
+// 2D grid with sidebar + fluid content track
+let shell = grid_tw(
+    [
+        container(text("Sidebar").tw(tw!("text-sm text-zinc-300"))).tw(tw!("p-4 bg-zinc-900 rounded-xl")),
+        col_tw([toolbar, tags], tw!("p-4 gap-4 bg-zinc-900 rounded-xl")),
+    ],
+    tw!("w-full grid-cols-[220px_1fr] gap-4"),
+);
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iced::widget::{button, container, text};
+use iss::typed::*;
+
+let toolbar = row_tw(
+    [
+        text("Releases").tw(IssStyle::new().text_base().font_semibold().text_color(palette::WHITE)),
+        button(text("New").tw(IssStyle::new().text_xs().font_semibold().text_color(palette::WHITE)))
+            .on_press(Message::NewRelease)
+            .tw(IssStyle::new().px(3).py(1.5).bg(palette::VIOLET_600).hover(|s| s.bg(palette::VIOLET_500)).rounded_lg().cursor_pointer()),
+    ],
+    IssStyle::new().w_full().items_center().justify_between().gap(4),
+);
+
+let tags = flex_tw(
+    [
+        container(text("v0.1.0").tw(IssStyle::new().text_xs().text_color(palette::VIOLET_200)))
+            .tw(IssStyle::new().px(2.5).py(1).bg(palette::VIOLET_500.alpha(0.2)).rounded_full()),
+        container(text("iced 0.13").tw(IssStyle::new().text_xs().text_color(palette::ZINC_200)))
+            .tw(IssStyle::new().px(2.5).py(1).bg(palette::ZINC_800).rounded_full()),
+    ],
+    IssStyle::new().flex_row().flex_wrap().gap(2),
+);
+
+let shell = grid_tw(
+    [
+        container(text("Sidebar").tw(IssStyle::new().text_sm().text_color(palette::ZINC_300)))
+            .tw(IssStyle::new().p(4).bg(palette::ZINC_900).rounded_xl()),
+        col_tw([toolbar, tags], IssStyle::new().p(4).gap(4).bg(palette::ZINC_900).rounded_xl()),
+    ],
+    IssStyle::new().w_full().grid_cols(2).gap(4),
+);
+```
+  </TabItem>
+</Tabs>
+
+Other specialized multi-child helpers available in `iss`: `stack_tw` (layered `absolute` overlays and `z-*`), `list_tw` (`list-disc` / `marker:*`), `table_tw` (`border-collapse`), and `columns_tw` (multi-column flows).
 """
     write_text(os.path.join(DOCS_CONTENT_DIR, "guides", "native-tw.mdx"), native_tw)
 
-    # 3. Typed Builders
-    typed_builders = """---
-title: Typed Builders
-description: Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::* with full rust-analyzer autocomplete.
+    # 3. Reusable Styles & .mix() (NEW)
+    reusable_styles = """---
+title: Reusable Styles & .mix()
+description: Organize real Iced apps with shared const TwStyle definitions, .mix() variant overrides, dynamic runtime styles, and reusable widget helpers.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Every Tailwind CSS v4 utility and variant in ISS has a strongly typed Rust method on `IssStyle` and `VariantBuilder`. Both `tw!()` and `iss::typed::*` emit the exact same `StyleOp` IR.
+As an Iced app grows, repeating long utility strings across every `view()` function gets noisy. ISS lets you extract shared `const` styles, compose variants with `.mix(...)`, and wrap recurring patterns in small Rust helper functions.
+
+## 1. Shared `const` Styles
+
+Every `tw!("...")` call evaluates to a `Copy` `TwStyle` value that you can store in `const` items and reuse across modules.
+
+```rust
+use iced::widget::{button, container, text};
+use iss::{col_tw, tw, TwExt, TwStyle};
+
+const CARD: TwStyle = tw!("p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg");
+const HEADING: TwStyle = tw!("text-base font-semibold text-white");
+const MUTED: TwStyle = tw!("text-xs text-zinc-400");
+const BTN_PRIMARY: TwStyle = tw!(
+    "px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-lg cursor-pointer"
+);
+
+fn panel<'a>(on_save: Message) -> iced::Element<'a, Message> {
+    container(col_tw(
+        [
+            text("API Keys").tw(HEADING),
+            text("Rotate credentials without restarting services.").tw(MUTED),
+            button(text("Generate key").tw(tw!("text-sm font-medium text-white")))
+                .on_press(on_save)
+                .tw(BTN_PRIMARY),
+        ],
+        tw!("gap-3"),
+    ))
+    .tw(CARD)
+}
+```
+
+## 2. Composing Variants with `.mix(...)`
+
+Both `TwStyle` and `IssStyle` implement `.mix(other)` (also aliased as `.merge(other)`). Properties in `other` override matching properties in the base style using last-write-wins precedence while preserving everything else (padding, radius, cursor, borders).
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::{button, text};
+use iss::{row_tw, tw, TwExt, TwStyle};
+
+const BTN_BASE: TwStyle = tw!("px-4 py-2 rounded-lg border border-transparent cursor-pointer");
+const BTN_PRIMARY: TwStyle = tw!("bg-violet-600 hover:bg-violet-500 active:bg-violet-700");
+const BTN_DANGER: TwStyle = tw!("bg-rose-600 hover:bg-rose-500 active:bg-rose-700");
+const BTN_GHOST: TwStyle = tw!("bg-transparent border-zinc-700 hover:bg-zinc-800");
+
+let actions = row_tw(
+    [
+        button(text("Save").tw(tw!("text-sm font-medium text-white")))
+            .on_press(Message::Save)
+            .tw(BTN_BASE.mix(BTN_PRIMARY)),
+        button(text("Delete").tw(tw!("text-sm font-medium text-white")))
+            .on_press(Message::Delete)
+            .tw(BTN_BASE.mix(BTN_DANGER)),
+        button(text("Cancel").tw(tw!("text-sm font-medium text-zinc-200")))
+            .on_press(Message::Cancel)
+            .tw(BTN_BASE.mix(BTN_GHOST)),
+    ],
+    tw!("gap-2"),
+);
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iced::widget::{button, text};
+use iss::typed::*;
+
+let btn_base = IssStyle::new()
+    .px(4)
+    .py(2)
+    .rounded_lg()
+    .border()
+    .border_color(IssColor::TRANSPARENT)
+    .cursor_pointer();
+
+let btn_danger = IssStyle::new()
+    .bg(palette::ROSE_600)
+    .hover(|s| s.bg(palette::ROSE_500))
+    .active(|s| s.bg(palette::ROSE_700));
+
+let btn_ghost = IssStyle::new()
+    .bg_transparent()
+    .border_color(palette::ZINC_700)
+    .hover(|s| s.bg(palette::ZINC_800));
+
+let actions = row_tw(
+    [
+        button(text("Delete").tw(IssStyle::new().text_sm().font_medium().text_color(palette::WHITE)))
+            .on_press(Message::Delete)
+            .tw(btn_base.clone().mix(btn_danger)),
+        button(text("Cancel").tw(IssStyle::new().text_sm().font_medium().text_color(palette::ZINC_200)))
+            .on_press(Message::Cancel)
+            .tw(btn_base.mix(btn_ghost)),
+    ],
+    IssStyle::new().gap(2),
+);
+```
+  </TabItem>
+</Tabs>
+
+You can also chain multiple `.mix(...)` calls conditionally:
+
+```rust
+let mut style = BTN_BASE.mix(BTN_PRIMARY);
+if is_compact {
+    style = style.mix(tw!("px-2.5 py-1 rounded-md"));
+}
+if is_full_width {
+    style = style.mix(tw!("w-full"));
+}
+```
+
+## 3. Mixing `tw!()` with Dynamic Runtime Values
+
+Static `tw!()` styles compose directly with dynamic `IssStyle` values computed from application state (such as a live progress bar percentage or a user-picked color).
+
+```rust
+use iced::widget::{container, Space};
+use iss::typed::*;
+
+fn progress_bar<'a, M: 'a>(progress: f32, accent: IssColor) -> iced::Element<'a, M> {
+    let pct = (progress.clamp(0.0, 1.0)) * 100.0;
+
+    let fill_style = tw!("h-full rounded-full")
+        .mix(IssStyle::new().w_len(IssLength::Percent(pct)).bg(accent));
+
+    container(container(Space::new(0, 0)).tw(fill_style))
+        .tw(tw!("w-full h-2 rounded-full bg-zinc-800 overflow-hidden"))
+}
+```
+
+## 4. Reusable Styled Helper Functions
+
+Wrap recurring UI primitives into plain Rust functions instead of duplicating widget trees:
+
+```rust
+use iced::widget::{button, text};
+use iced::Element;
+use iss::{tw, TwExt, TwStyle};
+
+const BTN_BASE: TwStyle = tw!(
+    "px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 active:bg-violet-700 cursor-pointer"
+);
+
+pub fn primary_button<'a, M: Clone + 'a>(label: &'a str, on_press: M) -> Element<'a, M> {
+    button(text(label).tw(tw!("text-sm font-semibold text-white")))
+        .on_press(on_press)
+        .tw(BTN_BASE)
+}
+
+pub fn secondary_button<'a, M: Clone + 'a>(label: &'a str, on_press: M) -> Element<'a, M> {
+    button(text(label).tw(tw!("text-sm font-medium text-zinc-200")))
+        .on_press(on_press)
+        .tw(BTN_BASE.mix(tw!("bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-900 border border-zinc-700")))
+}
+```
+"""
+    write_text(os.path.join(DOCS_CONTENT_DIR, "guides", "reusable-styles.mdx"), reusable_styles)
+
+    # 4. Arbitrary Values & Escape Hatches (NEW)
+    arbitrary_values = """---
+title: Arbitrary Values & Escape Hatches
+description: Use exact pixel sizes, hex colors, custom grid tracks, opacity modifiers, negative offsets, calc(), theme variables, and raw Iced overrides.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+When design tokens or standard spacing steps are not exact enough, ISS supports Tailwind CSS v4 arbitrary bracket syntax, opacity modifiers, negative values, `!important`, `calc()`, CSS variables, and direct escape hatches back to raw Iced widget methods.
+
+## 1. Square-Bracket Arbitrary Values
+
+Use `[...]` anywhere you need an exact pixel size, percentage, color, grid track list, or custom box shadow. Underscores (`_`) inside brackets represent spaces, just like Tailwind CSS.
+
+| Category | Example | Effect |
+| --- | --- | --- |
+| Exact sizing & padding | `w-[324px]`, `h-[52px]`, `p-[18px]`, `gap-[14px]` | Exact pixel (or `rem` / `%`) dimensions |
+| Custom corner radius | `rounded-[18px]`, `rounded-t-[20px]` | Exact corner radii outside the named scale |
+| Hex & RGB colors | `bg-[#120f1d]`, `text-[rgb(245,208,254)]` | Exact color values with optional `/alpha` |
+| Grid track lists | `grid-cols-[240px_1fr]`, `grid-rows-[auto_1fr_48px]` | Fixed sidebars + fluid columns or rows |
+| Custom shadows | `shadow-[0_12px_32px_rgba(0,0,0,0.45)]` | Arbitrary offset, blur, spread, and color |
+| Type hints | `bg-[length:200px_100px]`, `bg-[position:20%_40%]` | Disambiguates size/position from colors |
+
+```rust
+use iced::widget::{container, text};
+use iss::{grid_tw, tw, TwExt};
+
+let layout = grid_tw(
+    [
+        container(text("Navigation").tw(tw!("text-sm text-zinc-300")))
+            .tw(tw!("p-[18px] rounded-[18px] bg-[#120f1d]/62 shadow-[0_12px_32px_rgba(0,0,0,0.45)]")),
+        container(text("Workspace").tw(tw!("text-sm text-white")))
+            .tw(tw!("w-[324px] p-[18px] rounded-[18px] bg-zinc-900 border border-white/10")),
+    ],
+    tw!("grid-cols-[240px_1fr] gap-4"),
+);
+```
+
+## 2. Opacity Modifiers, Negatives, and `!important`
+
+- **Opacity modifiers:** Append `/60` (percentage) or `/[0.42]` (arbitrary alpha) to any palette color, arbitrary hex color, or theme variable: `bg-violet-500/60`, `bg-[#120f1d]/[0.42]`, `border-white/15`.
+- **Negative values:** Prefix margin, inset, translate, rotate, skew, or z-index utilities with `-`: `-mt-2`, `-mx-4`, `-translate-x-1/2`, `-rotate-3`, `-z-10`.
+- **Important overrides:** Both Tailwind v4 trailing `!` (`p-4!`, `hover:bg-rose-500!`) and v3 leading `!` (`!p-4`) override later non-important classes in the cascade or `.mix()` chain.
+
+```rust
+use iced::widget::{container, text};
+use iss::{tw, TwExt};
+
+let badge = container(text("LIVE").tw(tw!("text-xs font-bold text-rose-200")))
+    .tw(tw!("-mt-2 -rotate-3 px-2.5 py-1 bg-rose-500/[0.42] border border-rose-400/60 rounded-full p-2!"));
+```
+
+## 3. `calc()` and Custom Properties (`var(--token)`)
+
+Fold arithmetic expressions at compile time with `calc(...)` (such as `w-[calc(100px+2rem)]`, `w-[calc(50%+25%)]`, or `p-[calc(1rem+4px)]`), or reference live `theme_provider` design tokens with Tailwind v4 shorthand `(--token)` or standard `var(--token, fallback)`.
+
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::{container, text};
+use iss::{tw, TwExt};
+
+let card = container(text("Adaptive width").tw(tw!("text-sm text-(--color-ink)")))
+    .tw(tw!(
+        "w-[calc(100px+2rem)] p-[var(--pad,16px)] rounded-(--radius-card) bg-[var(--color-surface,#18181b)]/90"
+    ));
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iced::widget::{container, text};
+use iss::typed::*;
+
+let card = container(text("Adaptive width").tw(IssStyle::new().text_sm().text_color_var("--color-ink")))
+    .tw(
+        IssStyle::new()
+            .p_var("--pad")
+            .rounded_var("--radius-card")
+            .bg_var_alpha("--color-surface", 0.9),
+    );
+```
+  </TabItem>
+</Tabs>
+
+## 4. Escaping Back to Raw Iced
+
+Because `.tw(...)` works on standard Iced widgets and returns an `iced::Element`, you can always drop back to raw Iced methods before `.tw(...)`, or skip ISS entirely for a custom widget or canvas:
+
+```rust
+use iced::widget::{button, container, text};
+use iced::Length;
+use iss::{tw, TwExt};
+
+// Configure raw Iced widget options first, then apply ISS styling:
+let custom_btn = button(text("Submit").tw(tw!("text-sm font-semibold text-white")))
+    .width(Length::FillPortion(2))
+    .padding([10, 18])
+    .on_press(Message::Submit)
+    .tw(tw!("bg-violet-600 hover:bg-violet-500 rounded-xl cursor-pointer"));
+
+// Or use a raw Iced container::Style closure for one-off custom painting
+// and place it right inside an ISS row_tw / col_tw / grid_tw layout:
+let raw_panel = container(text("Custom Iced widget"))
+    .width(Length::Fill)
+    .padding(16)
+    .style(container::rounded_box);
+```
+"""
+    write_text(os.path.join(DOCS_CONTENT_DIR, "guides", "arbitrary-values.mdx"), arbitrary_values)
+
+    # 5. Typed Rust Builders
+    typed_builders = """---
+title: Typed Rust Builders
+description: Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::* for IDE autocomplete and compile-time type checking.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+If you prefer Rust methods and IDE autocomplete over utility class strings, every Tailwind CSS v4 utility and variant is also available as a typed method on `IssStyle`.
 
 ## `iss::typed::*` vs `iss::short::*`
 
-- `use iss::typed::*;` exports `IssStyle`, `style()`, `palette`, `TwExt`, layout helpers, CSS enums, and `tw!` for seamless mixing.
+- `use iss::typed::*;` imports `IssStyle`, `style()`, `palette`, `IssColor`, `IssLength`, `TwExt`, layout helpers, and `tw!`.
 - `use iss::short::*;` re-exports everything in `iss::typed::*` plus `s()` (shorthand for `IssStyle::new()`) and `hex(0xRRGGBB)`.
 
 <Tabs syncKey="api">
@@ -736,182 +1105,111 @@ let pill = text("Active").tw(
 );
 ```
 
-## Units: `TwUnit` vs Exact Pixels
+## Units: `TwUnit` vs Exact Pixels (`_px`)
 
-Spacing and sizing methods follow Tailwind's `1 unit = 4px` scale via `TwUnit` (accepting integers and decimals like `.p(4)` for `16px` or `.py(1.5)` for `6px`). Use the `_px` suffix for exact pixels (`.p_px(14)`, `.w_px(280)`).
+Spacing and sizing methods follow Tailwind's `1 unit = 4px` scale via `TwUnit`, accepting integers and decimals (`.p(4)` = `16px`, `.py(1.5)` = `6px`). Append `_px` for exact pixels (`.p_px(14)`, `.w_px(280)`).
 
-## Variants, Selectors, and Theme Tokens
+## State Builders, `.mix()`, and Mixing with `tw!()`
+
+Chain state closures (`.hover(...)`, `.focus(...)`, `.active(...)`, `.disabled(...)`, `.dark(...)`), compose styles with `.mix(...)`, and freely mix typed builders with `tw!()` strings:
 
 ```rust
+use iced::widget::{button, text};
 use iss::typed::*;
 
-let item = IssStyle::new()
-    .p(3)
-    .bg_var("--color-surface")
-    .rounded_var("--radius-card")
-    .md(|s| s.p(5))
-    .cq_sm(|s| s.flex_row())
-    .group_hover(|s| s.bg_var_alpha("--color-primary", 0.2))
-    .first(|s| s.rounded_t_xl())
-    .dark(|s| s.bg(palette::ZINC_900));
-```
+let base = tw!("px-4 py-2 rounded-lg border border-zinc-700 cursor-pointer");
 
-:::tip[Zero unused API overhead]
-With `lto = "thin"` in release builds, whichever surface (`tw!()` or typed builders) you do not call is dead-code eliminated by the linker.
-:::
+let interactive = IssStyle::new()
+    .bg(palette::VIOLET_600)
+    .hover(|s| s.bg(palette::VIOLET_500))
+    .focus(|s| s.border_color(palette::VIOLET_300))
+    .active(|s| s.bg(palette::VIOLET_700))
+    .dark(|s| s.border_color(palette::ZINC_600));
+
+let save_btn = button(text("Save").tw(tw!("text-sm font-semibold text-white")))
+    .on_press(Message::Save)
+    .tw(base.mix(interactive));
+```
 """
     write_text(os.path.join(DOCS_CONTENT_DIR, "guides", "typed-builders.mdx"), typed_builders)
 
-    # 4. Rendering & Features
-    rendering = """---
-title: Rendering & Features
-description: Cargo feature flags (wgpu and tiny-skia), the native Container/Text fast path, and automatic upgrades to IssBox and IssText.
+    # 6. Troubleshooting & Compiler Errors (NEW)
+    troubleshooting = """---
+title: Troubleshooting & Compiler Errors
+description: Understand tw!() compile-time diagnostics, Tailwind v3 to v4 renames, rounded overflow clipping, Cargo features, and dynamic themes.
 ---
 
-ISS routes simple styles directly to native Iced widgets while automatically upgrading complex CSS features to custom renderers.
+Because `tw!()` validates every utility class during compilation, most styling bugs show up immediately in `cargo check` instead of at runtime.
 
-## Cargo Feature Flags
+## 1. Mistyped Classes & `did you mean` Suggestions
 
-By default, `iss` enables `default = ["wgpu", "tiny-skia"]`. Both Iced's GPU backend (`wgpu`) and CPU-assisted offscreen rasterization (`tiny-skia` for Gaussian blur, frosted-glass backdrop filters, blend modes, CSS masks, and 3D perspective transforms) work out of the box.
+When you mistype a utility name, color family, shade, or variant prefix inside `tw!("...")`, the compiler stops on that exact token and prints the closest valid match:
 
-```toml
-# Default: GPU rendering + full CSS effects, filters, and masks
-[dependencies]
-iss = "0.1.0"
+```rust
+let bad = tw!("p-4 bg-blu-500"); // compile_fail: typo in color family
 ```
 
-```toml
-# Minimal GPU-only build without tiny-skia raster stack
-[dependencies]
-iss = { version = "0.1.0", default-features = false, features = ["wgpu"] }
+```text
+error: tw! error: unknown Tailwind class 'bg-blu-500' (did you mean 'bg-blue-500'?)
 ```
 
-## Fast Path vs Extended Custom Widgets
+Variant prefix typos and invalid shades produce targeted hints as well:
 
-Every compiled style carries a 4-byte `FeatureFlags` bitmask computed once at compile time (for `tw!()`) or during builder construction. During `view()`, ISS checks that mask in O(1) to select the cheapest widget:
+```text
+error: tw! error: unknown Tailwind class 'hovr:bg-zinc-800' (did you mean 'hover:bg-zinc-800'?)
+error: tw! error: unknown Tailwind class 'bg-violet-550' (hint: valid Tailwind color shades are 50, 100..900, 950)
+```
 
-| Style Complexity | Widget Emitted | Runtime Cost |
+Note that `tw!()` expects a **single string literal** (`tw!("p-4 bg-zinc-900")`). If you want to split a long style across variables or compose conditional classes, use [`.mix()`](/iss/guides/reusable-styles/).
+
+## 2. Common Tailwind v3 to v4 Renames
+
+ISS targets **Tailwind CSS v4**. Several v3 utility names were renamed or replaced in v4:
+
+| Tailwind v3 | Tailwind v4 (Use in ISS) | What ISS Does |
 | --- | --- | --- |
-| Padding, sizing, solid bg, uniform border, radius, single shadow | Native Iced `Container` | Zero custom wrapper allocation |
-| Font size, weight, italic, family, color, line-height, align, truncate | Native Iced `Text` | Direct native Iced text shaping |
-| Gradients, per-side borders, outlines, inset rings, masks, filters, backdrop blur, 2D/3D transforms | `IssBox` | Full CSS Paint and Compositing pipeline |
-| Decorations (wavy/dotted/dashed), tracking, tabular-nums, line-clamp, text-shadow | `IssText` | Custom glyph layout + LRU-cached blur |
-| `group`, `peer`, `has-*`, `in-*`, `aria-*`, `data-*`, `@container`, `dark_scope` | `IssSelectorBox` / `IssThemeScope` | Zero-alloc thread-local context stack |
-| `before:`, `after:`, `first-letter:`, `first-line:` | `IssPseudoBox` | In-flow + rounded-clipped overlays |
-| CSS Flexbox, 2D CSS Grid, Tables, Vector SVG | `IssFlex`, `IssGrid`, `IssTable`, `IssSvg` | Spec-faithful layout passes |
+| `bg-opacity-50` / `text-opacity-75` | `bg-violet-500/50` / `text-white/75` | Compile error with `/alpha` migration hint |
+| `flex-shrink-0` / `flex-shrink` | `shrink-0` / `shrink` | Compile error suggesting `shrink-0` / `shrink` |
+| `flex-grow-0` / `flex-grow` | `grow-0` / `grow` | Compile error suggesting `grow-0` / `grow` |
+| `overflow-ellipsis` | `text-ellipsis` | Compile error suggesting `text-ellipsis` |
+| `bg-gradient-to-r` | `bg-linear-to-r` | Prefer `bg-linear-to-*` in v4 (v3 alias also parses) |
+| `shadow` / `rounded` | `shadow-sm` / `rounded-sm` | Prefer explicit v4 size suffixes (`shadow-sm`, `rounded-sm`) |
 
-## Workspace Crate Split
+## 3. Common Iced Gotchas
 
-- `iss-core`: Zero-dependency style IR, `IssTheme` registry, Tailwind CSS v4 parser, typed builders, full palette, and CSS rule emitter.
-- `iss-macros`: Zero-dependency `tw!()` proc-macro for compile-time validation, typo suggestions, and static `.rodata` codegen.
-- `iss`: Iced 0.13 widget integration, `TwExt`, scoped theme/direction providers, and rendering widgets.
-"""
-    write_text(os.path.join(DOCS_CONTENT_DIR, "guides", "rendering-and-features.mdx"), rendering)
+### Child headers or buttons poke past `rounded-*` corners
 
-    # 5. Parity Report (auto-parsed from root PARITY.md)
-    parsed = parse_parity_md(REPO_ROOT)
-    run_count = len(parsed["rows"])
-    meta_bullets = "\n".join(f"- {html_note_to_md(m)}" for m in parsed["meta"])
-    table_lines = [
-        "| Fixture | Tailwind Docs Scope | Viewport | Match (&lt;=8 tol) | Exact % | RGB MAE | Threshold | Status |",
-        "| --- | --- | --- | ---: | ---: | ---: | ---: | --- |",
-    ]
-    for r in parsed["rows"]:
-        page_txt = html_note_to_md(r["page"]).replace("|", "\\|")
-        table_lines.append(
-            f"| `{r['fixture']}` | {page_txt} | `{r['viewport']}` | **{r['match_tol']}** | {r['exact']} | {r['mae']} | {r['threshold']} | {r['status']} |"
-        )
-    overall_line = html_note_to_md(parsed["overall"])
+If a card has `rounded-2xl` and its first child is a flush top bar or full-bleed image, add `overflow-hidden` to the rounded parent container so ISS clips child corners strictly to the parent's rounded arc:
 
-    parity_mdx = f"""---
-title: Parity Report
-description: Complete {run_count}-run headless Chromium vs Iced tiny-skia 1:1 pixel parity matrix parsed directly from PARITY.md.
----
+```rust
+use iced::widget::{button, container, text};
+use iss::{col_tw, tw, TwExt};
 
-Every Tailwind CSS v4 utility family in ISS (all 184 utility pages across 15 sections) is tested head-to-head against headless Chromium using identical pinned fonts and strict per-channel RGB tolerances.
-
-:::note[Verified Pixel Parity]
-{overall_line}
-:::
-
-## Test Methodology
-
-{meta_bullets}
-
-## Complete {run_count}-Run Parity Matrix
-
-{chr(10).join(table_lines)}
-
-## Reproducing Parity Runs
-
-Run the internal differential harness in `crates/iss-parity` locally:
-
-```bash
-cargo test -p iss-parity -- --test-threads=1 --nocapture
+let card = container(col_tw(
+    [
+        button(text("Header").tw(tw!("text-sm text-white")))
+            .on_press(Message::HeaderClick)
+            .tw(tw!("w-full px-4 py-3 bg-zinc-800 hover:bg-zinc-700")),
+        container(text("Body").tw(tw!("text-sm text-zinc-300"))).tw(tw!("p-4")),
+    ],
+    tw!("w-full"),
+))
+.tw(tw!("w-[340px] rounded-2xl overflow-hidden bg-zinc-900 border border-zinc-800"));
 ```
+
+### `backdrop-blur-*`, `blur-*`, or `mask-*` has no visible effect
+
+Check two things:
+
+1. **Cargo features:** Keep the default `tiny-skia` feature enabled in `Cargo.toml` (`iss = "0.1.0"`). If you set `default-features = false, features = ["wgpu"]`, software blur/mask effects fall back gracefully to solid fills.
+2. **Translucent background + `isolate`:** `backdrop-blur-xl` blurs content *behind* the card. Make sure the parent stage has `isolate` (e.g. `stack_tw(..., tw!("isolate ..."))`) and the glass card uses a translucent background like `bg-[#120f1d]/65` instead of an opaque `bg-zinc-900`.
+
+### `dark:*` or `(--token)` classes do not update at runtime
+
+- For **dark mode**, either resolve styles with `vp.tw(...)` where `let vp = IssViewport::with_theme(width, is_dark);` or wrap your root tree in `theme_scope(is_dark, content)` / `dark_scope(content)` / `light_scope(content)`.
+- For **theme variables** (`bg-(--color-brand)`), wrap your view in `theme_provider(Arc::clone(&self.theme), content)` so descendants read the active `IssTheme` live on every render.
 """
-    write_text(os.path.join(DOCS_CONTENT_DIR, "guides", "parity.mdx"), parity_mdx)
-
-    # 6. Benchmarks & Memory
-    benchmarks_mdx = """---
-title: Benchmarks & Memory
-description: Inspect all 25 compile-time const memory-budget assertions and release perf_bench timings for ISS.
----
-
-ISS enforces 25 hard compile-time `const` size assertions in `crates/iss-core/src/style/mod.rs` so hot style structs never regress in memory footprint or cache locality.
-
-## 25 Compile-Time `const` Memory Budgets
-
-| # | Type / Invariant | Compile-Time Budget | Role in IR |
-| ---: | --- | ---: | --- |
-| 1 | `size_of::<TwStyle>()` | `== 8 B` | Copy pointer handle to static `.rodata` style |
-| 2 | `size_of::<OptF32>()` | `== 4 B` | NaN-sentinel optional float (half the size of `Option<f32>`) |
-| 3 | `size_of::<StyleFlags>()` | `== 12 B` | Bitpacked enum flags for hot layout and visual properties |
-| 4 | `StyleFlags::FREE_BITS` | `>= 20 bits` | Headroom reserved inside the 12-byte bitfield |
-| 5 | `size_of::<FeatureFlags>()` | `== 4 B` | Fast-path dispatch mask checked in O(1) during `view()` |
-| 6 | `size_of::<IssLength>()` | `== 8 B` | Tagged length (px, %, fr, auto, calc, viewport units) |
-| 7 | `size_of::<Option<IssLength>>()` | `== 8 B` | Niche-optimized optional length (0 B overhead) |
-| 8 | `size_of::<StyleOp>()` | `<= 16 B` | Compact variant/builder delta operation |
-| 9 | `size_of::<HotStyle>()` | `<= 128 B` | Two-cache-line hot style core (padding, size, bg, border, radius) |
-| 10 | `size_of::<ColdStorage>()` | `== 16 B` | Single-pointer tagged enum for cold slabs |
-| 11 | `size_of::<ColdLayout>()` | `<= 256 B` | Margins, insets, aspect-ratio, columns, float, object-fit |
-| 12 | `size_of::<ColdGrid>()` | `<= 208 B` | CSS Grid templates, spans, auto tracks, dense flow |
-| 13 | `size_of::<ColdBackground>()` | `<= 72 B` | Linear/radial/conic gradients, stops, origin, repeat, size |
-| 14 | `size_of::<ColdBorderOutline>()` | `<= 40 B` | Per-side border colors/styles, dividers, outlines |
-| 15 | `size_of::<ColdEffects>()` | `<= 128 B` | Box/inset/text shadows, inset rings, opacity, blend modes, masks |
-| 16 | `size_of::<ColdFilters>()` | `<= 64 B` | Element filters and frosted-glass backdrop filters |
-| 17 | `size_of::<ColdTransforms>()` | `<= 64 B` | Translate, rotate, scale, skew, 3D perspective, zoom |
-| 18 | `size_of::<ColdMotionSvg>()` | `<= 40 B` | Transitions, timing curves, animations, SVG fill/stroke |
-| 19 | `size_of::<ColdInteractivity>()` | `<= 40 B` | Cursors, pointer-events, scrollbars, Q2-packed scroll-m/p, snap |
-| 20 | `size_of::<SelectorAtom>()` | `<= 36 B` | Single selector condition (group, peer, nth, aria, data, `@container`) |
-| 21 | `size_of::<SelectorChain>()` | `<= 148 B` | Stacked inline selector chain (zero heap allocation) |
-| 22 | `size_of::<ExtendedVariantEntry>()` | `<= 168 B` | Selector-chained variant delta entry |
-| 23 | `size_of::<ThemeVarBinding>()` | `<= 256 B` | Live `--var` binding with pre-hashed FNV-1a key and fallback |
-| 24 | `size_of::<ColdTextStrings>()` | `<= 160 B` | Custom font family, feature-settings, list marker, content strings |
-| 25 | `size_of::<IssStyle>()` | `<= 192 B` | Complete owned style (actual: 184 B) |
-
-## Release `perf_bench` Results
-
-Measured via `cargo test --release -p iss --test perf_bench -- --test-threads=1 --nocapture` (averaged over 200 iterations after warmup):
-
-| Workload | Time (us) | Per-Item Cost |
-| --- | ---: | --- |
-| `1000x` static `resolve()` | 25.89 us | ~26 ns / style |
-| `1000x` responsive + dark `resolve()` | 94.44 us | ~94 ns / style |
-| `1000x` `group` / `peer` / structural `resolve_with_selector_ctx()` | 127.54 us | ~128 ns / style |
-| `1000x` `@container` + `max-*` + dark `resolve_with_selector_ctx()` | 183.98 us | ~184 ns / style |
-| `1000x` live `@theme` variable `resolve()` | 199.47 us | ~199 ns / style |
-| `1000-node` responsive + dark `resolve + view()` | 605.76 us | ~0.61 us / node |
-| `1000-node` static card `view()` | 632.20 us | ~0.63 us / node |
-| `1000-node` native `.tw()` `button` + `text` + `container` | 683.94 us | ~0.68 us / node |
-
-## Running Locally
-
-```bash
-cargo test --release -p iss --test perf_bench -- --test-threads=1 --nocapture
-```
-"""
-    write_text(os.path.join(DOCS_CONTENT_DIR, "guides", "benchmarks.mdx"), benchmarks_mdx)
+    write_text(os.path.join(DOCS_CONTENT_DIR, "guides", "troubleshooting.mdx"), troubleshooting)
 
 
 def write_core_concepts() -> None:
@@ -927,14 +1225,13 @@ Compose native Iced interfaces from atomic Tailwind CSS v4 classes. Every `tw!()
 
 ## Compile-Time Validation & Typo Diagnostics
 
-The `tw!()` proc-macro runs the exact same parser used by `iss-core` during compilation. Misspelled utilities fail fast with closest-match suggestions.
+`tw!()` validates every class name during compilation. Misspelled utilities fail fast during `cargo check` with closest-match suggestions.
 
 <Tabs syncKey="api">
   <TabItem label="tw!()">
 ```rust
 use iss::tw;
 
-// Valid Tailwind CSS v4 utility string -> static 8-byte TwStyle handle
 let card = tw!("p-5 bg-zinc-900/90 border border-zinc-800 rounded-2xl shadow-lg");
 
 // Compile-time error with closest-match suggestion:
@@ -961,11 +1258,11 @@ let card = IssStyle::new()
 | Feature | `tw!()` Syntax | Meaning in ISS |
 | --- | --- | --- |
 | Arbitrary lengths | `w-[280px]`, `p-[1.25rem]`, `top-[12%]` | Exact pixel, rem (16px base), or percentage value |
-| CSS `calc()` | `w-[calc(100%-32px)]`, `h-[calc(50%+8px)]` | Evaluated cleanly during Iced layout measurement |
-| Arbitrary colors | `bg-[#0f172a]`, `text-[rgb(56,189,248)]` | Parsed at compile time into packed RGBA `IssColor` |
-| Opacity modifier | `bg-violet-500/20`, `border-white/15`, `text-[#c4b5fd]/80` | Scales alpha channel cleanly with zero extra allocations |
+| CSS `calc()` | `w-[calc(100px+2rem)]`, `w-[calc(50%+25%)]`, `p-[calc(1rem+4px)]` | Folded at compile time for matching length or angle units |
+| Arbitrary colors | `bg-[#0f172a]`, `text-[rgb(56,189,248)]` | Exact hex or RGB color parsed at compile time |
+| Opacity modifier | `bg-violet-500/20`, `border-white/15`, `text-[#c4b5fd]/80` | Scales the color alpha channel |
 | Type disambiguation | `bg-[length:200px_100px]`, `bg-[position:20%_40%]` | Tailwind v4 hint syntax for ambiguous property types |
-| Important modifier | `p-6!`, `bg-rose-500!`, `hover:text-white!` | Tailwind v4 trailing `!` overrides base cascade rules |
+| Important modifier | `p-6!`, `bg-rose-500!`, `hover:text-white!` | Trailing `!` (or leading `!`) overrides base cascade rules |
 
 ## Mixing `tw!()` with Typed Builders
 
@@ -1063,7 +1360,7 @@ let card = col_tw([text("Project Alpha").tw(title_style)], card_style);
 
 ## Structural Selectors & Rendered Pseudo-Elements
 
-Inside `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, and `list_tw`, ISS evaluates `first:`, `last:`, `only:`, `odd:`, `even:`, `nth-*`, `empty:`, direct-child `*:*`, and descendant `**:*`. Real pseudo-element widgets render via `IssPseudoBox` for `before:`, `after:`, `placeholder:`, `marker:`, `first-line:`, and `first-letter:`.
+Inside `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, and `list_tw`, ISS evaluates `first:`, `last:`, `only:`, `odd:`, `even:`, `nth-*`, `empty:`, direct-child `*:*`, and descendant `**:*`. Pseudo-element prefixes (`before:`, `after:`, `placeholder:`, `marker:`, `first-line:`, and `first-letter:`) render directly alongside your widget.
 
 ```rust
 use iced::widget::{container, text};
@@ -1114,7 +1411,7 @@ Adapt desktop and embedded Iced UIs to both window width and enclosing container
 
 ## Container Queries (`@container`)
 
-Mark any parent with `@container` (or a named container like `@container/panel`). During Iced's layout pass, ISS pushes that container's actual measured width onto `ContainerQueryStack` so descendants respond to their allotted width regardless of window size.
+Mark any parent with `@container` (or a named container like `@container/panel`). During layout, ISS measures that container's actual width so descendants respond to their allotted space regardless of window size.
 
 | Container Variant | Threshold | Named Form |
 | --- | --- | --- |
@@ -1154,7 +1451,7 @@ let vp = IssViewport::with_theme(window_width, true);
 let header_row = IssStyle::new()
     .w_full()
     .flex_col()
-    .cq_sm_named("panel", |s| s.flex_row().items_center())
+    .cq_named(ContainerBreakpoint::Sm, "panel", |s| s.flex_row().items_center())
     .items_start()
     .justify_between()
     .gap(2);
@@ -1385,7 +1682,7 @@ let view = theme_provider(
 | Alpha modifier `(--var)/alpha` | `bg-(--color-brand)/20`, `hover:bg-(--color-brand)/85` | Applies opacity dynamically to resolved token color |
 | Fallback `[var(--a, fallback)]` | `bg-[var(--color-accent,#7c3aed)]`, `p-[var(--pad,12px)]` | Uses fallback value when the custom property is absent |
 | Nested `var()` fallbacks | `text-[var(--fg-brand,var(--fg-default,#f8fafc))]` | Walks balanced nested fallbacks deterministically |
-| Typed builder methods | `.bg_var("--color-surface")`, `.bg_var_alpha("--color-brand", 0.2)` | Zero-alloc FNV-1a hashed binding on `IssStyle` |
+| Typed builder methods | `.bg_var("--color-surface")`, `.bg_var_alpha("--color-brand", 0.2)` | Live theme variable binding on `IssStyle` |
 """
     write_text(os.path.join(DOCS_CONTENT_DIR, "core-concepts", "theme-variables.mdx"), theme_vars)
 
@@ -1410,7 +1707,7 @@ title: Utilities
 description: Complete directory of Tailwind CSS v4 utility classes and typed Rust builders supported by ISS.
 ---
 
-Every utility page below includes a real `iced_tiny_skia` render, compile-time `tw!()` syntax, `iss::typed` Rust builder equivalents, and class reference tables.
+Every utility page below includes a rendered Iced preview, compile-time `tw!()` syntax, `iss::typed` Rust builder equivalents, and class reference tables.
 
 {chr(10).join(sec_blocks)}
 """
@@ -1423,8 +1720,8 @@ Every utility page below includes a real `iced_tiny_skia` render, compile-time `
         tw_url = f"https://tailwindcss.com/docs/{slug}"
 
         title_txt = u["title"]
-        alt_txt = f"Real Iced + ISS render demonstrating {title_txt}"
-        cap_txt = f"Static Iced preview for {title_txt}"
+        alt_txt = f"Iced + ISS preview demonstrating {title_txt}"
+        cap_txt = f"ISS preview for {title_txt}"
         # Build live WASM canvas OR static <IssPreview /> block
         if slug in LIVE_UTILITY_DEMOS:
             spec = LIVE_UTILITY_DEMOS[slug]
@@ -1468,7 +1765,10 @@ Every utility page below includes a real `iced_tiny_skia` render, compile-time `
                 f"| {md_code_cell(tw_cls)} | {md_code_cell(css_prop)} | {md_code_cell(typed_call)} |"
             )
 
-        notes_md = "\n".join(f"- {html_note_to_md(n)}" for n in u["notes"])
+        notes_section = ""
+        if u["notes"]:
+            notes_md = "\n".join(f"- {html_note_to_md(n)}" for n in u["notes"])
+            notes_section = f"\n## Behavior Notes\n\n{notes_md}\n"
 
         related_links = []
         for rslug in u["related"]:
@@ -1517,11 +1817,7 @@ import {{ Tabs, TabItem }} from '@astrojs/starlight/components';
 ## Class Reference
 
 {chr(10).join(rows_md)}
-
-## Behavior Notes
-
-{notes_md}
-{related_section}"""
+{notes_section}{related_section}"""
         write_text(os.path.join(DOCS_CONTENT_DIR, "utilities", f"{slug}.mdx"), page_mdx)
 
 

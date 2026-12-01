@@ -18,8 +18,8 @@ Utilities for controlling outer box shadows, colored shadows, inset shadows, and
   poster="shadow-2xl.webp"
   width={520}
   height={188}
-  alt="Real Iced + ISS render demonstrating box-shadow"
-  caption="Click presets to toggle live ISS drop shadows in iced_tiny_skia"
+  alt="Iced + ISS preview demonstrating box-shadow"
+  caption="Click presets to toggle live ISS drop shadows in Iced"
 />
 
 ## Examples
@@ -60,11 +60,6 @@ let style = IssStyle::new()
 | `inset-shadow-2xs / xs / sm / none` | `Tailwind v4 inset box shadows;` | `.inset_shadow_sm()` |
 | `ring / ring-2 / inset-ring / inset-ring-2` | `Outer and inset focus rings;` | `.ring_2() / .inset_ring_2()` |
 | `shadow-[0_8px_24px_rgba(0,0,0,0.4)]` | `Arbitrary custom shadow;` | `.shadow_custom(0.0, 8.0, 24.0, 0.0, palette::BLACK.alpha(0.4))` |
-
-## Behavior Notes
-
-- Simple elevation shadows stay on native Iced `Container`; colored shadows, inset shadows, and rings compose cleanly in `IssBox`.
-- Supports live `@theme` shadow tokens via `shadow-(--shadow-card)`.
 
 ## Related Utilities
 

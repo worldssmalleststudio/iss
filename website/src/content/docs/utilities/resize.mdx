@@ -15,8 +15,8 @@ Utilities for controlling whether an element exposes horizontal, vertical, or bi
 
 <IssPreview
   src="util-resize.webp"
-  alt="Real Iced + ISS render demonstrating resize"
-  caption="Static Iced preview for resize"
+  alt="Iced + ISS preview demonstrating resize"
+  caption="ISS preview for resize"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().min_h(32).resize_y().overflow_auto();
 | `resize` | `resize: both;` | `.resize()` |
 | `resize-y` | `resize: vertical;` | `.resize_y()` |
 | `resize-x` | `resize: horizontal;` | `.resize_x()` |
-
-## Behavior Notes
-
-- Stored compactly inside the 40-byte `ColdInteractivity` slab.
 
 ## Related Utilities
 

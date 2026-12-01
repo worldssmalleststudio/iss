@@ -15,8 +15,8 @@ Utilities for controlling whether text renders in italic or normal upright style
 
 <IssPreview
   src="util-font-style.webp"
-  alt="Real Iced + ISS render demonstrating font-style"
-  caption="Static Iced preview for font-style"
+  alt="Iced + ISS preview demonstrating font-style"
+  caption="ISS preview for font-style"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().italic().text_sm();
 | --- | --- | --- |
 | `italic` | `font-style: italic;` | `.italic()` |
 | `not-italic` | `font-style: normal;` | `.not_italic()` |
-
-## Behavior Notes
-
-- Maps directly to Iced `font::Style::Italic` on the native `Text` fast path.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for placing positioned elements using physical or logical inset coordi
 
 <IssPreview
   src="util-top-right-bottom-left.webp"
-  alt="Real Iced + ISS render demonstrating top / right / bottom / left"
-  caption="Static Iced preview for top / right / bottom / left"
+  alt="Iced + ISS preview demonstrating top / right / bottom / left"
+  caption="ISS preview for top / right / bottom / left"
 />
 
 ## Examples
@@ -51,8 +51,7 @@ let style = IssStyle::new().absolute().inset_0().bg(palette::BLACK.alpha(0.6));
 
 ## Behavior Notes
 
-- Logical `start-*` and `end-*` offsets automatically flip between left and right inside `dir_rtl(...)`.
-- Supports fractional offsets like `top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2`.
+- Logical `start-*` and `end-*` offsets flip automatically inside `dir_rtl(...)`.
 
 ## Related Utilities
 

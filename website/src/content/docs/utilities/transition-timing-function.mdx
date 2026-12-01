@@ -15,8 +15,8 @@ Utilities for controlling easing curves with cubic-bezier presets, steps(), or c
 
 <IssPreview
   src="util-transition-timing-function.webp"
-  alt="Real Iced + ISS render demonstrating transition-timing-function"
-  caption="Static Iced preview for transition-timing-function"
+  alt="Iced + ISS preview demonstrating transition-timing-function"
+  caption="ISS preview for transition-timing-function"
 />
 
 ## Examples
@@ -51,7 +51,7 @@ let style = IssStyle::new().transition_transform().duration(300).ease_cubic_bezi
 
 ## Behavior Notes
 
-- `eval_cubic_bezier` and `eval_steps` are also exported directly from `iss`, with a 0-iteration fast path for `ease-linear`.
+- `eval_cubic_bezier` and `eval_steps` are exported from `iss` if you drive custom animations manually.
 
 ## Related Utilities
 

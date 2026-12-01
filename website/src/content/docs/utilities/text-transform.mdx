@@ -15,8 +15,8 @@ Utilities for transforming text casing to uppercase, lowercase, or title-capital
 
 <IssPreview
   src="util-text-transform.webp"
-  alt="Real Iced + ISS render demonstrating text-transform"
-  caption="Static Iced preview for text-transform"
+  alt="Iced + ISS preview demonstrating text-transform"
+  caption="ISS preview for text-transform"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().uppercase().text_xs().font_bold().tracking_wider();
 | `lowercase` | `text-transform: lowercase;` | `.lowercase()` |
 | `capitalize` | `text-transform: capitalize;` | `.capitalize()` |
 | `normal-case` | `text-transform: none;` | `.normal_case()` |
-
-## Behavior Notes
-
-- Transforms text at render time without mutating your application's underlying Rust strings.
 
 ## Related Utilities
 

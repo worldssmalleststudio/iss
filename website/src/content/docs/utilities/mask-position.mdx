@@ -15,8 +15,8 @@ Utilities for positioning a mask image within its origin box.
 
 <IssPreview
   src="util-mask-position.webp"
-  alt="Real Iced + ISS render demonstrating mask-position"
-  caption="Static Iced preview for mask-position"
+  alt="Iced + ISS preview demonstrating mask-position"
+  caption="ISS preview for mask-position"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().mask_top_left().mask_no_repeat();
 | `mask-left / mask-right` | `mask-position: left / right;` | `.mask_left()` |
 | `mask-top-left .. mask-bottom-right` | `Corner mask positions;` | `.mask_top_left()` |
 | `mask-position-[20%_30%]` | `Arbitrary mask coordinates;` | `.mask_position(BgCoord::Pct(20.0), BgCoord::Pct(30.0))` |
-
-## Behavior Notes
-
-- Pairs directly with `mask-size-*` and `mask-no-repeat`.
 
 ## Related Utilities
 

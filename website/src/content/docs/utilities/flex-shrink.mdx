@@ -15,8 +15,8 @@ Utilities for controlling how much a flex item shrinks when space is tight.
 
 <IssPreview
   src="util-flex-shrink.webp"
-  alt="Real Iced + ISS render demonstrating flex-shrink"
-  caption="Static Iced preview for flex-shrink"
+  alt="Iced + ISS preview demonstrating flex-shrink"
+  caption="ISS preview for flex-shrink"
 />
 
 ## Examples
@@ -49,7 +49,7 @@ let style = IssStyle::new().size(10).shrink_0().rounded_full();
 
 ## Behavior Notes
 
-- Use `shrink-0` on icons, avatars, and fixed toolbars inside `flex_tw` so they never squash.
+- Add `shrink-0` to icons, avatars, and fixed toolbars inside `flex_tw` so they do not compress on narrow widths.
 
 ## Related Utilities
 

@@ -14,7 +14,7 @@ Utilities for controlling solid, dashed, dotted, double, hidden, or none stroke 
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating border-style"
+  alt="Iced + ISS preview demonstrating border-style"
   frames={[{"label": "solid", "src": "border-solid.webp", "twClass": "border-solid", "typedCall": ".border_solid()"}, {"label": "dashed", "src": "border-dashed.webp", "twClass": "border-dashed", "typedCall": ".border_dashed()"}, {"label": "dotted", "src": "border-dotted.webp", "twClass": "border-dotted", "typedCall": ".border_dotted()"}, {"label": "double", "src": "border-double.webp", "twClass": "border-double", "typedCall": ".border_double()"}]}
 />
 
@@ -48,10 +48,6 @@ let style = IssStyle::new().p(8).border_2().border_dashed().border_color(palette
 | `border-double` | `border-style: double;` | `.border_double()` |
 | `border-hidden / border-none` | `border-style: hidden / none;` | `.border_none()` |
 | `divide-dashed / divide-dotted` | `Styled child dividers;` | `.divide_dashed()` |
-
-## Behavior Notes
-
-- Non-solid border styles (`dashed`, `dotted`, `double`) paint via `IssBox` with rounded-corner arc following.
 
 ## Related Utilities
 

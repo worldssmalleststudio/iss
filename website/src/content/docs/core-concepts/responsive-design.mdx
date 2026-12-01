@@ -25,7 +25,7 @@ Adapt desktop and embedded Iced UIs to both window width and enclosing container
 
 ## Container Queries (`@container`)
 
-Mark any parent with `@container` (or a named container like `@container/panel`). During Iced's layout pass, ISS pushes that container's actual measured width onto `ContainerQueryStack` so descendants respond to their allotted width regardless of window size.
+Mark any parent with `@container` (or a named container like `@container/panel`). During layout, ISS measures that container's actual width so descendants respond to their allotted space regardless of window size.
 
 | Container Variant | Threshold | Named Form |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ let vp = IssViewport::with_theme(window_width, true);
 let header_row = IssStyle::new()
     .w_full()
     .flex_col()
-    .cq_sm_named("panel", |s| s.flex_row().items_center())
+    .cq_named(ContainerBreakpoint::Sm, "panel", |s| s.flex_row().items_center())
     .items_start()
     .justify_between()
     .gap(2);

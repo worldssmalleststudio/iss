@@ -15,8 +15,8 @@ Utilities for controlling how much a flex item grows to fill available space.
 
 <IssPreview
   src="util-flex-grow.webp"
-  alt="Real Iced + ISS render demonstrating flex-grow"
-  caption="Static Iced preview for flex-grow"
+  alt="Iced + ISS preview demonstrating flex-grow"
+  caption="ISS preview for flex-grow"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().grow().p(3);
 | `grow` | `flex-grow: 1;` | `.grow()` |
 | `grow-0` | `flex-grow: 0;` | `.grow_0()` |
 | `grow-<n> / grow-[2]` | `flex-grow: <n>;` | `.grow_n(2)` |
-
-## Behavior Notes
-
-- Combine with `basis-*` and `shrink-0` for proportional multi-pane layouts.
 
 ## Related Utilities
 

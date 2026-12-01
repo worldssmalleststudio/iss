@@ -72,7 +72,7 @@ let card = col_tw([text("Project Alpha").tw(title_style)], card_style);
 
 ## Structural Selectors & Rendered Pseudo-Elements
 
-Inside `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, and `list_tw`, ISS evaluates `first:`, `last:`, `only:`, `odd:`, `even:`, `nth-*`, `empty:`, direct-child `*:*`, and descendant `**:*`. Real pseudo-element widgets render via `IssPseudoBox` for `before:`, `after:`, `placeholder:`, `marker:`, `first-line:`, and `first-letter:`.
+Inside `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, and `list_tw`, ISS evaluates `first:`, `last:`, `only:`, `odd:`, `even:`, `nth-*`, `empty:`, direct-child `*:*`, and descendant `**:*`. Pseudo-element prefixes (`before:`, `after:`, `placeholder:`, `marker:`, `first-line:`, and `first-letter:`) render directly alongside your widget.
 
 ```rust
 use iced::widget::{container, text};

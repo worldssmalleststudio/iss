@@ -15,8 +15,8 @@ Utilities for controlling the outline stroke color of vector SVG scenes.
 
 <IssPreview
   src="util-stroke.webp"
-  alt="Real Iced + ISS render demonstrating stroke"
-  caption="Static Iced preview for stroke"
+  alt="Iced + ISS preview demonstrating stroke"
+  caption="ISS preview for stroke"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let icon = svg_tw(check, IssStyle::new().size(6).fill_none().stroke(palette::EME
 | `stroke-sky-400/80` | `Alpha-modified vector stroke;` | `.stroke(palette::SKY_400.alpha(0.8))` |
 | `stroke-none / current / inherit / transparent` | `Keyword SVG strokes;` | `.stroke_none() / .stroke_current()` |
 | `stroke-(--color-fg)` | `stroke: var(--color-fg);` | `.stroke_var("--color-fg")` |
-
-## Behavior Notes
-
-- Pair with `fill-none` and `stroke-*` width classes for crisp stroke-based icon sets.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for controlling the size of implicitly created grid columns.
 
 <IssPreview
   src="util-grid-auto-columns.webp"
-  alt="Real Iced + ISS render demonstrating grid-auto-columns"
-  caption="Static Iced preview for grid-auto-columns"
+  alt="Iced + ISS preview demonstrating grid-auto-columns"
+  caption="ISS preview for grid-auto-columns"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let strip = grid_tw(cards, IssStyle::new().grid_flow_col().auto_cols_px(140).gap
 | `auto-cols-max` | `grid-auto-columns: max-content;` | `.auto_cols_max()` |
 | `auto-cols-fr` | `grid-auto-columns: minmax(0, 1fr);` | `.auto_cols_fr()` |
 | `auto-cols-[120px]` | `grid-auto-columns: 120px;` | `.auto_cols_px(120)` |
-
-## Behavior Notes
-
-- Applies whenever items overflow explicit `grid-cols-*` tracks or use `grid-flow-col`.
 
 ## Related Utilities
 

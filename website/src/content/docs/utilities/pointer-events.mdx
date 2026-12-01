@@ -15,8 +15,8 @@ Utilities for enabling or suppressing hit-testing and mouse events on an element
 
 <IssPreview
   src="util-pointer-events.webp"
-  alt="Real Iced + ISS render demonstrating pointer-events"
-  caption="Static Iced preview for pointer-events"
+  alt="Iced + ISS preview demonstrating pointer-events"
+  caption="ISS preview for pointer-events"
 />
 
 ## Examples
@@ -48,7 +48,7 @@ let style = IssStyle::new().absolute().inset_0().pointer_events_none();
 
 ## Behavior Notes
 
-- Implements real CSS-spec hit-test and event suppression in `IssBox` with a zero-cost fast path and arbitrary `none -> auto -> none` nesting.
+- `pointer-events-none` passes clicks through to underlying widgets while allowing nested `pointer-events-auto` children to remain interactive.
 
 ## Related Utilities
 

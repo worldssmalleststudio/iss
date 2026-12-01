@@ -15,8 +15,8 @@ Utilities for controlling the wrapping of content around preceding floated eleme
 
 <IssPreview
   src="util-clear.webp"
-  alt="Real Iced + ISS render demonstrating clear"
-  caption="Static Iced preview for clear"
+  alt="Iced + ISS preview demonstrating clear"
+  caption="ISS preview for clear"
 />
 
 ## Examples
@@ -52,7 +52,7 @@ let style = IssStyle::new().clear_both().pt(2);
 
 ## Behavior Notes
 
-- Evaluated inside `flow_tw`; logical `clear-start` / `clear-end` flip cleanly in RTL subtrees.
+- Use inside `flow_tw`; logical `clear-start` and `clear-end` flip automatically inside `dir_rtl(...)`.
 
 ## Related Utilities
 

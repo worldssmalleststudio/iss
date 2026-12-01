@@ -15,8 +15,8 @@ Utilities for controlling the stroke color of an element's outline.
 
 <IssPreview
   src="util-outline-color.webp"
-  alt="Real Iced + ISS render demonstrating outline-color"
-  caption="Static Iced preview for outline-color"
+  alt="Iced + ISS preview demonstrating outline-color"
+  caption="ISS preview for outline-color"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().outline_2().outline_color(palette::BLUE_500).outline
 | `outline-sky-400/75` | `Alpha-modified outline color;` | `.outline_color(palette::SKY_400.alpha(0.75))` |
 | `outline-inherit / current / transparent` | `Keyword outline colors;` | `.outline_current()` |
 | `outline-(--color-ring)` | `outline-color: var(--color-ring);` | `.outline_color_var("--color-ring")` |
-
-## Behavior Notes
-
-- Supports full Tailwind palette, `/alpha` modifiers, and live `@theme` color tokens.
 
 ## Related Utilities
 

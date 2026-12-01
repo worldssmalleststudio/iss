@@ -14,7 +14,7 @@ Utilities for controlling physical and logical inner spacing of an element.
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating padding"
+  alt="Iced + ISS preview demonstrating padding"
   frames={[{"label": "p-2", "src": "padding-p2.webp", "twClass": "p-2", "typedCall": ".p(2)"}, {"label": "p-4", "src": "padding-p4.webp", "twClass": "p-4", "typedCall": ".p(4)"}, {"label": "p-6", "src": "padding-p6.webp", "twClass": "p-6", "typedCall": ".p(6)"}, {"label": "p-8", "src": "padding-p8.webp", "twClass": "p-8", "typedCall": ".p(8)"}, {"label": "px-8 py-3", "src": "padding-sides.webp", "twClass": "px-8 py-3", "typedCall": ".px(8).py(3)"}]}
 />
 
@@ -50,9 +50,7 @@ let style = IssStyle::new().p(5).md(|s| s.p(6)).bg(palette::ZINC_900);
 
 ## Behavior Notes
 
-- Uses Tailwind v4 dynamic spacing scale (`1 unit = 4px`, including decimals like `py-1.5` = 6px).
-- `ps-*` and `pe-*` flip cleanly under `dir_rtl(...)`.
-- Runs on the zero-overhead native Iced `Container` fast path when combined with basic colors and borders.
+- `ps-*` and `pe-*` flip automatically inside `dir_rtl(...)`.
 
 ## Related Utilities
 

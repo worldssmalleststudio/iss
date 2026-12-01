@@ -15,8 +15,8 @@ Utilities for hiding or showing the reverse face of a 3D-rotated element during 
 
 <IssPreview
   src="util-backface-visibility.webp"
-  alt="Real Iced + ISS render demonstrating backface-visibility"
-  caption="Static Iced preview for backface-visibility"
+  alt="Iced + ISS preview demonstrating backface-visibility"
+  caption="ISS preview for backface-visibility"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().rotate_y(180).backface_hidden();
 | --- | --- | --- |
 | `backface-visible` | `backface-visibility: visible;` | `.backface_visible()` |
 | `backface-hidden` | `backface-visibility: hidden;` | `.backface_hidden()` |
-
-## Behavior Notes
-
-- Uses screen-space normal culling with full negative-scale parity across backends.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for controlling how an item spans or anchors across grid columns.
 
 <IssPreview
   src="util-grid-column.webp"
-  alt="Real Iced + ISS render demonstrating grid-column"
-  caption="Static Iced preview for grid-column"
+  alt="Iced + ISS preview demonstrating grid-column"
+  caption="ISS preview for grid-column"
 />
 
 ## Examples
@@ -51,7 +51,7 @@ let style = IssStyle::new().col_span(2).p(4).rounded_xl();
 
 ## Behavior Notes
 
-- Works on any direct child of `grid_tw`, including negative line indices such as `col-end-[-1]`.
+- Applies to direct children of `grid_tw`, including negative end lines such as `col-end-[-1]`.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for controlling uniform, per-side, logical border thicknesses, and chi
 
 <IssPreview
   src="util-border-width.webp"
-  alt="Real Iced + ISS render demonstrating border-width"
-  caption="Static Iced preview for border-width"
+  alt="Iced + ISS preview demonstrating border-width"
+  caption="ISS preview for border-width"
 />
 
 ## Examples
@@ -51,8 +51,7 @@ let style = IssStyle::new().p(4).border().border_s_4().border_s_color(palette::B
 
 ## Behavior Notes
 
-- Logical `border-s-*` and `border-e-*` flip cleanly under `dir_rtl(...)`.
-- Uniform borders stay on native Iced `Container`; per-side widths or styles upgrade automatically to `IssBox`.
+- Logical `border-s-*` and `border-e-*` flip automatically inside `dir_rtl(...)`.
 
 ## Related Utilities
 

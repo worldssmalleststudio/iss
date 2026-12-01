@@ -14,7 +14,7 @@ Utilities for positioning flex and grid items along the main or inline axis.
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating justify-content"
+  alt="Iced + ISS preview demonstrating justify-content"
   frames={[{"label": "justify-start", "src": "justify-start.webp", "twClass": "justify-start", "typedCall": ".justify_start()"}, {"label": "justify-center", "src": "justify-center.webp", "twClass": "justify-center", "typedCall": ".justify_center()"}, {"label": "justify-between", "src": "justify-between.webp", "twClass": "justify-between", "typedCall": ".justify_between()"}, {"label": "justify-end", "src": "justify-end.webp", "twClass": "justify-end", "typedCall": ".justify_end()"}]}
 />
 
@@ -48,10 +48,6 @@ let header = row_tw([title, actions], IssStyle::new().w_full().items_center().ju
 | `justify-around` | `justify-content: space-around;` | `.justify_around()` |
 | `justify-evenly` | `justify-content: space-evenly;` | `.justify_evenly()` |
 | `justify-stretch` | `justify-content: stretch;` | `.justify_stretch()` |
-
-## Behavior Notes
-
-- Works across `row_tw`, `col_tw`, `flex_tw`, and `grid_tw`.
 
 ## Related Utilities
 

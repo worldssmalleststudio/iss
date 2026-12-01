@@ -15,8 +15,8 @@ Utilities for adjusting element brightness using dynamic percentage multipliers.
 
 <IssPreview
   src="util-filter-brightness.webp"
-  alt="Real Iced + ISS render demonstrating brightness"
-  caption="Static Iced preview for brightness"
+  alt="Iced + ISS preview demonstrating brightness"
+  caption="ISS preview for brightness"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().hover(|s| s.brightness(110)).active(|s| s.brightness
 | `brightness-0 / 50 / 75 / 90` | `filter: brightness(0 .. 0.9);` | `.brightness(75)` |
 | `brightness-100 / 110 / 125 / 150` | `filter: brightness(1 .. 1.5);` | `.brightness(110)` |
 | `brightness-[1.35]` | `filter: brightness(1.35);` | `.brightness_factor(1.35)` |
-
-## Behavior Notes
-
-- Dynamic Tailwind v4 parser accepts any non-negative integer percentage (e.g. `brightness-105`).
 
 ## Related Utilities
 

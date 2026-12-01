@@ -15,8 +15,8 @@ Utilities for controlling element visibility without removing the element from l
 
 <IssPreview
   src="util-visibility.webp"
-  alt="Real Iced + ISS render demonstrating visibility"
-  caption="Static Iced preview for visibility"
+  alt="Iced + ISS preview demonstrating visibility"
+  caption="ISS preview for visibility"
 />
 
 ## Examples
@@ -49,7 +49,7 @@ let style = IssStyle::new().invisible().group_hover(|s| s.visible());
 
 ## Behavior Notes
 
-- `invisible` skips painting while preserving layout dimensions (unlike `hidden` which collapses size to zero).
+- `invisible` skips painting while preserving layout space; use `hidden` to collapse layout size to zero.
 
 ## Related Utilities
 

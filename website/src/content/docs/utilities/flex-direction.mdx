@@ -14,7 +14,7 @@ Utilities for controlling the direction of flex items along horizontal or vertic
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating flex-direction"
+  alt="Iced + ISS preview demonstrating flex-direction"
   frames={[{"label": "flex-row", "src": "flex-row.webp", "twClass": "flex-row", "typedCall": ".flex_row()"}, {"label": "flex-row-reverse", "src": "flex-row-reverse.webp", "twClass": "flex-row-reverse", "typedCall": ".flex_row_reverse()"}, {"label": "flex-col", "src": "flex-col.webp", "twClass": "flex-col", "typedCall": ".flex_col()"}]}
 />
 
@@ -48,8 +48,8 @@ let bar = flex_tw(items, IssStyle::new().w_full().flex_col().cq_sm(|s| s.flex_ro
 
 ## Behavior Notes
 
-- `flex-row` automatically mirrors item order under `dir_rtl(...)` just like CSS Flexbox.
-- Use `flex_tw` when switching dynamically between row and column via responsive or `@container` variants.
+- `flex-row` automatically reverses item order inside `dir_rtl(...)`.
+- Use `flex_tw` when switching between row and column via responsive or `@container` variants.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Tailwind CSS v4.3 utilities for controlling scrollbar rail thickness or hiding s
 
 <IssPreview
   src="util-scrollbar-width.webp"
-  alt="Real Iced + ISS render demonstrating scrollbar-width"
-  caption="Static Iced preview for scrollbar-width"
+  alt="Iced + ISS preview demonstrating scrollbar-width"
+  caption="ISS preview for scrollbar-width"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().h_full().scrollbar_thin();
 | `scrollbar-auto` | `scrollbar-width: auto;` | `.scrollbar_auto()` |
 | `scrollbar-thin` | `scrollbar-width: thin;` | `.scrollbar_thin()` |
 | `scrollbar-none` | `scrollbar-width: none;` | `.scrollbar_none()` |
-
-## Behavior Notes
-
-- Directly configures Iced `Scrollable` rail width (0px for `scrollbar-none`, compact rail for `scrollbar-thin`).
 
 ## Related Utilities
 

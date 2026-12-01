@@ -15,8 +15,8 @@ Utilities for controlling the bounding box to which an element's CSS mask is cli
 
 <IssPreview
   src="util-mask-clip.webp"
-  alt="Real Iced + ISS render demonstrating mask-clip"
-  caption="Static Iced preview for mask-clip"
+  alt="Iced + ISS preview demonstrating mask-clip"
+  caption="ISS preview for mask-clip"
 />
 
 ## Examples
@@ -48,10 +48,6 @@ let style = IssStyle::new().p(4).rounded_xl().mask_b_from_pct(60.0).mask_clip_pa
 | `mask-clip-content` | `mask-clip: content-box;` | `.mask_clip_content()` |
 | `mask-clip-fill / stroke / view` | `SVG box mask-clip keywords;` | `.mask_clip_fill()` |
 | `mask-no-clip` | `mask-clip: no-clip;` | `.mask_no_clip()` |
-
-## Behavior Notes
-
-- Respects rounded SDF corner geometry when clipping masked layers.
 
 ## Related Utilities
 

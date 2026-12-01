@@ -15,8 +15,8 @@ Utilities for specifying explicit row tracks in a 2D CSS Grid layout.
 
 <IssPreview
   src="util-grid-template-rows.webp"
-  alt="Real Iced + ISS render demonstrating grid-template-rows"
-  caption="Static Iced preview for grid-template-rows"
+  alt="Iced + ISS preview demonstrating grid-template-rows"
+  caption="ISS preview for grid-template-rows"
 />
 
 ## Examples
@@ -52,7 +52,7 @@ let shell = grid_tw(panes, IssStyle::new().h_full().grid_rows(3).gap(3));
 
 ## Behavior Notes
 
-- Ideal for fixed-header / fluid-body / fixed-footer desktop application shells.
+- Use on `grid_tw` for multi-row shells like `grid-rows-[auto_1fr_auto]`.
 
 ## Related Utilities
 

@@ -18,7 +18,7 @@ Utilities for scaling elements uniformly or independently along X, Y, and Z axes
   poster="scale-110.webp"
   width={520}
   height={188}
-  alt="Real Iced + ISS render demonstrating scale"
+  alt="Iced + ISS preview demonstrating scale"
   caption="Click scale presets to transform the live Iced widget"
 />
 
@@ -53,7 +53,7 @@ let style = IssStyle::new().hover(|s| s.scale(105)).active(|s| s.scale(95));
 
 ## Behavior Notes
 
-- Visual scaling leaves layout dimensions unchanged; for layout-affecting scaling, use `zoom-*`.
+- Visual scaling does not change layout dimensions; use `zoom-*` if surrounding layout should reflow with the scaled size.
 
 ## Related Utilities
 

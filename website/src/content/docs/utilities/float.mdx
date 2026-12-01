@@ -15,8 +15,8 @@ Utilities for floating elements to the physical or logical start/end of a flow c
 
 <IssPreview
   src="util-float.webp"
-  alt="Real Iced + ISS render demonstrating float"
-  caption="Static Iced preview for float"
+  alt="Iced + ISS preview demonstrating float"
+  caption="ISS preview for float"
 />
 
 ## Examples
@@ -53,8 +53,8 @@ let style = IssStyle::new().float_start().size(12).me(3);
 
 ## Behavior Notes
 
-- Use `flow_tw` for CSS float/clear wrapping around sibling blocks, or `first-letter:float-left` for drop-caps.
-- `float-start` and `float-end` automatically flip under `dir_rtl(...)`.
+- Use `flow_tw` for float/clear wrapping around sibling blocks, or `first-letter:float-left` for drop-caps.
+- `float-start` and `float-end` flip automatically inside `dir_rtl(...)`.
 
 ## Related Utilities
 

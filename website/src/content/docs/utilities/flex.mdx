@@ -15,8 +15,8 @@ Shorthand utilities for setting flex-grow, flex-shrink, and flex-basis together.
 
 <IssPreview
   src="util-flex.webp"
-  alt="Real Iced + ISS render demonstrating flex"
-  caption="Static Iced preview for flex"
+  alt="Iced + ISS preview demonstrating flex"
+  caption="ISS preview for flex"
 />
 
 ## Examples
@@ -50,10 +50,6 @@ let style = IssStyle::new().flex_1().min_w(0);
 | `flex-initial` | `flex: 0 1 auto;` | `.flex_initial()` |
 | `flex-none` | `flex: none;` | `.flex_none()` |
 | `flex-<n>` | `flex: <n>;` | `.flex_num(2)` |
-
-## Behavior Notes
-
-- Works inside `flex_tw`, `row_tw`, and `col_tw`, including through transparent `dark_scope` wrappers.
 
 ## Related Utilities
 

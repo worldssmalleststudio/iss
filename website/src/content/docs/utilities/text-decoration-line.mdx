@@ -15,8 +15,8 @@ Utilities for adding underline, overline, or line-through decorations to text.
 
 <IssPreview
   src="util-text-decoration-line.webp"
-  alt="Real Iced + ISS render demonstrating text-decoration-line"
-  caption="Static Iced preview for text-decoration-line"
+  alt="Iced + ISS preview demonstrating text-decoration-line"
+  caption="ISS preview for text-decoration-line"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().text_color(palette::BLUE_400).underline().underline_
 | `overline` | `text-decoration-line: overline;` | `.overline()` |
 | `line-through` | `text-decoration-line: line-through;` | `.line_through()` |
 | `no-underline` | `text-decoration-line: none;` | `.no_underline()` |
-
-## Behavior Notes
-
-- Automatically switches from native Iced `Text` to `IssText` to paint crisp CSS decorations.
 
 ## Related Utilities
 

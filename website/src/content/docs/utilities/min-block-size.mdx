@@ -15,8 +15,8 @@ Logical utilities for setting the minimum block-axis dimension of an element.
 
 <IssPreview
   src="util-min-block-size.webp"
-  alt="Real Iced + ISS render demonstrating min-block-size"
-  caption="Static Iced preview for min-block-size"
+  alt="Iced + ISS preview demonstrating min-block-size"
+  caption="ISS preview for min-block-size"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().min_block_u(24).p(4);
 | `min-block-<n>` | `min-block-size: calc(var(--spacing) * <n>);` | `.min_block_u(24)` |
 | `min-block-full / min-block-fit / min-block-screen` | `min-block-size: 100% / fit-content / 100vh;` | `.min_block_full() / .min_block_fit()` |
 | `min-block-[96px]` | `min-block-size: 96px;` | `.min_block_px(96)` |
-
-## Behavior Notes
-
-- Logical counterpart to `min-h-*`.
 
 ## Related Utilities
 

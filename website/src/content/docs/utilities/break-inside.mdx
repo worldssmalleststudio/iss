@@ -15,8 +15,8 @@ Utilities for controlling whether a column or page break is allowed inside an el
 
 <IssPreview
   src="util-break-inside.webp"
-  alt="Real Iced + ISS render demonstrating break-inside"
-  caption="Static Iced preview for break-inside"
+  alt="Iced + ISS preview demonstrating break-inside"
+  caption="ISS preview for break-inside"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let style = IssStyle::new().p(4).rounded_xl().break_inside_avoid_column();
 
 ## Behavior Notes
 
-- Keeps multi-line cards intact inside `columns_tw` so they never split across column boundaries.
+- Applies inside `columns_tw` to keep multi-line cards from splitting across column boundaries.
 
 ## Related Utilities
 

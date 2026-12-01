@@ -15,8 +15,8 @@ Utilities for setting the minimum height constraint of an element.
 
 <IssPreview
   src="util-min-height.webp"
-  alt="Real Iced + ISS render demonstrating min-height"
-  caption="Static Iced preview for min-height"
+  alt="Iced + ISS preview demonstrating min-height"
+  caption="ISS preview for min-height"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let style = IssStyle::new().w_full().min_h(48).p(5);
 
 ## Behavior Notes
 
-- Use `min-h-0` inside nested flex columns so scrollable children shrink properly.
+- Add `min-h-0` inside nested flex columns so scrollable children shrink instead of overflowing.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for controlling how an element composites against the backdrop behind 
 
 <IssPreview
   src="util-mix-blend-mode.webp"
-  alt="Real Iced + ISS render demonstrating mix-blend-mode"
-  caption="Static Iced preview for mix-blend-mode"
+  alt="Iced + ISS preview demonstrating mix-blend-mode"
+  caption="ISS preview for mix-blend-mode"
 />
 
 ## Examples
@@ -52,8 +52,7 @@ let style = IssStyle::new().size(24).rounded_full().bg(palette::CYAN_400).mix_bl
 
 ## Behavior Notes
 
-- Wrap parent layers in `isolate` to bound backdrop blending cleanly.
-- Uses reused scratch buffers in `IssBox` when the `tiny-skia` feature is enabled.
+- Wrap the parent container in `isolate` to bound blending; requires the default `tiny-skia` Cargo feature.
 
 ## Related Utilities
 

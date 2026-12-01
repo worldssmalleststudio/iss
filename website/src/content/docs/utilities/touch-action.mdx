@@ -15,8 +15,8 @@ Utilities for controlling permitted touch pan and pinch-zoom gestures on an elem
 
 <IssPreview
   src="util-touch-action.webp"
-  alt="Real Iced + ISS render demonstrating touch-action"
-  caption="Static Iced preview for touch-action"
+  alt="Iced + ISS preview demonstrating touch-action"
+  caption="ISS preview for touch-action"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().touch_pan_x().touch_pinch_zoom();
 | `touch-pan-x / touch-pan-left / touch-pan-right` | `Composable horizontal pan flags;` | `.touch_pan_x()` |
 | `touch-pan-y / touch-pan-up / touch-pan-down` | `Composable vertical pan flags;` | `.touch_pan_y()` |
 | `touch-pinch-zoom` | `Composable pinch-zoom flag;` | `.touch_pinch_zoom()` |
-
-## Behavior Notes
-
-- Directional pan flags compose via bitmask while exclusive modes (`touch-none`, `touch-auto`, `touch-manipulation`) reset prior flags.
 
 ## Related Utilities
 

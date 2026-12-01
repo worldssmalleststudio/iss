@@ -15,8 +15,8 @@ Utilities for controlling the stroke thickness of text decorations.
 
 <IssPreview
   src="util-text-decoration-thickness.webp"
-  alt="Real Iced + ISS render demonstrating text-decoration-thickness"
-  caption="Static Iced preview for text-decoration-thickness"
+  alt="Iced + ISS preview demonstrating text-decoration-thickness"
+  caption="ISS preview for text-decoration-thickness"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().underline().decoration_2().decoration_color(palette:
 | `decoration-from-font` | `text-decoration-thickness: from-font;` | `.decoration_from_font()` |
 | `decoration-0 / 1 / 2 / 4 / 8` | `text-decoration-thickness: 0px .. 8px;` | `.decoration_2()` |
 | `decoration-[3px]` | `text-decoration-thickness: 3px;` | `.decoration_thickness_px(3)` |
-
-## Behavior Notes
-
-- Use with `underline-offset-*` to keep thick underlines clear of descenders.
 
 ## Related Utilities
 

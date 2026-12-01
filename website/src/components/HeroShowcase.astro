@@ -37,19 +37,17 @@ const HERO_PRESETS = {
     alt: 'Live Rust Iced + ISS frosted-glass Now Playing widget',
     tw: `<span class="tb">container</span>(player)
     .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"w-[324px] p-[18px] rounded-[18px]"</span>,
-        <span class="ts">"bg-[#120f1d]/62 backdrop-blur-xl shadow-2xl"</span>
+        <span class="ts">"w-[324px] p-[18px] rounded-[18px] bg-[#120f1d]/62 backdrop-blur-xl shadow-2xl"</span>
     ))
 
 <span class="tb">container</span>(progress)
     .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"h-[5px] w-[62%] rounded-full"</span>,
-        <span class="ts">"bg-linear-to-r from-violet-400 to-fuchsia-200"</span>
+        <span class="ts">"h-[5px] w-[62%] rounded-full bg-linear-to-r from-violet-400 to-fuchsia-200"</span>
     ))`,
     typed: `<span class="tk">let</span> card = <span class="tn">IssStyle</span>::<span class="tb">new</span>()
     .<span class="tb">w_px</span>(<span class="tn">324.0</span>).<span class="tb">p_px</span>(<span class="tn">18.0</span>)
     .<span class="tb">rounded_px</span>(<span class="tn">18.0</span>)
-    .<span class="tb">bg_hex</span>(<span class="tn">0x120f1d</span>).<span class="tb">bg_alpha</span>(<span class="tn">0.62</span>)
+    .<span class="tb">bg</span>(<span class="tn">IssColor</span>::<span class="tb">hex</span>(<span class="tn">0x120f1d</span>).<span class="tb">alpha</span>(<span class="tn">0.62</span>))
     .<span class="tb">backdrop_blur_xl</span>().<span class="tb">shadow_2xl</span>();
 
 <span class="tb">container</span>(player).<span class="tb">tw</span>(card)`,
@@ -60,8 +58,7 @@ const HERO_PRESETS = {
     alt: 'Live Rust Iced + ISS frosted-glass Command Bar widget',
     tw: `<span class="tb">container</span>(palette)
     .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"w-[336px] rounded-2xl bg-[#110f1b]/78"</span>,
-        <span class="ts">"backdrop-blur-xl shadow-2xl"</span>
+        <span class="ts">"w-[336px] rounded-2xl overflow-hidden bg-[#110f1b]/78 backdrop-blur-xl shadow-2xl"</span>
     ))
 
 <span class="tb">row_tw</span>(
@@ -79,14 +76,12 @@ const HERO_PRESETS = {
     alt: 'Live Rust Iced + ISS frosted-glass Audio Mixer widget',
     tw: `<span class="tb">container</span>(channels)
     .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"w-[324px] p-[18px] rounded-[18px]"</span>,
-        <span class="ts">"bg-[#120f1d]/64 backdrop-blur-xl"</span>
+        <span class="ts">"w-[324px] p-[18px] rounded-[18px] bg-[#120f1d]/64 backdrop-blur-xl"</span>
     ))
 
 <span class="tb">container</span>(meter)
     .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"h-[7px] w-[82%] rounded-full"</span>,
-        <span class="ts">"bg-linear-to-r from-violet-600 to-fuchsia-200"</span>
+        <span class="ts">"h-[7px] w-[82%] rounded-full bg-linear-to-r from-violet-600 to-fuchsia-200"</span>
     ))`,
     typed: `<span class="tb">container</span>(meter)
     .<span class="tb">tw</span>(<span class="tn">IssStyle</span>::<span class="tb">new</span>()
@@ -175,7 +170,7 @@ const HERO_PRESETS = {
           <span class="iss-stage-cap" id="issHeroBadge">
             <span class="iss-hero-dot" aria-hidden="true"></span>
             <Icon name="layers" size={12} />
-            <span id="issHeroBadgeText">Static ISS render</span>
+            <span id="issHeroBadgeText">ISS preview</span>
           </span>
         </div>
       </div>
@@ -245,7 +240,7 @@ const HERO_PRESETS = {
         logicalHeight: 296,
         baseUrl,
         onHydrated: () => {
-          if (badgeText) badgeText.textContent = 'Live ISS · Interactive';
+          if (badgeText) badgeText.textContent = 'Live ISS';
         },
       });
     }

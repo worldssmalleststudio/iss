@@ -15,8 +15,8 @@ Logical sizing utilities for controlling the inline-axis dimension of an element
 
 <IssPreview
   src="util-inline-size.webp"
-  alt="Real Iced + ISS render demonstrating inline-size"
-  caption="Static Iced preview for inline-size"
+  alt="Iced + ISS preview demonstrating inline-size"
+  caption="ISS preview for inline-size"
 />
 
 ## Examples
@@ -48,10 +48,6 @@ let style = IssStyle::new().inline_full().max_inline_md().p(4);
 | `inline-auto / inline-fit` | `inline-size: auto / fit-content;` | `.inline_auto() / .inline_fit()` |
 | `inline-3xs .. inline-7xl` | `Container scale inline widths;` | `.inline_sm()` |
 | `inline-[240px]` | `inline-size: 240px;` | `.inline_px(240)` |
-
-## Behavior Notes
-
-- Maps to physical horizontal width in horizontal writing modes, matching Tailwind CSS v4 logical sizing.
 
 ## Related Utilities
 

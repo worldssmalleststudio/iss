@@ -15,8 +15,8 @@ Utilities for controlling the stroke thickness of vector SVG paths and shapes.
 
 <IssPreview
   src="util-stroke-width.webp"
-  alt="Real Iced + ISS render demonstrating stroke-width"
-  caption="Static Iced preview for stroke-width"
+  alt="Iced + ISS preview demonstrating stroke-width"
+  caption="ISS preview for stroke-width"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let icon = svg_tw(scene, IssStyle::new().size(6).fill_none().stroke(palette::ZIN
 | `stroke-0 / stroke-1 / stroke-2` | `stroke-width: 0 / 1 / 2;` | `.stroke_0() / .stroke_width(2)` |
 | `stroke-<n>` | `Dynamic numeric stroke width;` | `.stroke_width(1.5)` |
 | `stroke-[3px]` | `Arbitrary pixel stroke width;` | `.stroke_width_px(3)` |
-
-## Behavior Notes
-
-- Accepts both integer scale values (`stroke-2`) and fractional arbitrary strokes (`stroke-[1.5]`).
 
 ## Related Utilities
 

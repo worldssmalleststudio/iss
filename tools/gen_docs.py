@@ -96,12 +96,33 @@ def verify_docs() -> None:
                 html_files.append(os.path.join(root, fname))
 
     errors: list[str] = []
+    retired_markers = (
+        "/guides/parity",
+        "/guides/benchmarks",
+        "/guides/rendering-and-features",
+        "Parity Report",
+        "63/63",
+        "184/184",
+        "const memory budget",
+        "zero-unsafe style IR",
+        "OptF32",
+        "ColdLayout",
+        "iced_tiny_skia",
+        "Static ISS render",
+    )
+    for retired_dir in ("guides/parity", "guides/benchmarks", "guides/rendering-and-features"):
+        if os.path.exists(os.path.join(DOCS_DIR, retired_dir)):
+            errors.append(f"retired directory still present: docs/{retired_dir}")
+
     for hf in sorted(html_files):
         txt = open(hf, encoding="utf-8").read()
         if "\u2014" in txt or "&mdash;" in txt:
             errors.append(f"em-dash in {hf}")
         if "JagritGumber/iss" in txt:
             errors.append(f"stale JagritGumber/iss URL in {hf}")
+        for marker in retired_markers:
+            if marker in txt:
+                errors.append(f"retired/internal marker {marker!r} in {hf}")
         low = txt.lower()
         if any(m in low for m in ("#ff5f56", "#ffbd2e", "#27c93f", "traffic-light")):
             errors.append(f"macOS chrome marker in {hf}")

@@ -15,8 +15,8 @@ Utilities for Tailwind CSS v4 keyframe animations (spin, ping, pulse, bounce) dr
 
 <IssPreview
   src="util-animation.webp"
-  alt="Real Iced + ISS render demonstrating animation"
-  caption="Static Iced preview for animation"
+  alt="Iced + ISS preview demonstrating animation"
+  caption="ISS preview for animation"
 />
 
 ## Examples
@@ -52,8 +52,7 @@ let style = IssStyle::new().size(6).animate_spin().motion_reduce(|s| s.animate_n
 
 ## Behavior Notes
 
-- Pair with `motion-reduce:animate-none` to honor user reduced-motion preferences.
-- Evaluate exact keyframe state directly with `eval_animation(style, secs)`.
+- Pair with `motion-reduce:animate-none` to respect reduced-motion preferences, and sample keyframes with `eval_animation(style, secs)`.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for laying out children into multi-column masonry flows with fixed cou
 
 <IssPreview
   src="util-columns.webp"
-  alt="Real Iced + ISS render demonstrating columns"
-  caption="Static Iced preview for columns"
+  alt="Iced + ISS preview demonstrating columns"
+  caption="ISS preview for columns"
 />
 
 ## Examples
@@ -49,8 +49,7 @@ let masonry = columns_tw(cards, IssStyle::new().columns(3).gap(4));
 
 ## Behavior Notes
 
-- Use `columns_tw(children, style)` so ISS can measure and balance child heights across tracks.
-- Combine with `gap-*`, `break-inside-avoid-column`, and responsive prefixes like `columns-1 md:columns-3`.
+- Use `columns_tw(children, style)` to flow children into balanced multi-column tracks.
 
 ## Related Utilities
 

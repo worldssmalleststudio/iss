@@ -15,8 +15,8 @@ Utilities for controlling the focal alignment of an image inside its container b
 
 <IssPreview
   src="util-object-position.webp"
-  alt="Real Iced + ISS render demonstrating object-position"
-  caption="Static Iced preview for object-position"
+  alt="Iced + ISS preview demonstrating object-position"
+  caption="ISS preview for object-position"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let portrait = image_tw(handle, IssStyle::new().size(24).object_cover().object_t
 
 ## Behavior Notes
 
-- Pairs directly with `object-cover` or `object-none` inside `image_tw`.
+- Use with `image_tw(handle, style)` alongside `object-cover` or `object-none`.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for brightening or darkening pixels visible behind a translucent eleme
 
 <IssPreview
   src="util-backdrop-filter-brightness.webp"
-  alt="Real Iced + ISS render demonstrating backdrop-brightness"
-  caption="Static Iced preview for backdrop-brightness"
+  alt="Iced + ISS preview demonstrating backdrop-brightness"
+  caption="ISS preview for backdrop-brightness"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().backdrop_blur_sm().backdrop_brightness(75);
 | `backdrop-brightness-50 / 75 / 90` | `backdrop-filter: brightness(0.5 .. 0.9);` | `.backdrop_brightness(75)` |
 | `backdrop-brightness-100 / 110 / 125 / 150` | `backdrop-filter: brightness(1 .. 1.5);` | `.backdrop_brightness(110)` |
 | `backdrop-brightness-[1.2]` | `backdrop-filter: brightness(1.2);` | `.backdrop_brightness_factor(1.2)` |
-
-## Behavior Notes
-
-- Fuses cleanly with `backdrop-blur-*` and `backdrop-saturate-*`.
 
 ## Related Utilities
 

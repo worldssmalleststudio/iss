@@ -1,16 +1,16 @@
 ---
 title: Getting Started
-description: Add ISS to a Rust Iced project and style native widgets with compile-time tw!() classes or iss::typed builders.
+description: Install ISS in a Rust Iced app, configure Cargo features, and style your first interactive widget with tw!() or iss::typed.
 ---
 
 import { Tabs, TabItem, CardGrid, LinkCard } from '@astrojs/starlight/components';
 import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
-Style native Iced widgets with compile-time validated Tailwind CSS v4 utility classes or strongly typed Rust builders over one shared style IR.
+Style native Rust Iced widgets with compile-time validated Tailwind CSS v4 utility classes (`tw!()`) or strongly typed Rust builders (`iss::typed::*`).
 
 ## 1. Install ISS
 
-Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iss`. Default features enable both `wgpu` and `tiny-skia` so gradients, masks, filters, and transforms render out of the box.
+Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iss`.
 
 ```toml
 [dependencies]
@@ -18,9 +18,23 @@ iced = "0.13"
 iss = "0.1.0"
 ```
 
-## 2. Style a Native Iced Widget
+### Cargo Features
 
-Import `TwExt` and call `.tw(...)` directly on native Iced widgets such as `container`, `text`, `button`, `text_input`, `checkbox`, and `scrollable`. Hover and click **Unlock** below to interact with the live Rust Iced widget compiled to WebAssembly.
+Default features enable both `wgpu` and `tiny-skia` so gradients, frosted glass (`backdrop-blur-*`), masks, and filters work out of the box.
+
+| Feature | Included by Default | What It Enables |
+| --- | --- | --- |
+| `default` (`wgpu` + `tiny-skia`) | Yes | GPU rendering plus frosted glass (`backdrop-blur-*`), blur filters, blend modes, CSS masks, and rounded child clipping |
+| `wgpu` | Yes | Minimal GPU-only build (`default-features = false, features = ["wgpu"]`) if your app does not need blur or masks |
+| `tiny-skia` | Yes | Software renderer (`default-features = false, features = ["tiny-skia"]`) for CPU-only, headless, or WebAssembly builds |
+
+:::tip[Frosted glass (`backdrop-blur-*`)]
+To render translucent frosted glass over background content, wrap the background and glass panel in an `isolate` container (`stack_tw` or `box_tw`) and give the glass card a translucent fill such as `bg-[#120f1d]/62 backdrop-blur-xl`.
+:::
+
+## 2. Style Your First Widget
+
+Import `TwExt` and call `.tw(...)` directly on built-in Iced widgets (`container`, `text`, `button`, `text_input`, `checkbox`, `scrollable`). Hover and click **Unlock** below to test the live Iced widget in your browser.
 
 <IssLiveCanvas
   demoId="vault-card"
@@ -28,7 +42,7 @@ Import `TwExt` and call `.tw(...)` directly on native Iced widgets such as `cont
   width={520}
   height={176}
   alt="Interactive Vault card widget with Unlock button rendered live by Rust Iced and ISS"
-  caption="Hover and click Unlock to toggle live locked/unlocked state in Rust Iced (iced_tiny_skia)"
+  caption="Hover and click Unlock to toggle locked and unlocked state"
 />
 
 <Tabs syncKey="api">
@@ -155,15 +169,14 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
 
 ## 3. Compile-Time Validation
 
-`tw!()` parses every utility class during compilation and folds static styles into `.rodata`. Unknown classes or typos fail at compile time with closest-match suggestions.
+`tw!()` parses and validates every class name at compile time, so typos fail during `cargo check` with closest-match suggestions instead of failing silently at runtime.
 
 ```rust
 use iss::{tw, TwStyle};
 
-// 8-byte Copy handle backed by static .rodata
 const CARD: TwStyle = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl shadow-md");
 
-// Compile-time error: unknown Tailwind class `bg-banana-500`
+// Compile-time error: unknown Tailwind class 'bg-banana-500'
 // let bad = tw!("p-4 bg-banana-500");
 ```
 
@@ -171,23 +184,23 @@ const CARD: TwStyle = tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl sha
 
 <CardGrid>
   <LinkCard
-    title="Native .tw() Ergonomics"
-    description="Attach styles directly to native widgets or upgrade cleanly to flex_tw and grid_tw."
+    title="Styling Native Widgets"
+    description="Cheat sheet for container, button, text, text_input, checkbox, scrollable, svg, and multi-child layouts."
     href="/iss/guides/native-tw/"
   />
   <LinkCard
-    title="Typed Builders"
-    description="Use iss::typed::* and iss::short::* for full rust-analyzer autocomplete."
-    href="/iss/guides/typed-builders/"
+    title="Reusable Styles & .mix()"
+    description="Share const styles, compose button variants with .mix(), and build clean widget helpers."
+    href="/iss/guides/reusable-styles/"
   />
   <LinkCard
-    title="Hover, Focus & States"
-    description="Compose interactive states, group/peer combinators, and rendered pseudo-elements."
-    href="/iss/core-concepts/hover-focus-and-other-states/"
+    title="Arbitrary Values & Escape Hatches"
+    description="Use exact pixels, hex colors, calc(), opacity modifiers, and raw Iced overrides."
+    href="/iss/guides/arbitrary-values/"
   />
   <LinkCard
     title="Browse Utilities"
-    description="Explore every utility section with real Iced renders and reference tables."
+    description="Look up any Tailwind CSS v4 utility class and its iss::typed equivalent."
     href="/iss/utilities/"
   />
 </CardGrid>

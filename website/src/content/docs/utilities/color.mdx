@@ -15,8 +15,8 @@ Utilities for controlling the foreground text color with full Tailwind palette, 
 
 <IssPreview
   src="util-color.webp"
-  alt="Real Iced + ISS render demonstrating color"
-  caption="Static Iced preview for color"
+  alt="Iced + ISS preview demonstrating color"
+  caption="ISS preview for color"
 />
 
 ## Examples
@@ -49,10 +49,6 @@ let style = IssStyle::new().text_color(palette::ZINC_900).dark(|s| s.text_color(
 | `text-inherit / current / transparent` | `Keyword text colors;` | `.text_inherit() / .text_current()` |
 | `text-[#38bdf8]` | `Arbitrary hex/rgb color;` | `.text_color(IssColor::hex(0x38BDF8))` |
 | `text-(--color-fg)` | `color: var(--color-fg);` | `.text_color_var("--color-fg")` |
-
-## Behavior Notes
-
-- Supports all 22 Tailwind CSS v4 color families (50..950), `/alpha` modifiers, and live `@theme` variables.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for setting the pivot point around which rotations, scales, and skews 
 
 <IssPreview
   src="util-transform-origin.webp"
-  alt="Real Iced + ISS render demonstrating transform-origin"
-  caption="Static Iced preview for transform-origin"
+  alt="Iced + ISS preview demonstrating transform-origin"
+  caption="ISS preview for transform-origin"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().origin_top_right().scale(95);
 | `origin-top / right / bottom / left` | `Edge transform origins;` | `.origin_top() / .origin_left()` |
 | `origin-top-left .. origin-bottom-right` | `Corner transform origins;` | `.origin_top_left()` |
 | `origin-[25%_75%]` | `Arbitrary transform origin;` | `.origin(BgCoord::Pct(25.0), BgCoord::Pct(75.0))` |
-
-## Behavior Notes
-
-- Supports all 9 Tailwind presets plus 2D and 3D arbitrary coordinates (`.origin_3d(...)`).
 
 ## Related Utilities
 

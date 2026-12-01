@@ -15,8 +15,8 @@ Utilities for controlling how an item spans or anchors across grid rows.
 
 <IssPreview
   src="util-grid-row.webp"
-  alt="Real Iced + ISS render demonstrating grid-row"
-  caption="Static Iced preview for grid-row"
+  alt="Iced + ISS preview demonstrating grid-row"
+  caption="ISS preview for grid-row"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().row_span(2).p(4).rounded_xl();
 | `row-span-full` | `grid-row: 1 / -1;` | `.row_span_full()` |
 | `row-start-<n> / row-end-<n>` | `grid-row-start / grid-row-end;` | `.row_start(1) / .row_end(3)` |
 | `row-auto` | `grid-row: auto;` | `.row_auto()` |
-
-## Behavior Notes
-
-- Combine with `col-span-*` and `grid-flow-dense` for bento dashboard grids.
 
 ## Related Utilities
 

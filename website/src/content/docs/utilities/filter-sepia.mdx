@@ -15,8 +15,8 @@ Utilities for applying warm sepia toning via the W3C Filter Effects matrix.
 
 <IssPreview
   src="util-filter-sepia.webp"
-  alt="Real Iced + ISS render demonstrating sepia"
-  caption="Static Iced preview for sepia"
+  alt="Iced + ISS preview demonstrating sepia"
+  caption="ISS preview for sepia"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().sepia_pct(50.0);
 | `sepia` | `filter: sepia(100%);` | `.sepia()` |
 | `sepia-0` | `filter: sepia(0%);` | `.sepia_0()` |
 | `sepia-50 / sepia-[0.4]` | `Partial sepia toning;` | `.sepia_pct(50.0)` |
-
-## Behavior Notes
-
-- Combines cleanly with `contrast-*` and `brightness-*` in one matrix pass.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for setting the width of an element using spacing units, fractions, co
 
 <IssPreview
   src="util-width.webp"
-  alt="Real Iced + ISS render demonstrating width"
-  caption="Static Iced preview for width"
+  alt="Iced + ISS preview demonstrating width"
+  caption="ISS preview for width"
 />
 
 ## Examples
@@ -49,11 +49,6 @@ let style = IssStyle::new().w(64).shrink_0().bg(palette::ZINC_900);
 | `w-3xs .. w-7xl` | `Container width stops (16rem .. 80rem);` | `.w_md()` |
 | `w-screen / w-dvw / w-[280px]` | `Viewport units and arbitrary pixels;` | `.w_px(280)` |
 | `w-(--width-sidebar)` | `width: var(--width-sidebar);` | `.w_var("--width-sidebar")` |
-
-## Behavior Notes
-
-- Supports `calc()` expressions such as `w-[calc(100%-32px)]`.
-- `size-*` sets both width and height simultaneously.
 
 ## Related Utilities
 

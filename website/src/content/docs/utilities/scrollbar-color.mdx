@@ -15,8 +15,8 @@ Tailwind CSS v4.3 utilities for styling the thumb and track colors of Iced Scrol
 
 <IssPreview
   src="util-scrollbar-color.webp"
-  alt="Real Iced + ISS render demonstrating scrollbar-color"
-  caption="Static Iced preview for scrollbar-color"
+  alt="Iced + ISS preview demonstrating scrollbar-color"
+  caption="ISS preview for scrollbar-color"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().h(80).scrollbar_thin().scrollbar_thumb(palette::ZINC
 | `scrollbar-track-<color>` | `Scrollbar track color;` | `.scrollbar_track(palette::ZINC_900)` |
 | `scrollbar-color-auto` | `scrollbar-color: auto;` | `.scrollbar_color_auto()` |
 | `scrollbar-color-[#3b82f6_#111827]` | `Arbitrary thumb + track pair;` | `.scrollbar_color_custom("#3b82f6 #111827")` |
-
-## Behavior Notes
-
-- Wired directly into native Iced `Scrollable` rail and scroller styling.
 
 ## Related Utilities
 

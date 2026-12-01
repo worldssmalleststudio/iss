@@ -14,7 +14,7 @@ Utilities for controlling gutters between rows and columns in Flexbox, Grid, and
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating gap"
+  alt="Iced + ISS preview demonstrating gap"
   frames={[{"label": "gap-2", "src": "gap-2.webp", "twClass": "gap-2", "typedCall": ".gap(2)"}, {"label": "gap-4", "src": "gap-4.webp", "twClass": "gap-4", "typedCall": ".gap(4)"}, {"label": "gap-8", "src": "gap-8.webp", "twClass": "gap-8", "typedCall": ".gap(8)"}]}
 />
 
@@ -49,8 +49,7 @@ let actions = row_tw([cancel_btn, save_btn], IssStyle::new().items_center().gap(
 
 ## Behavior Notes
 
-- Supported across `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, and `columns_tw`.
-- Supports live `@theme` tokens via `gap-(--var)`.
+- Use with `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, or `columns_tw` (native Iced `Row`/`Column` children are private).
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for offsetting the snap port inside a scrollable container.
 
 <IssPreview
   src="util-scroll-padding.webp"
-  alt="Real Iced + ISS render demonstrating scroll-padding"
-  caption="Static Iced preview for scroll-padding"
+  alt="Iced + ISS preview demonstrating scroll-padding"
+  caption="ISS preview for scroll-padding"
 />
 
 ## Examples
@@ -49,7 +49,7 @@ let style = IssStyle::new().overflow_x_auto().snap_x().snap_mandatory().scroll_p
 
 ## Behavior Notes
 
-- Wired directly into `scroll_box_tw` and `snap_offset_for_items`; logical `scroll-ps/pe-*` flip in RTL.
+- Use with `scroll_box_tw` and `snap_offset_for_items`; logical `scroll-ps/pe-*` flip automatically inside `dir_rtl(...)`.
 
 ## Related Utilities
 

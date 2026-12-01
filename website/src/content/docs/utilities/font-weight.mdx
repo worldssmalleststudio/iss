@@ -14,7 +14,7 @@ Utilities for controlling the weight (boldness) of text from 100 to 900.
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating font-weight"
+  alt="Iced + ISS preview demonstrating font-weight"
   frames={[{"label": "font-normal", "src": "font-normal.webp", "twClass": "font-normal", "typedCall": ".font_normal()"}, {"label": "font-medium", "src": "font-medium.webp", "twClass": "font-medium", "typedCall": ".font_medium()"}, {"label": "font-semibold", "src": "font-semibold.webp", "twClass": "font-semibold", "typedCall": ".font_semibold()"}, {"label": "font-bold", "src": "font-bold.webp", "twClass": "font-bold", "typedCall": ".font_bold()"}]}
 />
 
@@ -47,10 +47,6 @@ let style = IssStyle::new().text_lg().font_semibold().text_color(palette::WHITE)
 | `font-semibold / font-bold` | `font-weight: 600 / 700;` | `.font_semibold() / .font_bold()` |
 | `font-extrabold / font-black` | `font-weight: 800 / 900;` | `.font_extrabold() / .font_black()` |
 | `font-[650]` | `font-weight: 650;` | `.font_weight_num(650)` |
-
-## Behavior Notes
-
-- Maps directly to Iced `font::Weight` on the native `Text` fast path.
 
 ## Related Utilities
 

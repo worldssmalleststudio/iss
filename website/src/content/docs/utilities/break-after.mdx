@@ -15,8 +15,8 @@ Utilities for controlling how a column or page should break immediately after an
 
 <IssPreview
   src="util-break-after.webp"
-  alt="Real Iced + ISS render demonstrating break-after"
-  caption="Static Iced preview for break-after"
+  alt="Iced + ISS preview demonstrating break-after"
+  caption="ISS preview for break-after"
 />
 
 ## Examples
@@ -53,8 +53,7 @@ let style = IssStyle::new().p(3).bg(palette::ZINC_900).break_after_column();
 
 ## Behavior Notes
 
-- Honored directly by `columns_tw` to force a new column track after the tagged child.
-- Supports responsive overrides such as `md:break-after-column`.
+- Applies to direct children of `columns_tw` to force a new column after the tagged item.
 
 ## Related Utilities
 

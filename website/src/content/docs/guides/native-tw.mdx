@@ -1,12 +1,12 @@
 ---
-title: Native .tw() Ergonomics
-description: Attach Tailwind CSS v4 styles directly to native Iced button, text, container, text_input, checkbox, scrollable, and svg widgets via TwExt.
+title: Styling Native Widgets
+description: Practical cheat sheet for styling built-in Iced widgets with .tw() and composing multi-child layouts with row_tw, col_tw, flex_tw, and grid_tw.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
 
-`TwExt` attaches ISS styles directly onto native Iced widgets with zero redundant wrapper layers on the fast path, while layout helpers power multi-child CSS Flexbox, Grid, and selector propagation.
+Call `.tw(...)` on any native Iced widget after importing `TwExt`, and use ISS layout helpers (`row_tw`, `col_tw`, `flex_tw`, `grid_tw`) for multi-child containers.
 
 <IssLiveCanvas
   demoId="guide-native-tw"
@@ -14,26 +14,26 @@ import IssLiveCanvas from '../../../components/IssLiveCanvas.astro';
   width={520}
   height={184}
   alt="Live interactive native Iced text_input, button, and checkbox styled with .tw()"
-  caption="Type in the input, toggle the checkbox, and click Save directly inside Rust Iced"
+  caption="Type in the input, toggle the checkbox, and click Save"
 />
 
-## Native Widgets Supporting `.tw(...)`
+## Native Widget Cheat Sheet
 
-Any widget implementing `TwExt` accepts compile-time `tw!("...")`, typed `IssStyle` builders, viewport-resolved `vp.tw(...)`, or dynamic `&str` classes via `IntoIss`.
+Every widget below accepts compile-time `tw!("...")`, typed `IssStyle` builders, or viewport-resolved `vp.tw(...)`.
 
-| Iced Widget | Direct Native Styling | Automatic Upgrade |
+| Iced Widget | Common Classes | Notes |
 | --- | --- | --- |
-| `container(...)` | Padding, sizing, solid background, uniform border, radius, single shadow | Gradients, per-side borders, masks, backdrop filters, transforms, pseudo-elements, `@container` |
-| `text(...)` | Font family, weight, italic, size, line-height, color, alignment, wrapping | Decorations, letter-spacing, tabular-nums, line-clamp, text-shadow, `first-letter:` |
-| `button(...)` | Padding, colors, borders, radius, `hover:` / `active:` / `disabled:` states | Outer margin, ring, outline, transforms, cursor/pointer-events, group/peer selectors |
-| `text_input(...)` | Padding, background, border, radius, `focus:`, `placeholder:`, `caret-*`, `field-sizing-*` | Outer box effects, masks, transforms, selector chains |
-| `checkbox(...)` | `accent-*`, `appearance-*`, `checked:`, borders, radius | Outer margin, ring, outline, transforms, group/peer selectors |
-| `scrollable(...)` | `overflow-*`, `scrollbar-thin/none`, `scrollbar-thumb-*`, `scrollbar-track-*` | `scrollbar-gutter`, scroll-padding, outer box effects |
-| `svg(...)` / `Element` | Sizing, opacity, box decoration, vector handle styling | Use `svg_tw` / `svg_handle_tw` for CSS `fill-*` and `stroke-*` |
+| `container(...)` | `p-*`, `w-*`, `h-*`, `bg-*`, `bg-linear-to-*`, `border`, `rounded-*`, `shadow-*`, `backdrop-blur-*`, `overflow-hidden` | Add `overflow-hidden` when flush children touch `rounded-*` corners |
+| `button(...)` | `px-*`, `py-*`, `bg-*`, `hover:*`, `active:*`, `disabled:*`, `border`, `rounded-*`, `cursor-pointer` | Hover/active overrides automatically inherit base `rounded-*`, `border`, and `shadow-*` |
+| `text(...)` | `text-sm`, `font-semibold`, `italic`, `leading-*`, `tracking-*`, `text-*`, `underline`, `truncate`, `line-clamp-*` | Wrap text inside `button(text("Save").tw(...))` to style button label typography |
+| `text_input(...)` | `px-*`, `py-*`, `bg-*`, `border`, `focus:border-*`, `placeholder:*`, `caret-*`, `rounded-*` | Use `.tw_state(...)` to drive `invalid:*` validation styles |
+| `checkbox(...)` | `accent-*`, `border`, `rounded-*`, `checked:*`, `cursor-pointer` | `accent-*` sets the checked box fill color |
+| `scrollable(...)` | `overflow-y-auto`, `scrollbar-thin`, `scrollbar-none`, `scrollbar-thumb-*`, `scrollbar-track-*` | Pair with `max-h-*` or `min-h-0` inside flex columns |
+| `svg(...)` | `w-*`, `h-*`, `opacity-*` | Use `svg_tw` / `svg_handle_tw` for CSS `fill-*` and `stroke-*` |
 
 ## Controlled State Styling with `.tw_state(...)`
 
-Pass an explicit `IssNodeState` for deterministic interactive states such as form validation or custom focus management.
+Pass an explicit `IssNodeState` when a state comes from your app model (such as form validation or selection).
 
 <Tabs syncKey="api">
   <TabItem label="tw!()">
@@ -44,13 +44,13 @@ use iss::{tw, IssNodeState, TwExt};
 let input = text_input("Email", &state.email)
     .on_input(Message::EmailChanged)
     .tw_state(
-        tw!("px-3 py-2 bg-zinc-900 border border-zinc-700 invalid:border-rose-500 rounded-lg"),
+        tw!("px-3 py-2 bg-zinc-900 border border-zinc-700 focus:border-violet-400 invalid:border-rose-500 rounded-lg"),
         if state.email_valid { IssNodeState::EMPTY } else { IssNodeState::INVALID },
     );
 
 let save_btn = button(text("Save").tw(tw!("text-sm font-medium text-white")))
     .on_press(Message::Save)
-    .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-lg"));
+    .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-lg cursor-pointer"));
 ```
   </TabItem>
   <TabItem label="iss::typed">
@@ -64,6 +64,7 @@ let input_style = IssStyle::new()
     .bg(palette::ZINC_900)
     .border()
     .border_color(palette::ZINC_700)
+    .focus(|s| s.border_color(palette::VIOLET_400))
     .invalid(|s| s.border_color(palette::ROSE_500))
     .rounded_lg();
 
@@ -73,7 +74,8 @@ let save_style = IssStyle::new()
     .bg(palette::VIOLET_600)
     .hover(|s| s.bg(palette::VIOLET_500))
     .active(|s| s.bg(palette::VIOLET_700))
-    .rounded_lg();
+    .rounded_lg()
+    .cursor_pointer();
 
 let input = text_input("Email", &state.email)
     .on_input(Message::EmailChanged)
@@ -86,11 +88,82 @@ let save_btn = button(text("Save").tw(IssStyle::new().text_sm().font_medium().te
   </TabItem>
 </Tabs>
 
-## Multi-Child Layout Helpers
+## Multi-Child Layouts: `row_tw`, `col_tw`, `flex_tw`, `grid_tw`
 
-Because Iced keeps the child vectors inside `Row` and `Column` private, ISS provides dedicated multi-child constructors:
+Iced keeps the children inside `Row` and `Column` private, so ISS provides layout helpers that handle `gap-*`, `justify-*`, `items-*`, wrapping, 2D grids, `divide-*`, and structural child selectors (`first:*`, `odd:*`, `peer-*`).
 
-- `row_tw` / `col_tw`: Horizontal and vertical stacks with `gap-*`, `divide-*`, `space-x/y-*`, `first:*`, `last:*`, `odd:*`, `peer-*`, and `*:*`.
-- `flex_tw`: Full CSS Flexbox (`flex-wrap`, `flex-row-reverse`, `basis-*`, `grow-*`, `shrink-*`, `order-*`, `content-*`, `self-*`).
-- `grid_tw`: Full 2D CSS Grid (`grid-cols-*`, `grid-rows-*`, `col-span-*`, `col-start/end-*`, `grid-flow-dense`, `auto-rows-*`, `place-*`).
-- `list_tw`, `table_tw`, `columns_tw`, `stack_tw`: Specialized lists, tables, multi-column masonry, and positioned overlay stacks.
+<Tabs syncKey="api">
+  <TabItem label="tw!()">
+```rust
+use iced::widget::{button, container, text};
+use iss::{col_tw, flex_tw, grid_tw, row_tw, tw, TwExt};
+
+// Horizontal toolbar with spaced actions
+let toolbar = row_tw(
+    [
+        text("Releases").tw(tw!("text-base font-semibold text-white")),
+        button(text("New").tw(tw!("text-xs font-semibold text-white")))
+            .on_press(Message::NewRelease)
+            .tw(tw!("px-3 py-1.5 bg-violet-600 hover:bg-violet-500 rounded-lg cursor-pointer")),
+    ],
+    tw!("w-full items-center justify-between gap-4"),
+);
+
+// Wrapping tag bar
+let tags = flex_tw(
+    [
+        container(text("v0.1.0").tw(tw!("text-xs text-violet-200"))).tw(tw!("px-2.5 py-1 bg-violet-500/20 rounded-full")),
+        container(text("iced 0.13").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
+        container(text("tailwind v4").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
+    ],
+    tw!("flex-row flex-wrap gap-2"),
+);
+
+// 2D grid with sidebar + fluid content track
+let shell = grid_tw(
+    [
+        container(text("Sidebar").tw(tw!("text-sm text-zinc-300"))).tw(tw!("p-4 bg-zinc-900 rounded-xl")),
+        col_tw([toolbar, tags], tw!("p-4 gap-4 bg-zinc-900 rounded-xl")),
+    ],
+    tw!("w-full grid-cols-[220px_1fr] gap-4"),
+);
+```
+  </TabItem>
+  <TabItem label="iss::typed">
+```rust
+use iced::widget::{button, container, text};
+use iss::typed::*;
+
+let toolbar = row_tw(
+    [
+        text("Releases").tw(IssStyle::new().text_base().font_semibold().text_color(palette::WHITE)),
+        button(text("New").tw(IssStyle::new().text_xs().font_semibold().text_color(palette::WHITE)))
+            .on_press(Message::NewRelease)
+            .tw(IssStyle::new().px(3).py(1.5).bg(palette::VIOLET_600).hover(|s| s.bg(palette::VIOLET_500)).rounded_lg().cursor_pointer()),
+    ],
+    IssStyle::new().w_full().items_center().justify_between().gap(4),
+);
+
+let tags = flex_tw(
+    [
+        container(text("v0.1.0").tw(IssStyle::new().text_xs().text_color(palette::VIOLET_200)))
+            .tw(IssStyle::new().px(2.5).py(1).bg(palette::VIOLET_500.alpha(0.2)).rounded_full()),
+        container(text("iced 0.13").tw(IssStyle::new().text_xs().text_color(palette::ZINC_200)))
+            .tw(IssStyle::new().px(2.5).py(1).bg(palette::ZINC_800).rounded_full()),
+    ],
+    IssStyle::new().flex_row().flex_wrap().gap(2),
+);
+
+let shell = grid_tw(
+    [
+        container(text("Sidebar").tw(IssStyle::new().text_sm().text_color(palette::ZINC_300)))
+            .tw(IssStyle::new().p(4).bg(palette::ZINC_900).rounded_xl()),
+        col_tw([toolbar, tags], IssStyle::new().p(4).gap(4).bg(palette::ZINC_900).rounded_xl()),
+    ],
+    IssStyle::new().w_full().grid_cols(2).gap(4),
+);
+```
+  </TabItem>
+</Tabs>
+
+Other specialized multi-child helpers available in `iss`: `stack_tw` (layered `absolute` overlays and `z-*`), `list_tw` (`list-disc` / `marker:*`), `table_tw` (`border-collapse`), and `columns_tw` (multi-column flows).

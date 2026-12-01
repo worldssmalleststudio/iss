@@ -15,8 +15,8 @@ Utilities for choosing whether a mask layer modulates transparency via alpha cha
 
 <IssPreview
   src="util-mask-mode.webp"
-  alt="Real Iced + ISS render demonstrating mask-mode"
-  caption="Static Iced preview for mask-mode"
+  alt="Iced + ISS preview demonstrating mask-mode"
+  caption="ISS preview for mask-mode"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().mask_luminance();
 | `mask-alpha` | `mask-mode: alpha;` | `.mask_alpha()` |
 | `mask-luminance` | `mask-mode: luminance;` | `.mask_luminance()` |
 | `mask-match` | `mask-mode: match-source;` | `.mask_match()` |
-
-## Behavior Notes
-
-- `mask-luminance` computes Rec.709 luminance `0.2126*R + 0.7152*G + 0.0722*B` scaled by alpha.
 
 ## Related Utilities
 

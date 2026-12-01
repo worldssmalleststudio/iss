@@ -15,8 +15,8 @@ Utilities for rotating the hue of an element's pixels around the color wheel.
 
 <IssPreview
   src="util-filter-hue-rotate.webp"
-  alt="Real Iced + ISS render demonstrating hue-rotate"
-  caption="Static Iced preview for hue-rotate"
+  alt="Iced + ISS preview demonstrating hue-rotate"
+  caption="ISS preview for hue-rotate"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().hue_rotate(30.0);
 | `hue-rotate-0 / 15 / 30 / 60 / 90 / 180` | `filter: hue-rotate(<deg>);` | `.hue_rotate(60.0)` |
 | `-hue-rotate-30` | `Negative hue rotation;` | `.hue_rotate(-30.0)` |
 | `hue-rotate-[120deg]` | `Arbitrary angle (deg/turn/rad);` | `.hue_rotate(120.0)` |
-
-## Behavior Notes
-
-- Uses the exact W3C Filter Effects Level 1 trigonometric hue-rotation matrix.
 
 ## Related Utilities
 

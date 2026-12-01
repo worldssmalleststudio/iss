@@ -15,8 +15,8 @@ Utilities for choosing between automatic content-driven column widths and fixed 
 
 <IssPreview
   src="util-table-layout.webp"
-  alt="Real Iced + ISS render demonstrating table-layout"
-  caption="Static Iced preview for table-layout"
+  alt="Iced + ISS preview demonstrating table-layout"
+  caption="ISS preview for table-layout"
 />
 
 ## Examples
@@ -44,10 +44,6 @@ let style = IssStyle::new().w_full().table_fixed().border_collapse();
 | --- | --- | --- |
 | `table-auto` | `table-layout: auto;` | `.table_auto()` |
 | `table-fixed` | `table-layout: fixed;` | `.table_fixed()` |
-
-## Behavior Notes
-
-- `table-auto` uses Blink largest-remainder column width rounding; `table-fixed` distributes columns deterministically with cumulative rounding.
 
 ## Related Utilities
 

@@ -1,15 +1,15 @@
 ---
-title: Typed Builders
-description: Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::* with full rust-analyzer autocomplete.
+title: Typed Rust Builders
+description: Build Tailwind CSS v4 styles in pure Rust with iss::typed::* and iss::short::* for IDE autocomplete and compile-time type checking.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Every Tailwind CSS v4 utility and variant in ISS has a strongly typed Rust method on `IssStyle` and `VariantBuilder`. Both `tw!()` and `iss::typed::*` emit the exact same `StyleOp` IR.
+If you prefer Rust methods and IDE autocomplete over utility class strings, every Tailwind CSS v4 utility and variant is also available as a typed method on `IssStyle`.
 
 ## `iss::typed::*` vs `iss::short::*`
 
-- `use iss::typed::*;` exports `IssStyle`, `style()`, `palette`, `TwExt`, layout helpers, CSS enums, and `tw!` for seamless mixing.
+- `use iss::typed::*;` imports `IssStyle`, `style()`, `palette`, `IssColor`, `IssLength`, `TwExt`, layout helpers, and `tw!`.
 - `use iss::short::*;` re-exports everything in `iss::typed::*` plus `s()` (shorthand for `IssStyle::new()`) and `hex(0xRRGGBB)`.
 
 <Tabs syncKey="api">
@@ -61,26 +61,28 @@ let pill = text("Active").tw(
 );
 ```
 
-## Units: `TwUnit` vs Exact Pixels
+## Units: `TwUnit` vs Exact Pixels (`_px`)
 
-Spacing and sizing methods follow Tailwind's `1 unit = 4px` scale via `TwUnit` (accepting integers and decimals like `.p(4)` for `16px` or `.py(1.5)` for `6px`). Use the `_px` suffix for exact pixels (`.p_px(14)`, `.w_px(280)`).
+Spacing and sizing methods follow Tailwind's `1 unit = 4px` scale via `TwUnit`, accepting integers and decimals (`.p(4)` = `16px`, `.py(1.5)` = `6px`). Append `_px` for exact pixels (`.p_px(14)`, `.w_px(280)`).
 
-## Variants, Selectors, and Theme Tokens
+## State Builders, `.mix()`, and Mixing with `tw!()`
+
+Chain state closures (`.hover(...)`, `.focus(...)`, `.active(...)`, `.disabled(...)`, `.dark(...)`), compose styles with `.mix(...)`, and freely mix typed builders with `tw!()` strings:
 
 ```rust
+use iced::widget::{button, text};
 use iss::typed::*;
 
-let item = IssStyle::new()
-    .p(3)
-    .bg_var("--color-surface")
-    .rounded_var("--radius-card")
-    .md(|s| s.p(5))
-    .cq_sm(|s| s.flex_row())
-    .group_hover(|s| s.bg_var_alpha("--color-primary", 0.2))
-    .first(|s| s.rounded_t_xl())
-    .dark(|s| s.bg(palette::ZINC_900));
-```
+let base = tw!("px-4 py-2 rounded-lg border border-zinc-700 cursor-pointer");
 
-:::tip[Zero unused API overhead]
-With `lto = "thin"` in release builds, whichever surface (`tw!()` or typed builders) you do not call is dead-code eliminated by the linker.
-:::
+let interactive = IssStyle::new()
+    .bg(palette::VIOLET_600)
+    .hover(|s| s.bg(palette::VIOLET_500))
+    .focus(|s| s.border_color(palette::VIOLET_300))
+    .active(|s| s.bg(palette::VIOLET_700))
+    .dark(|s| s.border_color(palette::ZINC_600));
+
+let save_btn = button(text("Save").tw(tw!("text-sm font-semibold text-white")))
+    .on_press(Message::Save)
+    .tw(base.mix(interactive));
+```

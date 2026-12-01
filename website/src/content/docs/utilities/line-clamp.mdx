@@ -15,8 +15,8 @@ Utilities for clamping a paragraph to a fixed maximum number of lines with trail
 
 <IssPreview
   src="util-line-clamp.webp"
-  alt="Real Iced + ISS render demonstrating line-clamp"
-  caption="Static Iced preview for line-clamp"
+  alt="Iced + ISS preview demonstrating line-clamp"
+  caption="ISS preview for line-clamp"
 />
 
 ## Examples
@@ -49,8 +49,7 @@ let style = IssStyle::new().text_sm().line_clamp(2);
 
 ## Behavior Notes
 
-- Rendered by `IssText` with ellipsis truncation on the final visible line.
-- Reset on wider screens with `line-clamp-2 md:line-clamp-none`.
+- Truncates multi-line text with an ellipsis on the final line; clear at wider breakpoints with `line-clamp-2 md:line-clamp-none`.
 
 ## Related Utilities
 

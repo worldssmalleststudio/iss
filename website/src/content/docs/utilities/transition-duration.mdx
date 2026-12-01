@@ -15,8 +15,8 @@ Utilities for setting transition length in milliseconds (dynamic scale + arbitra
 
 <IssPreview
   src="util-transition-duration.webp"
-  alt="Real Iced + ISS render demonstrating transition-duration"
-  caption="Static Iced preview for transition-duration"
+  alt="Iced + ISS preview demonstrating transition-duration"
+  caption="ISS preview for transition-duration"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let style = IssStyle::new().transition_all().duration(300).ease_in_out();
 
 ## Behavior Notes
 
-- Read directly by `interpolate_styles(from, to, elapsed_ms)`.
+- Read automatically by `interpolate_styles(from, to, elapsed_ms)`.
 
 ## Related Utilities
 

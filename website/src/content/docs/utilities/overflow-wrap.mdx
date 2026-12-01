@@ -15,8 +15,8 @@ Utilities for controlling whether the engine may break inside an unbreakable str
 
 <IssPreview
   src="util-overflow-wrap.webp"
-  alt="Real Iced + ISS render demonstrating overflow-wrap"
-  caption="Static Iced preview for overflow-wrap"
+  alt="Iced + ISS preview demonstrating overflow-wrap"
+  caption="ISS preview for overflow-wrap"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().w(48).text_sm().wrap_break_word();
 | `wrap-break-word` | `overflow-wrap: break-word;` | `.wrap_break_word()` |
 | `wrap-anywhere` | `overflow-wrap: anywhere;` | `.wrap_anywhere()` |
 | `wrap-normal` | `overflow-wrap: normal;` | `.wrap_normal()` |
-
-## Behavior Notes
-
-- Implements Tailwind CSS v4's dedicated `wrap-*` utilities for `overflow-wrap`.
 
 ## Related Utilities
 

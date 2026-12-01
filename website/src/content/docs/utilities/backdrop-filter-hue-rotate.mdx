@@ -15,8 +15,8 @@ Utilities for rotating the hue of the backdrop behind an element.
 
 <IssPreview
   src="util-backdrop-filter-hue-rotate.webp"
-  alt="Real Iced + ISS render demonstrating backdrop-hue-rotate"
-  caption="Static Iced preview for backdrop-hue-rotate"
+  alt="Iced + ISS preview demonstrating backdrop-hue-rotate"
+  caption="ISS preview for backdrop-hue-rotate"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().backdrop_hue_rotate(90.0);
 | `backdrop-hue-rotate-15 / 30 / 60 / 90 / 180` | `backdrop-filter: hue-rotate(<deg>);` | `.backdrop_hue_rotate(60.0)` |
 | `-backdrop-hue-rotate-30` | `Negative hue rotation;` | `.backdrop_hue_rotate(-30.0)` |
 | `backdrop-hue-rotate-[0.25turn]` | `Supports deg/turn/rad/grad;` | `.backdrop_hue_rotate(90.0)` |
-
-## Behavior Notes
-
-- Supports arbitrary CSS angle units (`deg`, `turn`, `rad`, `grad`).
 
 ## Related Utilities
 

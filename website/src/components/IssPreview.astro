@@ -39,7 +39,7 @@ const isMulti = activeFrames.length > 1;
     <div class="iss-preview-head">
       <div class="iss-preview-badge">
         <Icon name="layers" size={13} />
-        <span>Static ISS render</span>
+        <span>ISS preview</span>
       </div>
       {isMulti && (
         <div class="iss-preview-pills" role="tablist" aria-label="Interactive ISS render presets">
@@ -85,7 +85,6 @@ const isMulti = activeFrames.length > 1;
         ) : (
           <span class="iss-preview-cap">{caption}</span>
         )}
-        <span class="iss-engine-tag">iced_tiny_skia</span>
       </figcaption>
     )}
   </figure>

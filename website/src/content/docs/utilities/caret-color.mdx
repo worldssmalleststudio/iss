@@ -15,8 +15,8 @@ Utilities for controlling the text insertion cursor color inside Iced text_input
 
 <IssPreview
   src="util-caret-color.webp"
-  alt="Real Iced + ISS render demonstrating caret-color"
-  caption="Static Iced preview for caret-color"
+  alt="Iced + ISS preview demonstrating caret-color"
+  caption="ISS preview for caret-color"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().caret(palette::BLUE_400).bg(palette::ZINC_900);
 | `caret-<color>-<shade>` | `caret-color: <palette>;` | `.caret(palette::SKY_400)` |
 | `caret-auto / inherit / current / transparent` | `Keyword caret colors;` | `.caret_auto()` |
 | `caret-(--color-primary)` | `caret-color: var(--color-primary);` | `.caret_var("--color-primary")` |
-
-## Behavior Notes
-
-- Applied cleanly inside native `text_input(...).tw(...)` and `input_tw`.
 
 ## Related Utilities
 

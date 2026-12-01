@@ -15,8 +15,8 @@ Utilities for controlling the interior fill color of vector SVG scenes rendered 
 
 <IssPreview
   src="util-fill.webp"
-  alt="Real Iced + ISS render demonstrating fill"
-  caption="Static Iced preview for fill"
+  alt="Iced + ISS preview demonstrating fill"
+  caption="ISS preview for fill"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let icon = svg_tw(scene, IssStyle::new().size(8).fill(palette::BLUE_500.alpha(0.
 
 ## Behavior Notes
 
-- `IssSvg` supports SVG 2 paths (including `A`/`a` arcs) with a 64-entry LRU raster cache.
+- Use `svg_tw` or `svg_handle_tw` to apply CSS `fill-*` and `stroke-*` classes to vector icons.
 
 ## Related Utilities
 

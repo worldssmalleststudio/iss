@@ -15,8 +15,8 @@ Utilities for specifying which style properties interpolate smoothly between sta
 
 <IssPreview
   src="util-transition-property.webp"
-  alt="Real Iced + ISS render demonstrating transition-property"
-  caption="Static Iced preview for transition-property"
+  alt="Iced + ISS preview demonstrating transition-property"
+  caption="ISS preview for transition-property"
 />
 
 ## Examples
@@ -53,7 +53,7 @@ let style = IssStyle::new().transition_colors().duration_200().ease_out();
 
 ## Behavior Notes
 
-- Use `interpolate_styles(from, to, elapsed_ms)` to drive frame-accurate transitions in Iced subscriptions.
+- Drive animated transitions in Iced subscriptions with `interpolate_styles(from, to, elapsed_ms)`.
 
 ## Related Utilities
 

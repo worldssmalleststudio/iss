@@ -15,8 +15,8 @@ Utilities for placing list markers inside or outside the item's text flow.
 
 <IssPreview
   src="util-list-style-position.webp"
-  alt="Real Iced + ISS render demonstrating list-style-position"
-  caption="Static Iced preview for list-style-position"
+  alt="Iced + ISS preview demonstrating list-style-position"
+  caption="ISS preview for list-style-position"
 />
 
 ## Examples
@@ -47,7 +47,7 @@ let style = IssStyle::new().list_disc().list_outside().pl(5);
 
 ## Behavior Notes
 
-- `list-outside` hangs markers in the left gutter; `list-inside` flows markers inline with the first line.
+- Use with `list_tw`: `list-outside` hangs markers in the left gutter while `list-inside` flows markers inline.
 
 ## Related Utilities
 

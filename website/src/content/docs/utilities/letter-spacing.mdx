@@ -15,8 +15,8 @@ Utilities for controlling the horizontal tracking (letter spacing) between chara
 
 <IssPreview
   src="util-letter-spacing.webp"
-  alt="Real Iced + ISS render demonstrating letter-spacing"
-  caption="Static Iced preview for letter-spacing"
+  alt="Iced + ISS preview demonstrating letter-spacing"
+  caption="ISS preview for letter-spacing"
 />
 
 ## Examples
@@ -48,10 +48,6 @@ let style = IssStyle::new().text_xs().font_bold().uppercase().tracking_widest();
 | `tracking-wide / wider / widest` | `letter-spacing: 0.025em / 0.05em / 0.1em;` | `.tracking_wide() / .tracking_widest()` |
 | `tracking-[0.08em]` | `letter-spacing: 0.08em;` | `.tracking_em(0.08)` |
 | `tracking-(--tracking-eyebrow)` | `letter-spacing: var(--tracking-eyebrow);` | `.tracking_var("--tracking-eyebrow")` |
-
-## Behavior Notes
-
-- Automatically upgrades to `IssText` for exact per-glyph tracking when non-zero.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for desaturating an element using the W3C Rec.709 grayscale color matr
 
 <IssPreview
   src="util-filter-grayscale.webp"
-  alt="Real Iced + ISS render demonstrating grayscale"
-  caption="Static Iced preview for grayscale"
+  alt="Iced + ISS preview demonstrating grayscale"
+  caption="ISS preview for grayscale"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().grayscale().hover(|s| s.grayscale_0());
 | `grayscale` | `filter: grayscale(100%);` | `.grayscale()` |
 | `grayscale-0` | `filter: grayscale(0%);` | `.grayscale_0()` |
 | `grayscale-50 / grayscale-[0.75]` | `Partial desaturation;` | `.grayscale_pct(50.0)` |
-
-## Behavior Notes
-
-- Fuses cleanly with other element color-matrix filters with zero extra passes.
 
 ## Related Utilities
 

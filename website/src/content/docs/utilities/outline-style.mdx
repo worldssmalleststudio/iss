@@ -15,8 +15,8 @@ Utilities for controlling the stroke style of an element's outline.
 
 <IssPreview
   src="util-outline-style.webp"
-  alt="Real Iced + ISS render demonstrating outline-style"
-  caption="Static Iced preview for outline-style"
+  alt="Iced + ISS preview demonstrating outline-style"
+  caption="ISS preview for outline-style"
 />
 
 ## Examples
@@ -52,7 +52,7 @@ let style = IssStyle::new().focus(|s| s.outline_hidden().ring_2().ring_color(pal
 
 ## Behavior Notes
 
-- `outline-hidden` implements the Tailwind v4 transparent outline pattern for forced-colors accessibility.
+- `outline-hidden` keeps a transparent outline visible in high-contrast `forced-colors` mode.
 
 ## Related Utilities
 

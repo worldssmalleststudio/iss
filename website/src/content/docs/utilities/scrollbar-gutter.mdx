@@ -15,8 +15,8 @@ Tailwind CSS v4.3 utilities for reserving stable scrollbar space so layout never
 
 <IssPreview
   src="util-scrollbar-gutter.webp"
-  alt="Real Iced + ISS render demonstrating scrollbar-gutter"
-  caption="Static Iced preview for scrollbar-gutter"
+  alt="Iced + ISS preview demonstrating scrollbar-gutter"
+  caption="ISS preview for scrollbar-gutter"
 />
 
 ## Examples
@@ -48,7 +48,7 @@ let style = IssStyle::new().h(72).overflow_y_auto().scrollbar_gutter_stable();
 
 ## Behavior Notes
 
-- Computes exact gutter insets via `scrollbar_gutter_insets` inside `scroll_box_tw`.
+- Use with `scroll_box_tw` (or call `scrollbar_gutter_insets` directly) to reserve space for scrollbars.
 
 ## Related Utilities
 

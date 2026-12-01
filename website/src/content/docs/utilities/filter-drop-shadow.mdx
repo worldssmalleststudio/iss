@@ -15,8 +15,8 @@ Utilities for painting shape-following alpha-silhouette shadows behind irregular
 
 <IssPreview
   src="util-filter-drop-shadow.webp"
-  alt="Real Iced + ISS render demonstrating drop-shadow"
-  caption="Static Iced preview for drop-shadow"
+  alt="Iced + ISS preview demonstrating drop-shadow"
+  caption="ISS preview for drop-shadow"
 />
 
 ## Examples
@@ -49,7 +49,7 @@ let style = IssStyle::new().size(10).fill(palette::BLUE_500).drop_shadow_md().dr
 
 ## Behavior Notes
 
-- Unlike `box-shadow`, `drop-shadow-*` blurs the rendered alpha silhouette of transparent icons and SVGs.
+- Unlike `box-shadow`, `drop-shadow-*` follows the alpha silhouette of transparent icons and SVGs.
 
 ## Related Utilities
 

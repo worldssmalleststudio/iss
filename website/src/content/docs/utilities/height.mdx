@@ -15,8 +15,8 @@ Utilities for setting the height of an element using spacing units, fractions, v
 
 <IssPreview
   src="util-height.webp"
-  alt="Real Iced + ISS render demonstrating height"
-  caption="Static Iced preview for height"
+  alt="Iced + ISS preview demonstrating height"
+  caption="ISS preview for height"
 />
 
 ## Examples
@@ -49,10 +49,6 @@ let style = IssStyle::new().w_full().h(14).px(4).bg(palette::ZINC_950);
 | `h-min / h-max / h-fit` | `Intrinsic height keywords;` | `.h_fit()` |
 | `h-[44px]` | `height: 44px;` | `.h_px(44)` |
 | `h-(--height-bar)` | `height: var(--height-bar);` | `.h_var("--height-bar")` |
-
-## Behavior Notes
-
-- Supports `calc()` expressions and live `@theme` length tokens.
 
 ## Related Utilities
 

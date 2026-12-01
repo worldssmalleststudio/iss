@@ -9,14 +9,13 @@ Compose native Iced interfaces from atomic Tailwind CSS v4 classes. Every `tw!()
 
 ## Compile-Time Validation & Typo Diagnostics
 
-The `tw!()` proc-macro runs the exact same parser used by `iss-core` during compilation. Misspelled utilities fail fast with closest-match suggestions.
+`tw!()` validates every class name during compilation. Misspelled utilities fail fast during `cargo check` with closest-match suggestions.
 
 <Tabs syncKey="api">
   <TabItem label="tw!()">
 ```rust
 use iss::tw;
 
-// Valid Tailwind CSS v4 utility string -> static 8-byte TwStyle handle
 let card = tw!("p-5 bg-zinc-900/90 border border-zinc-800 rounded-2xl shadow-lg");
 
 // Compile-time error with closest-match suggestion:
@@ -43,11 +42,11 @@ let card = IssStyle::new()
 | Feature | `tw!()` Syntax | Meaning in ISS |
 | --- | --- | --- |
 | Arbitrary lengths | `w-[280px]`, `p-[1.25rem]`, `top-[12%]` | Exact pixel, rem (16px base), or percentage value |
-| CSS `calc()` | `w-[calc(100%-32px)]`, `h-[calc(50%+8px)]` | Evaluated cleanly during Iced layout measurement |
-| Arbitrary colors | `bg-[#0f172a]`, `text-[rgb(56,189,248)]` | Parsed at compile time into packed RGBA `IssColor` |
-| Opacity modifier | `bg-violet-500/20`, `border-white/15`, `text-[#c4b5fd]/80` | Scales alpha channel cleanly with zero extra allocations |
+| CSS `calc()` | `w-[calc(100px+2rem)]`, `w-[calc(50%+25%)]`, `p-[calc(1rem+4px)]` | Folded at compile time for matching length or angle units |
+| Arbitrary colors | `bg-[#0f172a]`, `text-[rgb(56,189,248)]` | Exact hex or RGB color parsed at compile time |
+| Opacity modifier | `bg-violet-500/20`, `border-white/15`, `text-[#c4b5fd]/80` | Scales the color alpha channel |
 | Type disambiguation | `bg-[length:200px_100px]`, `bg-[position:20%_40%]` | Tailwind v4 hint syntax for ambiguous property types |
-| Important modifier | `p-6!`, `bg-rose-500!`, `hover:text-white!` | Tailwind v4 trailing `!` overrides base cascade rules |
+| Important modifier | `p-6!`, `bg-rose-500!`, `hover:text-white!` | Trailing `!` (or leading `!`) overrides base cascade rules |
 
 ## Mixing `tw!()` with Typed Builders
 

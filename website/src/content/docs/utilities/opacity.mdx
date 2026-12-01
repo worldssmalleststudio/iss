@@ -18,7 +18,7 @@ Utilities for controlling whole-subtree alpha compositing opacity from 0 to 100.
   poster="opacity-100.webp"
   width={520}
   height={188}
-  alt="Real Iced + ISS render demonstrating opacity"
+  alt="Iced + ISS preview demonstrating opacity"
   caption="Click pills inside Iced to test live subtree opacity compositing"
 />
 
@@ -51,8 +51,7 @@ let style = IssStyle::new().disabled(|s| s.opacity(50));
 
 ## Behavior Notes
 
-- Performs true offscreen subtree alpha compositing (not naive per-child alpha) so overlapping children blend identically to CSS.
-- `opacity-0` takes an early-out skip path on `wgpu`.
+- Composites the entire subtree at the target opacity so overlapping children do not double-blend.
 
 ## Related Utilities
 

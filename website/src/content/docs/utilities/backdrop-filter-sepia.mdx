@@ -15,8 +15,8 @@ Utilities for applying warm sepia toning to the backdrop behind an element.
 
 <IssPreview
   src="util-backdrop-filter-sepia.webp"
-  alt="Real Iced + ISS render demonstrating backdrop-sepia"
-  caption="Static Iced preview for backdrop-sepia"
+  alt="Iced + ISS preview demonstrating backdrop-sepia"
+  caption="ISS preview for backdrop-sepia"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().backdrop_blur_sm().backdrop_sepia_pct(50.0);
 | `backdrop-sepia` | `backdrop-filter: sepia(100%);` | `.backdrop_sepia()` |
 | `backdrop-sepia-0` | `backdrop-filter: sepia(0%);` | `.backdrop_sepia_0()` |
 | `backdrop-sepia-50` | `backdrop-filter: sepia(50%);` | `.backdrop_sepia_pct(50.0)` |
-
-## Behavior Notes
-
-- Fuses cleanly with all other backdrop filters in a single pass.
 
 ## Related Utilities
 

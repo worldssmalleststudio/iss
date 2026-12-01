@@ -15,8 +15,8 @@ Utilities for establishing a 3D projection depth for rotated child elements.
 
 <IssPreview
   src="util-perspective.webp"
-  alt="Real Iced + ISS render demonstrating perspective"
-  caption="Static Iced preview for perspective"
+  alt="Iced + ISS preview demonstrating perspective"
+  caption="ISS preview for perspective"
 />
 
 ## Examples
@@ -48,10 +48,6 @@ let style = IssStyle::new().perspective_midrange().perspective_origin_center();
 | `perspective-midrange / distant` | `perspective: 800px / 1200px;` | `.perspective_distant()` |
 | `perspective-none` | `perspective: none;` | `.perspective_none()` |
 | `perspective-[650px]` | `perspective: 650px;` | `.perspective_px(650)` |
-
-## Behavior Notes
-
-- Propagates perspective cleanly to transformed children inside `IssBox`.
 
 ## Related Utilities
 

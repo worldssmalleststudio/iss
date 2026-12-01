@@ -15,8 +15,8 @@ Utilities for controlling whether child elements render in flat 2D space or pres
 
 <IssPreview
   src="util-transform-style.webp"
-  alt="Real Iced + ISS render demonstrating transform-style"
-  caption="Static Iced preview for transform-style"
+  alt="Iced + ISS preview demonstrating transform-style"
+  caption="ISS preview for transform-style"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().perspective_midrange().transform_3d().rotate_y(30);
 | --- | --- | --- |
 | `transform-3d` | `transform-style: preserve-3d;` | `.transform_3d()` |
 | `transform-flat` | `transform-style: flat;` | `.transform_flat()` |
-
-## Behavior Notes
-
-- Combine with `perspective-*` and `backface-hidden` for 3D flip cards.
 
 ## Related Utilities
 

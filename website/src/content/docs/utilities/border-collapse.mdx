@@ -15,8 +15,8 @@ Utilities for controlling whether adjacent table cell borders merge into shared 
 
 <IssPreview
   src="util-border-collapse.webp"
-  alt="Real Iced + ISS render demonstrating border-collapse"
-  caption="Static Iced preview for border-collapse"
+  alt="Iced + ISS preview demonstrating border-collapse"
+  caption="ISS preview for border-collapse"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let style = IssStyle::new().w_full().table_fixed().border_collapse();
 
 ## Behavior Notes
 
-- `IssTable` implements CSS 2.1 Section 17.6.2.1 border conflict resolution and crisp 1x shared collapsed seams.
+- Use with `table_tw` or `table_with_caption_tw` to share collapsed borders cleanly between adjacent cells.
 
 ## Related Utilities
 

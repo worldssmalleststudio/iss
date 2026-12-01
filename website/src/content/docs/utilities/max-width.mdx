@@ -15,8 +15,8 @@ Utilities for setting the maximum width constraint of an element.
 
 <IssPreview
   src="util-max-width.webp"
-  alt="Real Iced + ISS render demonstrating max-width"
-  caption="Static Iced preview for max-width"
+  alt="Iced + ISS preview demonstrating max-width"
+  caption="ISS preview for max-width"
 />
 
 ## Examples
@@ -48,10 +48,6 @@ let style = IssStyle::new().w_full().max_w_3xl().mx_auto().px(6);
 | `max-w-none / max-w-full` | `max-width: none / 100%;` | `.max_w_none() / .max_w_full()` |
 | `max-w-min / max-w-max / max-w-fit` | `Intrinsic max-width keywords;` | `.max_w_fit()` |
 | `max-w-[720px]` | `max-width: 720px;` | `.max_w_px(720)` |
-
-## Behavior Notes
-
-- Pairs cleanly with `w-full mx-auto` for readable centered desktop dialogs and articles.
 
 ## Related Utilities
 

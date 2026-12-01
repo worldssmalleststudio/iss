@@ -15,8 +15,8 @@ Utilities for controlling OpenType numeric glyph variants such as tabular numera
 
 <IssPreview
   src="util-font-variant-numeric.webp"
-  alt="Real Iced + ISS render demonstrating font-variant-numeric"
-  caption="Static Iced preview for font-variant-numeric"
+  alt="Iced + ISS preview demonstrating font-variant-numeric"
+  caption="ISS preview for font-variant-numeric"
 />
 
 ## Examples
@@ -51,7 +51,7 @@ let style = IssStyle::new().text_sm().font_mono().tabular_nums();
 
 ## Behavior Notes
 
-- `tabular-nums` aligns numeric columns cleanly in live metrics and tables using `IssText`.
+- Use `tabular-nums` on counters, timers, and table columns so digits stay vertically aligned as values change.
 
 ## Related Utilities
 

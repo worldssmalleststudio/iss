@@ -15,8 +15,8 @@ Utilities for controlling the positioning coordinate box of a mask image.
 
 <IssPreview
   src="util-mask-origin.webp"
-  alt="Real Iced + ISS render demonstrating mask-origin"
-  caption="Static Iced preview for mask-origin"
+  alt="Iced + ISS preview demonstrating mask-origin"
+  caption="ISS preview for mask-origin"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().p(4).mask_origin_content();
 | `mask-origin-padding` | `mask-origin: padding-box;` | `.mask_origin_padding()` |
 | `mask-origin-content` | `mask-origin: content-box;` | `.mask_origin_content()` |
 | `mask-origin-fill / stroke / view` | `SVG box mask-origin keywords;` | `.mask_origin_fill()` |
-
-## Behavior Notes
-
-- Sets the reference box used by `mask-position` and `mask-size`.
 
 ## Related Utilities
 

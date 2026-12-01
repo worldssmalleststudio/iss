@@ -14,7 +14,7 @@ Utilities for controlling uniform, per-side, per-corner, and logical corner roun
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating border-radius"
+  alt="Iced + ISS preview demonstrating border-radius"
   frames={[{"label": "rounded-none", "src": "rounded-none.webp", "twClass": "rounded-none", "typedCall": ".rounded_none()"}, {"label": "rounded-md", "src": "rounded-md.webp", "twClass": "rounded-md", "typedCall": ".rounded_md()"}, {"label": "rounded-xl", "src": "rounded-xl.webp", "twClass": "rounded-xl", "typedCall": ".rounded_xl()"}, {"label": "rounded-full", "src": "rounded-full.webp", "twClass": "rounded-full", "typedCall": ".rounded_full()"}]}
 />
 
@@ -51,8 +51,8 @@ let style = IssStyle::new().p(5).bg(palette::ZINC_900).rounded_2xl().border();
 
 ## Behavior Notes
 
-- Logical `rounded-s/e/ss/se/ee/es-*` flip automatically under `dir_rtl(...)`.
-- Uniform and per-corner radii run on the native Iced `Container` fast path when no extended paint features are active.
+- Logical `rounded-s/e/ss/se/ee/es-*` flip automatically inside `dir_rtl(...)`.
+- Add `overflow-hidden` when flush child backgrounds or buttons touch the rounded edges.
 
 ## Related Utilities
 

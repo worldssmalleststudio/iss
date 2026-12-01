@@ -15,8 +15,8 @@ Utilities for distributing multi-line flex rows or grid tracks along the cross/b
 
 <IssPreview
   src="util-align-content.webp"
-  alt="Real Iced + ISS render demonstrating align-content"
-  caption="Static Iced preview for align-content"
+  alt="Iced + ISS preview demonstrating align-content"
+  caption="ISS preview for align-content"
 />
 
 ## Examples
@@ -53,7 +53,7 @@ let wrap = flex_tw(chips, IssStyle::new().h(48).flex_wrap().content_between().ga
 
 ## Behavior Notes
 
-- Takes effect when a flex container wraps onto multiple lines or when grid tracks are smaller than the grid container.
+- Only takes effect when a `flex_tw` container wraps onto multiple lines or when `grid_tw` tracks are smaller than the container.
 
 ## Related Utilities
 

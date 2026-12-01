@@ -33,9 +33,8 @@ const posterSrc = `${base}/renders/${poster}`;
     <div class="iss-live-badge" data-live-badge>
       <span class="iss-live-dot" aria-hidden="true"></span>
       <Icon name="layers" size={13} />
-      <span data-live-label>Static ISS render</span>
+      <span data-live-label>ISS preview</span>
     </div>
-    <span class="iss-live-engine">iced_tiny_skia · wasm</span>
   </div>
 
   <div class="iss-live-stage">
@@ -83,7 +82,7 @@ const posterSrc = `${base}/renders/${poster}`;
         logicalHeight: Number(host.dataset.height || '184'),
         baseUrl: host.dataset.base || '/iss',
         onHydrated: () => {
-          if (label) label.textContent = 'Live ISS · Interactive';
+          if (label) label.textContent = 'Live ISS';
         },
       });
     });

@@ -15,8 +15,8 @@ Logical sizing utilities for controlling the block-axis dimension of an element.
 
 <IssPreview
   src="util-block-size.webp"
-  alt="Real Iced + ISS render demonstrating block-size"
-  caption="Static Iced preview for block-size"
+  alt="Iced + ISS preview demonstrating block-size"
+  caption="ISS preview for block-size"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().inline_full().block_u(24).bg(palette::ZINC_900);
 | `block-1/2 / block-full` | `block-size: 50% / 100%;` | `.block_frac(1, 2) / .block_full()` |
 | `block-auto / block-fit / block-screen` | `block-size: auto / fit-content / 100vh;` | `.block_auto() / .block_fit()` |
 | `block-[120px]` | `block-size: 120px;` | `.block_px(120)` |
-
-## Behavior Notes
-
-- Maps to physical vertical height in horizontal writing modes.
 
 ## Related Utilities
 

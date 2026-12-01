@@ -15,8 +15,8 @@ Utilities for enabling, resetting, or passing arbitrary frosted-glass backdrop f
 
 <IssPreview
   src="util-backdrop-filter.webp"
-  alt="Real Iced + ISS render demonstrating backdrop-filter"
-  caption="Static Iced preview for backdrop-filter"
+  alt="Iced + ISS preview demonstrating backdrop-filter"
+  caption="ISS preview for backdrop-filter"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let style = IssStyle::new().p(5).bg(palette::WHITE.alpha(0.1)).backdrop_blur_md(
 
 ## Behavior Notes
 
-- Captures the rendered framebuffer behind the widget, applies mirror-edge Gaussian blur + color matrix filters, and clips to the widget's rounded SDF.
+- Requires the default `tiny-skia` Cargo feature and a translucent background (such as `bg-zinc-900/60`) so the filtered backdrop shows through.
 
 ## Related Utilities
 

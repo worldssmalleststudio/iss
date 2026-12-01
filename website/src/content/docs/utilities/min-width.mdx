@@ -15,8 +15,8 @@ Utilities for setting the minimum width constraint of an element.
 
 <IssPreview
   src="util-min-width.webp"
-  alt="Real Iced + ISS render demonstrating min-width"
-  caption="Static Iced preview for min-width"
+  alt="Iced + ISS preview demonstrating min-width"
+  caption="ISS preview for min-width"
 />
 
 ## Examples
@@ -51,7 +51,7 @@ let style = IssStyle::new().flex_1().min_w(0);
 
 ## Behavior Notes
 
-- Use `min-w-0` on flex children containing truncated text so they shrink cleanly inside narrow panes.
+- Add `min-w-0` to flex children with `truncate` text so they shrink inside narrow panes.
 
 ## Related Utilities
 

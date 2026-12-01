@@ -15,8 +15,8 @@ Utilities for controlling the horizontal indentation of the first line of a para
 
 <IssPreview
   src="util-text-indent.webp"
-  alt="Real Iced + ISS render demonstrating text-indent"
-  caption="Static Iced preview for text-indent"
+  alt="Iced + ISS preview demonstrating text-indent"
+  caption="ISS preview for text-indent"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().indent(8).text_sm().leading_relaxed();
 | `indent-<n>` | `text-indent: calc(var(--spacing) * <n>);` | `.indent(8)` |
 | `-indent-<n>` | `Negative hanging indentation;` | `.indent(-4)` |
 | `indent-[24px]` | `text-indent: 24px;` | `.indent_px(24)` |
-
-## Behavior Notes
-
-- Applied cleanly during first-line glyph layout inside `IssText`.
 
 ## Related Utilities
 

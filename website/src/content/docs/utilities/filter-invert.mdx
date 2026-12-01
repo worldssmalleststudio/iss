@@ -15,8 +15,8 @@ Utilities for inverting the color channels of an element subtree.
 
 <IssPreview
   src="util-filter-invert.webp"
-  alt="Real Iced + ISS render demonstrating invert"
-  caption="Static Iced preview for invert"
+  alt="Iced + ISS preview demonstrating invert"
+  caption="ISS preview for invert"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().dark(|s| s.invert());
 | `invert` | `filter: invert(100%);` | `.invert()` |
 | `invert-0` | `filter: invert(0%);` | `.invert_0()` |
 | `invert-50 / invert-[0.2]` | `Partial color inversion;` | `.invert_pct(50.0)` |
-
-## Behavior Notes
-
-- Handy for adapting monochrome dark-ink diagrams automatically under `dark:invert`.
 
 ## Related Utilities
 

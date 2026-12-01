@@ -15,8 +15,8 @@ Utilities for controlling whether a mask image repeats across the element box.
 
 <IssPreview
   src="util-mask-repeat.webp"
-  alt="Real Iced + ISS render demonstrating mask-repeat"
-  caption="Static Iced preview for mask-repeat"
+  alt="Iced + ISS preview demonstrating mask-repeat"
+  caption="ISS preview for mask-repeat"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().mask_size_px(32, 32).mask_repeat();
 | `mask-no-repeat` | `mask-repeat: no-repeat;` | `.mask_no_repeat()` |
 | `mask-repeat-x / mask-repeat-y` | `mask-repeat: repeat-x / repeat-y;` | `.mask_repeat_x() / .mask_repeat_y()` |
 | `mask-repeat-space / mask-repeat-round` | `mask-repeat: space / round;` | `.mask_repeat_space() / .mask_repeat_round()` |
-
-## Behavior Notes
-
-- Tiles mask layers identically to CSS `background-repeat`.
 
 ## Related Utilities
 

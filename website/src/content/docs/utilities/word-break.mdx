@@ -15,8 +15,8 @@ Utilities for controlling where line breaks occur inside long words.
 
 <IssPreview
   src="util-word-break.webp"
-  alt="Real Iced + ISS render demonstrating word-break"
-  caption="Static Iced preview for word-break"
+  alt="Iced + ISS preview demonstrating word-break"
+  caption="ISS preview for word-break"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().w(32).font_mono().break_all();
 | `break-normal` | `word-break: normal;` | `.break_normal()` |
 | `break-all` | `word-break: break-all;` | `.break_all()` |
 | `break-keep` | `word-break: keep-all;` | `.break_keep()` |
-
-## Behavior Notes
-
-- Use `break-all` for hashes and tokens, or `wrap-break-word` when you only want breaks if a word exceeds the line.
 
 ## Related Utilities
 

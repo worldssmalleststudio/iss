@@ -14,7 +14,7 @@ Utilities for controlling font size and optional paired line-height.
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating font-size"
+  alt="Iced + ISS preview demonstrating font-size"
   frames={[{"label": "text-xs", "src": "text-xs.webp", "twClass": "text-xs", "typedCall": ".text_xs()"}, {"label": "text-sm", "src": "text-sm.webp", "twClass": "text-sm", "typedCall": ".text_sm()"}, {"label": "text-lg", "src": "text-lg.webp", "twClass": "text-lg", "typedCall": ".text_lg()"}, {"label": "text-2xl", "src": "text-2xl.webp", "twClass": "text-2xl", "typedCall": ".text_2xl()"}]}
 />
 
@@ -50,7 +50,7 @@ let style = IssStyle::new().text_2xl().leading(8).font_bold().text_color(palette
 
 ## Behavior Notes
 
-- Named scale classes (`text-xs`..`text-9xl`) automatically set Tailwind v4's paired default line-height unless overridden.
+- Named size classes (`text-xs`..`text-9xl`) also set Tailwind v4's paired default line-height unless overridden with `leading-*` or `text-sm/6`.
 
 ## Related Utilities
 

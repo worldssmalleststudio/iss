@@ -15,8 +15,8 @@ Utilities for enabling arbitrary OpenType font feature tags such as ligatures or
 
 <IssPreview
   src="util-font-feature-settings.webp"
-  alt="Real Iced + ISS render demonstrating font-feature-settings"
-  caption="Static Iced preview for font-feature-settings"
+  alt="Iced + ISS preview demonstrating font-feature-settings"
+  caption="ISS preview for font-feature-settings"
 />
 
 ## Examples
@@ -45,10 +45,6 @@ let style = IssStyle::new().font_feature_settings("'tnum','zero'").text_sm();
 | --- | --- | --- |
 | `font-features-['ss01','cv02']` | `font-feature-settings: 'ss01','cv02';` | `.font_feature_settings("'ss01','cv02'")` |
 | `font-features-['tnum']` | `font-feature-settings: 'tnum';` | `.font_feature_settings("'tnum'")` |
-
-## Behavior Notes
-
-- Stored in sparse `ColdTextStrings` so non-feature text nodes pay 0 bytes of overhead.
 
 ## Related Utilities
 

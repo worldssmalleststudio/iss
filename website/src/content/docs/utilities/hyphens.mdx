@@ -15,8 +15,8 @@ Utilities for controlling whether hyphenation is disabled, manual (&shy;), or au
 
 <IssPreview
   src="util-hyphens.webp"
-  alt="Real Iced + ISS render demonstrating hyphens"
-  caption="Static Iced preview for hyphens"
+  alt="Iced + ISS preview demonstrating hyphens"
+  caption="ISS preview for hyphens"
 />
 
 ## Examples
@@ -49,7 +49,7 @@ let style = IssStyle::new().w(56).text_sm().hyphens_auto();
 
 ## Behavior Notes
 
-- `hyphens-manual` breaks on soft-hyphen codepoints (`\u{00AD}`); `hyphens-auto` inserts hyphens at syllable boundaries.
+- `hyphens-manual` breaks on soft-hyphen characters (`\u{00AD}`); `hyphens-auto` inserts hyphens at syllable boundaries.
 
 ## Related Utilities
 

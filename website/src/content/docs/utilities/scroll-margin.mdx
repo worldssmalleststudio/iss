@@ -15,8 +15,8 @@ Utilities for setting scroll snap margin offsets around child snap targets.
 
 <IssPreview
   src="util-scroll-margin.webp"
-  alt="Real Iced + ISS render demonstrating scroll-margin"
-  caption="Static Iced preview for scroll-margin"
+  alt="Iced + ISS preview demonstrating scroll-margin"
+  caption="ISS preview for scroll-margin"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let style = IssStyle::new().scroll_mt(16).snap_start().p(4);
 
 ## Behavior Notes
 
-- Q2-compacted inside the 40-byte `ColdInteractivity` slab; logical `scroll-ms/me-*` flip in RTL.
+- Logical `scroll-ms-*` and `scroll-me-*` flip automatically inside `dir_rtl(...)`.
 
 ## Related Utilities
 

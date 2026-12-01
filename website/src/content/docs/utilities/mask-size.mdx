@@ -15,8 +15,8 @@ Utilities for controlling the rendered size of a mask layer.
 
 <IssPreview
   src="util-mask-size.webp"
-  alt="Real Iced + ISS render demonstrating mask-size"
-  caption="Static Iced preview for mask-size"
+  alt="Iced + ISS preview demonstrating mask-size"
+  caption="ISS preview for mask-size"
 />
 
 ## Examples
@@ -47,10 +47,6 @@ let style = IssStyle::new().mask_contain().mask_center().mask_no_repeat();
 | `mask-cover` | `mask-size: cover;` | `.mask_cover()` |
 | `mask-contain` | `mask-size: contain;` | `.mask_contain()` |
 | `mask-size-[120px_80px]` | `mask-size: 120px 80px;` | `.mask_size_px(120, 80)` |
-
-## Behavior Notes
-
-- Supports keyword scaling and explicit pixel/percentage dimensions.
 
 ## Related Utilities
 

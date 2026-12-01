@@ -15,8 +15,8 @@ Utilities for controlling the display box type and layout participation of an el
 
 <IssPreview
   src="util-display.webp"
-  alt="Real Iced + ISS render demonstrating display"
-  caption="Static Iced preview for display"
+  alt="Iced + ISS preview demonstrating display"
+  caption="ISS preview for display"
 />
 
 ## Examples
@@ -53,8 +53,7 @@ let style = IssStyle::new().block().md(|s| s.hidden());
 
 ## Behavior Notes
 
-- `hidden` emits zero layout size via `IssHidden`; contrast with `invisible` which preserves layout space.
-- Combine with viewport or container queries (`hidden @sm:flex`) to toggle panels dynamically.
+- `hidden` collapses layout size to zero; use `invisible` if you want to hide painting while keeping layout space.
 
 ## Related Utilities
 

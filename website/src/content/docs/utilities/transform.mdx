@@ -15,8 +15,8 @@ Utilities for controlling GPU/CPU transform hints, resetting transforms, or appl
 
 <IssPreview
   src="util-transform.webp"
-  alt="Real Iced + ISS render demonstrating transform"
-  caption="Static Iced preview for transform"
+  alt="Iced + ISS preview demonstrating transform"
+  caption="ISS preview for transform"
 />
 
 ## Examples
@@ -50,7 +50,7 @@ let style = IssStyle::new().translate_y(1).hover(|s| s.transform_none());
 
 ## Behavior Notes
 
-- Follows CSS Transforms Level 2 composition order: `translate -> rotate -> scale -> transform`.
+- Individual utilities compose in standard CSS order: `translate -> rotate -> scale -> transform`.
 
 ## Related Utilities
 

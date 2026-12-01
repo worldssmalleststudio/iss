@@ -15,8 +15,8 @@ Utilities for controlling the vertical gap between text baselines and underlines
 
 <IssPreview
   src="util-text-underline-offset.webp"
-  alt="Real Iced + ISS render demonstrating text-underline-offset"
-  caption="Static Iced preview for text-underline-offset"
+  alt="Iced + ISS preview demonstrating text-underline-offset"
+  caption="ISS preview for text-underline-offset"
 />
 
 ## Examples
@@ -46,10 +46,6 @@ let style = IssStyle::new().underline().underline_offset_4();
 | `underline-offset-auto` | `text-underline-offset: auto;` | `.underline_offset_auto()` |
 | `underline-offset-0 / 1 / 2 / 4 / 8` | `text-underline-offset: 0px .. 8px;` | `.underline_offset_4()` |
 | `underline-offset-[3px]` | `text-underline-offset: 3px;` | `.underline_offset_px(3)` |
-
-## Behavior Notes
-
-- Applies cleanly in `IssText` without altering line-height metrics.
 
 ## Related Utilities
 

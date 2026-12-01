@@ -15,8 +15,8 @@ Utilities for controlling the font family stack applied to Iced text widgets.
 
 <IssPreview
   src="util-font-family.webp"
-  alt="Real Iced + ISS render demonstrating font-family"
-  caption="Static Iced preview for font-family"
+  alt="Iced + ISS preview demonstrating font-family"
+  caption="ISS preview for font-family"
 />
 
 ## Examples
@@ -48,10 +48,6 @@ let style = IssStyle::new().font_mono().text_xs().text_color(palette::SKY_300);
 | `font-mono` | `font-family: var(--font-mono);` | `.font_mono()` |
 | `font-['Inter']` | `font-family: 'Inter';` | `.font_family_custom("Inter")` |
 | `font-(--font-display)` | `font-family: var(--font-display);` | `.font_var("--font-display")` |
-
-## Behavior Notes
-
-- Resolves directly to native Iced `Font::family` on the fast path, and supports live `@theme` tokens via `font-(--font-*)`.
 
 ## Related Utilities
 

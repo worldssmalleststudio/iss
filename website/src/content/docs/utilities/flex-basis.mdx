@@ -15,8 +15,8 @@ Utilities for controlling the initial main-axis size of a flex item before growi
 
 <IssPreview
   src="util-flex-basis.webp"
-  alt="Real Iced + ISS render demonstrating flex-basis"
-  caption="Static Iced preview for flex-basis"
+  alt="Iced + ISS preview demonstrating flex-basis"
+  caption="ISS preview for flex-basis"
 />
 
 ## Examples
@@ -53,7 +53,7 @@ let style = IssStyle::new().basis(64).shrink_0().p(4);
 
 ## Behavior Notes
 
-- Evaluated by `flex_tw` along the active flex main axis (width in `flex-row`, height in `flex-col`).
+- Use inside `flex_tw`; resolves along the active main axis (width in `flex-row`, height in `flex-col`).
 
 ## Related Utilities
 

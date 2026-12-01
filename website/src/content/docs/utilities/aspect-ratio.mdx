@@ -15,8 +15,8 @@ Utilities for controlling the aspect ratio of a widget box during Iced layout.
 
 <IssPreview
   src="util-aspect-ratio.webp"
-  alt="Real Iced + ISS render demonstrating aspect-ratio"
-  caption="Static Iced preview for aspect-ratio"
+  alt="Iced + ISS preview demonstrating aspect-ratio"
+  caption="ISS preview for aspect-ratio"
 />
 
 ## Examples
@@ -53,11 +53,6 @@ let style = IssStyle::new()
 | `aspect-auto` | `aspect-ratio: auto;` | `.aspect_auto()` |
 | `aspect-<w>/<h>` | `aspect-ratio: <w> / <h>;` | `.aspect_ratio(4, 3)` |
 | `aspect-[3/2]` | `aspect-ratio: 3 / 2;` | `.aspect_ratio(3, 2)` |
-
-## Behavior Notes
-
-- Handled by `IssAspectRatio` when an explicit ratio is set, preserving exact width-to-height proportions.
-- Supports responsive and container variants such as `aspect-square md:aspect-video @sm:aspect-4/3`.
 
 ## Related Utilities
 

@@ -15,8 +15,8 @@ Utilities for hinting upcoming layout, scroll, or transform changes to composito
 
 <IssPreview
   src="util-will-change.webp"
-  alt="Real Iced + ISS render demonstrating will-change"
-  caption="Static Iced preview for will-change"
+  alt="Iced + ISS preview demonstrating will-change"
+  caption="ISS preview for will-change"
 />
 
 ## Examples
@@ -48,10 +48,6 @@ let style = IssStyle::new().will_change_transform().transition_transform().durat
 | `will-change-contents` | `will-change: contents;` | `.will_change_contents()` |
 | `will-change-transform` | `will-change: transform;` | `.will_change_transform()` |
 | `will-change-[opacity,transform]` | `Arbitrary property hint;` | `.will_change_custom("opacity,transform")` |
-
-## Behavior Notes
-
-- Stored compactly in `ColdInteractivity` with arbitrary and `(--var)` support.
 
 ## Related Utilities
 

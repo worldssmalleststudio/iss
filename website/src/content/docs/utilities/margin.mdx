@@ -14,7 +14,7 @@ Utilities for controlling outer spacing, auto centering, negative offsets, and s
 </div>
 
 <IssPreview
-  alt="Real Iced + ISS render demonstrating margin"
+  alt="Iced + ISS preview demonstrating margin"
   frames={[{"label": "m-2", "src": "margin-m2.webp", "twClass": "m-2", "typedCall": ".m(2)"}, {"label": "m-4", "src": "margin-m4.webp", "twClass": "m-4", "typedCall": ".m(4)"}, {"label": "m-6", "src": "margin-m6.webp", "twClass": "m-6", "typedCall": ".m(6)"}, {"label": "m-8", "src": "margin-m8.webp", "twClass": "m-8", "typedCall": ".m(8)"}]}
 />
 
@@ -52,8 +52,7 @@ let style = IssStyle::new().w_full().max_w_md().mx_auto().mt(6);
 
 ## Behavior Notes
 
-- `ms-*` and `me-*` flip cleanly under `dir_rtl(...)`.
-- Supports `space-x-reverse` and `space-y-reverse` on multi-child containers.
+- `ms-*` and `me-*` flip automatically inside `dir_rtl(...)`.
 
 ## Related Utilities
 
