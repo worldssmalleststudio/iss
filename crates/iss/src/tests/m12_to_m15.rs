@@ -224,8 +224,8 @@ use crate::*;
 
         assert_eq!(compiled, parsed);
         assert_eq!(compiled, typed);
-        assert_eq!(core::mem::size_of::<ColdInteractivity>(), 40);
-        assert!(core::mem::size_of::<ColdInteractivity>() <= 40);
+        assert_eq!(core::mem::size_of::<crate::ir::ColdInteractivity>(), 40);
+        assert!(core::mem::size_of::<crate::ir::ColdInteractivity>() <= 40);
 
         let css = compiled.to_inline_css();
         for expected in [

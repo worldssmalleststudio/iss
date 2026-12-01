@@ -26,30 +26,30 @@
 //! multi-child CSS flex/grid/list containers, and `.tw(...)` directly on native Iced widgets.
 
 use iced::alignment;
-use iced::border::{Border, Radius};
 use iced::font::Font;
 use iced::widget::{
     button, checkbox, container, image as iced_widget_image, scrollable, svg as iced_svg, text,
     text_input, Button, Checkbox, Column, Container, Row, Scrollable, Space, Stack, Svg, Text,
     TextInput,
 };
-use iced::{Background, Color, ContentFit, Element, Length, Shadow};
+use iced::{ContentFit, Element, Length};
 
 use iss_core::*;
 
-use crate::decorators::{corners_to_radius, current_child_clamp_radius, current_z_pass};
-use crate::interactivity::ScrollbarStyleSnapshot;
+use crate::interactivity::{
+    apply_checkbox_style, apply_scrollable_style, strip_scroll_overflow_for_outer,
+};
 use crate::layout_m5::IssHidden;
 use crate::selector_ctx::IssNodeState;
 use crate::typography::{
     resolve_fast_wrapping, resolve_horizontal_align, resolve_iced_font, IssText,
 };
-use crate::{to_iced_color, to_iced_line_height, to_iced_shadow, IntoIss};
+use crate::{to_iced_color, to_iced_line_height, IntoIss};
 use super::container::{
-    box_tw, box_tw_state, effective_padding, resolve_border_color, resolve_box_lengths,
+    apply_native_container_fast, box_tw, box_tw_state, effective_padding, resolve_box_lengths,
     wrap_in_styled_container_with_state,
 };
-use super::text_and_controls::InteractiveSnapshot;
+use super::text_and_controls::{apply_input_style, InteractiveSnapshot};
 
 /// Extension trait adding direct Tailwind CSS v4 `.tw(...)` styling to native Iced 0.13 widgets
 /// and [`Element`]s.
@@ -492,97 +492,12 @@ where
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    let (mut width, _, _) = resolve_box_lengths(style);
-    if style.effective_width().is_none() && style.field_sizing() == Some(FieldSizing::Content) {
-        width = Length::Shrink;
-    }
-
-    let mut pad = effective_padding(style);
-    if let Some(IssLength::Px(target_h)) = style.height() {
-        if style.pad_top().is_none() && style.pad_bottom().is_none() {
-            let font_sz = style.font_size().unwrap_or(16.0);
-            let line_h = match style.resolved_line_height() {
-                Some(LineHeight::Absolute(px)) => px,
-                Some(LineHeight::Relative(r)) => font_sz * r,
-                None => font_sz * 1.3,
-            };
-            let extra = ((target_h - line_h) / 2.0).max(0.0);
-            pad.top = extra;
-            pad.bottom = extra;
-        }
-    }
-
-    let mut styled = if style.has_selector_features()
-        || style.has_unresolved_dark()
-        || !state.is_empty()
-    {
-        let owned = style.clone().into_owned();
-        let closure_state = state.clone();
-        input.width(width).padding(pad).style(move |_theme: &Theme, status| {
-            let mut self_f = closure_state.flags();
-            match status {
-                text_input::Status::Hovered => {
-                    self_f = self_f
-                        .union(NodeStateFlags::HOVER)
-                        .union(NodeStateFlags::ENABLED);
-                }
-                text_input::Status::Focused => {
-                    self_f = self_f
-                        .union(NodeStateFlags::FOCUS)
-                        .union(NodeStateFlags::ENABLED);
-                }
-                text_input::Status::Disabled => self_f = self_f.union(NodeStateFlags::DISABLED),
-                text_input::Status::Active => {
-                    if !self_f.contains(NodeStateFlags::DISABLED) {
-                        self_f = self_f.union(NodeStateFlags::ENABLED);
-                    }
-                }
-            }
-            let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
-                self_f,
-                closure_state.attrs(),
-                NodeStateFlags::NONE,
-                &[],
-                false,
-            );
-            let eff =
-                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
-            InteractiveSnapshot::from_style(&eff.as_style_ref()).input_style(status)
-        })
-    } else {
-        let snap = InteractiveSnapshot::from_style(style);
-        input
-            .width(width)
-            .padding(pad)
-            .style(move |_theme: &Theme, status| snap.input_style(status))
-    };
-
-    if let Some(sz) = style.font_size() {
-        styled = styled.size(sz);
-    }
-    if let Some(lh) = style.resolved_line_height() {
-        styled = styled.line_height(to_iced_line_height(lh));
-    }
-    if state.flags().contains(NodeStateFlags::PLACEHOLDER_SHOWN)
-        && style.has_pseudo_element(PseudoElement::Placeholder)
-    {
-        if let Some(ps) =
-            style.resolve_pseudo_style(PseudoElement::Placeholder, &SelectorEvalContext::new())
-        {
-            if let Some(pfont) = resolve_iced_font(&ps.as_style_ref()) {
-                styled = styled.font(pfont);
-            } else if let Some(font) = resolve_iced_font(style) {
-                styled = styled.font(font);
-            }
-        } else if let Some(font) = resolve_iced_font(style) {
-            styled = styled.font(font);
-        }
-    } else if let Some(font) = resolve_iced_font(style) {
-        styled = styled.font(font);
-    }
-    if let Some(align) = style.text_align() {
-        styled = styled.align_x(resolve_horizontal_align(Some(align)));
-    }
+    let styled = apply_input_style(
+        input,
+        style,
+        &state,
+        state.flags().contains(NodeStateFlags::PLACEHOLDER_SHOWN),
+    );
 
     if control_needs_outer_wrapper(style, &state) {
         let outer = strip_control_surface_for_outer(style);
@@ -647,188 +562,7 @@ where
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    let accent = match style.accent_color() {
-        Some(AccentColor::Color(c)) => to_iced_color(c),
-        _ => Color::from_rgba8(59, 130, 246, 1.0),
-    };
-    let hover_accent = match style.hover_state().accent_color {
-        Some(AccentColor::Color(c)) => Some(to_iced_color(c)),
-        _ => None,
-    };
-    let is_dark_scheme = matches!(
-        style.color_scheme(),
-        Some(ColorScheme::Dark | ColorScheme::OnlyDark)
-    );
-    let is_appearance_none = style.appearance() == Some(Appearance::None);
-    let unchecked_bg = style.bg().map(to_iced_color).unwrap_or_else(|| {
-        if is_appearance_none {
-            Color::TRANSPARENT
-        } else if is_dark_scheme {
-            to_iced_color(IssColor::hex(0x18181b))
-        } else {
-            Color::WHITE
-        }
-    });
-    let border_color = style.border_color().map(to_iced_color).unwrap_or_else(|| {
-        if is_dark_scheme {
-            to_iced_color(IssColor::hex(0x52525b))
-        } else {
-            to_iced_color(DEFAULT_BORDER_COLOR)
-        }
-    });
-    let bw = style.uniform_border_width().unwrap_or(1.5);
-    let radius = if style.has_border_radius() {
-        corners_to_radius(style.resolved_border_radius())
-    } else {
-        Radius::from(4.0)
-    };
-    let text_color = style.text_color().map(to_iced_color);
-    let size = match style.effective_width() {
-        Some(IssLength::Px(px)) if px > 0.0 => px,
-        _ => 16.0,
-    };
-
-    let mut styled = if style.has_selector_features()
-        || style.has_unresolved_dark()
-        || !state.is_empty()
-    {
-        let owned = style.clone().into_owned();
-        let closure_state = state.clone();
-        cb.size(size)
-            .text_shaping(text::Shaping::Advanced)
-            .style(move |_theme: &Theme, status| {
-                let (checked, hovered, disabled) = match status {
-                    checkbox::Status::Active { is_checked } => (is_checked, false, false),
-                    checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
-                    checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
-                };
-                let mut self_f = closure_state.flags();
-                if checked {
-                    self_f = self_f.union(NodeStateFlags::CHECKED);
-                }
-                if hovered {
-                    self_f = self_f.union(NodeStateFlags::HOVER);
-                }
-                if disabled {
-                    self_f = self_f.union(NodeStateFlags::DISABLED);
-                } else if !self_f.contains(NodeStateFlags::DISABLED) {
-                    self_f = self_f.union(NodeStateFlags::ENABLED);
-                }
-                let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
-                    self_f,
-                    closure_state.attrs(),
-                    NodeStateFlags::NONE,
-                    &[],
-                    false,
-                );
-                let eff = crate::selector_ctx::resolve_cascaded_style(
-                    &owned,
-                    &ctx,
-                    &desc_ops,
-                    &direct_ops,
-                );
-                let er = eff.as_style_ref();
-                let eff_accent = match er.accent_color() {
-                    Some(AccentColor::Color(c)) => to_iced_color(c),
-                    _ => {
-                        if hovered {
-                            hover_accent.unwrap_or(accent)
-                        } else {
-                            accent
-                        }
-                    }
-                };
-                let eff_bg = er.resolved_bg(None).map(to_iced_color);
-                let bg = if checked {
-                    let base = eff_bg.unwrap_or(eff_accent);
-                    if disabled {
-                        Color { a: base.a * 0.5, ..base }
-                    } else {
-                        base
-                    }
-                } else {
-                    eff_bg.unwrap_or(unchecked_bg)
-                };
-                let bcol = er
-                    .resolved_border_color(None)
-                    .map(to_iced_color)
-                    .unwrap_or_else(|| if checked { eff_accent } else { border_color });
-                let eff_bw = er.uniform_border_width().unwrap_or(bw);
-                let eff_rad = if er.has_border_radius() {
-                    corners_to_radius(er.resolved_border_radius())
-                } else {
-                    radius
-                };
-                let eff_tc = er.resolved_text_color(None).map(to_iced_color).or(text_color);
-                checkbox::Style {
-                    background: Background::Color(bg),
-                    icon_color: Color::WHITE,
-                    border: Border {
-                        radius: eff_rad,
-                        width: eff_bw,
-                        color: bcol,
-                    },
-                    text_color: eff_tc,
-                }
-            })
-    } else {
-        cb.size(size)
-            .text_shaping(text::Shaping::Advanced)
-            .style(move |_theme: &Theme, status| {
-                let (checked, hovered, disabled) = match status {
-                    checkbox::Status::Active { is_checked } => (is_checked, false, false),
-                    checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
-                    checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
-                };
-                let eff_accent = if hovered {
-                    hover_accent.unwrap_or(accent)
-                } else {
-                    accent
-                };
-                let bg = if checked {
-                    if disabled {
-                        Color {
-                            a: eff_accent.a * 0.5,
-                            ..eff_accent
-                        }
-                    } else {
-                        eff_accent
-                    }
-                } else {
-                    unchecked_bg
-                };
-                let bcol = if checked { eff_accent } else { border_color };
-                checkbox::Style {
-                    background: Background::Color(bg),
-                    icon_color: Color::WHITE,
-                    border: Border {
-                        radius,
-                        width: bw,
-                        color: bcol,
-                    },
-                    text_color,
-                }
-            })
-    };
-
-    if let Some(sz) = style.font_size() {
-        styled = styled.text_size(sz);
-    }
-    if let Some(lh) = style.resolved_line_height() {
-        let iced_lh = match (lh, style.font_size()) {
-            (LineHeight::Relative(r), Some(sz)) => {
-                text::LineHeight::Absolute(iced::Pixels((sz * r).round()))
-            }
-            _ => to_iced_line_height(lh),
-        };
-        styled = styled.text_line_height(iced_lh);
-    }
-    if let Some(font) = resolve_iced_font(style) {
-        styled = styled.font(font);
-    }
-    if let Some(gap) = style.gap_x() {
-        styled = styled.spacing(gap);
-    }
+    let styled = apply_checkbox_style(cb, style, &state);
 
     if control_needs_outer_wrapper(style, &state) || style.has_padding() {
         let mut outer = strip_control_surface_for_outer(style);
@@ -881,7 +615,7 @@ where
 /// Applies ISS styling directly onto a native `iced::widget::Container` (zero extra wrapper on
 /// `FeatureFlags::NONE`, full `IssBox`/`IssSelectorBox` fallback when advanced features are used).
 fn style_native_container<'a, Message, Theme, Renderer>(
-    mut c: Container<'a, Message, Theme, Renderer>,
+    c: Container<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
     state: IssNodeState,
 ) -> Element<'a, Message, Theme, Renderer>
@@ -923,69 +657,7 @@ where
         && eff_features.is_none()
         && !has_hover
     {
-        let (width, height, _) = resolve_box_lengths(style);
-        let max_width = match style.effective_max_width() {
-            Some(IssLength::Px(mw)) => mw,
-            Some(IssLength::Ch(ch)) => ch * 8.0,
-            _ => f32::INFINITY,
-        };
-        c = c
-            .padding(effective_padding(style))
-            .width(width)
-            .height(height);
-        if max_width.is_finite() {
-            c = c.max_width(max_width);
-        }
-        if let Some(ax) = align_x {
-            c = c.align_x(ax);
-        }
-        if let Some(ay) = align_y {
-            c = c.align_y(ay);
-        }
-        let bg = style.resolved_bg(None).map(to_iced_color);
-        let bw = style.uniform_border_width().unwrap_or(0.0);
-        let border_color = if bw > 0.0 {
-            resolve_border_color(style)
-        } else {
-            Color::TRANSPARENT
-        };
-        let shadow = match style.shadow() {
-            Some(sh) => to_iced_shadow(sh, style.opacity()),
-            None => Shadow::default(),
-        };
-        let text_color = style.resolved_text_color(None).map(to_iced_color);
-        let has_visual = bg.is_some()
-            || (bw > 0.0 && border_color.a > 0.0)
-            || shadow.color.a > 0.0
-            || text_color.is_some();
-        if has_visual {
-            let border_radius = style.resolved_border_radius();
-            c = c.style(move |_theme: &Theme| {
-                if current_z_pass().is_some_and(|z| z != 0) {
-                    return container::Style::default();
-                }
-                let eff_r = match current_child_clamp_radius() {
-                    Some(clamped) => [
-                        border_radius[0].max(clamped[0]),
-                        border_radius[1].max(clamped[1]),
-                        border_radius[2].max(clamped[2]),
-                        border_radius[3].max(clamped[3]),
-                    ],
-                    None => border_radius,
-                };
-                container::Style {
-                    text_color,
-                    background: bg.map(Background::Color),
-                    border: Border {
-                        color: border_color,
-                        width: bw,
-                        radius: corners_to_radius(eff_r),
-                    },
-                    shadow,
-                }
-            });
-        }
-        return c.into();
+        return apply_native_container_fast(c, style, align_x, align_y, false, false);
     }
     wrap_in_styled_container_with_state(
         c.into(),
@@ -1027,7 +699,7 @@ where
 
 /// Applies scrollbar + container ISS styling directly onto a native `iced::widget::Scrollable`.
 fn style_native_scrollable<'a, Message, Theme, Renderer>(
-    mut scroller: Scrollable<'a, Message, Theme, Renderer>,
+    scroller: Scrollable<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
     state: IssNodeState,
 ) -> Element<'a, Message, Theme, Renderer>
@@ -1043,27 +715,7 @@ where
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    let sb_snap = ScrollbarStyleSnapshot::from_style(style);
-    if sb_snap.has_custom_styling
-        || matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll))
-        || matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll))
-    {
-        let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll));
-        let scroll_y = matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll))
-            || !scroll_x;
-        let bar = sb_snap.scrollbar();
-        let dir = match (scroll_x, scroll_y) {
-            (true, true) => scrollable::Direction::Both {
-                vertical: bar,
-                horizontal: bar,
-            },
-            (true, false) => scrollable::Direction::Horizontal(bar),
-            _ => scrollable::Direction::Vertical(bar),
-        };
-        scroller = scroller
-            .direction(dir)
-            .style(move |_theme: &Theme, status| sb_snap.to_iced_style(status));
-    }
+    let mut scroller = apply_scrollable_style(scroller, style, false);
 
     let needs_outer = !state.is_empty()
         || style.has_selector_features()
@@ -1079,10 +731,7 @@ where
             & !FeatureFlags::HAS_INTERACTIVITY.0)
             != 0;
     if needs_outer {
-        let mut outer = style.clone().into_owned();
-        outer.hot.flags.set_overflow_x(Some(Overflow::Hidden));
-        outer.hot.flags.set_overflow_y(Some(Overflow::Hidden));
-        outer.recompute_features();
+        let outer = strip_scroll_overflow_for_outer(style, false);
         let (w, h, _) = resolve_box_lengths(style);
         if !matches!(w, Length::Shrink) {
             scroller = scroller.width(Length::Fill);

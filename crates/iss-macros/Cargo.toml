@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
 description = "Compile-time Tailwind CSS v4 `tw!()` proc-macro for ISS"
+keywords = ["iced", "tailwind", "proc-macro", "css", "gui"]
+categories = ["gui", "development-tools::procedural-macro-helpers"]
 
 [lib]
 proc-macro = true
 
 [dependencies]
-iss-core = { path = "../iss-core" }
+iss-core = { version = "0.1.0", path = "../iss-core" }

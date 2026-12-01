@@ -729,21 +729,14 @@ impl IssTheme {
     }
 }
 
+use crate::css::fmt_num;
+
 fn normalize_var_name(prefix: &str, name: &str) -> String {
     let trimmed = name.trim();
     if trimmed.starts_with("--") {
         trimmed.to_owned()
     } else {
         format!("{prefix}{trimmed}")
-    }
-}
-
-fn fmt_num(v: f32) -> String {
-    if (v - v.round()).abs() < 1e-4 {
-        format!("{}", v.round() as i32)
-    } else {
-        let s = format!("{v:.4}");
-        s.trim_end_matches('0').trim_end_matches('.').to_owned()
     }
 }
 

@@ -1,6 +1,5 @@
 //! Backgrounds, gradients, borders, outlines, rings, dividers, shadows, and mask utility parsers.
 
-use super::layout::{parse_order, parse_signed_grid_line};
 use super::typography::decode_tailwind_arbitrary_str;
 use crate::color::{parse_alpha_modifier_value, parse_arbitrary_color, parse_color_token, IssColor};
 use crate::style::*;
@@ -14,36 +13,6 @@ pub(super) fn try_apply_signed_effects_and_bg_prefix<T: StyleSink>(
     neg_offset: bool,
     raw_token: &str,
 ) -> Result<bool, ParseError> {
-    let _ = token;
-    if let Some(rest) = pos_tok.strip_prefix("order-") {
-        let ord = parse_order(rest, neg_offset).ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_order(ord);
-        return Ok(true);
-    }
-    if let Some(rest) = pos_tok.strip_prefix("col-start-") {
-        let line = parse_signed_grid_line(rest, neg_offset)
-            .ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_grid_col(Some(line), None);
-        return Ok(true);
-    }
-    if let Some(rest) = pos_tok.strip_prefix("col-end-") {
-        let line = parse_signed_grid_line(rest, neg_offset)
-            .ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_grid_col(None, Some(line));
-        return Ok(true);
-    }
-    if let Some(rest) = pos_tok.strip_prefix("row-start-") {
-        let line = parse_signed_grid_line(rest, neg_offset)
-            .ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_grid_row(Some(line), None);
-        return Ok(true);
-    }
-    if let Some(rest) = pos_tok.strip_prefix("row-end-") {
-        let line = parse_signed_grid_line(rest, neg_offset)
-            .ok_or_else(|| ParseError::unknown(raw_token))?;
-        style.set_grid_row(None, Some(line));
-        return Ok(true);
-    }
     // Section 8 prefix-order-sensitive utilities BEFORE positioning `inset-*`:
     if !neg_offset {
         if let Some(rest) = token.strip_prefix("inset-shadow-") {

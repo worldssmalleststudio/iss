@@ -122,7 +122,7 @@ fn box_inset_rect(
 /// for every pixel of `out_w x out_h` corresponding to `(origin_x, origin_y)` in page coordinates.
 #[cfg(feature = "tiny-skia")]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn eval_mask_field(
+pub(crate) fn eval_mask_field(
     effects: &ColdEffects,
     bounds: Rectangle,
     border_widths: [f32; 4],

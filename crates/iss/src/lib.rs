@@ -15,7 +15,6 @@
 //! 2. **Typed Rust builder surface** (`iss::typed::*` and `iss::short::*` for full autocomplete):
 //! ```
 //! use iss::typed::*;
-//! use iss::tw;
 //!
 //! let typed = IssStyle::new()
 //!     .p(4)
@@ -100,40 +99,52 @@ pub use crate::typography::{
 };
 #[doc(hidden)]
 pub use iss_core as __private_core;
+
+/// Low-level compiled style IR slabs, codegen storage primitives, and CSS parity emitter helpers.
+///
+/// Most application code only needs top-level `iss::*`, [`typed`], or [`short`]. This module
+/// keeps internal layout/storage types accessible for benchmarks, tooling, and parity harnesses
+/// without cluttering the crate root.
+pub mod ir {
+    pub use iss_core::{
+        compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
+        format_selector_css, format_selector_css_with_theme_mode, ColdBackground,
+        ColdBorderOutline, ColdEffects, ColdFilters, ColdFull, ColdGrid, ColdInteractivity,
+        ColdLayout, ColdMotionSvg, ColdStorage, ColdTextStrings, ColdTransforms, ColdTypoStorage,
+        ColdTypoWithStrings, ColdTypography, CompactGridTrack, CompactShadow, CompiledStyle,
+        ExtendedVariantEntry, HotStyle, InlineStr, OwnedExtendedVariants, StaticCold,
+        StaticExtendedVariants, StaticTypo, StyleFlags, StyleOp, TextStrSlot, VariantEntry,
+        VariantStorage, DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
+    };
+}
+
 pub use iss_core::{
-    compute_features, compute_features_all, compute_features_full, escape_css_class_ident,
-    format_selector_css, format_selector_css_with_theme_mode, palette, parse_classes, AccentColor,
-    AlignContent, AlignItems, AlignSelf, AnPlusB, AnimationPreset, Appearance, AspectRatio,
-    AttrKind, AttrTarget, BackfaceVisibility, BgAttachment, BgBlendMode, BgClip, BgColorKeyword,
-    BgCoord, BgImageKind, BgOrigin, BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset,
-    BorderCollapse, BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge,
-    BreakInside, Breakpoint, CaptionSide, CaretColor, ChildPosition, Clear, ColdBackground,
-    ColdBorderOutline, ColdEffects, ColdFilters, ColdFull, ColdGrid, ColdInteractivity, ColdLayout,
-    ColdMotionSvg, ColdStorage, ColdTextStrings, ColdTransforms, ColdTypoStorage,
-    ColdTypoWithStrings, ColdTypography, ColorScheme, Columns, CompactGridTrack, CompactShadow,
-    CompiledStyle, ContainerBreakpoint, ContainerType, ContentValue, Cursor, DecorationColor,
-    Display, DropShadowPreset, ExtendedVariantEntry, FeatureFlags, FieldSizing, FlexDirection,
-    FlexWrap, Float, FontFamily, FontSmoothing, FontStretch, FontStyle, FontVariantNumeric,
-    FontWeight, ForcedColorAdjust, GradientDirection, GradientInterp, GridAutoFlow, GridLine,
-    GridTemplate, GridTrack, GridTrackBound, HotStyle, Hyphens, InlineStr, InsetShadowPreset,
-    IntoThemeEase, Isolation, IssColor, IssContrast, IssDirection, IssLength, IssOffset, IssStyle,
-    IssTheme, IssThemeMode, JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp,
-    LineHeight, ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite,
-    MaskMode, MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr,
-    NodeStateFlags, ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow,
-    OverflowWrap, OverscrollBehavior, OwnedExtendedVariants, ParseError, PointerEvents, Position,
-    PseudoElement, Px, RadialExtent, RadialShape, Resize, ResolvedStyle, ScrollBehavior,
-    ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart,
-    ScrollbarGutter, ScrollbarWidth, SelectorAtom, SelectorChain, SelectorEvalContext,
-    SelectorMarkers, ShadowColor, ShadowPreset, SimpleState, StateStyle, StaticCold,
-    StaticExtendedVariants, StaticTypo, StepPosition, StyleFlags, StyleOp, StyleRef, SvgPaint,
-    TableLayout, TextAlign, TextColorKeyword, TextDecorationLine, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextShadowPreset, TextStrSlot, TextTransform,
-    TextUnderlineOffset, TextWrap, ThemeValue, ThemeVarBinding, ThemeVarTarget, TouchAction,
-    TransformStyle, TransitionBehavior, TransitionProperty, TransitionTiming, TwStyle, TwUnit,
-    UserSelect, VariantBuilder, VariantEntry, VariantKey, VariantStorage, VerticalAlign,
+    palette, parse_classes, AccentColor, AlignContent, AlignItems, AlignSelf, AnPlusB,
+    AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget, BackfaceVisibility,
+    BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
+    BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
+    BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
+    Breakpoint, CaptionSide, CaretColor, ChildPosition, Clear, ColorScheme, Columns,
+    ContainerBreakpoint, ContainerType, ContentValue, Cursor, DecorationColor, Display,
+    DropShadowPreset, FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily,
+    FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust,
+    GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
+    GridTrackBound, Hyphens, InsetShadowPreset, IntoThemeEase, Isolation, IssColor, IssContrast,
+    IssDirection, IssLength, IssOffset, IssStyle, IssTheme, IssThemeMode, JustifyContent,
+    JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage,
+    ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat,
+    MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr, NodeStateFlags, ObjectFit,
+    ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
+    ParseError, PointerEvents, Position, PseudoElement, Px, RadialExtent, RadialShape, Resize,
+    ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness,
+    ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, SelectorAtom,
+    SelectorChain, SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset, SimpleState,
+    StateStyle, StepPosition, StyleRef, SvgPaint, TableLayout, TextAlign, TextColorKeyword,
+    TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
+    TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, ThemeValue, ThemeVarBinding,
+    ThemeVarTarget, TouchAction, TransformStyle, TransitionBehavior, TransitionProperty,
+    TransitionTiming, TwStyle, TwUnit, UserSelect, VariantBuilder, VariantKey, VerticalAlign,
     ViewportResolveCtx, Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
-    DEFAULT_BORDER_COLOR, DEFAULT_RING_COLOR, MAX_GRID_TRACKS,
 };
 pub use iss_macros::tw;
 
@@ -229,12 +240,19 @@ pub mod typed;
 mod widgets;
 
 pub use widgets::{
-    box_tw, box_tw_force_iss_box, box_tw_state, button_tw, col_tw, col_tw_force_iss_box,
-    col_tw_state, columns_tw, flex_tw, flex_tw_state, flow_tw, grid_tw, grid_tw_state, image_tw,
-    inline_box_tw, input_tw, list_item_tw, list_tw, row_tw, row_tw_force_iss_box, row_tw_state,
-    stack_tw, text_tw, text_tw_force_extended, text_tw_state, TwExt,
+    box_tw, box_tw_state, button_tw, col_tw, col_tw_state, columns_tw, flex_tw, flex_tw_state,
+    flow_tw, grid_tw, grid_tw_state, image_tw, inline_box_tw, input_tw, list_item_tw, list_tw,
+    row_tw, row_tw_state, stack_tw, text_tw, text_tw_state, TwExt,
 };
 pub(crate) use widgets::wrap_in_styled_container;
+
+/// Internal differential-testing hooks for `iss-parity` (not part of the public API).
+#[doc(hidden)]
+pub mod __testing {
+    pub use crate::widgets::{
+        box_tw_force_iss_box, col_tw_force_iss_box, row_tw_force_iss_box, text_tw_force_extended,
+    };
+}
 
 
 

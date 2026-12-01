@@ -11,7 +11,7 @@ use iced::{mouse, Background, Color, Element, Length, Pixels, Point, Rectangle, 
 
 use iss_core::{ListStylePosition, ListStyleType};
 
-use super::extended::measure_str_plain;
+use super::wrap::measure_str_plain;
 use super::ListInsideIndentGuard;
 
 /// in both `list-outside` and `list-inside` positions matching Chromium.

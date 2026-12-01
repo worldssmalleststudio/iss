@@ -138,11 +138,11 @@ impl EffectsScratch {
 }
 
 #[inline]
-pub(super) fn f32_q(v: f32) -> u32 {
+pub(crate) fn f32_q(v: f32) -> u32 {
     (v * 16.0).round().to_bits()
 }
 
-pub(super) fn fnv1a_u64(hash: &mut u64, bytes: &[u8]) {
+pub(crate) fn fnv1a_u64(hash: &mut u64, bytes: &[u8]) {
     for &b in bytes {
         *hash ^= u64::from(b);
         *hash = hash.wrapping_mul(0x1000_0000_01b3);

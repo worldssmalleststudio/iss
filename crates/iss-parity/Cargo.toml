@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+publish = false
 description = "1:1 HTML (headless Chromium) vs Iced (tiny-skia) pixel parity harness for ISS"
 
 [dependencies]

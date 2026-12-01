@@ -4,7 +4,11 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
 description = "ISS (Iced Style Sheet): One canonical Tailwind CSS v4 styling engine for Iced 0.13"
+keywords = ["iced", "tailwind", "css", "ui", "gui"]
+categories = ["gui", "rendering"]
 
 [features]
 default = ["wgpu", "tiny-skia"]
@@ -12,8 +16,8 @@ wgpu = ["iced/wgpu"]
 tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:iced_graphics", "dep:tiny-skia"]
 
 [dependencies]
-iss-core = { path = "../iss-core" }
-iss-macros = { path = "../iss-macros" }
+iss-core = { version = "0.1.0", path = "../iss-core" }
+iss-macros = { version = "0.1.0", path = "../iss-macros" }
 iced = { version = "0.13", default-features = false, features = ["advanced", "image-without-codecs", "svg"] }
 iced_tiny_skia = { version = "0.13", default-features = false, features = ["image", "svg"], optional = true }
 iced_graphics = { version = "0.13", optional = true }

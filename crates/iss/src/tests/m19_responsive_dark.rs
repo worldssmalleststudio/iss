@@ -10,11 +10,8 @@ use iced::Theme;
 
 use crate::typed::*;
 #[cfg(feature = "tiny-skia")]
-use crate::{box_tw, box_tw_state, dark_scope, flex_tw, grid_tw, light_scope, theme_scope, IssNodeState};
-use crate::{
-    text_tw, tw, with_container_width, with_theme_scope, ContainerQueryStack, IssText,
-    IssThemeMode, IssViewport,
-};
+use crate::theme_scope;
+use crate::ContainerQueryStack;
 
 #[cfg(feature = "tiny-skia")]
 type TestElem = Element<'static, (), Theme, iced_tiny_skia::Renderer>;

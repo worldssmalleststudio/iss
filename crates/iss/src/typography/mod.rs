@@ -3,6 +3,7 @@
 mod decorations;
 mod extended;
 mod list;
+mod wrap;
 
 pub use decorations::IssText;
 pub use list::IssList;

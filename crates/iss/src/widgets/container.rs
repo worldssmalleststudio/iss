@@ -500,6 +500,114 @@ where
     c.into()
 }
 
+/// Shared native Iced `Container` fast path used by both `wrap_in_styled_container_with_state`
+/// and `Container::tw(...)`. Preserves `current_z_pass()`, `is_suppressing_native_child_surface()`,
+/// and `current_child_clamp_radius()`.
+#[inline]
+pub(crate) fn apply_native_container_fast<'a, Message, Theme, Renderer>(
+    mut c: Container<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    align_x: Option<alignment::Horizontal>,
+    align_y: Option<alignment::Vertical>,
+    content_is_layout_delegate: bool,
+    allow_surface_hint: bool,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let (width, height, _) = resolve_box_lengths(style);
+    let max_width = match style.effective_max_width() {
+        Some(IssLength::Px(mw)) => mw,
+        Some(IssLength::Ch(ch)) => ch * 8.0,
+        _ => f32::INFINITY,
+    };
+    c = c
+        .padding(effective_padding(style))
+        .width(width)
+        .height(height);
+    if max_width.is_finite() {
+        c = c.max_width(max_width);
+    }
+    if let Some(ax) = align_x {
+        c = c.align_x(ax);
+    }
+    if let Some(ay) = align_y {
+        c = c.align_y(ay);
+    }
+    let bg_iss = style.resolved_bg(None);
+    let bg = bg_iss.map(to_iced_color);
+    let bw_opt = style.uniform_border_width();
+    let bw = bw_opt.unwrap_or(0.0);
+    let border_color = if bw > 0.0 {
+        resolve_border_color(style)
+    } else {
+        Color::TRANSPARENT
+    };
+    let shadow = match style.shadow() {
+        Some(sh) => to_iced_shadow(sh, style.opacity()),
+        None => Shadow::default(),
+    };
+    let tc_iss = style.resolved_text_color(None);
+    let text_color = tc_iss.map(to_iced_color);
+    let has_visual = bg.is_some()
+        || (bw > 0.0 && border_color.a > 0.0)
+        || shadow.color.a > 0.0
+        || text_color.is_some();
+    if has_visual {
+        let border_radius = style.resolved_border_radius();
+        c = c.style(move |_theme: &Theme| {
+            if current_z_pass().is_some_and(|z| z != 0) {
+                return container::Style::default();
+            }
+            if crate::selector_ctx::is_suppressing_native_child_surface() {
+                return container::Style {
+                    text_color,
+                    ..container::Style::default()
+                };
+            }
+            let eff_r = match current_child_clamp_radius() {
+                Some(clamped) => [
+                    border_radius[0].max(clamped[0]),
+                    border_radius[1].max(clamped[1]),
+                    border_radius[2].max(clamped[2]),
+                    border_radius[3].max(clamped[3]),
+                ],
+                None => border_radius,
+            };
+            container::Style {
+                text_color,
+                background: bg.map(Background::Color),
+                border: Border {
+                    color: border_color,
+                    width: bw,
+                    radius: corners_to_radius(eff_r),
+                },
+                shadow,
+            }
+        });
+    }
+    // Zero-overhead M16 native `Container` fast path: only attach a compact `IssNativeContainer`
+    // surface hint for unpadded / auto-sized leaf boxes (e.g. `box_tw(txt, tw!("bg-sky-600"))`)
+    // that could be wrapped by a parent Tailwind v4 `*:*` direct-child host. Fully padded or
+    // explicitly sized boxes return raw `Container` with zero wrapper overhead.
+    if allow_surface_hint && !content_is_layout_delegate && has_visual {
+        let hot = style.hot();
+        let mut pad_mask = 0u8;
+        if hot.pad[0].is_some() { pad_mask |= 1; }
+        if hot.pad[1].is_some() { pad_mask |= 2; }
+        if hot.pad[2].is_some() { pad_mask |= 4; }
+        if hot.pad[3].is_some() { pad_mask |= 8; }
+        let fully_self_sized = hot.width.is_some() && hot.height.is_some();
+        if pad_mask != 0b1111 && !fully_self_sized {
+            return wrap_native_with_hint(c, style, bg_iss, bw_opt, tc_iss, pad_mask);
+        }
+    }
+    c.into()
+}
+
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wrap_in_styled_container_with_state<'a, Message, Theme, Renderer>(
@@ -603,88 +711,14 @@ where
     };
 
     if !force_iss_box && !skip_user_padding && eff_features.is_none() && hover_state.is_none() {
-        let (width, height, _) = resolve_box_lengths(style);
-        let max_width = match style.effective_max_width() {
-            Some(IssLength::Px(mw)) => mw,
-            Some(IssLength::Ch(c)) => c * 8.0,
-            _ => f32::INFINITY,
-        };
-        let mut c = Container::new(content)
-            .padding(effective_padding(style))
-            .width(width)
-            .height(height);
-        if max_width.is_finite() {
-            c = c.max_width(max_width);
-        }
-        let bg_iss = style.resolved_bg(None);
-        let bg = bg_iss.map(to_iced_color);
-        let bw_opt = style.uniform_border_width();
-        let bw = bw_opt.unwrap_or(0.0);
-        let border_color = if bw > 0.0 {
-            resolve_border_color(style)
-        } else {
-            Color::TRANSPARENT
-        };
-        let shadow = match style.shadow() {
-            Some(sh) => to_iced_shadow(sh, style.opacity()),
-            None => Shadow::default(),
-        };
-        let tc_iss = style.resolved_text_color(None);
-        let text_color = tc_iss.map(to_iced_color);
-        let has_visual = bg.is_some()
-            || (bw > 0.0 && border_color.a > 0.0)
-            || shadow.color.a > 0.0
-            || text_color.is_some();
-        if has_visual {
-            let border_radius = style.resolved_border_radius();
-            c = c.style(move |_theme: &Theme| {
-                if current_z_pass().is_some_and(|z| z != 0) {
-                    return container::Style::default();
-                }
-                if crate::selector_ctx::is_suppressing_native_child_surface() {
-                    return container::Style {
-                        text_color,
-                        ..container::Style::default()
-                    };
-                }
-                let eff_r = match current_child_clamp_radius() {
-                    Some(clamped) => [
-                        border_radius[0].max(clamped[0]),
-                        border_radius[1].max(clamped[1]),
-                        border_radius[2].max(clamped[2]),
-                        border_radius[3].max(clamped[3]),
-                    ],
-                    None => border_radius,
-                };
-                container::Style {
-                    text_color,
-                    background: bg.map(Background::Color),
-                    border: Border {
-                        color: border_color,
-                        width: bw,
-                        radius: corners_to_radius(eff_r),
-                    },
-                    shadow,
-                }
-            });
-        }
-        // Zero-overhead M16 native `Container` fast path: only attach a compact `IssNativeContainer`
-        // surface hint for unpadded / auto-sized leaf boxes (e.g. `box_tw(txt, tw!("bg-sky-600"))`)
-        // that could be wrapped by a parent Tailwind v4 `*:*` direct-child host. Fully padded or
-        // explicitly sized boxes return raw `Container` with zero wrapper overhead.
-        if !content_is_layout_delegate && has_visual {
-            let hot = style.hot();
-            let mut pad_mask = 0u8;
-            if hot.pad[0].is_some() { pad_mask |= 1; }
-            if hot.pad[1].is_some() { pad_mask |= 2; }
-            if hot.pad[2].is_some() { pad_mask |= 4; }
-            if hot.pad[3].is_some() { pad_mask |= 8; }
-            let fully_self_sized = hot.width.is_some() && hot.height.is_some();
-            if pad_mask != 0b1111 && !fully_self_sized {
-                return wrap_native_with_hint(c, style, bg_iss, bw_opt, tc_iss, pad_mask);
-            }
-        }
-        return c.into();
+        return apply_native_container_fast(
+            Container::new(content),
+            style,
+            None,
+            None,
+            content_is_layout_delegate,
+            true,
+        );
     }
 
     wrap_in_iss_box(

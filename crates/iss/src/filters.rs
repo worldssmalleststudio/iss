@@ -34,9 +34,7 @@ struct FiltersScratch {
     alpha_buf: Vec<f32>,
     alpha_tmp: Vec<f32>,
     mask_field: Vec<f32>,
-    #[cfg(feature = "tiny-skia")]
     pm_bytes: Vec<u8>,
-    #[cfg(feature = "tiny-skia")]
     clip_mask_cache: Vec<tiny_skia::Mask>,
 }
 
@@ -797,7 +795,7 @@ where
 
             let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
             let mask_slice = if has_mask {
-                crate::effects::eval_mask_field_into(
+                crate::effects::eval_mask_field(
                     effects.expect("checked"),
                     bounds,
                     border_widths,

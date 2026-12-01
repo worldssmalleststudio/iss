@@ -427,7 +427,7 @@ use crate::*;
 
     #[test]
     fn milestone10_compile_time_macro_and_typed_builder_parity() {
-        assert!(core::mem::size_of::<ColdEffects>() <= 128);
+        assert!(core::mem::size_of::<crate::ir::ColdEffects>() <= 128);
         assert_eq!(core::mem::size_of::<TwStyle>(), 8);
 
         let typed_shadows = IssStyle::new()

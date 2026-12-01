@@ -8,38 +8,8 @@ use iss_core::{
     GradientDirection, GradientInterp, RadialExtent, RadialShape,
 };
 
+use crate::effects::rounded_rect_sdf;
 use super::color_interp::{build_stop_list, eval_stops};
-
-#[inline]
-fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, radii: [f32; 4]) -> f32 {
-    let half_w = w * 0.5;
-    let half_h = h * 0.5;
-    let max_r = half_w.min(half_h);
-    let qx = px - half_w;
-    let qy = py - half_h;
-
-    let r = if qx < 0.0 {
-        if qy < 0.0 {
-            radii[0]
-        } else {
-            radii[3]
-        }
-    } else if qy < 0.0 {
-        radii[1]
-    } else {
-        radii[2]
-    }
-    .min(max_r)
-    .max(0.0);
-
-    let bx = half_w - r;
-    let by = half_h - r;
-    let dx = qx.abs() - bx;
-    let dy = qy.abs() - by;
-    let out_d = (dx.max(0.0) * dx.max(0.0) + dy.max(0.0) * dy.max(0.0)).sqrt();
-    let in_d = dx.max(dy).min(0.0);
-    out_d + in_d - r
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rasterize_gradient_rgba(

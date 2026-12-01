@@ -18,6 +18,10 @@ use iss_core::{
 use crate::pseudo::{FirstPseudoConfig, InlinePseudoRun};
 use crate::to_iced_color;
 use super::decorations::draw_styled_line;
+use super::wrap::{
+    build_line_spans, compute_max_digit_width, measure_str_plain, measure_str_width,
+    truncate_line_with_ellipsis, wrap_paragraph, WrapConfig,
+};
 use super::{apply_text_transform, resolve_horizontal_align_dir};
 
 #[derive(Debug, Clone)]
@@ -136,357 +140,6 @@ pub(super) fn quick_hash(s: &str, cfg: &ExtendedConfig<'_>) -> u64 {
     h
 }
 
-pub(super) fn measure_str_plain<P: Paragraph<Font = Font>>(
-    s: &str,
-    font: Font,
-    size: f32,
-    line_height: adv_text::LineHeight,
-) -> (f32, P) {
-    let p = P::with_text(adv_text::Text {
-        content: s,
-        bounds: Size::new(f32::INFINITY, f32::INFINITY),
-        size: Pixels(size),
-        line_height,
-        font,
-        horizontal_alignment: alignment::Horizontal::Left,
-        vertical_alignment: alignment::Vertical::Top,
-        shaping: adv_text::Shaping::Advanced,
-        wrapping: adv_text::Wrapping::None,
-    });
-    let w = p.min_width();
-    (w, p)
-}
-
-fn measure_str_width<P: Paragraph<Font = Font>>(
-    s: &str,
-    font: Font,
-    size: f32,
-    line_height: adv_text::LineHeight,
-    tracking_px: f32,
-    tabular_nums: bool,
-    max_digit_w: f32,
-) -> f32 {
-    if s.is_empty() {
-        return 0.0;
-    }
-    if !tabular_nums && tracking_px.abs() < 1e-4 {
-        return measure_str_plain::<P>(s, font, size, line_height).0;
-    }
-    if tabular_nums {
-        let mut w = 0.0_f32;
-        let mut char_count = 0usize;
-        let mut run = String::new();
-        for ch in s.chars() {
-            char_count += 1;
-            if ch.is_ascii_digit() {
-                if !run.is_empty() {
-                    w += measure_str_plain::<P>(&run, font, size, line_height).0;
-                    run.clear();
-                }
-                w += max_digit_w;
-            } else {
-                run.push(ch);
-            }
-        }
-        if !run.is_empty() {
-            w += measure_str_plain::<P>(&run, font, size, line_height).0;
-        }
-        if tracking_px.abs() >= 1e-4 && char_count > 1 {
-            w += tracking_px * ((char_count - 1) as f32);
-        }
-        return w.max(0.0);
-    }
-    let base_w = measure_str_plain::<P>(s, font, size, line_height).0;
-    let n = s.chars().count();
-    if n > 1 {
-        (base_w + tracking_px * ((n - 1) as f32)).max(0.0)
-    } else {
-        base_w
-    }
-}
-
-fn compute_max_digit_width<P: Paragraph<Font = Font>>(
-    font: Font,
-    size: f32,
-    line_height: adv_text::LineHeight,
-) -> f32 {
-    let mut max_w = 0.0_f32;
-    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-    for d in digits {
-        let (w, _) = measure_str_plain::<P>(d, font, size, line_height);
-        if w > max_w {
-            max_w = w;
-        }
-    }
-    max_w
-}
-
-fn strip_soft_hyphens(s: &str) -> String {
-    if s.contains('\u{00AD}') {
-        s.replace('\u{00AD}', "")
-    } else {
-        s.to_owned()
-    }
-}
-
-/// Wraps a single explicit paragraph (no `\n`) into visual lines obeying `max_w`, `first_indent`,
-/// `word_break`, `overflow_wrap`, `hyphens`, `tracking`, and `tabular_nums`.
-#[allow(clippy::too_many_arguments)]
-fn wrap_paragraph<P: Paragraph<Font = Font>>(
-    raw: &str,
-    max_w: f32,
-    first_indent: f32,
-    allow_wrap: bool,
-    break_all: bool,
-    break_word: bool,
-    hyphens_manual: bool,
-    preserve_spaces: bool,
-    font: Font,
-    size: f32,
-    line_height: adv_text::LineHeight,
-    tracking_px: f32,
-    tabular_nums: bool,
-    max_digit_w: f32,
-) -> Vec<(String, f32, f32)> {
-    let measure = |s: &str| {
-        measure_str_width::<P>(s, font, size, line_height, tracking_px, tabular_nums, max_digit_w)
-    };
-
-    if !allow_wrap || !max_w.is_finite() {
-        let clean = strip_soft_hyphens(raw);
-        let w = measure(&clean);
-        return vec![(clean, w, first_indent)];
-    }
-
-    let mut out: Vec<(String, f32, f32)> = Vec::new();
-    let mut cur_line = String::new();
-    let mut line_idx = 0usize;
-
-    let avail_for = |idx: usize| -> f32 {
-        if idx == 0 {
-            (max_w - first_indent).max(1.0)
-        } else {
-            max_w.max(1.0)
-        }
-    };
-
-    if break_all {
-        let clean = strip_soft_hyphens(raw);
-        for ch in clean.chars() {
-            let mut candidate = cur_line.clone();
-            candidate.push(ch);
-            let avail = avail_for(line_idx);
-            if !cur_line.is_empty() && measure(&candidate) > avail + 0.25 {
-                let w = measure(&cur_line);
-                let ind = if line_idx == 0 { first_indent } else { 0.0 };
-                out.push((std::mem::take(&mut cur_line), w, ind));
-                line_idx += 1;
-                if ch != ' ' || preserve_spaces {
-                    cur_line.push(ch);
-                }
-            } else {
-                cur_line.push(ch);
-            }
-        }
-        let w = measure(&cur_line);
-        let ind = if line_idx == 0 { first_indent } else { 0.0 };
-        out.push((cur_line, w, ind));
-        return out;
-    }
-
-    // Tokenize into alternating word and space tokens.
-    let mut tokens: Vec<String> = Vec::new();
-    let mut buf = String::new();
-    let mut in_space = false;
-    for ch in raw.chars() {
-        let is_sp = ch == ' ';
-        if buf.is_empty() {
-            in_space = is_sp;
-            buf.push(ch);
-        } else if is_sp == in_space {
-            buf.push(ch);
-        } else {
-            tokens.push(std::mem::take(&mut buf));
-            in_space = is_sp;
-            buf.push(ch);
-        }
-    }
-    if !buf.is_empty() {
-        tokens.push(buf);
-    }
-    if tokens.is_empty() {
-        return vec![(String::new(), 0.0, first_indent)];
-    }
-
-    let mut i = 0usize;
-    while i < tokens.len() {
-        let tok = tokens[i].clone();
-        i += 1;
-        let is_sp = tok.starts_with(' ');
-        if is_sp && cur_line.is_empty() && !preserve_spaces {
-            continue;
-        }
-        let clean_tok = strip_soft_hyphens(&tok);
-        let mut candidate = cur_line.clone();
-        candidate.push_str(&clean_tok);
-        let avail = avail_for(line_idx);
-
-        if measure(&candidate) <= avail + 0.25 {
-            cur_line = candidate;
-            continue;
-        }
-
-        if is_sp {
-            if !preserve_spaces {
-                let trimmed = cur_line.trim_end_matches(' ').to_owned();
-                let w = measure(&trimmed);
-                let ind = if line_idx == 0 { first_indent } else { 0.0 };
-                out.push((trimmed, w, ind));
-                cur_line.clear();
-                line_idx += 1;
-                continue;
-            }
-            // In pre-wrap/break-spaces, flush and drop or keep spaces on next line.
-            let w = measure(&cur_line);
-            let ind = if line_idx == 0 { first_indent } else { 0.0 };
-            out.push((std::mem::take(&mut cur_line), w, ind));
-            line_idx += 1;
-            continue;
-        }
-
-        // Try manual soft-hyphen breaking before pushing to next line!
-        if hyphens_manual && tok.contains('\u{00AD}') {
-            let parts: Vec<&str> = tok.split('\u{00AD}').collect();
-            let mut best_k: Option<usize> = None;
-            let mut prefix_clean = String::new();
-            for (k, part) in parts.iter().enumerate() {
-                if k + 1 == parts.len() {
-                    break;
-                }
-                prefix_clean.push_str(part);
-                let mut test = cur_line.clone();
-                test.push_str(&prefix_clean);
-                test.push('-');
-                if measure(&test) <= avail + 0.25 {
-                    best_k = Some(k);
-                } else {
-                    break;
-                }
-            }
-            if let Some(k) = best_k {
-                let mut left_str = cur_line.clone();
-                for part in &parts[..=k] {
-                    left_str.push_str(part);
-                }
-                left_str.push('-');
-                let w = measure(&left_str);
-                let ind = if line_idx == 0 { first_indent } else { 0.0 };
-                out.push((left_str, w, ind));
-                cur_line.clear();
-                line_idx += 1;
-                let remainder = parts[k + 1..].join("\u{00AD}");
-                if !remainder.is_empty() {
-                    tokens.insert(i, remainder);
-                }
-                continue;
-            }
-        }
-
-        // Flush current line if non-empty, then retry token on fresh line.
-        if !cur_line.is_empty() {
-            let flushed = if preserve_spaces {
-                std::mem::take(&mut cur_line)
-            } else {
-                let t = cur_line.trim_end_matches(' ').to_owned();
-                cur_line.clear();
-                t
-            };
-            let w = measure(&flushed);
-            let ind = if line_idx == 0 { first_indent } else { 0.0 };
-            out.push((flushed, w, ind));
-            line_idx += 1;
-            tokens.insert(i, tok);
-            continue;
-        }
-
-        // Token itself is wider than an empty line.
-        if break_word {
-            let mut piece = String::new();
-            for ch in clean_tok.chars() {
-                let mut test = piece.clone();
-                test.push(ch);
-                let av = avail_for(line_idx);
-                if !piece.is_empty() && measure(&test) > av + 0.25 {
-                    let w = measure(&piece);
-                    let ind = if line_idx == 0 { first_indent } else { 0.0 };
-                    out.push((std::mem::take(&mut piece), w, ind));
-                    line_idx += 1;
-                }
-                piece.push(ch);
-            }
-            cur_line = piece;
-        } else {
-            cur_line = clean_tok;
-        }
-    }
-
-    if !cur_line.is_empty() || out.is_empty() {
-        let flushed = if preserve_spaces {
-            cur_line
-        } else {
-            cur_line.trim_end_matches(' ').to_owned()
-        };
-        let w = measure(&flushed);
-        let ind = if line_idx == 0 { first_indent } else { 0.0 };
-        out.push((flushed, w, ind));
-    }
-    out
-}
-
-#[allow(clippy::too_many_arguments)]
-fn truncate_line_with_ellipsis<P: Paragraph<Font = Font>>(
-    line: &str,
-    max_w: f32,
-    font: Font,
-    size: f32,
-    line_height: adv_text::LineHeight,
-    tracking_px: f32,
-    tabular_nums: bool,
-    max_digit_w: f32,
-) -> (String, f32) {
-    let ellipsis = "\u{2026}";
-    let measure = |s: &str| {
-        measure_str_width::<P>(s, font, size, line_height, tracking_px, tabular_nums, max_digit_w)
-    };
-    let ell_w = measure(ellipsis);
-    if max_w <= ell_w {
-        return (ellipsis.to_owned(), ell_w);
-    }
-    let chars: Vec<char> = line.chars().collect();
-    let mut lo = 0usize;
-    let mut hi = chars.len();
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let prefix: String = chars[..mid].iter().collect();
-        let trimmed = prefix.trim_end();
-        let mut cand = String::with_capacity(trimmed.len() + 3);
-        cand.push_str(trimmed);
-        cand.push_str(ellipsis);
-        if measure(&cand) <= max_w + 0.25 {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    let prefix: String = chars[..lo].iter().collect();
-    let trimmed = prefix.trim_end();
-    let mut final_s = String::with_capacity(trimmed.len() + 3);
-    final_s.push_str(trimmed);
-    final_s.push_str(ellipsis);
-    let w = measure(&final_s);
-    (final_s, w)
-}
-
 pub(super) struct ExtendedText<'a, Theme, Renderer>
 where
     Theme: text::Catalog,
@@ -495,169 +148,6 @@ where
     pub(super) cfg: ExtendedConfig<'a>,
     pub(super) class: Theme::Class<'a>,
     pub(super) _marker: std::marker::PhantomData<Renderer>,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_tracked_spans<P: Paragraph<Font = Font>>(
-    segment: &str,
-    font: Font,
-    font_sz: f32,
-    iced_lh: adv_text::LineHeight,
-    tracking_px: f32,
-    cx: &mut f32,
-    out: &mut Vec<PlacedSpan<P>>,
-) {
-    let mut prev_prefix_w = 0.0_f32;
-    let mut byte_end = 0usize;
-    let total_chars = segment.chars().count();
-    for (idx, ch) in segment.chars().enumerate() {
-        byte_end += ch.len_utf8();
-        let (prefix_w, prefix_para) =
-            measure_str_plain::<P>(&segment[..byte_end], font, font_sz, iced_lh);
-        let adv = (prefix_w - prev_prefix_w).max(0.0);
-        prev_prefix_w = prefix_w;
-
-        let char_para = if idx == 0 {
-            prefix_para
-        } else {
-            let mut buf = [0u8; 4];
-            let cs = ch.encode_utf8(&mut buf);
-            measure_str_plain::<P>(cs, font, font_sz, iced_lh).1
-        };
-        out.push(PlacedSpan {
-            x_offset: *cx,
-            y_offset: 0.0,
-            para: char_para,
-            color_override: None,
-            bg_box: None,
-        });
-        *cx += adv;
-        if idx + 1 < total_chars {
-            *cx += tracking_px;
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_line_spans<P: Paragraph<Font = Font>>(
-    line_text: &str,
-    is_last_in_paragraph: bool,
-    avail_w: f32,
-    text_align: TextAlign,
-    tabular_nums: bool,
-    max_digit_w: f32,
-    tracking_px: f32,
-    per_char: bool,
-    font: Font,
-    font_sz: f32,
-    iced_lh: adv_text::LineHeight,
-) -> Vec<PlacedSpan<P>> {
-    if line_text.is_empty() {
-        return Vec::new();
-    }
-
-    // 1. Justified multi-word non-final line (each word pre-shaped once during layout)
-    if text_align == TextAlign::Justify
-        && !is_last_in_paragraph
-        && tracking_px.abs() < 1e-4
-        && !tabular_nums
-        && !per_char
-    {
-        let words: Vec<&str> = line_text.split_whitespace().collect();
-        if words.len() >= 2 {
-            let mut shaped: Vec<(f32, P)> = Vec::with_capacity(words.len());
-            let mut sum_w = 0.0_f32;
-            for w_str in &words {
-                let (ww, wp) = measure_str_plain::<P>(w_str, font, font_sz, iced_lh);
-                sum_w += ww;
-                shaped.push((ww, wp));
-            }
-            let gap = ((avail_w - sum_w) / ((words.len() - 1) as f32)).max(0.0);
-            let mut spans = Vec::with_capacity(shaped.len());
-            let mut cx = 0.0_f32;
-            for (ww, wp) in shaped {
-                spans.push(PlacedSpan {
-                    x_offset: cx,
-                    y_offset: 0.0,
-                    para: wp,
-                    color_override: None,
-                    bg_box: None,
-                });
-                cx += ww + gap;
-            }
-            return spans;
-        }
-    }
-
-    // 2. Fast single-paragraph line (decorations, clamp, transform, whitespace, indent, etc.)
-    if !tabular_nums && tracking_px.abs() < 1e-4 && !per_char {
-        let (_, p) = measure_str_plain::<P>(line_text, font, font_sz, iced_lh);
-        return vec![PlacedSpan {
-            x_offset: 0.0,
-            y_offset: 0.0,
-            para: p,
-            color_override: None,
-            bg_box: None,
-        }];
-    }
-
-    // 3. Tabular numerals (fixed-width digit cells + optional tracking, pre-shaped once)
-    if tabular_nums {
-        let mut spans: Vec<PlacedSpan<P>> = Vec::new();
-        let mut cx = 0.0_f32;
-        let mut run = String::new();
-        let flush_run = |run: &mut String, cx: &mut f32, spans: &mut Vec<PlacedSpan<P>>| {
-            if run.is_empty() {
-                return;
-            }
-            if tracking_px.abs() < 1e-4 && !per_char {
-                let (rw, rp) = measure_str_plain::<P>(run, font, font_sz, iced_lh);
-                spans.push(PlacedSpan {
-                    x_offset: *cx,
-                    y_offset: 0.0,
-                    para: rp,
-                    color_override: None,
-                    bg_box: None,
-                });
-                *cx += rw;
-            } else {
-                push_tracked_spans::<P>(run, font, font_sz, iced_lh, tracking_px, cx, spans);
-            }
-            run.clear();
-        };
-
-        let chars: Vec<char> = line_text.chars().collect();
-        for (idx, &ch) in chars.iter().enumerate() {
-            if ch.is_ascii_digit() {
-                flush_run(&mut run, &mut cx, &mut spans);
-                let mut buf = [0u8; 4];
-                let ds = ch.encode_utf8(&mut buf);
-                let (dw, dp) = measure_str_plain::<P>(ds, font, font_sz, iced_lh);
-                let dx = ((max_digit_w - dw) * 0.5).max(0.0);
-                spans.push(PlacedSpan {
-                    x_offset: cx + dx,
-                    y_offset: 0.0,
-                    para: dp,
-                    color_override: None,
-                    bg_box: None,
-                });
-                cx += max_digit_w;
-                if idx + 1 < chars.len() {
-                    cx += tracking_px;
-                }
-            } else {
-                run.push(ch);
-            }
-        }
-        flush_run(&mut run, &mut cx, &mut spans);
-        return spans;
-    }
-
-    // 4. Letter-spacing (tracking) per-grapheme pre-shaped spans preserving kerning advances
-    let mut spans = Vec::with_capacity(line_text.chars().count());
-    let mut cx = 0.0_f32;
-    push_tracked_spans::<P>(line_text, font, font_sz, iced_lh, tracking_px, &mut cx, &mut spans);
-    spans
 }
 
 impl<'a, Theme, Renderer> ExtendedText<'a, Theme, Renderer>
@@ -770,19 +260,27 @@ where
         };
 
         let first_indent = self.cfg.text_indent + inside_indent;
-        let allow_wrap = !self.cfg.truncate
-            && !matches!(self.cfg.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
-            && !matches!(self.cfg.text_wrap, Some(TextWrap::Nowrap));
-        let break_all = matches!(self.cfg.word_break, Some(WordBreak::All));
-        let break_word = matches!(
-            self.cfg.overflow_wrap,
-            Some(OverflowWrap::BreakWord | OverflowWrap::Anywhere)
-        );
-        let hyphens_manual = matches!(self.cfg.hyphens, Some(Hyphens::Manual | Hyphens::Auto));
-        let preserve_spaces = matches!(
-            self.cfg.white_space,
-            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
-        );
+        let wrap_cfg = WrapConfig {
+            allow_wrap: !self.cfg.truncate
+                && !matches!(self.cfg.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
+                && !matches!(self.cfg.text_wrap, Some(TextWrap::Nowrap)),
+            break_all: matches!(self.cfg.word_break, Some(WordBreak::All)),
+            break_word: matches!(
+                self.cfg.overflow_wrap,
+                Some(OverflowWrap::BreakWord | OverflowWrap::Anywhere)
+            ),
+            hyphens_manual: matches!(self.cfg.hyphens, Some(Hyphens::Manual | Hyphens::Auto)),
+            preserve_spaces: matches!(
+                self.cfg.white_space,
+                WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
+            ),
+            font: resolved_font,
+            size: font_sz,
+            line_height: iced_lh,
+            tracking_px,
+            tabular_nums: self.cfg.tabular_nums,
+            max_digit_w,
+        };
 
         // Extract optional `::first-letter` drop-cap or inline enlarged first character.
         let fl_cfg = self.cfg.first_pseudo.as_deref();
@@ -914,7 +412,7 @@ where
                 max_w
             };
             let mut wrapped = if p_idx == 0
-                && allow_wrap
+                && wrap_cfg.allow_wrap
                 && max_w.is_finite()
                 && first_line_style.is_some_and(|fl| {
                     fl.text_transform.is_some()
@@ -929,22 +427,18 @@ where
                 let fl_track = fl
                     .letter_spacing
                     .map_or(tracking_px, |ls| ls.resolve_px(fl_sz));
+                let fl_wrap_cfg = WrapConfig {
+                    font: fl_font,
+                    size: fl_sz,
+                    tracking_px: fl_track,
+                    ..wrap_cfg
+                };
                 let transformed_para = apply_text_transform(para_str, fl.text_transform);
                 let fl_wrapped = wrap_paragraph::<Renderer::Paragraph>(
                     &transformed_para,
                     eff_max_w,
                     p_indent,
-                    allow_wrap,
-                    break_all,
-                    break_word,
-                    hyphens_manual,
-                    preserve_spaces,
-                    fl_font,
-                    fl_sz,
-                    iced_lh,
-                    fl_track,
-                    self.cfg.tabular_nums,
-                    max_digit_w,
+                    &fl_wrap_cfg,
                 );
                 let first_line_words = fl_wrapped
                     .first()
@@ -970,39 +464,14 @@ where
                             &rest_raw,
                             rem_max_w,
                             0.0,
-                            allow_wrap,
-                            break_all,
-                            break_word,
-                            hyphens_manual,
-                            preserve_spaces,
-                            resolved_font,
-                            font_sz,
-                            iced_lh,
-                            tracking_px,
-                            self.cfg.tabular_nums,
-                            max_digit_w,
+                            &wrap_cfg,
                         );
                         out.append(&mut rest_lines);
                     }
                     out
                 }
             } else {
-                wrap_paragraph::<Renderer::Paragraph>(
-                    para_str,
-                    eff_max_w,
-                    p_indent,
-                    allow_wrap,
-                    break_all,
-                    break_word,
-                    hyphens_manual,
-                    preserve_spaces,
-                    resolved_font,
-                    font_sz,
-                    iced_lh,
-                    tracking_px,
-                    self.cfg.tabular_nums,
-                    max_digit_w,
-                )
+                wrap_paragraph::<Renderer::Paragraph>(para_str, eff_max_w, p_indent, &wrap_cfg)
             };
             // If a floated drop-cap covers the first `drop_cap_lines` lines, re-wrap the remaining
             // text at full `max_w` after line `drop_cap_lines` so text flows naturally underneath!
@@ -1017,22 +486,8 @@ where
                     .map(|(t, _, _)| t)
                     .collect::<Vec<_>>()
                     .join(" ");
-                let mut rest_wrapped = wrap_paragraph::<Renderer::Paragraph>(
-                    &remainder_text,
-                    max_w,
-                    0.0,
-                    allow_wrap,
-                    break_all,
-                    break_word,
-                    hyphens_manual,
-                    preserve_spaces,
-                    resolved_font,
-                    font_sz,
-                    iced_lh,
-                    tracking_px,
-                    self.cfg.tabular_nums,
-                    max_digit_w,
-                );
+                let mut rest_wrapped =
+                    wrap_paragraph::<Renderer::Paragraph>(&remainder_text, max_w, 0.0, &wrap_cfg);
                 prefix_lines.append(&mut rest_wrapped);
                 wrapped = prefix_lines;
             } else if p_idx == 0 && drop_cap_lines > 0 {
@@ -1042,7 +497,7 @@ where
             }
             // `text-wrap: balance`: binary-search narrower width preserving line count (2..=6 lines).
             if matches!(self.cfg.text_wrap, Some(TextWrap::Balance))
-                && allow_wrap
+                && wrap_cfg.allow_wrap
                 && max_w.is_finite()
                 && (2..=6).contains(&wrapped.len())
             {
@@ -1051,22 +506,8 @@ where
                 let mut hi = max_w;
                 for _ in 0..8 {
                     let mid = (lo + hi) * 0.5;
-                    let trial = wrap_paragraph::<Renderer::Paragraph>(
-                        para_str,
-                        mid,
-                        p_indent,
-                        allow_wrap,
-                        break_all,
-                        break_word,
-                        hyphens_manual,
-                        preserve_spaces,
-                        resolved_font,
-                        font_sz,
-                        iced_lh,
-                        tracking_px,
-                        self.cfg.tabular_nums,
-                        max_digit_w,
-                    );
+                    let trial =
+                        wrap_paragraph::<Renderer::Paragraph>(para_str, mid, p_indent, &wrap_cfg);
                     if trial.len() <= target_count {
                         wrapped = trial;
                         hi = mid;
@@ -1095,29 +536,13 @@ where
                 };
                 let mut with_ell = last_txt.trim_end().to_owned();
                 with_ell.push('\u{2026}');
-                let ell_w = measure_str_width::<Renderer::Paragraph>(
-                    &with_ell,
-                    resolved_font,
-                    font_sz,
-                    iced_lh,
-                    tracking_px,
-                    self.cfg.tabular_nums,
-                    max_digit_w,
-                );
+                let ell_w = measure_str_width::<Renderer::Paragraph>(&with_ell, &wrap_cfg);
                 if ell_w <= avail + 0.25 {
                     *last_txt = with_ell;
                     *last_w = ell_w;
                 } else {
-                    let (trunc, tw) = truncate_line_with_ellipsis::<Renderer::Paragraph>(
-                        last_txt,
-                        avail,
-                        resolved_font,
-                        font_sz,
-                        iced_lh,
-                        tracking_px,
-                        self.cfg.tabular_nums,
-                        max_digit_w,
-                    );
+                    let (trunc, tw) =
+                        truncate_line_with_ellipsis::<Renderer::Paragraph>(last_txt, avail, &wrap_cfg);
                     *last_txt = trunc;
                     *last_w = tw;
                 }
@@ -1128,20 +553,12 @@ where
         // Apply `truncate` or `text-ellipsis` on single-line nowrap overflow.
         let want_ellipsis =
             self.cfg.truncate || matches!(self.cfg.text_overflow, Some(TextOverflow::Ellipsis));
-        if want_ellipsis && !allow_wrap && max_w.is_finite() {
+        if want_ellipsis && !wrap_cfg.allow_wrap && max_w.is_finite() {
             for (txt, w, ind, _) in &mut raw_lines {
                 let avail = (max_w - *ind).max(1.0);
                 if *w > avail + 0.25 {
-                    let (trunc, tw) = truncate_line_with_ellipsis::<Renderer::Paragraph>(
-                        txt,
-                        avail,
-                        resolved_font,
-                        font_sz,
-                        iced_lh,
-                        tracking_px,
-                        self.cfg.tabular_nums,
-                        max_digit_w,
-                    );
+                    let (trunc, tw) =
+                        truncate_line_with_ellipsis::<Renderer::Paragraph>(txt, avail, &wrap_cfg);
                     *txt = trunc;
                     *w = tw;
                 }
@@ -1173,44 +590,36 @@ where
         let mut after_sp = after_span_info;
         let total_lines = raw_lines.len();
         for (line_idx, (txt, mut w, mut ind, is_last)) in raw_lines.into_iter().enumerate() {
-            let (line_txt, line_font, line_sz, line_track, line_color) =
-                if line_idx == 0 {
-                    if let Some(fl) = first_line_style {
-                        let ltxt = apply_text_transform(&txt, fl.text_transform);
-                        let lf = fl.font.unwrap_or(resolved_font);
-                        let lsz = fl.font_size.unwrap_or(font_sz);
-                        let ltrack = fl
-                            .letter_spacing
-                            .map_or(tracking_px, |ls| ls.resolve_px(lsz));
-                        w = measure_str_width::<Renderer::Paragraph>(
-                            &ltxt,
-                            lf,
-                            lsz,
-                            iced_lh,
-                            ltrack,
-                            self.cfg.tabular_nums,
-                            max_digit_w,
-                        );
-                        (ltxt, lf, lsz, ltrack, fl.color)
-                    } else {
-                        (txt, resolved_font, font_sz, tracking_px, None)
-                    }
+            let (line_txt, line_cfg, line_color) = if line_idx == 0 {
+                if let Some(fl) = first_line_style {
+                    let ltxt = apply_text_transform(&txt, fl.text_transform);
+                    let lf = fl.font.unwrap_or(resolved_font);
+                    let lsz = fl.font_size.unwrap_or(font_sz);
+                    let ltrack = fl
+                        .letter_spacing
+                        .map_or(tracking_px, |ls| ls.resolve_px(lsz));
+                    let lcfg = WrapConfig {
+                        font: lf,
+                        size: lsz,
+                        tracking_px: ltrack,
+                        ..wrap_cfg
+                    };
+                    w = measure_str_width::<Renderer::Paragraph>(&ltxt, &lcfg);
+                    (ltxt, lcfg, fl.color)
                 } else {
-                    (txt, resolved_font, font_sz, tracking_px, None)
-                };
+                    (txt, wrap_cfg, None)
+                }
+            } else {
+                (txt, wrap_cfg, None)
+            };
             let avail_w = (resolved.width - ind).max(0.0);
             let mut spans = build_line_spans::<Renderer::Paragraph>(
                 &line_txt,
                 is_last,
                 avail_w,
                 self.cfg.text_align,
-                self.cfg.tabular_nums,
-                max_digit_w,
-                line_track,
                 self.cfg.bg_clip_gradient.is_some(),
-                line_font,
-                line_sz,
-                iced_lh,
+                &line_cfg,
             );
             if let Some(col) = line_color {
                 for sp in &mut spans {

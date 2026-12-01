@@ -571,21 +571,21 @@ pub fn page_11_app_shell() -> ParityFixture {
                             "w-full p-2.5 gap-0.5 bg-zinc-800/80",
                             vec![
                                 ParityNode::text("GitHub", "text-xs font-semibold text-white"),
-                                ParityNode::text("dev@wss.io", "text-xs text-zinc-400"),
+                                ParityNode::text("dev@iss.rs", "text-xs text-zinc-400"),
                             ],
                         ),
                         ParityNode::col(
                             "w-full p-2.5 gap-0.5",
                             vec![
                                 ParityNode::text("Linear", "text-xs font-medium text-zinc-200"),
-                                ParityNode::text("ops@wss.io", "text-xs text-zinc-500"),
+                                ParityNode::text("ops@iss.rs", "text-xs text-zinc-500"),
                             ],
                         ),
                         ParityNode::col(
                             "w-full p-2.5 gap-0.5",
                             vec![
                                 ParityNode::text("Cloudflare", "text-xs font-medium text-zinc-200"),
-                                ParityNode::text("dns@wss.io", "text-xs text-zinc-500"),
+                                ParityNode::text("dns@iss.rs", "text-xs text-zinc-500"),
                             ],
                         ),
                     ],
@@ -658,7 +658,7 @@ pub fn page_11_app_shell() -> ParityFixture {
                                     vec![
                                         ParityNode::text("User", "text-xs text-zinc-400"),
                                         ParityNode::text(
-                                            "dev@wss.io",
+                                            "dev@iss.rs",
                                             "text-xs font-medium text-zinc-200",
                                         ),
                                     ],

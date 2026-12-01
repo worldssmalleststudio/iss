@@ -4,13 +4,16 @@ use std::time::Instant;
 
 use iced::widget::{button, container, text, Space};
 use iced::Element;
+use iss::ir::{
+    ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdGrid, ColdInteractivity,
+    ColdLayout, ColdMotionSvg, ColdTextStrings, ColdTransforms, ColdTypography,
+    ExtendedVariantEntry, HotStyle, StyleFlags, StyleOp,
+};
 use iss::{
     box_tw, col_tw, eval_animation, interpolate_styles, row_tw, svg_tw, table_caption_tw,
-    table_cell_tw, table_row_tw, table_with_caption_tw, text_tw, tw, ChildPosition,
-    ColdBackground, ColdBorderOutline, ColdEffects, ColdFilters, ColdGrid, ColdInteractivity,
-    ColdLayout, ColdMotionSvg, ColdTextStrings, ColdTransforms, ColdTypography, FeatureFlags,
-    HotStyle, IntoIss, IssStyle, IssViewport, NodeStateFlags, OptF32, ResolvedStyle,
-    SelectorEvalContext, StyleFlags, StyleOp, SvgScene, TwExt, TwStyle,
+    table_cell_tw, table_row_tw, table_with_caption_tw, text_tw, tw, ChildPosition, FeatureFlags,
+    IntoIss, IssStyle, IssViewport, NodeStateFlags, OptF32, ResolvedStyle, SelectorEvalContext,
+    SvgScene, TwExt, TwStyle,
 };
 
 #[test]
@@ -44,7 +47,7 @@ fn benchmark_core_style_and_view_construction() {
     println!("size_of::<SelectorChain>() = {} B", size_of::<iss::SelectorChain>());
     println!(
         "size_of::<ExtendedVariantEntry>() = {} B",
-        size_of::<iss::ExtendedVariantEntry>()
+        size_of::<ExtendedVariantEntry>()
     );
     println!(
         "size_of::<ThemeVarBinding>() = {} B",

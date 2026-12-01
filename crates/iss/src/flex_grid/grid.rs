@@ -20,6 +20,7 @@ use super::{
     effective_justify_items, justify_to_distribution, read_child_meta, FlexGridItemMeta,
 };
 
+/// 2D CSS Grid layout widget supporting template track definitions (`grid-cols-*`,
 /// `grid-rows-*`, custom tracks, `minmax`), explicit & spanning item placement (`col-*`, `row-*`),
 /// occupancy-matrix auto-placement with `grid-flow-row/col/dense`, `auto-cols-*`/`auto-rows-*`,
 /// stable `order-*`, `gap-x/y`, and full 2D `justify-*`/`content-*`/`items-*`/`self-*`/`place-*`.

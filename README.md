@@ -131,7 +131,18 @@ Because the `tw!()` macro and typed builders share one `StyleOp` schema, you can
 - `crates/iss`: Iced 0.13 integration (`wgpu` and `tiny-skia`), `TwExt::tw`, scoped providers (`theme_provider`, `dark_scope`, `light_scope`, `dir_rtl`), widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`, `table_tw`, `svg_tw`), `theme!()`, and the `iss::typed` / `iss::short` preludes.
 - `crates/iss-core`: Zero-dependency style IR, `IssTheme` token registry, Tailwind CSS v4 parser, typed builders, color palette, and inline/rule CSS emitter.
 - `crates/iss-macros`: Zero-dependency `tw!()` proc-macro with compile-time validation and typo suggestions.
-- `crates/iss-parity`: Offscreen HTML (headless Chromium) vs Iced (`iced_tiny_skia`) pixel comparison harness.
+- `crates/iss-parity`: Offscreen HTML (headless Chromium) vs Iced (`iced_tiny_skia`) pixel comparison harness (`publish = false`).
+
+### Feature flags (`iss`)
+
+By default, `iss` enables `default = ["wgpu", "tiny-skia"]` so both GPU rendering (`wgpu`) and CPU-assisted offscreen rendering for filters, masks, and transforms (`tiny-skia`) work out of the box.
+
+To build with `wgpu` only (omitting the `tiny-skia` raster stack):
+
+```toml
+[dependencies]
+iss = { version = "0.1.0", default-features = false, features = ["wgpu"] }
+```
 
 ## Benchmarks and parity
 

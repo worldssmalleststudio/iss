@@ -526,11 +526,12 @@ where
         .style(move |_theme: &Theme, status| snap.button_style(status))
 }
 
-/// Creates a Tailwind-styled [`TextInput`] with full `hover:*`, `focus:*`, and `disabled:*` states.
-pub fn input_tw<'a, 's, Message, Theme, Renderer>(
-    placeholder: &str,
-    value: &str,
-    classes: impl IntoIss<'s>,
+/// Shared text-input styling helper used by both [`input_tw`] and `TextInput::tw(...)`.
+pub(crate) fn apply_input_style<'a, Message, Theme, Renderer>(
+    input: TextInput<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    state: &IssNodeState,
+    use_placeholder_font: bool,
 ) -> TextInput<'a, Message, Theme, Renderer>
 where
     Message: Clone + 'a,
@@ -538,13 +539,12 @@ where
     Theme::Class<'a>: From<text_input::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
 {
-    let style = classes.into_iss();
-    let (mut width, _, _) = resolve_box_lengths(&style);
+    let (mut width, _, _) = resolve_box_lengths(style);
     if style.effective_width().is_none() && style.field_sizing() == Some(FieldSizing::Content) {
         width = Length::Shrink;
     }
 
-    let mut pad = effective_padding(&style);
+    let mut pad = effective_padding(style);
     if let Some(IssLength::Px(target_h)) = style.height() {
         if style.pad_top().is_none() && style.pad_bottom().is_none() {
             let font_sz = style.font_size().unwrap_or(16.0);
@@ -559,36 +559,97 @@ where
         }
     }
 
-    let snap = InteractiveSnapshot::from_style(&style);
-    let mut input = TextInput::new(placeholder, value)
-        .width(width)
-        .padding(pad)
-        .style(move |_theme: &Theme, status| snap.input_style(status));
+    let mut styled = if style.has_selector_features()
+        || style.has_unresolved_dark()
+        || style.has_theme_tokens()
+        || !state.is_empty()
+    {
+        let owned = style.clone().into_owned();
+        let closure_state = state.clone();
+        input.width(width).padding(pad).style(move |_theme: &Theme, status| {
+            let mut self_f = closure_state.flags();
+            match status {
+                text_input::Status::Hovered => {
+                    self_f = self_f
+                        .union(NodeStateFlags::HOVER)
+                        .union(NodeStateFlags::ENABLED);
+                }
+                text_input::Status::Focused => {
+                    self_f = self_f
+                        .union(NodeStateFlags::FOCUS)
+                        .union(NodeStateFlags::ENABLED);
+                }
+                text_input::Status::Disabled => self_f = self_f.union(NodeStateFlags::DISABLED),
+                text_input::Status::Active => {
+                    if !self_f.contains(NodeStateFlags::DISABLED) {
+                        self_f = self_f.union(NodeStateFlags::ENABLED);
+                    }
+                }
+            }
+            let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
+                self_f,
+                closure_state.attrs(),
+                NodeStateFlags::NONE,
+                &[],
+                false,
+            );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
+            InteractiveSnapshot::from_style(&eff.as_style_ref()).input_style(status)
+        })
+    } else {
+        let snap = InteractiveSnapshot::from_style(style);
+        input
+            .width(width)
+            .padding(pad)
+            .style(move |_theme: &Theme, status| snap.input_style(status))
+    };
 
     if let Some(sz) = style.font_size() {
-        input = input.size(sz);
+        styled = styled.size(sz);
     }
     if let Some(lh) = style.resolved_line_height() {
-        input = input.line_height(to_iced_line_height(lh));
+        styled = styled.line_height(to_iced_line_height(lh));
     }
-    if value.is_empty() && style.has_pseudo_element(PseudoElement::Placeholder) {
+    if use_placeholder_font && style.has_pseudo_element(PseudoElement::Placeholder) {
         if let Some(ps) =
             style.resolve_pseudo_style(PseudoElement::Placeholder, &SelectorEvalContext::new())
         {
             if let Some(pfont) = resolve_iced_font(&ps.as_style_ref()) {
-                input = input.font(pfont);
-            } else if let Some(font) = resolve_iced_font(&style) {
-                input = input.font(font);
+                styled = styled.font(pfont);
+            } else if let Some(font) = resolve_iced_font(style) {
+                styled = styled.font(font);
             }
-        } else if let Some(font) = resolve_iced_font(&style) {
-            input = input.font(font);
+        } else if let Some(font) = resolve_iced_font(style) {
+            styled = styled.font(font);
         }
-    } else if let Some(font) = resolve_iced_font(&style) {
-        input = input.font(font);
+    } else if let Some(font) = resolve_iced_font(style) {
+        styled = styled.font(font);
     }
     if let Some(align) = style.text_align() {
-        input = input.align_x(crate::typography::resolve_horizontal_align(Some(align)));
+        styled = styled.align_x(crate::typography::resolve_horizontal_align(Some(align)));
     }
 
-    input
+    styled
+}
+
+/// Creates a Tailwind-styled [`TextInput`] with full `hover:*`, `focus:*`, and `disabled:*` states.
+pub fn input_tw<'a, 's, Message, Theme, Renderer>(
+    placeholder: &str,
+    value: &str,
+    classes: impl IntoIss<'s>,
+) -> TextInput<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: text_input::Catalog + 'a,
+    Theme::Class<'a>: From<text_input::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+{
+    let style = classes.into_iss();
+    apply_input_style(
+        TextInput::new(placeholder, value),
+        &style,
+        &IssNodeState::NONE,
+        value.is_empty(),
+    )
 }

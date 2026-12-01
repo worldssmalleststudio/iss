@@ -341,35 +341,6 @@ where
     }
 }
 
-/// Evaluates the combined mask field into `field` (shared with `filters.rs` when `filter` + `mask` combine).
-#[cfg(feature = "tiny-skia")]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn eval_mask_field_into(
-    effects: &ColdEffects,
-    bounds: Rectangle,
-    border_widths: [f32; 4],
-    border_radius: [f32; 4],
-    user_pad: Padding,
-    origin_x: f32,
-    origin_y: f32,
-    out_w: usize,
-    out_h: usize,
-    field: &mut Vec<f32>,
-) {
-    eval_mask_field(
-        effects,
-        bounds,
-        border_widths,
-        border_radius,
-        user_pad,
-        origin_x,
-        origin_y,
-        out_w,
-        out_h,
-        field,
-    );
-}
-
 /// Flushes pending primitives in the active backdrop group renderer onto the top backdrop pixmap
 /// (reusing thread-local scratch buffers), swaps in a fresh empty group renderer for subsequent
 /// primitives, and returns `true` if a backdrop was flushed.

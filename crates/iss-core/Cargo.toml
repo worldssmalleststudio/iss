@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
 description = "Zero-dependency Tailwind CSS v4 utility parser, color palette, and CSS emitter for ISS"
+keywords = ["iced", "tailwind", "css", "styling", "gui"]
+categories = ["gui", "rendering"]
 
 [dependencies]

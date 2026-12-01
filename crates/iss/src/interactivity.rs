@@ -14,18 +14,20 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::border::{Border, Radius};
 use iced::font::Font;
 use iced::widget::{
-    checkbox, container, image as iced_widget_image, scrollable, Checkbox, Container, Scrollable,
+    checkbox, container, image as iced_widget_image, scrollable, text, Checkbox, Container,
+    Scrollable,
 };
 use iced::{mouse, Background, Color, Element, Length, Padding};
 
 use iss_core::{
-    AccentColor, Appearance, ColorScheme, Cursor, IssColor, Overflow, PointerEvents,
-    ScrollSnapAlign, ScrollSnapStrictness, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth,
-    StyleRef, DEFAULT_BORDER_COLOR,
+    AccentColor, Appearance, ColorScheme, Cursor, IssColor, IssStyle, LineHeight, NodeStateFlags,
+    Overflow, PointerEvents, ScrollSnapAlign, ScrollSnapStrictness, ScrollbarColorPart,
+    ScrollbarGutter, ScrollbarWidth, StyleRef, DEFAULT_BORDER_COLOR,
 };
 
 use crate::decorators::corners_to_radius;
 use crate::iss_box::IssItemMeta;
+use crate::selector_ctx::IssNodeState;
 use crate::{resolve_iced_font, to_iced_color, to_iced_line_height, IntoIss};
 
 /// Maps all 37 Tailwind CSS v4 `cursor-*` variants onto exact `iced 0.13` [`mouse::Interaction`] variants.
@@ -419,26 +421,25 @@ pub fn snap_offset_for_items(
     }
 }
 
-/// Creates a Tailwind-styled Iced [`Checkbox`] applying `accent-*`, `color-scheme` (`scheme-dark`/`light`),
-/// `appearance-none`, `text-*`, `rounded-*`, `border-*`, and `hover:*`/`disabled:*` states.
-pub fn checkbox_tw<'a, 's, Message, Theme, Renderer>(
-    label: impl Into<String>,
-    is_checked: bool,
-    classes: impl IntoIss<'s>,
+/// Shared checkbox styling helper used by both [`checkbox_tw`] and `Checkbox::tw(...)`.
+pub(crate) fn apply_checkbox_style<'a, Message, Theme, Renderer>(
+    cb: Checkbox<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    state: &IssNodeState,
 ) -> Checkbox<'a, Message, Theme, Renderer>
 where
     Theme: checkbox::Catalog + 'a,
     Theme::Class<'a>: From<checkbox::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
 {
-    let style = classes.into_iss();
+    let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
     let accent = match style.accent_color() {
         Some(AccentColor::Color(c)) => to_iced_color(c),
         Some(AccentColor::Current) => style
             .text_color()
             .map(to_iced_color)
-            .unwrap_or_else(|| to_iced_color(IssColor::hex(0x0ea5e9))),
-        _ => to_iced_color(IssColor::hex(0x0ea5e9)),
+            .unwrap_or(default_accent),
+        _ => default_accent,
     };
     let hover_accent = match style.hover_state().accent_color {
         Some(AccentColor::Color(c)) => Some(to_iced_color(c)),
@@ -458,16 +459,13 @@ where
             Color::WHITE
         }
     });
-    let border_color = style
-        .border_color()
-        .map(to_iced_color)
-        .unwrap_or_else(|| {
-            if is_dark_scheme {
-                to_iced_color(IssColor::hex(0x52525b))
-            } else {
-                to_iced_color(DEFAULT_BORDER_COLOR)
-            }
-        });
+    let border_color = style.border_color().map(to_iced_color).unwrap_or_else(|| {
+        if is_dark_scheme {
+            to_iced_color(IssColor::hex(0x52525b))
+        } else {
+            to_iced_color(DEFAULT_BORDER_COLOR)
+        }
+    });
     let bw = style.uniform_border_width().unwrap_or(1.5);
     let radius = if style.has_border_radius() {
         corners_to_radius(style.resolved_border_radius())
@@ -480,57 +478,248 @@ where
         _ => 16.0,
     };
 
-    let mut cb = Checkbox::new(label, is_checked)
-        .size(size)
-        .style(move |_theme: &Theme, status| {
-            let (checked, hovered, disabled) = match status {
-                checkbox::Status::Active { is_checked } => (is_checked, false, false),
-                checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
-                checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
-            };
-            let eff_accent = if hovered {
-                hover_accent.unwrap_or(accent)
-            } else {
-                accent
-            };
-            let bg = if checked {
+    let mut styled = if style.has_selector_features()
+        || style.has_unresolved_dark()
+        || style.has_theme_tokens()
+        || !state.is_empty()
+    {
+        let owned = style.clone().into_owned();
+        let closure_state = state.clone();
+        cb.size(size)
+            .text_shaping(text::Shaping::Advanced)
+            .style(move |_theme: &Theme, status| {
+                let (checked, hovered, disabled) = match status {
+                    checkbox::Status::Active { is_checked } => (is_checked, false, false),
+                    checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
+                    checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
+                };
+                let mut self_f = closure_state.flags();
+                if checked {
+                    self_f = self_f.union(NodeStateFlags::CHECKED);
+                }
+                if hovered {
+                    self_f = self_f.union(NodeStateFlags::HOVER);
+                }
                 if disabled {
-                    Color {
-                        a: eff_accent.a * 0.5,
-                        ..eff_accent
+                    self_f = self_f.union(NodeStateFlags::DISABLED);
+                } else if !self_f.contains(NodeStateFlags::DISABLED) {
+                    self_f = self_f.union(NodeStateFlags::ENABLED);
+                }
+                let (ctx, desc_ops, direct_ops) =
+                    crate::selector_ctx::snapshot_current_selector_env(
+                        self_f,
+                        closure_state.attrs(),
+                        NodeStateFlags::NONE,
+                        &[],
+                        false,
+                    );
+                let eff = crate::selector_ctx::resolve_cascaded_style(
+                    &owned,
+                    &ctx,
+                    &desc_ops,
+                    &direct_ops,
+                );
+                let er = eff.as_style_ref();
+                let eff_accent = match er.accent_color() {
+                    Some(AccentColor::Color(c)) => to_iced_color(c),
+                    Some(AccentColor::Current) => er
+                        .resolved_text_color(None)
+                        .map(to_iced_color)
+                        .unwrap_or(accent),
+                    _ => {
+                        if hovered {
+                            hover_accent.unwrap_or(accent)
+                        } else {
+                            accent
+                        }
+                    }
+                };
+                let eff_bg = er.resolved_bg(None).map(to_iced_color);
+                let has_explicit_accent = er.accent_color().is_some();
+                let bg = if checked {
+                    let base = if has_explicit_accent && !is_appearance_none {
+                        eff_accent
+                    } else {
+                        eff_bg.unwrap_or(eff_accent)
+                    };
+                    if disabled {
+                        Color {
+                            a: base.a * 0.5,
+                            ..base
+                        }
+                    } else {
+                        base
                     }
                 } else {
-                    eff_accent
+                    eff_bg.unwrap_or(unchecked_bg)
+                };
+                let bcol = er
+                    .resolved_border_color(None)
+                    .map(to_iced_color)
+                    .unwrap_or_else(|| if checked { eff_accent } else { border_color });
+                let eff_bw = er.uniform_border_width().unwrap_or(bw);
+                let eff_rad = if er.has_border_radius() {
+                    corners_to_radius(er.resolved_border_radius())
+                } else {
+                    radius
+                };
+                let eff_tc = er
+                    .resolved_text_color(None)
+                    .map(to_iced_color)
+                    .or(text_color);
+                checkbox::Style {
+                    background: Background::Color(bg),
+                    icon_color: Color::WHITE,
+                    border: Border {
+                        radius: eff_rad,
+                        width: eff_bw,
+                        color: bcol,
+                    },
+                    text_color: eff_tc,
                 }
-            } else {
-                unchecked_bg
-            };
-            let bcol = if checked { eff_accent } else { border_color };
-            checkbox::Style {
-                background: Background::Color(bg),
-                icon_color: Color::WHITE,
-                border: Border {
-                    radius,
-                    width: bw,
-                    color: bcol,
-                },
-                text_color,
-            }
-        });
+            })
+    } else {
+        cb.size(size)
+            .text_shaping(text::Shaping::Advanced)
+            .style(move |_theme: &Theme, status| {
+                let (checked, hovered, disabled) = match status {
+                    checkbox::Status::Active { is_checked } => (is_checked, false, false),
+                    checkbox::Status::Hovered { is_checked } => (is_checked, true, false),
+                    checkbox::Status::Disabled { is_checked } => (is_checked, false, true),
+                };
+                let eff_accent = if hovered {
+                    hover_accent.unwrap_or(accent)
+                } else {
+                    accent
+                };
+                let bg = if checked {
+                    if disabled {
+                        Color {
+                            a: eff_accent.a * 0.5,
+                            ..eff_accent
+                        }
+                    } else {
+                        eff_accent
+                    }
+                } else {
+                    unchecked_bg
+                };
+                let bcol = if checked { eff_accent } else { border_color };
+                checkbox::Style {
+                    background: Background::Color(bg),
+                    icon_color: Color::WHITE,
+                    border: Border {
+                        radius,
+                        width: bw,
+                        color: bcol,
+                    },
+                    text_color,
+                }
+            })
+    };
 
     if let Some(sz) = style.font_size() {
-        cb = cb.text_size(sz);
+        styled = styled.text_size(sz);
     }
     if let Some(lh) = style.resolved_line_height() {
-        cb = cb.text_line_height(to_iced_line_height(lh));
+        let iced_lh = match (lh, style.font_size()) {
+            (LineHeight::Relative(r), Some(sz)) => {
+                text::LineHeight::Absolute(iced::Pixels((sz * r).round()))
+            }
+            _ => to_iced_line_height(lh),
+        };
+        styled = styled.text_line_height(iced_lh);
     }
-    if let Some(font) = resolve_iced_font(&style) {
-        cb = cb.font(font);
+    if let Some(font) = resolve_iced_font(style) {
+        styled = styled.font(font);
     }
     if let Some(gap) = style.gap_x() {
-        cb = cb.spacing(gap);
+        styled = styled.spacing(gap);
     }
-    cb
+    styled
+}
+
+/// Creates a Tailwind-styled Iced [`Checkbox`] applying `accent-*`, `color-scheme` (`scheme-dark`/`light`),
+/// `appearance-none`, `text-*`, `rounded-*`, `border-*`, and `hover:*`/`disabled:*` states.
+pub fn checkbox_tw<'a, 's, Message, Theme, Renderer>(
+    label: impl Into<String>,
+    is_checked: bool,
+    classes: impl IntoIss<'s>,
+) -> Checkbox<'a, Message, Theme, Renderer>
+where
+    Theme: checkbox::Catalog + 'a,
+    Theme::Class<'a>: From<checkbox::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+{
+    let style = classes.into_iss();
+    apply_checkbox_style(
+        Checkbox::new(label, is_checked),
+        &style,
+        &IssNodeState::NONE,
+    )
+}
+
+/// Computes `(scroll_x, scroll_y, explicit_y)` scroll axes from `overflow-*` and `snap-*`.
+#[inline]
+pub(crate) fn scrollable_axes(style: &StyleRef<'_>) -> (bool, bool, bool) {
+    let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll))
+        || matches!(
+            style.scroll_snap_type(),
+            Some(iss_core::ScrollSnapType::X | iss_core::ScrollSnapType::Both)
+        );
+    let explicit_y = matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll))
+        || matches!(
+            style.scroll_snap_type(),
+            Some(iss_core::ScrollSnapType::Y | iss_core::ScrollSnapType::Both)
+        );
+    let scroll_y = explicit_y || !scroll_x;
+    (scroll_x, scroll_y, explicit_y)
+}
+
+/// Applies scrollbar direction and styling snapshot onto an Iced [`Scrollable`].
+pub(crate) fn apply_scrollable_style<'a, Message, Theme, Renderer>(
+    mut scroller: Scrollable<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    always_configure: bool,
+) -> Scrollable<'a, Message, Theme, Renderer>
+where
+    Theme: scrollable::Catalog + 'a,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    let (scroll_x, scroll_y, explicit_y) = scrollable_axes(style);
+    let sb_snap = ScrollbarStyleSnapshot::from_style(style);
+    if always_configure || sb_snap.has_custom_styling || scroll_x || explicit_y {
+        let bar = sb_snap.scrollbar();
+        let dir = match (scroll_x, scroll_y) {
+            (true, true) => scrollable::Direction::Both {
+                vertical: bar,
+                horizontal: bar,
+            },
+            (true, false) => scrollable::Direction::Horizontal(bar),
+            _ => scrollable::Direction::Vertical(bar),
+        };
+        scroller = scroller
+            .direction(dir)
+            .style(move |_theme: &Theme, status| sb_snap.to_iced_style(status));
+    }
+    scroller
+}
+
+/// Builds an outer container style for a scrollable host with overflow stripped so the inner
+/// [`Scrollable`] owns scrolling.
+pub(crate) fn strip_scroll_overflow_for_outer(
+    style: &StyleRef<'_>,
+    strip_padding: bool,
+) -> IssStyle {
+    let mut outer = style.clone().into_owned();
+    if strip_padding {
+        outer.hot.pad = [iss_core::OptF32::NONE; 4];
+    }
+    outer.hot.flags.set_overflow_x(Some(Overflow::Hidden));
+    outer.hot.flags.set_overflow_y(Some(Overflow::Hidden));
+    outer.recompute_features();
+    outer
 }
 
 /// Creates a Tailwind-styled scrollable box honoring `overflow-*`, `scrollbar-auto/thin/none`,
@@ -549,28 +738,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll))
-        || matches!(
-            style.scroll_snap_type(),
-            Some(iss_core::ScrollSnapType::X | iss_core::ScrollSnapType::Both)
-        );
-    let scroll_y = matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll))
-        || matches!(
-            style.scroll_snap_type(),
-            Some(iss_core::ScrollSnapType::Y | iss_core::ScrollSnapType::Both)
-        )
-        || !scroll_x;
-
-    let sb_snap = ScrollbarStyleSnapshot::from_style(&style);
-    let bar = sb_snap.scrollbar();
-    let dir = match (scroll_x, scroll_y) {
-        (true, true) => scrollable::Direction::Both {
-            vertical: bar,
-            horizontal: bar,
-        },
-        (true, false) => scrollable::Direction::Horizontal(bar),
-        _ => scrollable::Direction::Vertical(bar),
-    };
+    let (scroll_x, scroll_y, _) = scrollable_axes(&style);
 
     let [sp_t, sp_r, sp_b, sp_l] = style.scroll_padding();
     let (g_l, g_r) = scrollbar_gutter_insets(&style);
@@ -587,19 +755,13 @@ where
         .width(if scroll_x { Length::Shrink } else { Length::Fill })
         .height(if scroll_y { Length::Shrink } else { Length::Fill });
 
-    let scroller: Element<'a, Message, Theme, Renderer> = Scrollable::new(inner)
-        .direction(dir)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_theme: &Theme, status| sb_snap.to_iced_style(status))
-        .into();
+    let scroller: Element<'a, Message, Theme, Renderer> =
+        apply_scrollable_style(Scrollable::new(inner), &style, true)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
 
-    // Strip padding & overflow from outer box wrapper so the inner Scrollable owns scrolling.
-    let mut outer = style.into_owned();
-    outer.hot.pad = [iss_core::OptF32::NONE; 4];
-    outer.hot.flags.set_overflow_x(Some(Overflow::Hidden));
-    outer.hot.flags.set_overflow_y(Some(Overflow::Hidden));
-    outer.recompute_features();
+    let outer = strip_scroll_overflow_for_outer(&style, true);
     crate::box_tw(scroller, outer)
 }
 

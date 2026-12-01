@@ -21,6 +21,7 @@ use iss_core::{
 };
 
 use crate::decorators::corners_to_radius;
+use crate::effects::{f32_q, fnv1a_u64};
 use color_interp::build_stop_list;
 use raster::rasterize_gradient_rgba;
 
@@ -46,18 +47,6 @@ struct CachedBgEntry {
 
 thread_local! {
     static BG_RASTER_CACHE: RefCell<Vec<CachedBgEntry>> = const { RefCell::new(Vec::new()) };
-}
-
-#[inline]
-fn f32_q(v: f32) -> u32 {
-    (v * 16.0).round().to_bits()
-}
-
-fn fnv1a_u64(hash: &mut u64, bytes: &[u8]) {
-    for &b in bytes {
-        *hash ^= u64::from(b);
-        *hash = hash.wrapping_mul(0x1000_0000_01b3);
-    }
 }
 
 fn hash_cold_bg(b: &ColdBackground) -> u64 {

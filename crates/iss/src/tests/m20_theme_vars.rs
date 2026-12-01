@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use iced::widget::{button, container, text};
+use iced::widget::{button, checkbox, container, text, text_input};
 use iced::Element;
 
 use crate::{
-    box_tw, col_tw, palette, text_tw, theme_provider, tw, with_iss_theme, IssColor,
+    box_tw, checkbox_tw, col_tw, palette, text_tw, theme_provider, tw, with_iss_theme, IssColor,
     IssTheme, IssViewport, TwExt, TwStyle,
 };
 
@@ -178,5 +178,235 @@ fn m20_opt_multilevel_theme_provider_nested_var_and_stacked_variants() {
                 ),
             ),
         ),
+    );
+}
+
+#[test]
+fn native_text_input_and_checkbox_tw_resolve_live_caret_and_theme_tokens() {
+    let cobalt = Arc::new(
+        IssTheme::new()
+            .color("surface", IssColor::hex(0x0F172A))
+            .color("primary", IssColor::hex(0x38BDF8))
+            .color("accent", IssColor::hex(0xF43F5E))
+            .color("border", IssColor::hex(0x1E3A5F))
+            .color("fg", IssColor::hex(0xF8FAFC)),
+    );
+    let amber = Arc::new(
+        IssTheme::new()
+            .color("surface", IssColor::hex(0x1C1917))
+            .color("primary", IssColor::hex(0xF59E0B))
+            .color("accent", IssColor::hex(0x22C55E))
+            .color("border", IssColor::hex(0x78350F))
+            .color("fg", IssColor::hex(0xFEF3C7)),
+    );
+
+    // Verify `caret-(--color-accent)` + `bg-(--color-surface)` + `accent-(--color-primary)`
+    // resolve dynamically via `resolve_cascaded_style` inside `with_iss_theme`.
+    let input_tw_style = tw!(
+        "w-[160px] h-[32px] px-2 bg-(--color-surface) border border-(--color-border) \
+         text-(--color-fg) caret-(--color-accent)"
+    );
+    assert!(input_tw_style.has_theme_tokens());
+
+    let resolve_input_snap = |theme: &Arc<IssTheme>| {
+        with_iss_theme(Arc::clone(theme), || {
+            let owned = input_tw_style.to_style();
+            let (ctx, desc_ops, direct_ops) = crate::selector_ctx::snapshot_current_selector_env(
+                iss_core::NodeStateFlags::ENABLED,
+                &[],
+                iss_core::NodeStateFlags::NONE,
+                &[],
+                false,
+            );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
+            crate::widgets::InteractiveSnapshot::from_style(&eff.as_style_ref())
+                .input_style(iced::widget::text_input::Status::Focused)
+        })
+    };
+
+    let s_cobalt = resolve_input_snap(&cobalt);
+    let s_amber = resolve_input_snap(&amber);
+    assert_eq!(
+        s_cobalt.background,
+        iced::Background::Color(crate::to_iced_color(IssColor::hex(0x0F172A)))
+    );
+    assert_eq!(
+        s_amber.background,
+        iced::Background::Color(crate::to_iced_color(IssColor::hex(0x1C1917)))
+    );
+    assert_ne!(
+        s_cobalt.selection, s_amber.selection,
+        "caret-(--color-accent) selection tint must track the active theme_provider"
+    );
+
+    // Build native `TextInput::tw` and `Checkbox::tw` trees under `theme_provider`.
+    let _tree: Element<'_, (), iced::Theme, iced::Renderer> = theme_provider(
+        cobalt,
+        col_tw(
+            [
+                text_input("Token", "ok")
+                    .on_input(|_| ())
+                    .tw(input_tw_style),
+                checkbox("Live accent", true)
+                    .on_toggle(|_| ())
+                    .tw(tw!("accent-(--color-primary) border-(--color-border) text-(--color-fg)")),
+            ],
+            tw!("gap-2"),
+        ),
+    );
+}
+
+#[cfg(feature = "tiny-skia")]
+#[test]
+fn native_text_input_and_checkbox_tw_render_live_theme_provider_pixels() {
+    use iced::advanced::layout::Limits;
+    use iced::advanced::renderer as adv_renderer;
+    use iced::advanced::widget::Tree;
+    use iced::{mouse, Color, Font, Pixels, Point, Rectangle, Size};
+
+    let render_rgba = |elem: Element<'_, (), iced::Theme, iced_tiny_skia::Renderer>,
+                       w: u32,
+                       h: u32|
+     -> Vec<u8> {
+        let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+        let mut tree = Tree::new(&elem);
+        let limits = Limits::new(Size::ZERO, Size::new(w as f32, h as f32));
+        let node = elem.as_widget().layout(&mut tree, &renderer, &limits);
+        let vp = Rectangle::new(Point::ORIGIN, Size::new(w as f32, h as f32));
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &iced::Theme::Dark,
+            &adv_renderer::Style {
+                text_color: Color::WHITE,
+            },
+            iced::advanced::Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let mut pixmap = tiny_skia::Pixmap::new(w, h).expect("pixmap");
+        let mut clip_mask = tiny_skia::Mask::new(w, h).expect("mask");
+        renderer.draw::<&str>(
+            &mut pixmap.as_mut(),
+            &mut clip_mask,
+            &iced_graphics::Viewport::with_physical_size(Size::new(w, h), 1.0),
+            &[vp],
+            Color::BLACK,
+            &[],
+        );
+        pixmap.data().to_vec()
+    };
+
+    // `iced_tiny_skia` stores premultiplied BGRA in `tiny_skia::Pixmap`.
+    let has_rgb_near = |bgra: &[u8], tr: u8, tg: u8, tb: u8| -> bool {
+        bgra.chunks_exact(4).any(|px| {
+            let [b, g, r, a] = [px[0], px[1], px[2], px[3]];
+            a > 240
+                && (r as i16 - tr as i16).abs() <= 4
+                && (g as i16 - tg as i16).abs() <= 4
+                && (b as i16 - tb as i16).abs() <= 4
+        })
+    };
+
+    const INPUT_STYLE: TwStyle = tw!(
+        "w-[140px] h-[32px] bg-(--color-surface) border border-(--color-border) caret-(--color-accent)"
+    );
+    const CB_STYLE: TwStyle = tw!("w-[24px] accent-(--color-primary) border-(--color-border)");
+
+    let cobalt = Arc::new(
+        IssTheme::new()
+            .color("surface", IssColor::hex(0x1E3A8A)) // blue-900 (30, 58, 138)
+            .color("primary", IssColor::hex(0x10B981)) // emerald-500 (16, 185, 129)
+            .color("accent", IssColor::hex(0xF43F5E))
+            .color("border", IssColor::hex(0x38BDF8)),
+    );
+    let amber = Arc::new(
+        IssTheme::new()
+            .color("surface", IssColor::hex(0x9A3412)) // orange-800 (154, 52, 18)
+            .color("primary", IssColor::hex(0xE11D48)) // rose-600 (225, 29, 72)
+            .color("accent", IssColor::hex(0x22C55E))
+            .color("border", IssColor::hex(0xF59E0B)),
+    );
+
+    // 1. Native `TextInput::tw` resolves `bg-(--color-surface)` live from `theme_provider`.
+    let inp_cobalt = render_rgba(
+        theme_provider(
+            Arc::clone(&cobalt),
+            text_input("", "").on_input(|_| ()).tw(INPUT_STYLE),
+        ),
+        160,
+        48,
+    );
+    let inp_amber = render_rgba(
+        theme_provider(
+            Arc::clone(&amber),
+            text_input("", "").on_input(|_| ()).tw(INPUT_STYLE),
+        ),
+        160,
+        48,
+    );
+    assert!(
+        has_rgb_near(&inp_cobalt, 30, 58, 138),
+        "TextInput::tw must render cobalt --color-surface (#1E3A8A)"
+    );
+    assert!(
+        has_rgb_near(&inp_amber, 154, 52, 18),
+        "TextInput::tw must render amber --color-surface (#9A3412)"
+    );
+
+    // 2. Native `Checkbox::tw` resolves `accent-(--color-primary)` live from `theme_provider`.
+    let cb_cobalt = render_rgba(
+        theme_provider(
+            cobalt,
+            checkbox("", true).on_toggle(|_| ()).tw(CB_STYLE),
+        ),
+        48,
+        48,
+    );
+    let cb_amber = render_rgba(
+        theme_provider(
+            amber,
+            checkbox("", true).on_toggle(|_| ()).tw(CB_STYLE),
+        ),
+        48,
+        48,
+    );
+    assert!(
+        has_rgb_near(&cb_cobalt, 16, 185, 129),
+        "Checkbox::tw must render cobalt --color-primary (#10B981)"
+    );
+    assert!(
+        has_rgb_near(&cb_amber, 225, 29, 72),
+        "Checkbox::tw must render amber --color-primary (#E11D48)"
+    );
+
+    // 3. `checkbox_tw` and `Checkbox::tw` agree bit-for-bit on default accent (#0ea5e9) and `accent-current`.
+    let def_legacy = render_rgba(checkbox_tw("", true, tw!("w-[20px]")).on_toggle(|_| ()).into(), 32, 32);
+    let def_tw = render_rgba(checkbox("", true).on_toggle(|_| ()).tw(tw!("w-[20px]")), 32, 32);
+    assert_eq!(def_legacy, def_tw, "checkbox_tw and Checkbox::tw must render identically on default accent");
+    assert!(
+        has_rgb_near(&def_tw, 0x0e, 0xa5, 0xe9),
+        "default checkbox accent must be #0ea5e9 (sky-500)"
+    );
+
+    let cur_legacy = render_rgba(
+        checkbox_tw("", true, tw!("w-[20px] text-emerald-500 accent-current"))
+            .on_toggle(|_| ())
+            .into(),
+        32,
+        32,
+    );
+    let cur_tw = render_rgba(
+        checkbox("", true)
+            .on_toggle(|_| ())
+            .tw(tw!("w-[20px] text-emerald-500 accent-current")),
+        32,
+        32,
+    );
+    assert_eq!(cur_legacy, cur_tw, "checkbox_tw and Checkbox::tw must agree on accent-current");
+    assert!(
+        has_rgb_near(&cur_tw, 0x10, 0xb9, 0x81),
+        "accent-current must inherit text-emerald-500 (#10b981)"
     );
 }

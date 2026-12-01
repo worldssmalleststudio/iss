@@ -23,9 +23,8 @@ pub struct IssNodeState {
     flags: NodeStateFlags,
     /// Optional explicit scoped theme override: `0 = unset`, `1 = light`, `2 = dark`.
     theme_scope: u8,
-    /// Boxed to keep `IssNodeState` compact (16 B) on the hot path when no ARIA/data attrs are set.
-    #[allow(clippy::box_collection)]
-    attrs: Option<Box<Vec<NodeAttr>>>,
+    /// Boxed slice keeps `IssNodeState` compact and saves a capacity word per allocation.
+    attrs: Option<Box<[NodeAttr]>>,
 }
 
 impl IssNodeState {
@@ -61,17 +60,14 @@ impl IssNodeState {
 
     #[inline]
     pub fn attrs(&self) -> &[NodeAttr] {
-        match &self.attrs {
-            Some(v) => v.as_slice(),
-            None => &[],
-        }
+        self.attrs.as_deref().unwrap_or(&[])
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.flags.is_empty()
             && self.theme_scope == 0
-            && self.attrs.as_deref().is_none_or(Vec::is_empty)
+            && self.attrs.as_deref().is_none_or(<[NodeAttr]>::is_empty)
     }
 
     #[inline]
@@ -82,23 +78,38 @@ impl IssNodeState {
         }
         if let Some(other_attrs) = other.attrs {
             if !other_attrs.is_empty() {
-                let dst = self.attrs.get_or_insert_with(|| Box::new(Vec::new()));
-                dst.extend(*other_attrs);
+                match self.attrs.take() {
+                    Some(existing) if !existing.is_empty() => {
+                        let mut merged = existing.into_vec();
+                        merged.extend(other_attrs.into_vec());
+                        self.attrs = Some(merged.into_boxed_slice());
+                    }
+                    _ => {
+                        self.attrs = Some(other_attrs);
+                    }
+                }
             }
         }
         self
     }
 
     fn push_attr(&mut self, attr: NodeAttr) {
-        let dst = self.attrs.get_or_insert_with(|| Box::new(Vec::new()));
-        if let Some(existing) = dst
-            .iter_mut()
-            .find(|a| a.kind == attr.kind && a.key == attr.key)
-        {
-            *existing = attr;
-        } else {
-            dst.push(attr);
+        if let Some(dst) = self.attrs.as_deref_mut() {
+            if let Some(existing) = dst
+                .iter_mut()
+                .find(|a| a.kind == attr.kind && a.key == attr.key)
+            {
+                *existing = attr;
+                return;
+            }
         }
+        let mut vec = self
+            .attrs
+            .take()
+            .map(Vec::from)
+            .unwrap_or_default();
+        vec.push(attr);
+        self.attrs = Some(vec.into_boxed_slice());
     }
 
     // Core interactive & form states
@@ -235,8 +246,7 @@ impl IssGroupState {
 pub(crate) struct IssSelectorTreeState {
     pub(crate) markers: SelectorMarkers,
     pub(crate) forced_states: NodeStateFlags,
-    #[allow(clippy::box_collection)]
-    pub(crate) forced_attrs: Option<Box<Vec<NodeAttr>>>,
+    pub(crate) forced_attrs: Option<Box<[NodeAttr]>>,
     pub(crate) live_hover: bool,
     pub(crate) live_pressed: bool,
     pub(crate) is_empty: bool,
@@ -245,11 +255,10 @@ pub(crate) struct IssSelectorTreeState {
 }
 
 impl IssSelectorTreeState {
-    #[allow(clippy::box_collection)]
     pub(crate) fn new(
         markers: SelectorMarkers,
         forced_states: NodeStateFlags,
-        forced_attrs: Option<Box<Vec<NodeAttr>>>,
+        forced_attrs: Option<Box<[NodeAttr]>>,
         is_empty: bool,
         may_be_hidden: bool,
     ) -> Self {
@@ -282,10 +291,7 @@ impl IssSelectorTreeState {
 
     #[inline]
     pub(crate) fn attrs_slice(&self) -> &[NodeAttr] {
-        match &self.forced_attrs {
-            Some(v) => v.as_slice(),
-            None => &[],
-        }
+        self.forced_attrs.as_deref().unwrap_or(&[])
     }
 }
 

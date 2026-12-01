@@ -19,7 +19,7 @@ use crate::style::{
     RadialShape, ShadowColor, StyleRef,
 };
 
-pub(super) fn fmt_num(v: f32) -> String {
+pub(crate) fn fmt_num(v: f32) -> String {
     if (v - v.round()).abs() < 1e-4 {
         format!("{}", v.round() as i32)
     } else {

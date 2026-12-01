@@ -34,7 +34,7 @@ use crate::selector_ctx::{
 use crate::widgets::build_iss_box_config_and_inner;
 
 #[inline]
-fn style_may_be_hidden(style: &IssStyle) -> bool {
+pub(crate) fn style_may_be_hidden(style: &IssStyle) -> bool {
     let sref = style.as_style_ref();
     sref.is_hidden()
         || sref.is_sr_only()
@@ -50,6 +50,104 @@ fn style_may_be_hidden(style: &IssStyle) -> bool {
                 StyleOp::Display(iss_core::Display::None) | StyleOp::SrOnly(true)
             )
         })
+}
+
+/// Shared [`IssBoxConfig`] builder for dynamic selector/pseudo host widgets
+/// ([`IssSelectorBox`] and [`crate::IssPseudoBox`]).
+pub(crate) fn build_selector_box_cfg(
+    effective: &IssStyle,
+    align_x_override: Option<alignment::Horizontal>,
+    align_y_override: Option<alignment::Vertical>,
+    skip_user_padding: bool,
+    rtl: bool,
+    content_is_layout_delegate: bool,
+) -> IssBoxConfig {
+    let sref = effective.as_style_ref();
+    let has_hover_variant = !sref.variants().is_empty()
+        && sref
+            .variants()
+            .iter()
+            .any(|v| v.key.contains(iss_core::VariantKey::HOVER));
+    let hover_state = if has_hover_variant {
+        let hs = sref.hover_state();
+        if hs.is_empty() { None } else { Some(hs) }
+    } else {
+        None
+    };
+    let eff_align_x = align_x_override.or(if rtl && !content_is_layout_delegate {
+        Some(alignment::Horizontal::Right)
+    } else {
+        None
+    });
+    build_iss_box_config_and_inner(
+        &sref,
+        eff_align_x,
+        align_y_override,
+        skip_user_padding,
+        hover_state,
+    )
+}
+
+/// Shared `Widget::size` calculation for [`IssSelectorBox`] and [`crate::IssPseudoBox`].
+pub(crate) fn selector_widget_size(
+    style: &IssStyle,
+    auto_size_hint: Option<Size<Length>>,
+) -> Size<Length> {
+    let sref = style.as_style_ref();
+    if sref.visibility() == Some(Visibility::Collapse) {
+        return Size::new(Length::Fixed(0.0), Length::Fixed(0.0));
+    }
+    if matches!(
+        sref.position(),
+        Some(iss_core::Position::Absolute | iss_core::Position::Fixed)
+    ) {
+        return Size::new(Length::Fill, Length::Fill);
+    }
+    let inner = if let Some(hint) = auto_size_hint.filter(|_| {
+        sref.effective_width().is_none()
+            && sref.effective_height().is_none()
+            && !sref.is_flex_grow()
+            && sref.display() != Some(iss_core::Display::Block)
+    }) {
+        hint
+    } else {
+        let (w, h, _) = crate::widgets::resolve_box_lengths_pub(&sref);
+        Size::new(w, h)
+    };
+    let auto_mask = sref.margin_auto_mask();
+    let auto_h = (auto_mask & 0b1010) != 0;
+    let auto_v = (auto_mask & 0b0101) != 0;
+    if auto_h || auto_v {
+        Size::new(
+            if auto_h || inner.width.is_fill() {
+                Length::Fill
+            } else {
+                Length::Shrink
+            },
+            if auto_v || inner.height.is_fill() {
+                Length::Fill
+            } else {
+                Length::Shrink
+            },
+        )
+    } else if sref.has_margin() {
+        let is_flex_1 = sref.is_flex_grow()
+            && sref.flex_basis() == Some(iss_core::IssLength::Percent(0.0));
+        Size::new(
+            if inner.width.is_fill() || is_flex_1 {
+                Length::Fill
+            } else {
+                Length::Shrink
+            },
+            if inner.height.is_fill() {
+                Length::Fill
+            } else {
+                Length::Shrink
+            },
+        )
+    } else {
+        inner
+    }
 }
 
 /// Thin single-allocation wrapper around Iced's native [`container::Container`] that exposes a
@@ -365,37 +463,14 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
         }
     }
 
-    fn build_cfg(&self, effective: &IssStyle, rtl: bool) -> IssBoxConfig
-    where
-        Message: 'a,
-        Theme: container::Catalog + scrollable::Catalog + 'a,
-        <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
-        <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-    {
-        let sref = effective.as_style_ref();
-        let has_hover_variant = !sref.variants().is_empty()
-            && sref
-                .variants()
-                .iter()
-                .any(|v| v.key.contains(iss_core::VariantKey::HOVER));
-        let hover_state = if has_hover_variant {
-            let hs = sref.hover_state();
-            if hs.is_empty() { None } else { Some(hs) }
-        } else {
-            None
-        };
-        let eff_align_x = self.align_x_override.or(if rtl && !self.content_is_layout_delegate {
-            Some(alignment::Horizontal::Right)
-        } else {
-            None
-        });
-        build_iss_box_config_and_inner(
-            &sref,
-            eff_align_x,
+    fn build_cfg(&self, effective: &IssStyle, rtl: bool) -> IssBoxConfig {
+        build_selector_box_cfg(
+            effective,
+            self.align_x_override,
             self.align_y_override,
             self.skip_user_padding,
-            hover_state,
+            rtl,
+            self.content_is_layout_delegate,
         )
     }
 
@@ -437,7 +512,7 @@ where
         let attrs = if self.forced_state.attrs().is_empty() {
             None
         } else {
-            Some(Box::new(self.forced_state.attrs().to_vec()))
+            Some(self.forced_state.attrs().into())
         };
         tree::State::new(IssSelectorTreeState::new(
             *self.base_style.selector_markers(),
@@ -467,7 +542,7 @@ where
         st.forced_attrs = if self.forced_state.attrs().is_empty() {
             None
         } else {
-            Some(Box::new(self.forced_state.attrs().to_vec()))
+            Some(self.forced_state.attrs().into())
         };
         st.is_empty = self.is_empty;
         st.may_be_hidden = style_may_be_hidden(&self.base_style);
@@ -487,65 +562,12 @@ where
     }
 
     fn size(&self) -> Size<Length> {
-        let sref = self.base_style.as_style_ref();
-        if sref.visibility() == Some(Visibility::Collapse) {
-            return Size::new(Length::Fixed(0.0), Length::Fixed(0.0));
-        }
-        if matches!(
-            sref.position(),
-            Some(iss_core::Position::Absolute | iss_core::Position::Fixed)
-        ) {
-            return Size::new(Length::Fill, Length::Fill);
-        }
-        let inner = if sref.effective_width().is_none()
-            && sref.effective_height().is_none()
-            && !sref.is_flex_grow()
-            && sref.display() != Some(iss_core::Display::Block)
-        {
-            if let Some(child) = self.content.borrow().as_ref() {
-                child.as_widget().size_hint()
-            } else {
-                let (w, h, _) = crate::widgets::resolve_box_lengths_pub(&sref);
-                Size::new(w, h)
-            }
-        } else {
-            let (w, h, _) = crate::widgets::resolve_box_lengths_pub(&sref);
-            Size::new(w, h)
-        };
-        let auto_mask = sref.margin_auto_mask();
-        let auto_h = (auto_mask & 0b1010) != 0;
-        let auto_v = (auto_mask & 0b0101) != 0;
-        if auto_h || auto_v {
-            Size::new(
-                if auto_h || inner.width.is_fill() {
-                    Length::Fill
-                } else {
-                    Length::Shrink
-                },
-                if auto_v || inner.height.is_fill() {
-                    Length::Fill
-                } else {
-                    Length::Shrink
-                },
-            )
-        } else if sref.has_margin() {
-            let is_flex_1 = sref.is_flex_grow()
-                && sref.flex_basis() == Some(iss_core::IssLength::Percent(0.0));
-            Size::new(
-                if inner.width.is_fill() || is_flex_1 {
-                    Length::Fill
-                } else {
-                    Length::Shrink
-                },
-                if inner.height.is_fill() {
-                    Length::Fill
-                } else {
-                    Length::Shrink
-                },
-            )
-        } else {
-            inner
-        }
+        let hint = self
+            .content
+            .borrow()
+            .as_ref()
+            .map(|c| c.as_widget().size_hint());
+        selector_widget_size(&self.base_style, hint)
     }
 
     fn layout(

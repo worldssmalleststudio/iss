@@ -6,10 +6,10 @@ use crate::fixtures::*;
 use crate::harness::{
     format_parity_markdown, run_fixture_with_image, stack_images_vertical, write_png_rgba,
 };
-use iss::{
-    box_tw, box_tw_force_iss_box, col_tw, col_tw_force_iss_box, row_tw, row_tw_force_iss_box,
-    text_tw, text_tw_force_extended, tw, FeatureFlags, IntoIss,
+use iss::__testing::{
+    box_tw_force_iss_box, col_tw_force_iss_box, row_tw_force_iss_box, text_tw_force_extended,
 };
+use iss::{box_tw, col_tw, row_tw, text_tw, tw, FeatureFlags, IntoIss};
 use super::optional_out_dir;
 
     #[test]
@@ -453,7 +453,7 @@ use super::optional_out_dir;
                         )
                         .into(),
                         text_tw(
-                            "dev@wss.io",
+                            "dev@iss.rs",
                             style().text_xs().text_color(palette::ZINC_400),
                         )
                         .into(),
@@ -475,7 +475,7 @@ use super::optional_out_dir;
                         )
                         .into(),
                         text_tw(
-                            "ops@wss.io",
+                            "ops@iss.rs",
                             style().text_xs().text_color(palette::ZINC_500),
                         )
                         .into(),
@@ -493,7 +493,7 @@ use super::optional_out_dir;
                         )
                         .into(),
                         text_tw(
-                            "dns@wss.io",
+                            "dns@iss.rs",
                             style().text_xs().text_color(palette::ZINC_500),
                         )
                         .into(),
@@ -658,7 +658,7 @@ use super::optional_out_dir;
                         )
                         .into(),
                         text_tw(
-                            "dev@wss.io",
+                            "dev@iss.rs",
                             style()
                                 .text_xs()
                                 .font_medium()

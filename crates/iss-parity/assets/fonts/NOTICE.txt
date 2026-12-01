@@ -1,0 +1,9 @@
+Font Notice for iss-parity
+
+The font binaries in this directory (Inter and Liberation families) are licensed
+under the SIL Open Font License 1.1 (see Inter-LICENSE.txt and
+Liberation-LICENSE.txt in this directory).
+
+These font assets are used strictly for the local `iss-parity` visual regression
+test suite and are not distributed in the published `iss`, `iss-core`, or
+`iss-macros` crates (`iss-parity` sets `publish = false`).
