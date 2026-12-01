@@ -236,7 +236,7 @@ fn getting_started_vault_card() -> PreviewSpec {
     let vault = studio_backdrop(ParityNode::box_with(
         "w-full h-full p-6 flex items-center justify-center",
         ParityNode::native_container(
-            "w-[412px] p-5 bg-[#1a1826] border border-white/10 rounded-2xl shadow-2xl",
+            "w-[412px] p-5 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/10 rounded-2xl shadow-md",
             ParityNode::row(
                 "w-full items-center justify-between gap-3.5",
                 vec![
@@ -272,7 +272,7 @@ fn concepts_hover_focus() -> PreviewSpec {
 
     let tile = |label: &'static str, state: IssNodeState| {
         ParityNode::col(
-            "flex-1 h-full p-3 gap-2.5 bg-[#1a1826] border border-white/8 rounded-2xl shadow-lg items-center justify-between",
+            "flex-1 h-full p-3 gap-2.5 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl items-center justify-between",
             vec![
                 ParityNode::box_with(
                     "flex-1 w-full flex items-center justify-center",
@@ -315,17 +315,17 @@ fn concepts_responsive() -> PreviewSpec {
     );
 
     let root = studio_backdrop(ParityNode::row(
-        "w-full h-full p-3 gap-3 items-stretch",
+        "w-full h-full p-3.5 gap-3 items-stretch",
         vec![
             ParityNode::col(
-                "w-[178px] h-full p-2.5 gap-2 bg-[#1a1826] border border-white/8 rounded-2xl shadow-lg justify-between",
+                "w-[178px] h-full p-2.5 gap-2 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl justify-between",
                 vec![
                     ParityNode::viewport_scope(360.0, responsive_card.clone()),
                     ParityNode::text("viewport 360px", "font-mono text-[10px] text-[#a5a0b8]"),
                 ],
             ),
             ParityNode::col(
-                "flex-1 h-full p-2.5 gap-2 bg-[#1a1826] border border-white/8 rounded-2xl shadow-lg justify-between",
+                "flex-1 h-full p-2.5 gap-2 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl justify-between",
                 vec![
                     ParityNode::box_with(
                         "w-full flex-1 flex items-center",
@@ -359,10 +359,10 @@ fn concepts_dark_mode() -> PreviewSpec {
     );
 
     let root = studio_backdrop(ParityNode::row(
-        "w-full h-full p-3 gap-3 items-stretch",
+        "w-full h-full p-3.5 gap-3 items-stretch",
         vec![
             ParityNode::col(
-                "flex-1 h-full p-2.5 gap-2 bg-[#ebe7f5] rounded-2xl shadow-lg justify-between",
+                "flex-1 h-full p-2.5 gap-2 bg-[#ebe7f5] rounded-2xl justify-between",
                 vec![
                     ParityNode::ScopedTheme {
                         mode: IssThemeMode::Class,
@@ -373,7 +373,7 @@ fn concepts_dark_mode() -> PreviewSpec {
                 ],
             ),
             ParityNode::col(
-                "flex-1 h-full p-2.5 gap-2 bg-[#1a1826] border border-white/8 rounded-2xl shadow-lg justify-between",
+                "flex-1 h-full p-2.5 gap-2 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl justify-between",
                 vec![
                     ParityNode::ScopedTheme {
                         mode: IssThemeMode::Class,
@@ -398,7 +398,7 @@ fn concepts_theme_vars() -> PreviewSpec {
         child: Box::new(studio_backdrop(ParityNode::box_with(
             "w-full h-full p-4 flex items-center justify-center",
             ParityNode::row(
-                "w-[464px] p-4 gap-4 bg-(--color-surface) border border-white/10 rounded-(--radius-card) shadow-2xl items-center justify-between",
+                "w-[464px] p-4 gap-4 bg-(--color-surface) border border-white/10 rounded-(--radius-card) shadow-md items-center justify-between",
                 vec![
                     ParityNode::row(
                         "gap-3 items-center",

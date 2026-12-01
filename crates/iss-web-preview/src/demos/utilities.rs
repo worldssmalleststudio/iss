@@ -29,11 +29,11 @@ fn util_shell<'a>(stage: UiElement<'a>, footer: UiElement<'a>) -> UiElement<'a> 
         [
             box_tw(
                 stage,
-                tw!("w-full flex-1 bg-[#1a1826] border border-white/8 rounded-2xl shadow-xl flex items-center justify-center overflow-hidden p-3"),
+                tw!("w-full flex-1 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl flex items-center justify-center overflow-hidden p-3"),
             ),
             footer,
         ],
-        tw!("w-full h-full p-3 gap-2.5 bg-radial-[at_18%_10%] from-[#23163d] via-[#14111e] to-[#111018] items-center justify-between"),
+        tw!("w-full h-full p-3 gap-2.5 bg-[#111018] items-center justify-between"),
     )
 }
 

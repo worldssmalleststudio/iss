@@ -154,14 +154,61 @@ def verify_docs() -> None:
             else:
                 errors.append(f"relative link {val} in {hf}")
 
+    # 3. Verify outermost 2px border of every non-hero preview WebP blends seamlessly into #111018
+    renders_dir = os.path.join(DOCS_DIR, "renders")
+    if not os.path.isdir(renders_dir):
+        raise SystemExit(f"FAIL: missing renders directory {renders_dir}")
+
+    from PIL import Image
+
+    stage_rgb = (0x11, 0x10, 0x18)
+    max_allowed_delta = 2
+    audited_webps = 0
+    worst_delta = 0
+    for fname in sorted(os.listdir(renders_dir)):
+        if not fname.endswith(".webp") or fname.startswith("hero-"):
+            continue
+        audited_webps += 1
+        img = Image.open(os.path.join(renders_dir, fname)).convert("RGB")
+        w, h = img.size
+        px = img.load()
+        file_max = 0
+        bad_edges: set[str] = set()
+        for y in (0, 1, h - 2, h - 1):
+            edge = "top" if y < 2 else "bottom"
+            for x in range(w):
+                r, g, b = px[x, y]
+                d = max(abs(r - stage_rgb[0]), abs(g - stage_rgb[1]), abs(b - stage_rgb[2]))
+                if d > file_max:
+                    file_max = d
+                if d > max_allowed_delta:
+                    bad_edges.add(edge)
+        for x in (0, 1, w - 2, w - 1):
+            edge = "left" if x < 2 else "right"
+            for y in range(2, h - 2):
+                r, g, b = px[x, y]
+                d = max(abs(r - stage_rgb[0]), abs(g - stage_rgb[1]), abs(b - stage_rgb[2]))
+                if d > file_max:
+                    file_max = d
+                if d > max_allowed_delta:
+                    bad_edges.add(edge)
+        if file_max > worst_delta:
+            worst_delta = file_max
+        if bad_edges:
+            errors.append(
+                f"preview seam/edge clip in docs/renders/{fname}: "
+                f"max_rgb_delta={file_max} > {max_allowed_delta} on {sorted(bad_edges)}"
+            )
+
     if errors:
         for err in errors[:20]:
             print(f"FAIL: {err}", file=sys.stderr)
         raise SystemExit(f"Verification failed with {len(errors)} error(s).")
 
     print(
-        f"PASS: audited {len(html_files)} built HTML pages, OG card ({og_kb:.1f} KB), "
-        "0 em-dashes, 0 stale URLs, 0 macOS chrome, 0 broken links."
+        f"PASS: audited {len(html_files)} built HTML pages, {audited_webps} non-hero WebPs "
+        f"(2px border max delta={worst_delta} <= {max_allowed_delta} vs #111018), "
+        f"OG card ({og_kb:.1f} KB), 0 em-dashes, 0 stale URLs, 0 macOS chrome, 0 broken links."
     )
 
 

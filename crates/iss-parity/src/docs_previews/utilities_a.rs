@@ -113,13 +113,13 @@ fn layout_specs() -> Vec<PreviewSpec> {
             ("box-content", ParityNode::box_with("w-24 h-12 p-2.5 border-4 border-fuchsia-300/80 bg-[#221f33] rounded-xl box-content flex items-center justify-center shadow-md", ParityNode::text("content", "font-mono text-[10px] font-semibold text-[#f5d0fe]"))),
         ])),
         PreviewSpec::util("util-display", compare_row(vec![
-            ("flex gap-1.5", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("flex gap-1.5", vec![
+            ("flex gap-1.5", ParityNode::box_with("w-full p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30 flex items-center justify-center", ParityNode::row("flex gap-1.5", vec![
                 pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 border border-violet-400/35 flex items-center justify-center"),
                 pill("02", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
                 pill("03", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),
             ]))),
-            ("grid grid-cols-2", mini_grid("w-24 grid-cols-2 gap-1.5", 4)),
-            ("hidden", ParityNode::box_with("p-1.5 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30", ParityNode::row("gap-1.5 items-center", vec![
+            ("grid grid-cols-2", mini_grid("w-full grid-cols-2 gap-1.5", 4)),
+            ("hidden", ParityNode::box_with("w-full p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30 flex items-center justify-center", ParityNode::row("gap-1.5 items-center", vec![
                 pill("01", true, "w-8 h-8 rounded-lg bg-violet-600 border border-violet-400/35 flex items-center justify-center"),
                 ParityNode::empty_box("hidden w-8 h-8 bg-violet-500"),
                 pill("03", false, "w-8 h-8 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"),

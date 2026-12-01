@@ -46,9 +46,9 @@ impl VaultState {
         };
 
         let card_cls = if self.unlocked {
-            tw!("w-[412px] p-5 bg-[#1a1826] border border-violet-400/40 rounded-2xl shadow-2xl")
+            tw!("w-[412px] p-5 bg-linear-to-b from-[#201c31] to-[#181624] border border-violet-400/40 rounded-2xl shadow-md")
         } else {
-            tw!("w-[412px] p-5 bg-[#1a1826] border border-white/10 rounded-2xl shadow-2xl")
+            tw!("w-[412px] p-5 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/10 rounded-2xl shadow-md")
         };
 
         let emblem = box_tw(
@@ -89,7 +89,7 @@ impl VaultState {
                 tw!("w-full items-center justify-between gap-3.5"),
             ))
             .tw(card_cls),
-            tw!("w-full h-full p-6 bg-radial-[at_18%_10%] from-[#23163d] via-[#14111e] to-[#111018] flex items-center justify-center"),
+            tw!("w-full h-full p-6 bg-[#111018] flex items-center justify-center"),
         )
     }
 }
@@ -152,12 +152,12 @@ impl NativeTwState {
                     tw!("w-full items-center justify-between"),
                 ),
             ],
-            tw!("w-[444px] p-4 gap-3.5 bg-[#1a1826] border border-white/8 rounded-2xl shadow-2xl"),
+            tw!("w-[444px] p-4 gap-3.5 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl shadow-md"),
         );
 
         box_tw(
             card,
-            tw!("w-full h-full p-4 bg-radial-[at_18%_10%] from-[#23163d] via-[#14111e] to-[#111018] flex items-center justify-center"),
+            tw!("w-full h-full p-4 bg-[#111018] flex items-center justify-center"),
         )
     }
 }

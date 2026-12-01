@@ -12,19 +12,16 @@ use crate::fixtures::ParityNode;
 /// Singular Deep Dusk stage canvas (`#111018`).
 pub const STUDIO_BG: IssColor = IssColor::from_hex_u32(0x111018);
 
-/// Wraps any preview layout on the unified `#111018` Deep Dusk canvas with subtle
-/// top-left Royal Orchid ambient studio lighting.
+/// Wraps any preview layout on the exact `#111018` Deep Dusk canvas so every WebP edge
+/// matches `.iss-preview-stage` with zero visible rectangular image seam.
 pub fn studio_backdrop(child: ParityNode) -> ParityNode {
-    ParityNode::box_with(
-        "w-full h-full overflow-hidden bg-radial-[at_18%_10%] from-[#23163d] via-[#14111e] to-[#111018]",
-        child,
-    )
+    ParityNode::box_with("w-full h-full overflow-hidden bg-[#111018]", child)
 }
 
-/// Framed smoked-dusk comparison tile with quiet monospace utility token caption.
+/// Framed smoked-dusk comparison tile with subtle internal Royal Orchid dusk lighting and quiet caption.
 pub fn studio_labeled_tile(label: &'static str, body: ParityNode) -> ParityNode {
     ParityNode::col(
-        "flex-1 h-full p-2.5 gap-2 bg-[#1a1826] border border-white/8 rounded-2xl shadow-lg items-center justify-between",
+        "flex-1 h-full p-2.5 gap-2 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl items-center justify-between",
         vec![
             ParityNode::box_with(
                 "w-full flex-1 flex items-center justify-center overflow-hidden",
@@ -35,10 +32,10 @@ pub fn studio_labeled_tile(label: &'static str, body: ParityNode) -> ParityNode 
     )
 }
 
-/// Horizontal row of framed smoked-dusk comparison tiles over the unified Deep Dusk backdrop.
+/// Horizontal row of framed smoked-dusk comparison tiles over the seamless `#111018` backdrop.
 pub fn studio_compare_row(tiles: Vec<(&'static str, ParityNode)>) -> ParityNode {
     studio_backdrop(ParityNode::row(
-        "w-full h-full p-3 gap-2.5 items-stretch",
+        "w-full h-full p-3.5 gap-2.5 items-stretch",
         tiles
             .into_iter()
             .map(|(lbl, body)| studio_labeled_tile(lbl, body))
@@ -52,7 +49,7 @@ pub fn studio_frame_shell(badge: &'static str, body: ParityNode) -> ParityNode {
         "w-full h-full p-3.5 gap-2.5 items-center justify-between",
         vec![
             ParityNode::box_with(
-                "w-full flex-1 bg-[#1a1826] border border-white/8 rounded-2xl shadow-xl flex items-center justify-center overflow-hidden p-3",
+                "w-full flex-1 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl flex items-center justify-center overflow-hidden p-3",
                 body,
             ),
             ParityNode::text(badge, "font-mono text-[11px] font-medium text-[#c4b5fd]"),

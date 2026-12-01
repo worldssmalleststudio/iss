@@ -38,7 +38,7 @@ const posterSrc = `${base}/renders/${poster}`;
   </div>
 
   <div class="iss-live-stage">
-    <div class="iss-live-frame" style={`aspect-ratio: ${width} / ${height}; max-width: ${Math.max(width, 520)}px;`}>
+    <div class="iss-live-frame" style={`aspect-ratio: ${width} / ${height}; max-width: min(100%, ${Math.max(width, 520)}px);`}>
       <img
         class="iss-live-poster"
         src={posterSrc}
@@ -151,12 +151,15 @@ const posterSrc = `${base}/renders/${poster}`;
     display: grid;
     place-items: center;
     padding: 0.5rem;
+    min-width: 0;
+    overflow: hidden;
   }
 
   .iss-live-frame {
     position: relative;
     width: 100%;
-    border-radius: 8px;
+    min-width: 0;
+    border-radius: 0;
     overflow: hidden;
   }
 

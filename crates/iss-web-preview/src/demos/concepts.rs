@@ -74,12 +74,12 @@ impl StatesDemo {
                     tw!("w-full items-center justify-between gap-2"),
                 ),
             ],
-            tw!("w-[468px] p-4 gap-3 bg-[#1a1826] border border-white/8 rounded-2xl shadow-2xl"),
+            tw!("w-[468px] p-4 gap-3 bg-linear-to-b from-[#201c31] to-[#181624] border border-white/8 rounded-2xl shadow-md"),
         );
 
         box_tw(
             card,
-            tw!("w-full h-full p-3 bg-radial-[at_18%_10%] from-[#23163d] via-[#14111e] to-[#111018] flex items-center justify-center"),
+            tw!("w-full h-full p-3 bg-[#111018] flex items-center justify-center"),
         )
     }
 }
@@ -126,7 +126,7 @@ impl DarkModeDemo {
                 text("Same classes: bg-white dark:bg-[#1a1826] text-zinc-900 dark:text-[#f2f0f7]")
                     .tw(tw!("font-mono text-[10px] text-zinc-600 dark:text-[#a5a0b8]")),
             ],
-            tw!("w-[444px] p-4 gap-2.5 rounded-2xl bg-white dark:bg-[#1a1826] border border-zinc-200 dark:border-white/10 shadow-2xl"),
+            tw!("w-[444px] p-4 gap-2.5 rounded-2xl bg-white dark:bg-[#1a1826] border border-zinc-200 dark:border-white/10 shadow-md"),
         );
 
         let wrapped = if self.is_dark {
@@ -137,7 +137,7 @@ impl DarkModeDemo {
 
         box_tw(
             wrapped,
-            tw!("w-full h-full p-4 bg-radial-[at_18%_10%] from-[#23163d] via-[#14111e] to-[#111018] flex items-center justify-center"),
+            tw!("w-full h-full p-4 bg-[#111018] flex items-center justify-center"),
         )
     }
 }
@@ -208,12 +208,12 @@ impl ThemeVarsDemo {
                     tw!("gap-1.5 items-center"),
                 ),
             ],
-            tw!("w-[476px] p-4 gap-3 bg-(--color-surface) border border-white/10 rounded-(--radius-card) shadow-2xl items-center justify-between"),
+            tw!("w-[476px] p-4 gap-3 bg-(--color-surface) border border-white/10 rounded-(--radius-card) shadow-md items-center justify-between"),
         );
 
         box_tw(
             theme_provider(active_theme, inner),
-            tw!("w-full h-full p-3 bg-radial-[at_18%_10%] from-[#23163d] via-[#14111e] to-[#111018] flex items-center justify-center"),
+            tw!("w-full h-full p-3 bg-[#111018] flex items-center justify-center"),
         )
     }
 }
