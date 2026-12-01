@@ -6,6 +6,8 @@
 
 ISS is a styling library for Iced 0.13 that brings Tailwind CSS v4 utility classes and typed Rust builders over one shared style IR. The `tw!()` macro parses and validates class strings at compile time, so typos fail during compilation instead of at runtime. The workspace contains no `unsafe` code.
 
+Documentation: [worldssmalleststudio.github.io/iss](https://worldssmalleststudio.github.io/iss/) | Repository: [github.com/worldssmalleststudio/iss](https://github.com/worldssmalleststudio/iss)
+
 ## Quick start
 
 ### Native Iced widgets with `.tw(tw!("..."))`
@@ -168,7 +170,7 @@ Measurements below come from `cargo test --release -p iss --test perf_bench -- -
 
 ## Development
 
-Static documentation lives in [docs/](docs/) and is regenerated and verified with `python3 tools/gen_docs.py` and `python3 tools/gen_docs.py --check`.
+Static documentation is published at [worldssmalleststudio.github.io/iss](https://worldssmalleststudio.github.io/iss/) from [docs/](docs/), and is regenerated and verified with `python3 tools/gen_docs.py` and `python3 tools/gen_docs.py --check`.
 
 ```bash
 cargo test --workspace -- --test-threads=1
@@ -179,4 +181,4 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 ## License
 
-MIT. Copyright (c) 2026 Jagrit Gumber.
+MIT. Open-source project by [World's Smallest Studio](https://github.com/worldssmalleststudio/iss) (by Jagrit Gumber). Copyright (c) 2026 Jagrit Gumber / World's Smallest Studio.

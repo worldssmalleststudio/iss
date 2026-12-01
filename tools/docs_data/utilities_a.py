@@ -1778,7 +1778,7 @@ UTILITIES_A: list[dict] = [
             ("wrap-anywhere", "overflow-wrap: anywhere;", ".wrap_anywhere()"),
             ("wrap-normal", "overflow-wrap: normal;", ".wrap_normal()"),
         ],
-        'use iced::widget::text;\nuse iss::{tw, TwExt};\n\nlet url = text("https://github.com/JagritGumber/iss").tw(tw!("w-48 text-sm wrap-break-word"));',
+        'use iced::widget::text;\nuse iss::{tw, TwExt};\n\nlet url = text("https://github.com/worldssmalleststudio/iss").tw(tw!("w-48 text-sm wrap-break-word"));',
         'use iss::typed::*;\n\nlet style = IssStyle::new().w(48).text_sm().wrap_break_word();',
         [
             "Implements Tailwind CSS v4's dedicated <code>wrap-*</code> utilities for <code>overflow-wrap</code>.",

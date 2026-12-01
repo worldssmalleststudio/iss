@@ -4,7 +4,8 @@ from html import escape
 import json
 import re
 
-REPO_URL = "https://github.com/JagritGumber/iss"
+ORG_URL = "https://github.com/worldssmalleststudio"
+REPO_URL = "https://github.com/worldssmalleststudio/iss"
 THEME_INIT_SCRIPT = (
     "<script>(function(){try{var t=localStorage.getItem('iss-theme');"
     "if(!t){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches?'light':'dark';}"
@@ -117,6 +118,11 @@ def build_json_ld_landing(base_url: str, description: str) -> str:
             "name": "Jagrit Gumber",
             "url": "https://github.com/JagritGumber",
         },
+        "publisher": {
+            "@type": "Organization",
+            "name": "World's Smallest Studio",
+            "url": ORG_URL,
+        },
     }
     return _json_ld_script(data)
 
@@ -156,8 +162,9 @@ def build_json_ld_article(
                     "url": "https://github.com/JagritGumber",
                 },
                 "publisher": {
-                    "@type": "Person",
-                    "name": "Jagrit Gumber",
+                    "@type": "Organization",
+                    "name": "World's Smallest Studio",
+                    "url": ORG_URL,
                 },
                 "isPartOf": {
                     "@type": "WebSite",
@@ -367,7 +374,7 @@ def render_pager(rel_path: str, prev_item: tuple[str, str] | None, next_item: tu
 def render_footer(rel_path: str) -> str:
     return (
         '<footer class="footer"><div class="footer-inner">'
-        '<div>ISS (Iced Style Sheet) &middot; MIT License &middot; Copyright (c) 2026 Jagrit Gumber</div>'
+        "<div>ISS (Iced Style Sheet) &middot; MIT License &middot; World's Smallest Studio (by Jagrit Gumber)</div>"
         '<div class="footer-links">'
         f'<a href="{rel_href(rel_path, "guides/getting-started")}">Getting Started</a>'
         f'<a href="{rel_href(rel_path, "utilities")}">184 Utilities</a>'
@@ -604,6 +611,7 @@ def render_404_page(base_url: str) -> str:
         "<title>404 Page Not Found | ISS Docs</title>\n"
         '<meta name="description" content="The requested ISS documentation page could not be found. Browse the getting started guide, core concepts, or all 184 Tailwind CSS v4 utilities.">\n'
         '<meta name="robots" content="noindex">\n'
+        '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 512 512%27%3E%3Cpath d=%27M168,24 H344 C452,24 488,60 488,168 V344 C488,452 452,488 344,488 H168 C60,488 24,452 24,344 V168 C24,60 60,24 168,24 Z%27 fill=%27%232563EB%27/%3E%3Cpolygon points=%27154,116 400,116 346,236 100,236%27 fill=%27%23FFFFFF%27/%3E%3Cpolygon points=%27166,276 412,276 358,396 112,396%27 fill=%27%23BAE6FD%27/%3E%3Cpolygon points=%27222,236 290,236 274,276 206,276%27 fill=%27%23FFFFFF%27/%3E%3C/svg%3E">\n'
         f"{THEME_INIT_SCRIPT}\n"
         "<style>"
         ":root,[data-theme=\"dark\"]{--bg:#0d0f14;--surface:#151a24;--border:#232c3d;--ink:#e6edf3;--muted:#a3b1c6;--accent:#60a5fa;--btn:#2563eb}"

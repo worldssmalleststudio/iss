@@ -2,8 +2,8 @@
 """Zero-dependency static documentation generator and validator for ISS (Iced Style Sheet).
 
 Usage:
-    python3 tools/gen_docs.py [--base-url https://jagritgumber.github.io/iss] [--render-og]
-    python3 tools/gen_docs.py --check [--base-url https://jagritgumber.github.io/iss]
+    python3 tools/gen_docs.py [--base-url https://worldssmalleststudio.github.io/iss] [--render-og]
+    python3 tools/gen_docs.py --check [--base-url https://worldssmalleststudio.github.io/iss]
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from docs_data.templates import code_block, rel_href, render_404_page, render_do
 from docs_data.utilities_a import SECTIONS_A, UTILITIES_A
 from docs_data.utilities_b import SECTIONS_B, UTILITIES_B
 
-DEFAULT_BASE_URL = "https://jagritgumber.github.io/iss"
+DEFAULT_BASE_URL = "https://worldssmalleststudio.github.io/iss"
 ALL_SECTIONS = SECTIONS_A + SECTIONS_B
 ALL_UTILITIES = UTILITIES_A + UTILITIES_B
 
@@ -686,7 +686,7 @@ def check_site(base_url: str, output_dir: str) -> int:
         if not nf_insp.has_skip_link or not nf_insp.has_main_id:
             errors.append("docs/404.html missing skip-link or #main landmark")
         for tag, attr, val in nf_insp.links:
-            if not val or val.startswith("#") or val.startswith(("http://", "https://")):
+            if not val or val.startswith("#") or val.startswith(("http://", "https://", "data:")):
                 continue
             resolved = os.path.normpath(os.path.join(output_dir, val))
             target_file = os.path.join(resolved, "index.html") if (val.endswith("/") or os.path.isdir(resolved)) else resolved
@@ -780,7 +780,7 @@ def check_site(base_url: str, output_dir: str) -> int:
                 if tag in ("script", "link", "img"):
                     errors.append(f"{rel_file}: external asset request forbidden: <{tag} {attr}={val!r}>")
                 elif not (
-                    val.startswith("https://github.com/JagritGumber/iss")
+                    val.startswith("https://github.com/worldssmalleststudio/iss")
                     or val.startswith("https://tailwindcss.com/docs/")
                 ):
                     errors.append(f"{rel_file}: unexpected outbound URL: {val!r}")
@@ -876,7 +876,7 @@ def check_site(base_url: str, output_dir: str) -> int:
     em_dash = "\u2014"
     forbidden_patterns = [
         ("em-dash", re.compile(re.escape(em_dash) + r"|&mdash;|&#8212;")),
-        ("WSS mention", re.compile(r"world'?s\s+smallest\s+studio|\bwss\b", re.I)),
+        ("stale personal repo/pages URL", re.compile(r"jagritgumber(?:\.github\.io|/iss)", re.I)),
         ("local path leak", re.compile(r"/home/jagrit|127\.0\.0\.1|localhost:")),
     ]
     scan_files: list[str] = []

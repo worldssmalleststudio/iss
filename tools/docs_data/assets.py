@@ -336,12 +336,12 @@ h1 {
   justify-content: space-between;
   padding-top: 20px;
   border-top: 1px solid #232c3d;
-  font-size: 19px;
+  font-size: 18px;
   color: #9aa6b8;
 }
 .stats {
   display: flex;
-  gap: 28px;
+  gap: 22px;
   color: #e2e8f0;
   font-weight: 600;
 }
@@ -381,7 +381,7 @@ h1 {
       <span><b>63 / 63</b> Chromium parity runs</span>
       <span><b>8 B</b> Copy TwStyle</span>
     </div>
-    <div>github.com/JagritGumber/iss</div>
+    <div>github.com/worldssmalleststudio/iss</div>
   </div>
 </div>
 </body>
