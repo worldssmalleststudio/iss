@@ -773,18 +773,21 @@ mod tests {
     #[test]
     fn landing_theme_dark_and_light_sync_palettes() {
         for demo_id in ["landing-theme-dark", "landing-theme-light"] {
-            let mut app = PreviewApp::new(demo_id, 504, 162, 2.0).expect("init landing theme");
+            let mut app = PreviewApp::new(demo_id, 504, 196, 2.0).expect("init landing theme");
             assert_eq!(app.physical_width(), 1008);
-            assert_eq!(app.physical_height(), 324);
+            assert_eq!(app.physical_height(), 392);
             assert!(app.render_frame());
-            let orchid_rgba = app.rgba_buf.clone();
+            let mut prev_rgba = app.rgba_buf.clone();
 
-            app.set_params(1, 0); // Rose
-            assert!(app.render_frame());
-            assert_ne!(
-                app.rgba_buf, orchid_rgba,
-                "{demo_id}: switching Orchid to Rose must change rendered pixels"
-            );
+            for pal in 1..4 {
+                app.set_params(pal, 0);
+                assert!(app.render_frame());
+                assert_ne!(
+                    app.rgba_buf, prev_rgba,
+                    "{demo_id}: switching palette to {pal} must change rendered pixels"
+                );
+                prev_rgba = app.rgba_buf.clone();
+            }
         }
     }
 }

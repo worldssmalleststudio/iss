@@ -746,15 +746,111 @@ impl LandingGlassDemo {
 }
 
 // ============================================================================
-// Band 3: Simultaneous dark_scope + light_scope Live @theme Sync
+// Band 3: Simultaneous Dark & Light Live Palette Sync
 // ============================================================================
 
-const THEME_PALETTES: [(u32, u32); 4] = [
-    (0x7c3aed, 0x8b5cf6), // Orchid
-    (0xe11d48, 0xf43f5e), // Rose
-    (0x0284c7, 0x0ea5e9), // Glacier
-    (0x059669, 0x10b981), // Emerald
+struct ThemePalette {
+    accent: u32,
+    hover: u32,
+    ink_light: u32,
+    ink_dark: u32,
+}
+
+const THEME_PALETTES: [ThemePalette; 4] = [
+    ThemePalette {
+        accent: 0x7c3aed,
+        hover: 0x8b5cf6,
+        ink_light: 0x6d28d9,
+        ink_dark: 0xc4b5fd,
+    }, // Violet
+    ThemePalette {
+        accent: 0xe11d48,
+        hover: 0xf43f5e,
+        ink_light: 0xbe123c,
+        ink_dark: 0xfda4af,
+    }, // Rose
+    ThemePalette {
+        accent: 0x0284c7,
+        hover: 0x0ea5e9,
+        ink_light: 0x0369a1,
+        ink_dark: 0x7dd3fc,
+    }, // Sky
+    ThemePalette {
+        accent: 0x059669,
+        hover: 0x10b981,
+        ink_light: 0x047857,
+        ink_dark: 0x6ee7b7,
+    }, // Emerald
 ];
+
+fn icon_moon() -> SvgScene {
+    let mut s = SvgScene::new(24.0, 24.0);
+    s.line_cap = SvgLineCap::Round;
+    s.line_join = SvgLineJoin::Round;
+    s.shapes.push(SvgShape::Path(
+        "M12 3 a6 6 0 0 0 9 9 a9 9 0 1 1 -9 -9 Z".to_owned(),
+    ));
+    s
+}
+
+fn icon_sun() -> SvgScene {
+    let mut s = SvgScene::new(24.0, 24.0);
+    s.line_cap = SvgLineCap::Round;
+    s.line_join = SvgLineJoin::Round;
+    s.shapes.push(SvgShape::Circle {
+        cx: 12.0,
+        cy: 12.0,
+        r: 4.0,
+    });
+    for (x1, y1, x2, y2) in [
+        (12.0, 2.0, 12.0, 4.0),
+        (12.0, 20.0, 12.0, 22.0),
+        (4.93, 4.93, 6.34, 6.34),
+        (17.66, 17.66, 19.07, 19.07),
+        (2.0, 12.0, 4.0, 12.0),
+        (20.0, 12.0, 22.0, 12.0),
+        (6.34, 17.66, 4.93, 19.07),
+        (19.07, 4.93, 17.66, 6.34),
+    ] {
+        s.shapes.push(SvgShape::Line { x1, y1, x2, y2 });
+    }
+    s
+}
+
+fn icon_cpu() -> SvgScene {
+    let mut s = SvgScene::new(24.0, 24.0);
+    s.line_cap = SvgLineCap::Round;
+    s.line_join = SvgLineJoin::Round;
+    s.shapes.push(SvgShape::Rect {
+        x: 4.0,
+        y: 4.0,
+        w: 16.0,
+        h: 16.0,
+        rx: 2.0,
+        ry: 2.0,
+    });
+    s.shapes.push(SvgShape::Rect {
+        x: 9.0,
+        y: 9.0,
+        w: 6.0,
+        h: 6.0,
+        rx: 1.0,
+        ry: 1.0,
+    });
+    for (x1, y1, x2, y2) in [
+        (9.0, 2.0, 9.0, 4.0),
+        (15.0, 2.0, 15.0, 4.0),
+        (9.0, 20.0, 9.0, 22.0),
+        (15.0, 20.0, 15.0, 22.0),
+        (2.0, 9.0, 4.0, 9.0),
+        (2.0, 15.0, 4.0, 15.0),
+        (20.0, 9.0, 22.0, 9.0),
+        (20.0, 15.0, 22.0, 15.0),
+    ] {
+        s.shapes.push(SvgShape::Line { x1, y1, x2, y2 });
+    }
+    s
+}
 
 pub struct LandingThemeDemo {
     pub is_dark: bool,
@@ -782,20 +878,25 @@ impl LandingThemeDemo {
     }
 
     pub fn view(&self) -> UiElement<'_> {
-        let (accent_hex, hover_hex) = THEME_PALETTES[self.palette_idx % THEME_PALETTES.len()];
+        let pal = &THEME_PALETTES[self.palette_idx % THEME_PALETTES.len()];
+        let accent = IssColor::from_hex_u32(pal.accent);
         let theme = Arc::new(
             IssTheme::new()
-                .color("accent", IssColor::from_hex_u32(accent_hex))
-                .color("accent-hover", IssColor::from_hex_u32(hover_hex)),
+                .color("accent", accent)
+                .color("accent-hover", IssColor::from_hex_u32(pal.hover))
+                .color("accent-soft-light", accent.alpha(12))
+                .color("accent-soft-dark", accent.alpha(20))
+                .color("accent-ink-light", IssColor::from_hex_u32(pal.ink_light))
+                .color("accent-ink-dark", IssColor::from_hex_u32(pal.ink_dark)),
         );
 
-        let scope_label = if self.is_dark {
-            "dark_scope(view)"
+        let (mode_icon, mode_label) = if self.is_dark {
+            (icon_moon(), "Dark")
         } else {
-            "light_scope(view)"
+            (icon_sun(), "Light")
         };
 
-        // Single shared style tree using `dark:` utilities + runtime `--color-accent` token.
+        // Single shared style tree using `dark:` utilities + runtime palette tokens.
         let toggle_btn = if self.enabled {
             button(text("Enabled").tw(tw!("text-[12.5px] font-medium text-white")))
                 .on_press(Msg::LandingThemeToggleEnabled)
@@ -809,38 +910,97 @@ impl LandingThemeDemo {
             .tw(tw!("px-3.5 py-2 rounded-[8px] bg-[#e5e2ef] dark:bg-[#2a273b] hover:bg-[#dad6e8] dark:hover:bg-[#34304a] active:scale-95 flex items-center justify-center cursor-pointer"))
         };
 
+        let status_pill_text = if self.enabled {
+            "wgpu · 60 fps"
+        } else {
+            "CPU fallback"
+        };
+
+        let status_pill = if self.enabled {
+            box_tw(
+                text(status_pill_text).tw(tw!(
+                    "font-mono text-[10.5px] font-medium text-(--color-accent-ink-light) dark:text-(--color-accent-ink-dark)"
+                )),
+                tw!("px-2.5 py-[3px] rounded-full bg-(--color-accent-soft-light) dark:bg-(--color-accent-soft-dark)"),
+            )
+        } else {
+            box_tw(
+                text(status_pill_text).tw(tw!(
+                    "font-mono text-[10.5px] font-medium text-[#161422]/55 dark:text-[#f3f2f8]/55"
+                )),
+                tw!("px-2.5 py-[3px] rounded-full bg-[#e6e3f0] dark:bg-white/8"),
+            )
+        };
+
+        let icon_tile = box_tw(
+            svg_tw(
+                icon_cpu(),
+                tw!("w-[16px] h-[16px] fill-none stroke-current stroke-[1.7]"),
+            ),
+            tw!("w-[38px] h-[38px] rounded-[10px] bg-(--color-accent-soft-light) dark:bg-(--color-accent-soft-dark) text-(--color-accent-ink-light) dark:text-(--color-accent-ink-dark) flex items-center justify-center"),
+        );
+
+        let meter_fill = if self.enabled {
+            box_tw(
+                Space::new(0, 0),
+                tw!("w-[72%] h-full rounded-full bg-(--color-accent)"),
+            )
+        } else {
+            box_tw(
+                Space::new(0, 0),
+                tw!("w-[18%] h-full rounded-full bg-[#c5c0d6] dark:bg-white/20"),
+            )
+        };
+
+        let meter_track = box_tw(
+            meter_fill,
+            tw!("w-full h-[5px] rounded-full bg-[#ebe8f4] dark:bg-white/8 overflow-hidden"),
+        );
+
         let shared_view = col_tw(
             [
                 row_tw(
                     [
-                        text(scope_label).tw(tw!(
-                            "font-mono text-[11px] text-[#161422]/62 dark:text-[#f3f2f8]/62"
-                        )),
-                        text("--accent").tw(tw!(
-                            "font-mono text-[11px] text-[#161422]/62 dark:text-[#f3f2f8]/62"
-                        )),
+                        row_tw(
+                            [
+                                svg_tw(
+                                    mode_icon,
+                                    tw!("w-[13px] h-[13px] fill-none stroke-current stroke-[1.8]"),
+                                ),
+                                text(mode_label).tw(tw!("text-[12px] font-medium")),
+                            ],
+                            tw!("items-center gap-1.5 text-[#161422]/58 dark:text-[#f3f2f8]/58"),
+                        ),
+                        status_pill,
                     ],
                     tw!("w-full items-center justify-between"),
                 ),
-                row_tw(
+                col_tw(
                     [
-                        col_tw(
+                        row_tw(
                             [
-                                text("Hardware acceleration").tw(tw!(
-                                    "text-[14px] font-semibold text-[#161422] dark:text-[#f3f2f8]"
-                                )),
-                                text("Vulkan / Metal / DX12 via wgpu").tw(tw!(
-                                    "text-[12.5px] text-[#161422]/65 dark:text-[#f3f2f8]/65"
-                                )),
+                                icon_tile,
+                                col_tw(
+                                    [
+                                        text("Hardware acceleration").tw(tw!(
+                                            "text-[13.5px] font-semibold text-[#161422] dark:text-[#f3f2f8]"
+                                        )),
+                                        text("Vulkan · Metal · DX12").tw(tw!(
+                                            "text-[12px] text-[#161422]/60 dark:text-[#f3f2f8]/60"
+                                        )),
+                                    ],
+                                    tw!("flex-1 gap-0.5"),
+                                ),
+                                toggle_btn,
                             ],
-                            tw!("flex-1 gap-0.5"),
+                            tw!("w-full items-center justify-between gap-3"),
                         ),
-                        toggle_btn,
+                        meter_track,
                     ],
-                    tw!("w-full px-4 py-3.5 rounded-[12px] bg-white dark:bg-[#1e1c2b] shadow-sm dark:shadow-none items-center justify-between gap-3.5"),
+                    tw!("w-full px-4 py-3.5 rounded-[12px] bg-white dark:bg-[#1e1c2b] shadow-sm dark:shadow-none gap-3"),
                 ),
             ],
-            tw!("w-full h-full p-6 gap-[18px] bg-[#f5f4f9] dark:bg-[#15141e] justify-center"),
+            tw!("w-full h-full px-6 py-5 gap-3.5 bg-[#f5f4f9] dark:bg-[#15141e] justify-center"),
         );
 
         let scoped = if self.is_dark {

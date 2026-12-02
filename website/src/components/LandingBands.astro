@@ -113,25 +113,65 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
     </div>
   </section>
 
-  <!-- BAND 3: Simultaneous dark_scope + light_scope Live @theme Sync -->
+  <!-- BAND 3: Simultaneous Dark & Light Live Theme Sync -->
   <section class="iss-band" aria-labelledby="band-theme-title">
     <div class="iss-sh">
       <div>
         <h2 id="band-theme-title">One style tree across live themes</h2>
         <p>Update accent tokens at runtime and scope dark: or light: subtrees side by side without recompiling.</p>
       </div>
-      <div class="iss-palettes" id="issPalBar" role="group" aria-label="Runtime accent palettes">
-        <button type="button" class="iss-pal-btn is-on" aria-pressed="true" data-pal="0">
-          <span class="iss-pal-dot" style="background:#7c3aed"></span>Orchid
+      <div class="iss-palettes" id="issPalBar" role="group" aria-label="Theme color palette">
+        <button
+          type="button"
+          class="iss-swatch is-on"
+          aria-pressed="true"
+          aria-label="Violet"
+          title="Violet"
+          data-pal="0"
+          style="--sw-main:#7c3aed; --sw-soft:#c4b5fd; --sw-ring:rgba(167,139,250,0.85)"
+        >
+          <svg class="iss-swatch-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
         </button>
-        <button type="button" class="iss-pal-btn" aria-pressed="false" data-pal="1">
-          <span class="iss-pal-dot" style="background:#e11d48"></span>Rose
+        <button
+          type="button"
+          class="iss-swatch"
+          aria-pressed="false"
+          aria-label="Rose"
+          title="Rose"
+          data-pal="1"
+          style="--sw-main:#e11d48; --sw-soft:#fda4af; --sw-ring:rgba(251,113,133,0.85)"
+        >
+          <svg class="iss-swatch-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
         </button>
-        <button type="button" class="iss-pal-btn" aria-pressed="false" data-pal="2">
-          <span class="iss-pal-dot" style="background:#0284c7"></span>Glacier
+        <button
+          type="button"
+          class="iss-swatch"
+          aria-pressed="false"
+          aria-label="Sky"
+          title="Sky"
+          data-pal="2"
+          style="--sw-main:#0284c7; --sw-soft:#7dd3fc; --sw-ring:rgba(56,189,248,0.85)"
+        >
+          <svg class="iss-swatch-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
         </button>
-        <button type="button" class="iss-pal-btn" aria-pressed="false" data-pal="3">
-          <span class="iss-pal-dot" style="background:#059669"></span>Emerald
+        <button
+          type="button"
+          class="iss-swatch"
+          aria-pressed="false"
+          aria-label="Emerald"
+          title="Emerald"
+          data-pal="3"
+          style="--sw-main:#059669; --sw-soft:#6ee7b7; --sw-ring:rgba(52,211,153,0.85)"
+        >
+          <svg class="iss-swatch-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
         </button>
       </div>
     </div>
@@ -142,9 +182,9 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           <img
             class="iss-poster"
             src={`${base}/renders/landing-theme-dark.webp`}
-            alt="Live Rust Iced dark_scope native settings card"
+            alt="Interactive Rust Iced dark theme card"
             width="1008"
-            height="324"
+            height="392"
             loading="lazy"
             decoding="async"
           />
@@ -152,7 +192,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
             id="issThemeDarkCanvas"
             class="iss-canvas"
             tabindex="0"
-            aria-label="Live Rust Iced dark_scope settings canvas"
+            aria-label="Interactive Rust Iced dark theme canvas"
           />
         </div>
       </div>
@@ -162,9 +202,9 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           <img
             class="iss-poster"
             src={`${base}/renders/landing-theme-light.webp`}
-            alt="Live Rust Iced light_scope native settings card"
+            alt="Interactive Rust Iced light theme card"
             width="1008"
-            height="324"
+            height="392"
             loading="lazy"
             decoding="async"
           />
@@ -172,7 +212,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
             id="issThemeLightCanvas"
             class="iss-canvas"
             tabindex="0"
-            aria-label="Live Rust Iced light_scope settings canvas"
+            aria-label="Interactive Rust Iced light theme canvas"
           />
         </div>
       </div>
@@ -467,7 +507,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
         canvas: darkCanvas,
         demoId: 'landing-theme-dark',
         logicalWidth: 504,
-        logicalHeight: 162,
+        logicalHeight: 196,
         minLogicalWidth: 440,
         baseUrl,
       });
@@ -479,13 +519,13 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
         canvas: lightCanvas,
         demoId: 'landing-theme-light',
         logicalWidth: 504,
-        logicalHeight: 162,
+        logicalHeight: 196,
         minLogicalWidth: 440,
         baseUrl,
       });
     }
 
-    const palBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('#issPalBar .iss-pal-btn'));
+    const palBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('#issPalBar .iss-swatch'));
     palBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const pal = Number(btn.dataset.pal || '0');
@@ -815,42 +855,64 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     color: #ffffff;
   }
 
-  /* BAND 3: Simultaneous dark_scope + light_scope Live @theme Sync */
+  /* BAND 3: Simultaneous Dark & Light Live Theme Sync */
   .iss-palettes {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-
-  .iss-pal-btn {
-    height: 33px;
-    padding: 0 0.78rem;
-    border-radius: 8px;
-    border: none;
-    background: var(--v-surface);
-    color: var(--v-ink-2);
-    font: 500 0.78rem/1 var(--sl-font);
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.5rem;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--v-surface);
+  }
+
+  .iss-swatch {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
     cursor: pointer;
-    transition: background 120ms ease, color 120ms ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    background: linear-gradient(
+      135deg,
+      var(--sw-main) 0%,
+      var(--sw-main) 70%,
+      var(--sw-soft) 70%,
+      var(--sw-soft) 100%
+    );
+    opacity: 0.86;
+    transition: transform 120ms ease, box-shadow 140ms ease, opacity 120ms ease;
   }
 
-  .iss-pal-btn:hover {
-    color: var(--v-ink);
+  .iss-swatch:hover {
+    opacity: 1;
+    transform: translateY(-1px);
   }
 
-  .iss-pal-btn.is-on {
-    background: var(--v-elev);
-    color: var(--v-ink);
+  .iss-swatch:focus-visible {
+    outline: none;
+    opacity: 1;
+    box-shadow: 0 0 0 2px #15141e, 0 0 0 4px var(--sw-ring);
   }
 
-  .iss-pal-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 99px;
-    flex-shrink: 0;
+  .iss-swatch.is-on {
+    opacity: 1;
+    box-shadow: 0 0 0 2px #15141e, 0 0 0 3.5px var(--sw-ring);
+  }
+
+  .iss-swatch-check {
+    opacity: 0;
+    transform: scale(0.72);
+    transition: opacity 120ms ease, transform 120ms ease;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.32));
+  }
+
+  .iss-swatch.is-on .iss-swatch-check {
+    opacity: 1;
+    transform: scale(1);
   }
 
   .iss-theme-wrap {
@@ -876,7 +938,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   .iss-theme-frame {
     position: relative;
     width: 100%;
-    aspect-ratio: 504 / 162;
+    aspect-ratio: 504 / 196;
   }
 
   /* BAND 4: Two-Column Closing Section */
