@@ -456,6 +456,8 @@ pub(crate) struct IssAlignSnap<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
     align_x: Option<iced::alignment::Horizontal>,
     align_y: Option<iced::alignment::Vertical>,
+    fill_x: bool,
+    fill_y: bool,
 }
 
 impl<'a, Message, Theme, Renderer> IssAlignSnap<'a, Message, Theme, Renderer> {
@@ -463,8 +465,16 @@ impl<'a, Message, Theme, Renderer> IssAlignSnap<'a, Message, Theme, Renderer> {
         content: Element<'a, Message, Theme, Renderer>,
         align_x: Option<iced::alignment::Horizontal>,
         align_y: Option<iced::alignment::Vertical>,
+        fill_x: bool,
+        fill_y: bool,
     ) -> Self {
-        Self { content, align_x, align_y }
+        Self {
+            content,
+            align_x,
+            align_y,
+            fill_x,
+            fill_y,
+        }
     }
 }
 
@@ -480,8 +490,8 @@ where
 
     fn size(&self) -> Size<Length> {
         let mut s = self.content.as_widget().size();
-        if self.align_x.is_some() { s.width = Length::Fill; }
-        if self.align_y.is_some() { s.height = Length::Fill; }
+        if self.align_x.is_some() && self.fill_x { s.width = Length::Fill; }
+        if self.align_y.is_some() && self.fill_y { s.height = Length::Fill; }
         s
     }
 
@@ -490,12 +500,12 @@ where
         let mut child_node = self.content.as_widget().layout(tree, renderer, &loose);
         let child_size = child_node.size();
 
-        let width = if self.align_x.is_some() && limits.max().width.is_finite() {
+        let width = if self.align_x.is_some() && self.fill_x && limits.max().width.is_finite() {
             limits.max().width.max(child_size.width)
         } else {
             child_size.width.clamp(limits.min().width, limits.max().width)
         };
-        let height = if self.align_y.is_some() && limits.max().height.is_finite() {
+        let height = if self.align_y.is_some() && self.fill_y && limits.max().height.is_finite() {
             limits.max().height.max(child_size.height)
         } else {
             child_size.height.clamp(limits.min().height, limits.max().height)

@@ -1,6 +1,5 @@
 //! Styled text, list, button, and text-input constructors plus [`InteractiveSnapshot`].
 
-use iced::alignment;
 use iced::border::Border;
 use iced::font::Font;
 use iced::widget::{button, container, image as iced_widget_image, scrollable, text, text_input, Button, TextInput};
@@ -517,18 +516,16 @@ where
 {
     let style = classes.into_iss();
     let (width, height, _) = resolve_box_lengths(&style);
-    let align_x = match style.justify_content() {
-        Some(JustifyContent::Center) => Some(alignment::Horizontal::Center),
-        Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
-        _ => None,
-    };
-    let align_y = match style.align_items() {
-        Some(AlignItems::Center) => Some(alignment::Vertical::Center),
-        Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
-        _ => None,
-    };
+    let (align_x, align_y) = super::tw_ext::resolve_button_alignment(&style);
     let inner: Element<'a, Message, Theme, Renderer> = if align_x.is_some() || align_y.is_some() {
-        IssAlignSnap::new(content.into(), align_x, align_y).into()
+        IssAlignSnap::new(
+            content.into(),
+            align_x,
+            align_y,
+            !matches!(width, Length::Shrink),
+            !matches!(height, Length::Shrink),
+        )
+        .into()
     } else {
         content.into()
     };

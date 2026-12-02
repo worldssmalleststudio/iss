@@ -1,5 +1,6 @@
 //! Unit tests for the `iss` Iced integration crate.
 
+mod button_svg_layout;
 mod columns_layout;
 mod core_and_widgets;
 mod isolation_compositing;

@@ -25,6 +25,12 @@
 //! already-built `Row`/`Column`. Use `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, and `list_tw` for
 //! multi-child CSS flex/grid/list containers, and `.tw(...)` directly on native Iced widgets.
 
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::overlay;
+use iced::advanced::renderer;
+use iced::advanced::widget::tree::{self, Tree};
+use iced::advanced::widget::Operation;
+use iced::advanced::{Clipboard, Shell, Widget};
 use iced::alignment;
 use iced::font::Font;
 use iced::widget::{
@@ -32,7 +38,7 @@ use iced::widget::{
     text_input, Button, Checkbox, Column, Container, Row, Scrollable, Space, Stack, Svg, Text,
     TextInput,
 };
-use iced::{ContentFit, Element, Length};
+use iced::{event, mouse, ContentFit, Element, Event, Length, Padding, Point, Rectangle, Size, Vector};
 
 use iss_core::*;
 
@@ -102,6 +108,7 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bo
     }
     let f = style.features();
     if f.contains(FeatureFlags::HAS_MARGIN)
+        || f.contains(FeatureFlags::HAS_ASPECT_OR_SIZED)
         || f.contains(FeatureFlags::HAS_RING)
         || f.contains(FeatureFlags::HAS_BORDER_OUTLINE)
         || f.contains(FeatureFlags::HAS_BG_EFFECTS)
@@ -323,6 +330,403 @@ fn length_for_native_text(len: IssLength) -> Length {
     }
 }
 
+/// Resolves horizontal and vertical child alignment for buttons (`Button::tw` and `button_tw`)
+/// honoring Tailwind flex alignment (`flex`, `flex-col`, `items-*`, `justify-*`, `place-items-*`)
+/// and `text-center`/`text-right`/`text-end` fallbacks.
+pub(crate) fn resolve_button_alignment(
+    style: &StyleRef<'_>,
+) -> (Option<alignment::Horizontal>, Option<alignment::Vertical>) {
+    let is_col = matches!(
+        style.flex_direction(),
+        Some(FlexDirection::Col | FlexDirection::ColReverse)
+    );
+    let align_x = if is_col {
+        match style.align_items() {
+            Some(AlignItems::Center) => Some(alignment::Horizontal::Center),
+            Some(AlignItems::End) => Some(alignment::Horizontal::Right),
+            Some(AlignItems::Start) => Some(alignment::Horizontal::Left),
+            _ => None,
+        }
+    } else {
+        match style.justify_content() {
+            Some(JustifyContent::Center | JustifyContent::Around | JustifyContent::Evenly) => {
+                Some(alignment::Horizontal::Center)
+            }
+            Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
+            Some(JustifyContent::Start) => Some(alignment::Horizontal::Left),
+            _ => None,
+        }
+    }
+    .or_else(|| match style.justify_items() {
+        Some(JustifyItems::Center) => Some(alignment::Horizontal::Center),
+        Some(JustifyItems::End) => Some(alignment::Horizontal::Right),
+        _ => None,
+    })
+    .or_else(|| match style.text_align() {
+        Some(TextAlign::Center) => Some(alignment::Horizontal::Center),
+        Some(TextAlign::Right | TextAlign::End) => Some(alignment::Horizontal::Right),
+        _ => None,
+    });
+    let align_y = if is_col {
+        match style.justify_content() {
+            Some(JustifyContent::Center | JustifyContent::Around | JustifyContent::Evenly) => {
+                Some(alignment::Vertical::Center)
+            }
+            Some(JustifyContent::End) => Some(alignment::Vertical::Bottom),
+            Some(JustifyContent::Start) => Some(alignment::Vertical::Top),
+            _ => None,
+        }
+    } else {
+        match style.align_items() {
+            Some(AlignItems::Center) => Some(alignment::Vertical::Center),
+            Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
+            Some(AlignItems::Start) => Some(alignment::Vertical::Top),
+            _ => None,
+        }
+    };
+    (align_x, align_y)
+}
+
+/// Zero-tree-overhead wrapper around native `iced::widget::Button` that:
+/// 1. Applies padding deterministically in one place (never leaking Iced's `DEFAULT_PADDING`).
+/// 2. Passes loose `(0, 0)` min limits to the button's child (matching `Container` and CSS
+///    `<button>`) so fixed-size children such as `svg_tw(..., tw!("w-[16px] h-[16px]"))` never
+///    stretch up to the button's fixed dimensions (`w-10 h-10`), while `w-full`/`h-full` children
+///    still fill the inner content area.
+/// 3. Positions the child inside the button's padded content box using Tailwind `items-*`,
+///    `justify-*`, `place-items-*`, and `text-*` alignment snapped to integer pixels.
+struct IssAlignedButton<'a, Message, Theme, Renderer>
+where
+    Theme: button::Catalog,
+    Renderer: iced::advanced::Renderer,
+{
+    inner: Button<'a, Message, Theme, Renderer>,
+    width: Length,
+    height: Length,
+    padding: Padding,
+    align_x: Option<alignment::Horizontal>,
+    align_y: Option<alignment::Vertical>,
+}
+
+impl<'a, Message, Theme, Renderer> IssAlignedButton<'a, Message, Theme, Renderer>
+where
+    Theme: button::Catalog,
+    Renderer: iced::advanced::Renderer,
+{
+    #[inline]
+    fn new(
+        inner: Button<'a, Message, Theme, Renderer>,
+        width: Length,
+        height: Length,
+        padding: Padding,
+        align_x: Option<alignment::Horizontal>,
+        align_y: Option<alignment::Vertical>,
+    ) -> Self {
+        Self {
+            inner: inner
+                .width(Length::Shrink)
+                .height(Length::Shrink)
+                .padding(Padding::ZERO),
+            width,
+            height,
+            padding,
+            align_x,
+            align_y,
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssAlignedButton<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: button::Catalog + 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    #[inline]
+    fn tag(&self) -> tree::Tag {
+        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(&self.inner)
+    }
+
+    #[inline]
+    fn state(&self) -> tree::State {
+        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(
+            &self.inner,
+        )
+    }
+
+    #[inline]
+    fn children(&self) -> Vec<Tree> {
+        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::children(
+            &self.inner,
+        )
+    }
+
+    #[inline]
+    fn diff(&self, tree: &mut Tree) {
+        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::diff(
+            &self.inner,
+            tree,
+        );
+    }
+
+    #[inline]
+    fn size(&self) -> Size<Length> {
+        Size::new(self.width, self.height)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> Size<Length> {
+        Size::new(self.width, self.height)
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let limits = limits.width(self.width).height(self.height);
+        let pad = self.padding;
+        let pad_h = pad.left + pad.right;
+        let pad_v = pad.top + pad.bottom;
+
+        // Pass loose `(0, 0)` min limits with padded max bounds so fixed-size children like
+        // `svg_tw(..., tw!("w-[16px] h-[16px]"))` keep their intrinsic/fixed size instead of
+        // stretching to `w-10 h-10`, while `w-full`/`h-full` children still fill the inner box.
+        let inner_max = limits.shrink(Size::new(pad_h, pad_v)).max();
+        let content_limits = layout::Limits::new(Size::ZERO, inner_max);
+
+        let btn_node =
+            <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
+                &self.inner,
+                tree,
+                renderer,
+                &content_limits,
+            );
+
+        let Some(content_node) = btn_node.children().first().cloned() else {
+            let size = limits.resolve(self.width, self.height, Size::new(pad_h, pad_v));
+            return layout::Node::new(size);
+        };
+
+        let csize = content_node.size();
+        let intrinsic = Size::new(csize.width + pad_h, csize.height + pad_v);
+        let total_size = limits.resolve(self.width, self.height, intrinsic);
+
+        let avail_w = total_size.width - pad_h;
+        let avail_h = total_size.height - pad_v;
+
+        let x = if avail_w >= csize.width {
+            let dx = match self.align_x {
+                Some(alignment::Horizontal::Center) => ((avail_w - csize.width) * 0.5).round(),
+                Some(alignment::Horizontal::Right) => (avail_w - csize.width).round(),
+                _ => 0.0,
+            };
+            pad.left + dx.max(0.0)
+        } else {
+            match self.align_x {
+                Some(alignment::Horizontal::Center) => {
+                    ((total_size.width - csize.width) * 0.5).round().max(0.0)
+                }
+                Some(alignment::Horizontal::Right) => {
+                    (total_size.width - pad.right - csize.width).round().max(0.0)
+                }
+                _ => pad.fit(csize, total_size).left,
+            }
+        };
+
+        let y = if avail_h >= csize.height {
+            let dy = match self.align_y {
+                Some(alignment::Vertical::Center) => ((avail_h - csize.height) * 0.5).round(),
+                Some(alignment::Vertical::Bottom) => (avail_h - csize.height).round(),
+                _ => 0.0,
+            };
+            pad.top + dy.max(0.0)
+        } else {
+            match self.align_y {
+                Some(alignment::Vertical::Center) => {
+                    ((total_size.height - csize.height) * 0.5).round().max(0.0)
+                }
+                Some(alignment::Vertical::Bottom) => {
+                    (total_size.height - pad.bottom - csize.height).round().max(0.0)
+                }
+                _ => pad.fit(csize, total_size).top,
+            }
+        };
+
+        let moved = content_node.move_to(Point::new(x, y));
+        layout::Node::with_children(total_size, vec![moved])
+    }
+
+    #[inline]
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::operate(
+            &self.inner,
+            tree,
+            layout,
+            renderer,
+            operation,
+        );
+    }
+
+    #[inline]
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::on_event(
+            &mut self.inner,
+            tree,
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        )
+    }
+
+    #[inline]
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
+            &self.inner,
+            tree,
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    #[inline]
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::mouse_interaction(
+            &self.inner,
+            tree,
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    #[inline]
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::overlay(
+            &mut self.inner,
+            tree,
+            layout,
+            renderer,
+            translation,
+        )
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssAlignedButton<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: button::Catalog + 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    #[inline]
+    fn from(btn: IssAlignedButton<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(btn)
+    }
+}
+
+/// Shared finalizer for `Button::tw` (both static and selector/theme paths), guaranteeing one
+/// deterministic padding, alignment, sizing, and outer-wrapper path regardless of `hover:` or
+/// dynamic variants.
+fn finish_styled_button<'a, Message, Theme, Renderer>(
+    mut btn: Button<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    state: IssNodeState,
+    force_outer: bool,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: button::Catalog + container::Catalog + scrollable::Catalog + 'a,
+    <Theme as button::Catalog>::Class<'a>: From<button::StyleFn<'a, Theme>>,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    let (width, height, needs_sized) = resolve_box_lengths(style);
+    let pad = effective_padding(style);
+    let (align_x, align_y) = resolve_button_alignment(style);
+    if style.is_clipped() {
+        btn = btn.clip(true);
+    }
+    let aligned: Element<'a, Message, Theme, Renderer> =
+        IssAlignedButton::new(btn, width, height, pad, align_x, align_y).into();
+
+    if force_outer || needs_sized || control_needs_outer_wrapper(style, &state) {
+        let mut outer = strip_control_surface_for_outer(style, false);
+        // Preserve non-content-box width/height on the outer wrapper so `IssBox::size()` and
+        // `FlexGridItemMeta` (`has_explicit_width`/`has_explicit_height`) accurately reflect
+        // `w-full`, `w-10 h-10`, and fractional widths (`w-1/2`) to parent `IssFlex`/`IssGrid`.
+        if style.box_sizing() != Some(BoxSizing::Content) {
+            outer.hot.width = style.effective_width();
+            outer.hot.height = style.effective_height();
+            outer.recompute_features();
+        }
+        wrap_in_styled_container_with_state(
+            aligned,
+            &outer.as_style_ref(),
+            None,
+            None,
+            false,
+            false,
+            state,
+            false,
+        )
+    } else {
+        aligned
+    }
+}
+
 #[cold]
 #[inline(never)]
 fn style_native_button_selector<'a, Message, Theme, Renderer>(
@@ -340,61 +744,43 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    let (width, height, _) = resolve_box_lengths(style);
     let owned = style.clone().into_owned();
     let closure_state = state.clone();
-    let mut styled = btn
-        .padding(effective_padding(style))
-        .width(width)
-        .height(height)
-        .style(move |_theme: &Theme, status| {
-            let mut self_f = closure_state.flags();
-            match status {
-                button::Status::Hovered => {
-                    self_f = self_f
-                        .union(NodeStateFlags::HOVER)
-                        .union(NodeStateFlags::ENABLED);
-                }
-                button::Status::Pressed => {
-                    self_f = self_f
-                        .union(NodeStateFlags::HOVER)
-                        .union(NodeStateFlags::ACTIVE)
-                        .union(NodeStateFlags::ENABLED);
-                }
-                button::Status::Disabled => self_f = self_f.union(NodeStateFlags::DISABLED),
-                button::Status::Active => {
-                    if !self_f.contains(NodeStateFlags::DISABLED) {
-                        self_f = self_f.union(NodeStateFlags::ENABLED);
-                    }
+    let styled = btn.style(move |_theme: &Theme, status| {
+        let mut self_f = closure_state.flags();
+        match status {
+            button::Status::Hovered => {
+                self_f = self_f
+                    .union(NodeStateFlags::HOVER)
+                    .union(NodeStateFlags::ENABLED);
+            }
+            button::Status::Pressed => {
+                self_f = self_f
+                    .union(NodeStateFlags::HOVER)
+                    .union(NodeStateFlags::ACTIVE)
+                    .union(NodeStateFlags::ENABLED);
+            }
+            button::Status::Disabled => self_f = self_f.union(NodeStateFlags::DISABLED),
+            button::Status::Active => {
+                if !self_f.contains(NodeStateFlags::DISABLED) {
+                    self_f = self_f.union(NodeStateFlags::ENABLED);
                 }
             }
-            let (ctx, desc_ops, direct_ops) =
-                crate::selector_ctx::snapshot_current_selector_env_with_theme(
-                    self_f,
-                    closure_state.attrs(),
-                    NodeStateFlags::NONE,
-                    &[],
-                    false,
-                    closure_state.theme_scope_raw(),
-                );
-            let eff =
-                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
-            InteractiveSnapshot::from_style(&eff.as_style_ref()).button_style(status)
-        });
-    if style.is_clipped() {
-        styled = styled.clip(true);
-    }
-    let outer = strip_control_surface_for_outer(style, false);
-    wrap_in_styled_container_with_state(
-        styled.into(),
-        &outer.as_style_ref(),
-        None,
-        None,
-        false,
-        false,
-        state,
-        false,
-    )
+        }
+        let (ctx, desc_ops, direct_ops) =
+            crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                self_f,
+                closure_state.attrs(),
+                NodeStateFlags::NONE,
+                &[],
+                false,
+                closure_state.theme_scope_raw(),
+            );
+        let eff =
+            crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
+        InteractiveSnapshot::from_style(&eff.as_style_ref()).button_style(status)
+    });
+    finish_styled_button(styled, style, state, true)
 }
 
 /// Applies ISS style directly onto a native `iced::widget::Button` preserving `.on_press(...)`.
@@ -424,31 +810,9 @@ where
     {
         return style_native_button_selector(btn, style, state);
     }
-    let (width, height, _) = resolve_box_lengths(style);
     let snap = InteractiveSnapshot::from_style(style);
-    let mut styled = btn
-        .padding(effective_padding(style))
-        .width(width)
-        .height(height)
-        .style(move |_theme: &Theme, status| snap.button_style(status));
-    if style.is_clipped() {
-        styled = styled.clip(true);
-    }
-    if control_needs_outer_wrapper(style, &state) {
-        let outer = strip_control_surface_for_outer(style, false);
-        wrap_in_styled_container_with_state(
-            styled.into(),
-            &outer.as_style_ref(),
-            None,
-            None,
-            false,
-            false,
-            state,
-            false,
-        )
-    } else {
-        styled.into()
-    }
+    let styled = btn.style(move |_theme: &Theme, status| snap.button_style(status));
+    finish_styled_button(styled, style, state, false)
 }
 
 impl<'a, Message, Theme, Renderer> TwExt<'a, Message, Theme, Renderer>
@@ -787,8 +1151,10 @@ where
             style.has_border_radius(),
         );
     }
+    // Reset native container padding before wrapping so `hover:` / outer-wrapper path never
+    // stacks any pre-existing container padding on top of ISS `p-*` padding (matching the fast path).
     wrap_in_styled_container_with_state(
-        c.into(),
+        c.padding(Padding::ZERO).into(),
         style,
         align_x,
         align_y,

@@ -435,8 +435,17 @@ where
         limits: &layout::Limits,
     ) -> layout::Node {
         let intrinsic = Size::new(self.scene.view_box.2, self.scene.view_box.3);
-        let size = limits.resolve(self.width, self.height, intrinsic);
-        layout::Node::new(size)
+        // Never stretch an explicitly sized (`Length::Fixed`) SVG upward to a parent's tight
+        // minimum constraint (e.g. a `w-10 h-10` button or box): clamp only to `limits.max()`.
+        let w = match self.width {
+            Length::Fixed(px) => px.min(limits.max().width).max(0.0),
+            other => limits.resolve(other, Length::Shrink, intrinsic).width,
+        };
+        let h = match self.height {
+            Length::Fixed(px) => px.min(limits.max().height).max(0.0),
+            other => limits.resolve(Length::Shrink, other, intrinsic).height,
+        };
+        layout::Node::new(Size::new(w, h))
     }
 
     fn draw(
