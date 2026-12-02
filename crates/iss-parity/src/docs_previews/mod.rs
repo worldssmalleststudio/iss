@@ -6,6 +6,7 @@
 
 pub mod hero_concepts;
 pub mod interactive;
+pub mod landing;
 pub mod studio_theme;
 pub mod utilities_a;
 pub mod utilities_b;
@@ -182,6 +183,7 @@ pub(crate) fn compare_row(tiles: Vec<(&'static str, ParityNode)>) -> ParityNode 
 pub fn all_preview_specs() -> Vec<PreviewSpec> {
     let mut specs = Vec::with_capacity(280);
     specs.extend(hero_concepts::specs());
+    specs.extend(landing::specs());
     specs.extend(interactive::specs());
     specs.extend(utilities_a::specs());
     specs.extend(utilities_b::specs());
@@ -192,24 +194,37 @@ pub fn all_preview_specs() -> Vec<PreviewSpec> {
 
 /// Renders all documentation previews into `out_dir` as optimized `.webp` (via Pillow) or `.png`.
 pub fn render_all_to_dir(out_dir: &Path, scale: u32) -> usize {
+    render_filtered_to_dir(out_dir, scale, None)
+}
+
+/// Renders documentation previews (optionally filtered by name prefix) into `out_dir` as `.webp`.
+pub fn render_filtered_to_dir(out_dir: &Path, scale: u32, prefix: Option<&str>) -> usize {
     fs::create_dir_all(out_dir).expect("create renders output directory");
 
     let tmp_png_dir = PathBuf::from(format!("/tmp/iss-docs-pngs-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_png_dir);
     fs::create_dir_all(&tmp_png_dir).expect("create temp png dir");
 
-    let specs = all_preview_specs();
-    let total = specs.len();
+    let all_specs = all_preview_specs();
 
-    // Ensure no duplicate output names.
-    let mut seen = std::collections::HashSet::with_capacity(total);
-    for spec in &specs {
+    // Ensure no duplicate output names across the entire catalog.
+    let mut seen = std::collections::HashSet::with_capacity(all_specs.len());
+    for spec in &all_specs {
         assert!(
             seen.insert(spec.name),
             "duplicate preview spec name: {}",
             spec.name
         );
     }
+
+    let specs: Vec<PreviewSpec> = match prefix {
+        Some(pfx) => all_specs
+            .into_iter()
+            .filter(|s| s.name.starts_with(pfx))
+            .collect(),
+        None => all_specs,
+    };
+    let total = specs.len();
 
     for (idx, spec) in specs.iter().enumerate() {
         let img = render_node_hidpi(

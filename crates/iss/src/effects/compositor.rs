@@ -67,6 +67,7 @@ struct BackdropFrame {
     height: u32,
     default_font: iced::Font,
     default_size: iced::Pixels,
+    is_empty: bool,
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -661,6 +662,7 @@ pub(crate) fn blend_rgba_straight_onto_active_backdrop(
         let Some(top) = stack.last_mut() else {
             return false;
         };
+        top.is_empty = false;
         let dst_w = top.pixmap.width() as usize;
         let dst_h = top.pixmap.height() as usize;
         let dst_data = top.pixmap.data_mut();
@@ -757,7 +759,26 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                 let y0 = top.origin_y.max(0) as usize;
                 let x1 = (x0 + top.width as usize).min(full_w as usize);
                 let y1 = (y0 + top.height as usize).min(full_h as usize);
-                blend_pixmap_region(&mut top.pixmap, &entry.bgra, MixBlendMode::Normal, x0, y0, x1, y1);
+                if top.is_empty
+                    && x0 == 0
+                    && y0 == 0
+                    && x1 == full_w as usize
+                    && y1 == full_h as usize
+                    && top.pixmap.data().len() == entry.bgra.len()
+                {
+                    top.pixmap.data_mut().copy_from_slice(&entry.bgra);
+                } else {
+                    blend_pixmap_region(
+                        &mut top.pixmap,
+                        &entry.bgra,
+                        MixBlendMode::Normal,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                    );
+                }
+                top.is_empty = false;
             });
             cache.push(entry);
             Some(())
@@ -804,20 +825,31 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                             let y0 = top.origin_y.max(0) as usize;
                             let x1 = (x0 + top.width as usize).min(full_w as usize);
                             let y1 = (y0 + top.height as usize).min(full_h as usize);
-                            blend_pixmap_region(
-                                &mut top.pixmap,
-                                slice,
-                                MixBlendMode::Normal,
-                                x0,
-                                y0,
-                                x1,
-                                y1,
-                            );
+                            if top.is_empty
+                                && x0 == 0
+                                && y0 == 0
+                                && x1 == full_w as usize
+                                && y1 == full_h as usize
+                                && top.pixmap.data().len() == slice.len()
+                            {
+                                top.pixmap.data_mut().copy_from_slice(slice);
+                            } else {
+                                blend_pixmap_region(
+                                    &mut top.pixmap,
+                                    slice,
+                                    MixBlendMode::Normal,
+                                    x0,
+                                    y0,
+                                    x1,
+                                    y1,
+                                );
+                            }
+                            top.is_empty = false;
                         });
                         if let Some(key) = flush_key {
                             FLUSH_CACHE.with(|fc| {
                                 let mut cache = fc.borrow_mut();
-                                if cache.len() >= 4 {
+                                if cache.len() >= 12 {
                                     cache.remove(0);
                                 }
                                 cache.push(CachedFlush {
@@ -906,6 +938,7 @@ where
                 height: ch,
                 default_font,
                 default_size,
+                is_empty: true,
             });
         });
 
@@ -1054,7 +1087,7 @@ where
                         let h = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, rgba);
                         STATIC_BACKDROP_CACHE.with(|c| {
                             let mut cache = c.borrow_mut();
-                            if cache.len() >= 4 {
+                            if cache.len() >= 12 {
                                 cache.remove(0);
                             }
                             cache.push(CachedBackdropImage {

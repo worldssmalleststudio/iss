@@ -17,7 +17,7 @@ use crate::decorators::{
     clamp_radii_to_clip_stack, corners_to_radius, has_active_rounded_clip, ChildClampRadiusGuard,
     RoundedClipGuard, RoundedClipRect,
 };
-use super::{scale_color_alpha, subtree_needs_backdrop, IssBox};
+use super::{scale_color_alpha, subtree_needs_backdrop, subtree_needs_mix_blend, IssBox};
 
 impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer>
 where
@@ -386,8 +386,9 @@ where
     ) where
         Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
     {
-        let starts_backdrop = subtree_needs_backdrop(child_tree)
-            && (self.cfg.meta.isolated || !crate::effects::has_active_backdrop());
+        let starts_backdrop =
+            (!crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree))
+                || (self.cfg.meta.isolated && subtree_needs_mix_blend(child_tree));
 
         if starts_backdrop {
             let clip_radii = if self.cfg.clip_rounded {

@@ -246,6 +246,21 @@ impl PreviewApp {
         self.demo.needs_tick()
     }
 
+    /// Lightweight bitmask describing live interactive widget states (hover/active/focus/group
+    /// for Band 1, glass flags for Band 2, palette/enabled for Band 3).
+    pub fn state_mask(&self) -> u32 {
+        self.demo.state_mask()
+    }
+
+    /// Updates demo-specific runtime parameters (glass utility flags, palette index, focus target).
+    pub fn set_params(&mut self, a: u32, b: u32) {
+        if self.demo.set_params(a, b) {
+            self.dirty = true;
+            self.force_repaint = true;
+            self.last_hit_hash = u64::MAX;
+        }
+    }
+
     /// Returns the CSS cursor name from the most recent rendered/checked frame.
     pub fn cursor(&self) -> String {
         interaction_to_css(self.last_interaction).to_owned()
@@ -329,6 +344,13 @@ impl PreviewApp {
         }
         if meta {
             mods.insert(Modifiers::LOGO);
+        }
+
+        if key_name == "Tab" && self.demo.handle_tab(shift) {
+            self.dirty = true;
+            self.force_repaint = true;
+            self.last_hit_hash = u64::MAX;
+            return;
         }
 
         let key = match key_name {
@@ -602,7 +624,10 @@ impl PreviewApp {
     /// demos (Getting Started, States, Dark Mode, Native `.tw()`, Utilities) render at full HiDPI.
     fn effective_dpr(demo: &DemoState, requested_dpr: f32) -> f32 {
         match demo {
-            DemoState::NowPlaying(_) | DemoState::CommandBar(_) | DemoState::AudioMixer(_) => 1.0,
+            DemoState::NowPlaying(_)
+            | DemoState::CommandBar(_)
+            | DemoState::AudioMixer(_)
+            | DemoState::LandingGlass(_) => 1.0,
             _ => requested_dpr.clamp(1.0, 2.0),
         }
     }
@@ -655,6 +680,99 @@ impl PreviewApp {
         self.dirty = true;
         if had_messages || (force_if_captured && captured) {
             self.force_repaint = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demos::landing::{
+        FX_BLUR, FX_DEFAULT, FX_RAD, FX_TINT, STATE_BIT_ACTIVE, STATE_BIT_FOCUS, STATE_BIT_GROUP,
+        STATE_BIT_HOVER,
+    };
+
+    #[test]
+    fn landing_states_reports_live_variant_bitmask_and_paints() {
+        let mut app = PreviewApp::new("landing-states", 460, 236, 1.0).expect("init landing-states");
+        assert!(app.render_frame());
+        assert_eq!(app.state_mask(), 0);
+
+        // Hover the group row (upper half of stage)
+        app.pointer_move(200.0, 82.0);
+        app.render_frame();
+        assert_ne!(
+            app.state_mask() & STATE_BIT_GROUP,
+            0,
+            "hovering Shader Pipeline row must set STATE_BIT_GROUP"
+        );
+
+        // Hover and press the primary button (lower left of stage)
+        app.pointer_move(110.0, 152.0);
+        app.render_frame();
+        assert_ne!(
+            app.state_mask() & STATE_BIT_HOVER,
+            0,
+            "hovering primary button must set STATE_BIT_HOVER"
+        );
+
+        app.pointer_down(110.0, 152.0, 0);
+        app.render_frame();
+        assert_ne!(
+            app.state_mask() & STATE_BIT_ACTIVE,
+            0,
+            "pressing primary button must set STATE_BIT_ACTIVE"
+        );
+
+        app.pointer_up(110.0, 152.0, 0);
+        app.render_frame();
+        assert_eq!(
+            app.state_mask() & STATE_BIT_ACTIVE,
+            0,
+            "releasing primary button must clear STATE_BIT_ACTIVE"
+        );
+
+        // Tab focus must set STATE_BIT_FOCUS
+        app.key_down("Tab", "", false, false, false, false);
+        app.render_frame();
+        assert_ne!(
+            app.state_mask() & STATE_BIT_FOCUS,
+            0,
+            "Tab focus must set STATE_BIT_FOCUS"
+        );
+    }
+
+    #[test]
+    fn landing_glass_toggles_change_rendered_pixels() {
+        let mut app = PreviewApp::new("landing-glass", 480, 216, 1.0).expect("init landing-glass");
+        assert!(app.render_frame());
+        let base_rgba = app.rgba_buf.clone();
+
+        // Toggle backdrop-blur-xl off
+        app.set_params(FX_DEFAULT & !FX_BLUR, 0);
+        assert!(app.render_frame());
+        assert_ne!(app.rgba_buf, base_rgba, "toggling backdrop-blur-xl must change pixels");
+
+        // Toggle bg-violet-600/20 on and rounded-2xl off
+        let no_blur = app.rgba_buf.clone();
+        app.set_params((FX_DEFAULT & !FX_RAD) | FX_TINT, 0);
+        assert!(app.render_frame());
+        assert_ne!(app.rgba_buf, no_blur, "toggling tint & radius must change pixels");
+    }
+
+    #[test]
+    fn landing_theme_dark_and_light_sync_palettes() {
+        for demo_id in ["landing-theme-dark", "landing-theme-light"] {
+            let mut app = PreviewApp::new(demo_id, 460, 148, 1.0).expect("init landing theme");
+            assert!(app.render_frame());
+            let orchid_rgba = app.rgba_buf.clone();
+
+            app.set_params(1, 0); // Rose
+            assert!(app.render_frame());
+            assert_ne!(
+                app.rgba_buf, orchid_rgba,
+                "{demo_id}: switching Orchid to Rose must change rendered pixels"
+            );
         }
     }
 }

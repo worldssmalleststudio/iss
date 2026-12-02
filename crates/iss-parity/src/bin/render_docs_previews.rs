@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use iss_parity::docs_previews::{render_all_to_dir, verify_mdx_tw_snippets};
+use iss_parity::docs_previews::{render_filtered_to_dir, verify_mdx_tw_snippets};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,17 +36,24 @@ fn main() -> ExitCode {
         }
     }
 
+    let filter = args
+        .iter()
+        .position(|a| a == "--filter")
+        .and_then(|pos| args.get(pos + 1))
+        .map(String::as_str);
+
     let out_dir = args
-        .first()
+        .iter()
+        .find(|a| !a.starts_with("--") && Some(a.as_str()) != filter)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("website/public/renders"));
 
     let scale = 2_u32;
     println!(
-        "Rendering all ISS docs previews via real iced_tiny_skia (@{scale}x) -> {}...",
+        "Rendering ISS docs previews (filter={filter:?}) via real iced_tiny_skia (@{scale}x) -> {}...",
         out_dir.display()
     );
-    let count = render_all_to_dir(&out_dir, scale);
+    let count = render_filtered_to_dir(&out_dir, scale, filter);
     println!("Done! Generated {count} real ISS preview images in {}.", out_dir.display());
     ExitCode::SUCCESS
 }

@@ -1,34 +1,7 @@
 ---
 import Icon from './Icon.astro';
 
-interface SectionSummary {
-  num: string;
-  slug: string;
-  title: string;
-  summary: string;
-  firstUtil: string;
-  samples: string[];
-}
-
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-
-const SECTIONS: SectionSummary[] = [
-  { num: '01', slug: 'layout', title: 'Layout', summary: 'Aspect ratio, multi-column flows, display, float, object fit, overflow, position, visibility, and z-index.', firstUtil: 'aspect-ratio', samples: ['aspect-video', 'columns-3', 'overflow-hidden', 'z-20'] },
-  { num: '02', slug: 'flexbox-and-grid', title: 'Flexbox & Grid', summary: 'Flex axes, wrapping, basis, growth, order, 2D grid tracks, spans, dense flow, gaps, and alignment.', firstUtil: 'flex-direction', samples: ['flex-row', 'grid-cols-3', 'justify-between', 'gap-4'] },
-  { num: '03', slug: 'spacing', title: 'Spacing', summary: 'Physical and logical padding, margins, auto centering, and negative offsets.', firstUtil: 'padding', samples: ['p-6', 'px-4', 'm-4', 'mx-auto'] },
-  { num: '04', slug: 'sizing', title: 'Sizing', summary: 'Width, height, min/max constraints, and W3C logical inline-size and block-size utilities.', firstUtil: 'width', samples: ['w-full', 'h-14', 'max-w-lg', 'inline-full'] },
-  { num: '05', slug: 'typography', title: 'Typography', summary: 'Font family, size, weight, stretch, tabular figures, tracking, line-clamp, lists, and decorations.', firstUtil: 'font-size', samples: ['text-lg', 'font-semibold', 'tracking-tight', 'line-clamp-2'] },
-  { num: '06', slug: 'backgrounds', title: 'Backgrounds', summary: 'Solid fills, opacity modifiers, linear, radial, and conic gradients, clip, origin, and sizing.', firstUtil: 'background-image', samples: ['bg-violet-600', 'bg-linear-to-r', 'bg-radial', 'bg-clip-padding'] },
-  { num: '07', slug: 'borders', title: 'Borders', summary: 'Corner radii, border widths, colors, styles, dividers, and focus outline rings.', firstUtil: 'border-radius', samples: ['rounded-2xl', 'border-2', 'border-dashed', 'outline-offset-2'] },
-  { num: '08', slug: 'effects', title: 'Effects', summary: 'Box shadows, colored shadows, text shadows, subtree opacity, blend modes, and CSS masking.', firstUtil: 'box-shadow', samples: ['shadow-2xl', 'opacity-75', 'mix-blend-screen', 'mask-b-from-45%'] },
-  { num: '09', slug: 'filters', title: 'Filters', summary: 'Element blur, color adjustments, drop-shadow, and frosted-glass backdrop filters.', firstUtil: 'backdrop-filter-blur', samples: ['backdrop-blur-xl', 'blur-sm', 'drop-shadow-lg', 'saturate-150'] },
-  { num: '10', slug: 'tables', title: 'Tables', summary: 'Table border collapse, cell spacing, fixed and auto column layout, and caption placement.', firstUtil: 'border-collapse', samples: ['border-collapse', 'border-spacing-2', 'table-fixed', 'caption-top'] },
-  { num: '11', slug: 'transitions-and-animation', title: 'Transitions & Animation', summary: 'State interpolation, duration, easing curves, delays, and deterministic keyframe presets.', firstUtil: 'animation', samples: ['transition-colors', 'duration-300', 'ease-out', 'animate-pulse'] },
-  { num: '12', slug: 'transforms', title: 'Transforms', summary: '2D and 3D rotate, scale, skew, translate, perspective, transform-origin, and zoom.', firstUtil: 'rotate', samples: ['scale-110', 'rotate-12', 'translate-x-3', 'perspective-normal'] },
-  { num: '13', slug: 'interactivity', title: 'Interactivity', summary: 'Accent and caret colors, cursors, pointer events, scrollbars, scroll snap, and selection.', firstUtil: 'cursor', samples: ['cursor-pointer', 'accent-violet-500', 'scrollbar-thin', 'snap-x'] },
-  { num: '14', slug: 'svg', title: 'SVG', summary: 'Vector fills, stroke paints, and stroke widths rendered natively in Iced.', firstUtil: 'fill', samples: ['fill-violet-500', 'stroke-fuchsia-300', 'stroke-2'] },
-  { num: '15', slug: 'accessibility', title: 'Accessibility', summary: 'Forced color mode opt-outs and screen-reader visibility helpers.', firstUtil: 'forced-color-adjust', samples: ['forced-color-adjust-none', 'sr-only'] },
-];
 
 const HERO_PRESETS = {
   player: {
@@ -176,36 +149,6 @@ const HERO_PRESETS = {
       </div>
     </div>
   </div>
-
-  <div class="iss-dir">
-    <div class="iss-dir-head">
-      <div>
-        <h2>Utilities</h2>
-        <p>Every section ships with compile-time <code>tw!()</code> syntax and typed Rust builders.</p>
-      </div>
-      <a class="iss-dir-all" href={`${base}/utilities/`}>
-        <span>Browse directory</span>
-        <Icon name="arrow-right" size={14} />
-      </a>
-    </div>
-
-    <div class="iss-dir-grid">
-      {SECTIONS.map((sec) => (
-        <a class="iss-dir-card" href={`${base}/utilities/${sec.firstUtil}/`}>
-          <div class="iss-dir-top">
-            <span class="iss-dir-num">{sec.num}</span>
-            <span class="iss-dir-title">{sec.title}</span>
-          </div>
-          <p class="iss-dir-desc">{sec.summary}</p>
-          <div class="iss-dir-chips">
-            {sec.samples.map((s) => (
-              <code>{s}</code>
-            ))}
-          </div>
-        </a>
-      ))}
-    </div>
-  </div>
 </section>
 
 <script>
@@ -310,7 +253,7 @@ const HERO_PRESETS = {
 
 <style>
   .iss-hero {
-    padding: 2.25rem 0 3.5rem;
+    padding: 2.25rem 0 0;
   }
 
   .iss-hero-head {
@@ -617,111 +560,6 @@ const HERO_PRESETS = {
     color: #a7f3d0;
   }
 
-  /* Clean Numbered Utilities Directory Grid */
-  .iss-dir-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1.35rem;
-  }
-
-  .iss-dir-head h2 {
-    margin: 0 0 0.25rem;
-    font-size: 1.55rem;
-    font-weight: 600;
-    letter-spacing: -0.03em;
-    color: var(--iss-ink);
-  }
-
-  .iss-dir-head p {
-    margin: 0;
-    font-size: 0.92rem;
-    color: var(--iss-ink-2);
-  }
-
-  .iss-dir-all {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.86rem;
-    font-weight: 600;
-    color: var(--sl-color-text-accent);
-    text-decoration: none;
-  }
-  .iss-dir-all:hover {
-    text-decoration: underline;
-  }
-
-  .iss-dir-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.95rem;
-  }
-
-  .iss-dir-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-    padding: 1.15rem 1.2rem;
-    border-radius: 13px;
-    text-decoration: none;
-    background: var(--iss-surface);
-    border: 1px solid var(--iss-line);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    transition: border-color 150ms ease, transform 150ms ease;
-  }
-
-  .iss-dir-card:hover {
-    border-color: var(--iss-line-hi);
-    transform: translateY(-2px);
-  }
-
-  .iss-dir-top {
-    display: flex;
-    align-items: baseline;
-    gap: 0.55rem;
-  }
-
-  .iss-dir-num {
-    font-family: var(--sl-font-mono);
-    font-size: 0.72rem;
-    font-weight: 600;
-    color: var(--sl-color-text-accent);
-  }
-
-  .iss-dir-title {
-    font-size: 1.02rem;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    color: var(--iss-ink);
-  }
-
-  .iss-dir-desc {
-    margin: 0;
-    font-size: 0.83rem;
-    line-height: 1.48;
-    color: var(--iss-ink-2);
-    flex: 1;
-  }
-
-  .iss-dir-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-  }
-
-  .iss-dir-chips code {
-    font-family: var(--sl-font-mono);
-    font-size: 0.7rem;
-    padding: 0.16rem 0.44rem;
-    border-radius: 5px;
-    background: var(--sl-color-bg-inline-code);
-    color: var(--sl-color-text-accent);
-  }
-
   @media (max-width: 960px) {
     .iss-split {
       grid-template-columns: minmax(0, 1fr);
@@ -730,17 +568,11 @@ const HERO_PRESETS = {
       border-right: none;
       border-bottom: 1px solid var(--iss-line);
     }
-    .iss-dir-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
   }
 
   @media (max-width: 640px) {
     .iss-hero {
-      padding: 1.25rem 0 2rem;
-    }
-    .iss-dir-grid {
-      grid-template-columns: minmax(0, 1fr);
+      padding: 1.25rem 0 0;
     }
   }
 </style>

@@ -1258,10 +1258,10 @@ where
             let handle = FILTERS_SCRATCH.with(|sc_cell| {
                 let mut sc = sc_cell.borrow_mut();
 
-                // Content-addressed LRU cache for blurred frosted-glass backdrops:
+                // Content-addressed LRU cache for frosted-glass and color-filtered backdrops:
                 // hovering controls inside a glass panel hits the cache in O(1) when underlying
-                // backdrop pixels haven't changed.
-                let cache_key = if blur_sigma >= 0.15 {
+                // backdrop pixels haven't changed (both blurred and blur=0 saturate/contrast paths).
+                let cache_key = {
                     let mut h = 0x517c_c1b7_2722_0a95u64;
                     h = fx_mix(h, out_w as u64);
                     h = fx_mix(h, out_h as u64);
@@ -1275,8 +1275,6 @@ where
                         return hit;
                     }
                     Some(key)
-                } else {
-                    None
                 };
 
                 let mut out = vec![0u8; out_w * out_h * 4];
@@ -1325,7 +1323,11 @@ where
                             out[dbase + 3] = out_a;
                         }
                     }
-                    return widget_image::Handle::from_rgba(out_w as u32, out_h as u32, out);
+                    let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, out);
+                    if let Some(key) = cache_key {
+                        sc.store_cached_image(key, handle.clone());
+                    }
+                    return handle;
                 }
 
                 // Blurred backdrop path: capture border-box backdrop -> downsampled separable

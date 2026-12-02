@@ -246,3 +246,36 @@ fn util_isolation_preview_shows_distinct_isolate_vs_auto_pixels() {
         "util-isolation left (isolation-auto) and right (isolate) tiles must look unmistakably different, got only {strongly_different_px} strongly differing pixels"
     );
 }
+
+#[test]
+fn homepage_tw_snippets_and_landing_posters_are_valid() {
+    let homepage_snippets = [
+        // Hero Showcase snippets
+        "w-[324px] p-[18px] rounded-[18px] bg-[#120f1d]/62 backdrop-blur-xl shadow-2xl",
+        "h-[5px] w-[62%] rounded-full bg-linear-to-r from-violet-400 to-fuchsia-200",
+        "w-[336px] rounded-2xl overflow-hidden bg-[#110f1b]/78 backdrop-blur-xl shadow-2xl",
+        "px-3 py-2 rounded-lg bg-violet-400/22 text-white",
+        "w-[324px] p-[18px] rounded-[18px] bg-[#120f1d]/64 backdrop-blur-xl",
+        "h-[7px] w-[82%] rounded-full bg-linear-to-r from-violet-600 to-fuchsia-200",
+        // Band 1 Variant Tracer snippets
+        "group p-4 rounded-xl group-hover:translate-x-1 focus-visible:ring-2",
+        "px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 active:scale-95",
+        // Band 2 Glass utility pills
+        "backdrop-blur-xl backdrop-saturate-150 rounded-2xl shadow-2xl bg-violet-600/20",
+    ];
+    for snippet in homepage_snippets {
+        iss_core::parse_classes(snippet)
+            .unwrap_or_else(|err| panic!("homepage snippet {snippet:?} failed parse_classes: {err}"));
+    }
+
+    for spec in crate::docs_previews::landing::specs() {
+        let img = render_node_hidpi(&spec.root, spec.width, spec.height, 1, spec.bg, spec.is_dark);
+        let var = crate::docs_previews::rgb_variance(&img);
+        assert!(
+            var > 2.0,
+            "landing poster '{}' rendered blank/flat (rgb variance = {:.2})",
+            spec.name,
+            var
+        );
+    }
+}

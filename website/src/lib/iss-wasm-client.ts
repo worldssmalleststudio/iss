@@ -22,6 +22,8 @@ export interface IssPreviewInstance {
   physical_height(): number;
   is_dirty(): boolean;
   needs_tick(): boolean;
+  state_mask(): number;
+  set_params(a: number, b: number): void;
   cursor(): string;
   rgba_ptr(): number;
   rgba_len(): number;
@@ -94,15 +96,28 @@ export interface MountOptions {
   logicalHeight: number;
   baseUrl: string;
   onHydrated?: () => void;
+  onStateChange?: (mask: number) => void;
+  enableTabFocus?: boolean;
 }
 
 export interface MountedController {
   setDemo(nextId: string): void;
+  setParams(a: number, b?: number): void;
+  getStateMask(): number;
   destroy(): void;
 }
 
 export function mountIssCanvas(opts: MountOptions): MountedController {
-  const { host, canvas, logicalWidth, logicalHeight, baseUrl, onHydrated } = opts;
+  const {
+    host,
+    canvas,
+    logicalWidth,
+    logicalHeight,
+    baseUrl,
+    onHydrated,
+    onStateChange,
+    enableTabFocus,
+  } = opts;
   let currentDemo = opts.demoId;
   let app: IssPreviewInstance | null = null;
   let memory: WebAssembly.Memory | null = null;
@@ -114,7 +129,20 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   let tickRafId = 0;
   let moveRafId = 0;
   let pendingMove: [number, number] | null = null;
+  let pendingParams: [number, number] | null = null;
+  let lastStateMask = -1;
   let lastTickTs = 0;
+  let pointerFocusing = false;
+
+  function syncStateMask() {
+    if (!app || destroyed) return;
+    const mask = app.state_mask() >>> 0;
+    if (mask !== lastStateMask) {
+      lastStateMask = mask;
+      canvas.dataset.stateMask = String(mask);
+      onStateChange?.(mask);
+    }
+  }
 
   function applyCursor(cursor: string) {
     if (canvas.style.cursor !== cursor) {
@@ -165,6 +193,7 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     const elapsed = performance.now() - t0;
     canvas.dataset.lastFrameMs = elapsed.toFixed(2);
     canvas.dataset.lastPainted = painted ? '1' : '0';
+    syncStateMask();
   }
 
   function flushPendingMove() {
@@ -230,7 +259,9 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
   const onPointerDown = (e: PointerEvent) => {
     if (!app) return;
     if (e.button === 0) {
+      pointerFocusing = true;
       canvas.focus({ preventScroll: true });
+      pointerFocusing = false;
     }
     flushPendingMove();
     const [x, y] = toLogical(e);
@@ -259,9 +290,27 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
     renderAndBlit();
   };
 
+  const onFocus = () => {
+    if (!app || !enableTabFocus || pointerFocusing) return;
+    app.set_params(1, 0);
+    renderAndBlit();
+  };
+
+  const onBlur = () => {
+    if (!app || !enableTabFocus) return;
+    app.set_params(0, 0);
+    renderAndBlit();
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (!app) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (enableTabFocus && e.key === 'Tab') {
+      e.preventDefault();
+      app.key_down('Tab', '', false, e.shiftKey, false, false);
+      renderAndBlit();
+      return;
+    }
     const text = e.key.length === 1 ? e.key : '';
     const handledKey =
       text.length === 1 ||
@@ -297,6 +346,10 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       ctx = canvas.getContext('2d', { alpha: false });
       app = new loaded.mod.PreviewApp(currentDemo, logicalWidth, logicalHeight, dpr);
+      if (pendingParams) {
+        app.set_params(pendingParams[0], pendingParams[1]);
+        pendingParams = null;
+      }
       renderAndBlit();
       host.classList.add('is-live');
       host.dataset.issLive = '1';
@@ -305,6 +358,10 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       canvas.addEventListener('pointerup', onPointerUp);
       canvas.addEventListener('pointerleave', onPointerLeave, { passive: true });
       canvas.addEventListener('keydown', onKeyDown);
+      if (enableTabFocus) {
+        canvas.addEventListener('focus', onFocus);
+        canvas.addEventListener('blur', onBlur);
+      }
       document.addEventListener('visibilitychange', onVisibility);
       onHydrated?.();
       scheduleTick();
@@ -349,6 +406,18 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
         scheduleTick();
       }
     },
+    setParams(a: number, b = 0) {
+      if (app) {
+        app.set_params(a >>> 0, b >>> 0);
+        renderAndBlit();
+        scheduleTick();
+      } else {
+        pendingParams = [a >>> 0, b >>> 0];
+      }
+    },
+    getStateMask() {
+      return app ? app.state_mask() >>> 0 : 0;
+    },
     destroy() {
       destroyed = true;
       io.disconnect();
@@ -357,12 +426,17 @@ export function mountIssCanvas(opts: MountOptions): MountedController {
       tickRafId = 0;
       moveRafId = 0;
       pendingMove = null;
+      pendingParams = null;
       imgData = null;
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('keydown', onKeyDown);
+      if (enableTabFocus) {
+        canvas.removeEventListener('focus', onFocus);
+        canvas.removeEventListener('blur', onBlur);
+      }
       document.removeEventListener('visibilitychange', onVisibility);
       if (app) {
         app.free();

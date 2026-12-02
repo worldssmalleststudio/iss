@@ -207,7 +207,44 @@ fn scale_color_alpha(mut c: Color, opacity: f32) -> Color {
 pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
     if tree.tag == tree::Tag::of::<IssItemMeta>() {
         let meta = tree.state.downcast_ref::<IssItemMeta>();
-        if meta.has_mix_blend || meta.has_backdrop_filter {
+        if meta.has_backdrop_filter {
+            return true;
+        }
+        if meta.has_mix_blend {
+            return true;
+        }
+        // Per CSS Filter Effects 2 & Compositing 1, `isolation: isolate` isolates `mix-blend-mode`
+        // descendants, NOT `backdrop-filter` descendants (which still sample the enclosing backdrop).
+        if meta.isolated {
+            return subtree_needs_backdrop_filter(tree);
+        }
+    }
+    for child in &tree.children {
+        if subtree_needs_backdrop(child) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn subtree_needs_backdrop_filter(tree: &Tree) -> bool {
+    for child in &tree.children {
+        if child.tag == tree::Tag::of::<IssItemMeta>()
+            && child.state.downcast_ref::<IssItemMeta>().has_backdrop_filter
+        {
+            return true;
+        }
+        if subtree_needs_backdrop_filter(child) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn subtree_needs_mix_blend(tree: &Tree) -> bool {
+    if tree.tag == tree::Tag::of::<IssItemMeta>() {
+        let meta = tree.state.downcast_ref::<IssItemMeta>();
+        if meta.has_mix_blend {
             return true;
         }
         if meta.isolated {
@@ -215,7 +252,7 @@ pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
         }
     }
     for child in &tree.children {
-        if subtree_needs_backdrop(child) {
+        if subtree_needs_mix_blend(child) {
             return true;
         }
     }
