@@ -98,9 +98,9 @@ fn icon_skip_forward() -> SvgScene {
 }
 
 fn glass_wave_horizon() -> SvgScene {
-    let mut s = SvgScene::new(480.0, 96.0);
+    let mut s = SvgScene::new(1024.0, 124.0);
     s.shapes.push(SvgShape::Path(
-        "M0 46 Q120 6 240 40 T480 18 L480 96 L0 96 Z".to_owned(),
+        "M0 60 Q256 10 512 52 T1024 22 L1024 124 L0 124 Z".to_owned(),
     ));
     s
 }
@@ -111,18 +111,18 @@ const WAVE_HEIGHTS: [u8; 28] = [
 ];
 
 fn build_waveform_svg(past_bars: usize, is_past: bool) -> SvgScene {
-    let mut s = SvgScene::new(356.0, 32.0);
+    let mut s = SvgScene::new(512.0, 34.0);
     let count = WAVE_HEIGHTS.len();
     let gap = 4.0_f32;
-    let bar_w = (356.0 - gap * ((count - 1) as f32)) / (count as f32);
+    let bar_w = (512.0 - gap * ((count - 1) as f32)) / (count as f32);
     for (i, &pct) in WAVE_HEIGHTS.iter().enumerate() {
         let matches = if is_past { i < past_bars } else { i >= past_bars };
         if !matches {
             continue;
         }
-        let h = ((f32::from(pct) * 32.0) / 100.0).round().max(4.0);
+        let h = ((f32::from(pct) * 34.0) / 100.0).round().max(4.0);
         let x = (i as f32) * (bar_w + gap);
-        let y = 32.0 - h;
+        let y = 34.0 - h;
         let r = (bar_w * 0.5).min(h * 0.5);
         s.shapes.push(SvgShape::Rect {
             x,
@@ -201,10 +201,10 @@ fn landing_states() -> PreviewSpec {
 
 fn landing_glass() -> PreviewSpec {
     let cover = ParityNode::box_with(
-        "w-[48px] h-[48px] rounded-[11px] bg-linear-to-br from-[#7c3aed] via-[#c084fc] to-[#f5d0fe] flex items-center justify-center",
+        "w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#7c3aed] via-[#c084fc] to-[#f5d0fe] flex items-center justify-center",
         ParityNode::svg(
             icon_music(),
-            "w-[20px] h-[20px] fill-none stroke-[#161124] stroke-[1.8]",
+            "w-[22px] h-[22px] fill-none stroke-[#161124] stroke-[1.8]",
         ),
     );
 
@@ -212,7 +212,7 @@ fn landing_glass() -> PreviewSpec {
         "w-full items-center justify-between",
         vec![
             ParityNode::row(
-                "items-center gap-3",
+                "items-center gap-3.5",
                 vec![
                     cover,
                     ParityNode::col(
@@ -220,11 +220,11 @@ fn landing_glass() -> PreviewSpec {
                         vec![
                             ParityNode::text(
                                 "Nocturne in Violet",
-                                "text-[14.5px] font-semibold text-[#f3f2f8]",
+                                "text-[15.5px] font-semibold text-[#f3f2f8]",
                             ),
                             ParityNode::text(
                                 "Ambient Session · 24-bit FLAC",
-                                "text-[11.5px] text-[#f3f2f8]/68",
+                                "text-[12.5px] text-[#f3f2f8]/68",
                             ),
                         ],
                     ),
@@ -232,13 +232,13 @@ fn landing_glass() -> PreviewSpec {
             ),
             ParityNode::box_with(
                 "px-2.5 py-1 rounded-full bg-white/9",
-                ParityNode::text("wgpu blur", "font-mono text-[10.5px] text-[#f3f2f8]/85"),
+                ParityNode::text("wgpu blur", "font-mono text-[11px] text-[#f3f2f8]/85"),
             ),
         ],
     );
 
     let wave_row = ParityNode::stack(
-        "w-full h-[32px]",
+        "w-full h-[34px]",
         vec![
             ParityNode::box_with(
                 "absolute inset-0",
@@ -254,29 +254,29 @@ fn landing_glass() -> PreviewSpec {
     let foot_row = ParityNode::row(
         "w-full items-center justify-between",
         vec![
-            ParityNode::text("01:48 / 04:12", "font-mono text-[11px] text-[#f3f2f8]/65"),
+            ParityNode::text("01:48 / 04:12", "font-mono text-[11.5px] text-[#f3f2f8]/65"),
             ParityNode::row(
                 "items-center gap-2",
                 vec![
                     ParityNode::box_with(
-                        "p-[9px] rounded-[8px] bg-white/8 flex items-center justify-center",
+                        "p-[10px] rounded-[9px] bg-white/8 flex items-center justify-center",
                         ParityNode::svg(
                             icon_skip_back(),
-                            "w-[13px] h-[13px] fill-none stroke-white stroke-[1.7]",
+                            "w-[14px] h-[14px] fill-none stroke-white stroke-[1.7]",
                         ),
                     ),
                     ParityNode::box_with(
-                        "p-[11px] rounded-[8px] bg-white flex items-center justify-center",
+                        "p-[12px] rounded-[9px] bg-white flex items-center justify-center",
                         ParityNode::svg(
                             icon_play_outline(),
-                            "w-[13px] h-[13px] fill-none stroke-[#12101a] stroke-[1.8]",
+                            "w-[14px] h-[14px] fill-none stroke-[#12101a] stroke-[1.8]",
                         ),
                     ),
                     ParityNode::box_with(
-                        "p-[9px] rounded-[8px] bg-white/8 flex items-center justify-center",
+                        "p-[10px] rounded-[9px] bg-white/8 flex items-center justify-center",
                         ParityNode::svg(
                             icon_skip_forward(),
-                            "w-[13px] h-[13px] fill-none stroke-white stroke-[1.7]",
+                            "w-[14px] h-[14px] fill-none stroke-white stroke-[1.7]",
                         ),
                     ),
                 ],
@@ -285,7 +285,7 @@ fn landing_glass() -> PreviewSpec {
     );
 
     let deck = ParityNode::col(
-        "w-[396px] px-[20px] py-[16px] gap-[13px] bg-[#14131e]/56 backdrop-blur-xl backdrop-saturate-150 rounded-2xl shadow-2xl",
+        "w-[560px] px-[24px] py-[20px] gap-[16px] bg-[#14131e]/56 backdrop-blur-xl backdrop-saturate-150 rounded-2xl shadow-2xl",
         vec![top_row, wave_row, foot_row],
     );
 
@@ -302,23 +302,23 @@ fn landing_glass() -> PreviewSpec {
                 "absolute inset-0 bg-radial-[at_54%_18%] from-[#38bdf8]/44 to-transparent to-62%",
             ),
             ParityNode::empty_box(
-                "absolute top-[30px] left-[76px] w-[96px] h-[96px] rounded-full bg-[#a78bfa]/24",
+                "absolute top-[30px] left-[168px] w-[140px] h-[140px] rounded-full bg-[#a78bfa]/24",
             ),
             ParityNode::empty_box(
-                "absolute bottom-[18px] right-[82px] w-[112px] h-[112px] rounded-full bg-[#f5d0fe]/18",
+                "absolute bottom-[20px] right-[176px] w-[156px] h-[156px] rounded-full bg-[#f5d0fe]/18",
             ),
             ParityNode::box_with(
-                "absolute bottom-0 left-0 right-0 h-[96px]",
+                "absolute bottom-0 left-0 right-0 h-[124px]",
                 ParityNode::svg(glass_wave_horizon(), "w-full h-full fill-[#171429]/60"),
             ),
             ParityNode::box_with(
-                "absolute inset-0 flex items-center justify-center p-2.5",
+                "absolute inset-0 flex items-center justify-center p-4",
                 deck,
             ),
         ],
     );
 
-    PreviewSpec::custom("landing-glass", 480, 216, GLASS_BG, root)
+    PreviewSpec::custom("landing-glass", 1024, 320, GLASS_BG, root)
 }
 
 fn landing_theme_card(name: &'static str, is_dark: bool) -> PreviewSpec {
@@ -390,7 +390,7 @@ fn landing_theme_card(name: &'static str, is_dark: bool) -> PreviewSpec {
         THEME_LIGHT_BG
     };
 
-    PreviewSpec::custom(name, 460, 148, bg, root)
+    PreviewSpec::custom(name, 504, 162, bg, root)
 }
 
 pub fn specs() -> Vec<PreviewSpec> {

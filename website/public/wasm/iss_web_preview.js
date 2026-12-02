@@ -95,6 +95,20 @@ export class PreviewApp {
         wasm.previewapp_key_down(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4, val5, val6);
     }
     /**
+     * @returns {number}
+     */
+    logical_height() {
+        const ret = wasm.previewapp_logical_height(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    logical_width() {
+        const ret = wasm.previewapp_logical_width(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * @returns {boolean}
      */
     needs_tick() {
@@ -181,13 +195,23 @@ export class PreviewApp {
         return ret !== 0;
     }
     /**
-     * Resizes the logical viewport and physical backing buffer.
+     * Resizes the logical viewport and physical backing buffer from integer logical dimensions.
      * @param {number} logical_width
      * @param {number} logical_height
      * @param {number} dpr
      */
     resize(logical_width, logical_height, dpr) {
         wasm.previewapp_resize(this.__wbg_ptr, logical_width, logical_height, dpr);
+    }
+    /**
+     * Resizes directly to exact 1:1 physical display pixels `(phys_width, phys_height)` at
+     * `dpr` (supporting fractional HiDPI such as `1.25` / `1.5` with zero CSS resampling).
+     * @param {number} phys_width
+     * @param {number} phys_height
+     * @param {number} dpr
+     */
+    resize_physical(phys_width, phys_height, dpr) {
+        wasm.previewapp_resize_physical(this.__wbg_ptr, phys_width, phys_height, dpr);
     }
     /**
      * Byte length of the persistent RGBA8 buffer (`physical_width * physical_height * 4`).

@@ -60,7 +60,10 @@ use super::shadows::{rounded_rect_sdf, EffectsScratch, PooledRenderer, EFFECTS_S
 
 #[cfg(feature = "tiny-skia")]
 struct BackdropFrame {
-    pixmap: tiny_skia::Pixmap,
+    pixmap: Option<tiny_skia::Pixmap>,
+    cached_bgra: Option<std::rc::Rc<Vec<u8>>>,
+    full_w: u32,
+    full_h: u32,
     origin_x: i32,
     origin_y: i32,
     width: u32,
@@ -68,6 +71,55 @@ struct BackdropFrame {
     default_font: iced::Font,
     default_size: iced::Pixels,
     is_empty: bool,
+    flush_key: Option<u64>,
+}
+
+#[cfg(feature = "tiny-skia")]
+impl BackdropFrame {
+    fn data(&self) -> Option<&[u8]> {
+        if let Some(ref pm) = self.pixmap {
+            Some(pm.data())
+        } else {
+            self.cached_bgra.as_deref().map(Vec::as_slice)
+        }
+    }
+
+    fn ensure_pixmap_mut_from_pool(
+        &mut self,
+        pool: &mut Vec<Vec<u8>>,
+    ) -> Option<&mut tiny_skia::Pixmap> {
+        if self.pixmap.is_none() {
+            let size = tiny_skia::IntSize::from_wh(self.full_w, self.full_h)?;
+            let byte_len = (self.full_w as usize)
+                .checked_mul(self.full_h as usize)?
+                .checked_mul(4)?;
+            let mut buf = pool.pop().unwrap_or_default();
+            buf.clear();
+            buf.resize(byte_len, 0);
+            let mut pm = tiny_skia::Pixmap::from_vec(buf, size)?;
+            if let Some(bgra) = self.cached_bgra.take() {
+                if pm.data().len() == bgra.len() {
+                    pm.data_mut().copy_from_slice(&bgra);
+                }
+            }
+            self.pixmap = Some(pm);
+        }
+        self.pixmap.as_mut()
+    }
+
+    fn ensure_pixmap_mut(&mut self) -> Option<&mut tiny_skia::Pixmap> {
+        if self.pixmap.is_none() {
+            let mut pm = EFFECTS_SCRATCH
+                .with(|sc| sc.borrow_mut().acquire_backdrop_pixmap(self.full_w, self.full_h))?;
+            if let Some(bgra) = self.cached_bgra.take() {
+                if pm.data().len() == bgra.len() {
+                    pm.data_mut().copy_from_slice(&bgra);
+                }
+            }
+            self.pixmap = Some(pm);
+        }
+        self.pixmap.as_mut()
+    }
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -436,7 +488,7 @@ struct CachedFlush {
     key: u64,
     w: u32,
     h: u32,
-    bgra: Vec<u8>,
+    bgra: std::rc::Rc<Vec<u8>>,
 }
 
 #[cfg(feature = "tiny-skia")]
@@ -650,6 +702,7 @@ pub(crate) fn hash_skia_layers(layers: &[iced_tiny_skia::Layer]) -> Option<u64> 
 /// Composites a straight-alpha RGBA image directly onto the top active backdrop pixmap at `(bx0, by0)`
 /// using integer Porter-Duff source-over, avoiding a redundant full-canvas `flush_active_backdrop`.
 #[cfg(feature = "tiny-skia")]
+#[allow(dead_code)]
 pub(crate) fn blend_rgba_straight_onto_active_backdrop(
     bx0: usize,
     by0: usize,
@@ -663,9 +716,13 @@ pub(crate) fn blend_rgba_straight_onto_active_backdrop(
             return false;
         };
         top.is_empty = false;
-        let dst_w = top.pixmap.width() as usize;
-        let dst_h = top.pixmap.height() as usize;
-        let dst_data = top.pixmap.data_mut();
+        top.flush_key = None;
+        let Some(pm) = top.ensure_pixmap_mut() else {
+            return false;
+        };
+        let dst_w = pm.width() as usize;
+        let dst_h = pm.height() as usize;
+        let dst_data = pm.data_mut();
         let max_y = img_h.min(dst_h.saturating_sub(by0));
         let max_x = img_w.min(dst_w.saturating_sub(bx0));
         for py in 0..max_y {
@@ -721,8 +778,8 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
         let stack = s.borrow();
         let top = stack.last().expect("active backdrop");
         (
-            top.pixmap.width(),
-            top.pixmap.height(),
+            top.full_w,
+            top.full_h,
             top.default_font,
             top.default_size,
         )
@@ -764,12 +821,14 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                     && y0 == 0
                     && x1 == full_w as usize
                     && y1 == full_h as usize
-                    && top.pixmap.data().len() == entry.bgra.len()
+                    && entry.bgra.len() == (full_w as usize) * (full_h as usize) * 4
                 {
-                    top.pixmap.data_mut().copy_from_slice(&entry.bgra);
-                } else {
+                    top.pixmap = None;
+                    top.cached_bgra = Some(std::rc::Rc::clone(&entry.bgra));
+                    top.flush_key = Some(key);
+                } else if let Some(pm) = top.ensure_pixmap_mut() {
                     blend_pixmap_region(
-                        &mut top.pixmap,
+                        pm,
                         &entry.bgra,
                         MixBlendMode::Normal,
                         x0,
@@ -777,6 +836,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                         x1,
                         y1,
                     );
+                    top.flush_key = None;
                 }
                 top.is_empty = false;
             });
@@ -817,7 +877,13 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                             Color::TRANSPARENT,
                             &[] as &[&str],
                         );
-                        let slice = &sc.pm_bytes[..byte_len];
+                        let EffectsScratch {
+                            ref pm_bytes,
+                            ref mut backdrop_pool,
+                            ..
+                        } = *sc;
+                        let slice = &pm_bytes[..byte_len];
+                        let cached_rc = flush_key.map(|_| std::rc::Rc::new(slice.to_vec()));
                         BACKDROP_STACK.with(|s| {
                             let mut stack = s.borrow_mut();
                             let top = stack.last_mut().expect("active backdrop");
@@ -830,12 +896,18 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                                 && y0 == 0
                                 && x1 == full_w as usize
                                 && y1 == full_h as usize
-                                && top.pixmap.data().len() == slice.len()
                             {
-                                top.pixmap.data_mut().copy_from_slice(slice);
-                            } else {
+                                if let Some(ref rc) = cached_rc {
+                                    top.pixmap = None;
+                                    top.cached_bgra = Some(std::rc::Rc::clone(rc));
+                                    top.flush_key = flush_key;
+                                } else if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
+                                    pm.data_mut().copy_from_slice(slice);
+                                    top.flush_key = None;
+                                }
+                            } else if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
                                 blend_pixmap_region(
-                                    &mut top.pixmap,
+                                    pm,
                                     slice,
                                     MixBlendMode::Normal,
                                     x0,
@@ -843,10 +915,11 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                                     x1,
                                     y1,
                                 );
+                                top.flush_key = None;
                             }
                             top.is_empty = false;
                         });
-                        if let Some(key) = flush_key {
+                        if let (Some(key), Some(bgra)) = (flush_key, cached_rc) {
                             FLUSH_CACHE.with(|fc| {
                                 let mut cache = fc.borrow_mut();
                                 if cache.len() >= 12 {
@@ -856,7 +929,7 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                                     key,
                                     w: full_w,
                                     h: full_h,
-                                    bgra: slice.to_vec(),
+                                    bgra,
                                 });
                             });
                         }
@@ -869,21 +942,44 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
     true
 }
 
-/// Provides read-only access to the active backdrop pixmap and its root bounds `(origin_x, origin_y, width, height)`.
+/// Returns the structural flush key of the active backdrop when it holds a single unmodified
+/// cached flush, allowing O(1) backdrop-filter cache lookups without hashing hundreds of KB.
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn active_backdrop_flush_key() -> Option<u64> {
+    BACKDROP_STACK.with(|s| s.borrow().last().and_then(|top| top.flush_key))
+}
+
+/// Provides read-only access to the active backdrop BGRA8 buffer `(data, full_w, full_h, origin_x, origin_y, width, height)`.
 #[cfg(feature = "tiny-skia")]
 pub(crate) fn with_active_backdrop<R>(
-    f: impl FnOnce(&tiny_skia::Pixmap, i32, i32, u32, u32) -> R,
+    f: impl FnOnce(&[u8], u32, u32, i32, i32, u32, u32) -> R,
 ) -> Option<R> {
     BACKDROP_STACK.with(|s| {
         let stack = s.borrow();
         let top = stack.last()?;
-        Some(f(
-            &top.pixmap,
-            top.origin_x,
-            top.origin_y,
-            top.width,
-            top.height,
-        ))
+        if let Some(data) = top.data() {
+            Some(f(
+                data,
+                top.full_w,
+                top.full_h,
+                top.origin_x,
+                top.origin_y,
+                top.width,
+                top.height,
+            ))
+        } else {
+            let empty_len = (top.full_w as usize) * (top.full_h as usize) * 4;
+            let zeros = vec![0u8; empty_len];
+            Some(f(
+                &zeros,
+                top.full_w,
+                top.full_h,
+                top.origin_x,
+                top.origin_y,
+                top.width,
+                top.height,
+            ))
+        }
     })
 }
 
@@ -918,12 +1014,6 @@ where
             .min((viewport.y + viewport.height).ceil())
             .max(1.0) as u32;
 
-        let Some(backdrop) =
-            EFFECTS_SCRATCH.with(|sc| sc.borrow_mut().acquire_backdrop_pixmap(full_w, full_h))
-        else {
-            return false;
-        };
-
         let ox = bounds.x.round().max(0.0) as i32;
         let oy = bounds.y.round().max(0.0) as i32;
         let cw = ((bounds.x + bounds.width).round().min(full_w as f32) - (ox as f32)).max(1.0) as u32;
@@ -931,7 +1021,10 @@ where
 
         BACKDROP_STACK.with(|s| {
             s.borrow_mut().push(BackdropFrame {
-                pixmap: backdrop,
+                pixmap: None,
+                cached_bgra: None,
+                full_w,
+                full_h,
                 origin_x: ox,
                 origin_y: oy,
                 width: cw,
@@ -939,6 +1032,7 @@ where
                 default_font,
                 default_size,
                 is_empty: true,
+                flush_key: None,
             });
         });
 
@@ -1060,46 +1154,58 @@ where
                 let stride = full_w as usize;
 
                 let bg_handle = if out_w > 0 && out_h > 0 {
-                    let src = frame.pixmap.data();
-                    let mut key = 0x9e37_79b9_7f4a_7c15u64 ^ ((out_w as u64) << 32) ^ (out_h as u64);
-                    if x0 == 0 && out_w == stride {
-                        let start = y0 * stride * 4;
-                        let end = (y0 + out_h) * stride * 4;
-                        key = hash_bytes_u64(key, &src[start..end]);
-                    } else {
-                        for row_i in 0..out_h {
-                            let s_row = ((y0 + row_i) * stride + x0) * 4;
-                            key = hash_bytes_u64(key, &src[s_row..s_row + out_w * 4]);
-                        }
-                    }
-                    let cached = STATIC_BACKDROP_CACHE.with(|c| {
-                        let mut cache = c.borrow_mut();
-                        let pos = cache.iter().position(|e| {
-                            e.key == key && e.w == out_w as u32 && e.h == out_h as u32
-                        })?;
-                        let entry = cache.remove(pos);
-                        let h = entry.handle.clone();
-                        cache.push(entry);
-                        Some(h)
-                    });
-                    let h = cached.unwrap_or_else(|| {
-                        let rgba = crop_bgra_to_rgba(src, stride, x0, y0, out_w, out_h);
-                        let h = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, rgba);
-                        STATIC_BACKDROP_CACHE.with(|c| {
-                            let mut cache = c.borrow_mut();
-                            if cache.len() >= 12 {
-                                cache.remove(0);
+                    if let Some(src) = frame.data() {
+                        let key = if let Some(fk) = frame.flush_key {
+                            ((fk ^ ((out_w as u64) << 32) ^ (out_h as u64))
+                                .rotate_left(7)
+                                ^ ((x0 as u64) << 16)
+                                ^ (y0 as u64))
+                                .wrapping_mul(0x517c_c1b7_2722_0a95)
+                        } else {
+                            let mut k = 0x9e37_79b9_7f4a_7c15u64 ^ ((out_w as u64) << 32) ^ (out_h as u64);
+                            if x0 == 0 && out_w == stride {
+                                let start = y0 * stride * 4;
+                                let end = (y0 + out_h) * stride * 4;
+                                k = hash_bytes_u64(k, &src[start..end]);
+                            } else {
+                                for row_i in 0..out_h {
+                                    let s_row = ((y0 + row_i) * stride + x0) * 4;
+                                    k = hash_bytes_u64(k, &src[s_row..s_row + out_w * 4]);
+                                }
                             }
-                            cache.push(CachedBackdropImage {
-                                key,
-                                w: out_w as u32,
-                                h: out_h as u32,
-                                handle: h.clone(),
-                            });
+                            k
+                        };
+                        let cached = STATIC_BACKDROP_CACHE.with(|c| {
+                            let mut cache = c.borrow_mut();
+                            let pos = cache.iter().position(|e| {
+                                e.key == key && e.w == out_w as u32 && e.h == out_h as u32
+                            })?;
+                            let entry = cache.remove(pos);
+                            let h = entry.handle.clone();
+                            cache.push(entry);
+                            Some(h)
                         });
-                        h
-                    });
-                    Some(h)
+                        let h = cached.unwrap_or_else(|| {
+                            let rgba = crop_bgra_to_rgba(src, stride, x0, y0, out_w, out_h);
+                            let h = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, rgba);
+                            STATIC_BACKDROP_CACHE.with(|c| {
+                                let mut cache = c.borrow_mut();
+                                if cache.len() >= 12 {
+                                    cache.remove(0);
+                                }
+                                cache.push(CachedBackdropImage {
+                                    key,
+                                    w: out_w as u32,
+                                    h: out_h as u32,
+                                    handle: h.clone(),
+                                });
+                            });
+                            h
+                        });
+                        Some(h)
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 };
@@ -1143,14 +1249,21 @@ where
                     })
                 };
 
-                sc.recycle_backdrop_pixmap(frame.pixmap);
+                if let Some(pm) = frame.pixmap {
+                    sc.recycle_backdrop_pixmap(pm);
+                }
                 (bg_handle, fg)
             });
 
             if let Some(handle) = bg_handle_opt {
+                let bg_filter = if current_render_scale() > 1.05 {
+                    adv_image::FilterMethod::Linear
+                } else {
+                    adv_image::FilterMethod::Nearest
+                };
                 renderer.draw_image(
                     adv_image::Image::new(handle)
-                        .filter_method(adv_image::FilterMethod::Nearest)
+                        .filter_method(bg_filter)
                         .snap(true),
                     Rectangle {
                         x: x0 as f32,
@@ -1221,15 +1334,22 @@ where
                                     Color::TRANSPARENT,
                                     &[] as &[&str],
                                 );
-                                blend_pixmap_region(
-                                    &mut frame.pixmap,
-                                    &sc.pm_bytes[..byte_len],
-                                    MixBlendMode::Normal,
-                                    tx0,
-                                    ty0,
-                                    tx1,
-                                    ty1,
-                                );
+                                let EffectsScratch {
+                                    ref pm_bytes,
+                                    ref mut backdrop_pool,
+                                    ..
+                                } = *sc;
+                                if let Some(pm) = frame.ensure_pixmap_mut_from_pool(backdrop_pool) {
+                                    blend_pixmap_region(
+                                        pm,
+                                        &pm_bytes[..byte_len],
+                                        MixBlendMode::Normal,
+                                        tx0,
+                                        ty0,
+                                        tx1,
+                                        ty1,
+                                    );
+                                }
                             }
                         }
                     }
@@ -1238,8 +1358,11 @@ where
             }
 
             let rgba = if out_w > 0 && out_h > 0 {
-                let mut out =
-                    crop_bgra_to_rgba(frame.pixmap.data(), full_w as usize, x0, y0, out_w, out_h);
+                let mut out = if let Some(src) = frame.data() {
+                    crop_bgra_to_rgba(src, full_w as usize, x0, y0, out_w, out_h)
+                } else {
+                    vec![0u8; out_w * out_h * 4]
+                };
                 if let Some(radii) = clip_radii {
                     let max_top = radii[0].max(radii[1]) + 2.0;
                     let max_bot = radii[2].max(radii[3]) + 2.0;
@@ -1270,7 +1393,9 @@ where
                 None
             };
 
-            sc.recycle_backdrop_pixmap(frame.pixmap);
+            if let Some(pm) = frame.pixmap {
+                sc.recycle_backdrop_pixmap(pm);
+            }
             rgba
         });
 
@@ -1506,8 +1631,8 @@ where
             let stack = s.borrow();
             let top = stack.last().expect("active backdrop");
             (
-                top.pixmap.width(),
-                top.pixmap.height(),
+                top.full_w,
+                top.full_h,
                 top.default_font,
                 top.default_size,
             )
@@ -1557,15 +1682,24 @@ where
                                 let y0 = top.origin_y.max(0) as usize;
                                 let x1 = (x0 + top.width as usize).min(full_w as usize);
                                 let y1 = (y0 + top.height as usize).min(full_h as usize);
-                                blend_pixmap_region(
-                                    &mut top.pixmap,
-                                    &sc.pm_bytes[..byte_len],
-                                    MixBlendMode::Normal,
-                                    x0,
-                                    y0,
-                                    x1,
-                                    y1,
-                                );
+                                let EffectsScratch {
+                                    ref pm_bytes,
+                                    ref mut backdrop_pool,
+                                    ..
+                                } = *sc;
+                                if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
+                                    blend_pixmap_region(
+                                        pm,
+                                        &pm_bytes[..byte_len],
+                                        MixBlendMode::Normal,
+                                        x0,
+                                        y0,
+                                        x1,
+                                        y1,
+                                    );
+                                }
+                                top.is_empty = false;
+                                top.flush_key = None;
                             });
                         }
                     }
@@ -1627,15 +1761,24 @@ where
                             BACKDROP_STACK.with(|s| {
                                 let mut stack = s.borrow_mut();
                                 let top = stack.last_mut().expect("active backdrop");
-                                blend_pixmap_region(
-                                    &mut top.pixmap,
-                                    &sc.pm_bytes[..byte_len],
-                                    mode,
-                                    bx0,
-                                    by0,
-                                    bx1,
-                                    by1,
-                                );
+                                let EffectsScratch {
+                                    ref pm_bytes,
+                                    ref mut backdrop_pool,
+                                    ..
+                                } = *sc;
+                                if let Some(pm) = top.ensure_pixmap_mut_from_pool(backdrop_pool) {
+                                    blend_pixmap_region(
+                                        pm,
+                                        &pm_bytes[..byte_len],
+                                        mode,
+                                        bx0,
+                                        by0,
+                                        bx1,
+                                        by1,
+                                    );
+                                }
+                                top.is_empty = false;
+                                top.flush_key = None;
                             });
                         }
                     }

@@ -458,8 +458,9 @@ where
 
         #[cfg(feature = "tiny-skia")]
         {
-            let w_px = bounds.width.round().max(1.0) as u32;
-            let h_px = bounds.height.round().max(1.0) as u32;
+            let dpr = crate::effects::current_render_scale().clamp(1.0, 3.0);
+            let w_px = (bounds.width * dpr).round().max(1.0) as u32;
+            let h_px = (bounds.height * dpr).round().max(1.0) as u32;
             if let Some(handle) = rasterize_svg_scene_cached(
                 &self.scene,
                 self.scene_hash,
@@ -470,15 +471,19 @@ where
                 self.stroke_width,
             ) {
                 let draw_bounds = Rectangle {
-                    x: bounds.x.round(),
-                    y: bounds.y.round(),
-                    width: w_px as f32,
-                    height: h_px as f32,
+                    x: (bounds.x * dpr).round() / dpr,
+                    y: (bounds.y * dpr).round() / dpr,
+                    width: (w_px as f32) / dpr,
+                    height: (h_px as f32) / dpr,
                 };
                 renderer.draw_image(
                     adv_image::Image {
                         handle,
-                        filter_method: adv_image::FilterMethod::Nearest,
+                        filter_method: if dpr > 1.05 {
+                            adv_image::FilterMethod::Linear
+                        } else {
+                            adv_image::FilterMethod::Nearest
+                        },
                         rotation: iced::Radians(0.0),
                         opacity: 1.0,
                         snap: true,

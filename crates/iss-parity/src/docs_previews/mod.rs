@@ -106,12 +106,14 @@ pub fn render_node_hidpi(
         Cache::new(),
         &mut renderer,
     );
-    ui.draw(
-        &mut renderer,
-        &Theme::Dark,
-        &renderer::Style::default(),
-        mouse::Cursor::Unavailable,
-    );
+    iss::with_render_scale(scale as f32, || {
+        ui.draw(
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style::default(),
+            mouse::Cursor::Unavailable,
+        );
+    });
 
     let mut pixmap = tiny_skia::Pixmap::new(phys_w, phys_h).expect("allocate tiny-skia pixmap");
     let mut clip_mask = tiny_skia::Mask::new(phys_w, phys_h).expect("allocate tiny-skia mask");
@@ -264,7 +266,7 @@ for fname in sorted(os.listdir(src_dir)):
     src = os.path.join(src_dir, fname)
     dst = os.path.join(dst_dir, stem + ".webp")
     with Image.open(src) as im:
-        im.save(dst, format="WEBP", quality=90, method=6)
+        im.save(dst, format="WEBP", quality=95, method=6)
     total_bytes += os.path.getsize(dst)
     count += 1
 print(f"Converted {count} WebP images ({total_bytes / 1024:.1f} KB total, avg {total_bytes / max(count,1) / 1024:.1f} KB)")

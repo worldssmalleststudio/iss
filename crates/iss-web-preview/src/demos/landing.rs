@@ -148,26 +148,26 @@ fn icon_pause_bars() -> SvgScene {
 }
 
 fn glass_wave_horizon() -> SvgScene {
-    let mut s = SvgScene::new(480.0, 96.0);
+    let mut s = SvgScene::new(1024.0, 124.0);
     s.shapes.push(SvgShape::Path(
-        "M0 46 Q120 6 240 40 T480 18 L480 96 L0 96 Z".to_owned(),
+        "M0 60 Q256 10 512 52 T1024 22 L1024 124 L0 124 Z".to_owned(),
     ));
     s
 }
 
 fn build_waveform_svg(past_bars: usize, is_past: bool) -> SvgScene {
-    let mut s = SvgScene::new(356.0, 32.0);
+    let mut s = SvgScene::new(512.0, 34.0);
     let count = WAVE_HEIGHTS.len();
     let gap = 4.0_f32;
-    let bar_w = (356.0 - gap * ((count - 1) as f32)) / (count as f32);
+    let bar_w = (512.0 - gap * ((count - 1) as f32)) / (count as f32);
     for (i, &pct) in WAVE_HEIGHTS.iter().enumerate() {
         let matches = if is_past { i < past_bars } else { i >= past_bars };
         if !matches {
             continue;
         }
-        let h = ((f32::from(pct) * 32.0) / 100.0).round().max(4.0);
+        let h = ((f32::from(pct) * 34.0) / 100.0).round().max(4.0);
         let x = (i as f32) * (bar_w + gap);
-        let y = 32.0 - h;
+        let y = 34.0 - h;
         let r = (bar_w * 0.5).min(h * 0.5);
         s.shapes.push(SvgShape::Rect {
             x,
@@ -584,15 +584,15 @@ impl LandingGlassDemo {
             .clamp(1, WAVE_HEIGHTS.len());
 
         let cover_cls = match self.track_idx {
-            0 => tw!("w-[48px] h-[48px] rounded-[11px] bg-linear-to-br from-[#7c3aed] via-[#c084fc] to-[#f5d0fe] flex items-center justify-center"),
-            1 => tw!("w-[48px] h-[48px] rounded-[11px] bg-linear-to-br from-[#0284c7] via-[#7c3aed] to-[#f5d0fe] flex items-center justify-center"),
-            _ => tw!("w-[48px] h-[48px] rounded-[11px] bg-linear-to-br from-[#e11d48] via-[#a855f7] to-[#fde68a] flex items-center justify-center"),
+            0 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#7c3aed] via-[#c084fc] to-[#f5d0fe] flex items-center justify-center"),
+            1 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#0284c7] via-[#7c3aed] to-[#f5d0fe] flex items-center justify-center"),
+            _ => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#e11d48] via-[#a855f7] to-[#fde68a] flex items-center justify-center"),
         };
 
         let cover = box_tw(
             svg_tw(
                 icon_music(),
-                tw!("w-[20px] h-[20px] fill-none stroke-[#161124] stroke-[1.8]"),
+                tw!("w-[22px] h-[22px] fill-none stroke-[#161124] stroke-[1.8]"),
             ),
             cover_cls,
         );
@@ -604,16 +604,16 @@ impl LandingGlassDemo {
                         cover,
                         col_tw(
                             [
-                                text(title).tw(tw!("text-[14.5px] font-semibold text-[#f3f2f8]")),
-                                text(subtitle).tw(tw!("text-[11.5px] text-[#f3f2f8]/68")),
+                                text(title).tw(tw!("text-[15.5px] font-semibold text-[#f3f2f8]")),
+                                text(subtitle).tw(tw!("text-[12.5px] text-[#f3f2f8]/68")),
                             ],
                             tw!("gap-0.5"),
                         ),
                     ],
-                    tw!("items-center gap-3"),
+                    tw!("items-center gap-3.5"),
                 ),
                 box_tw(
-                    text("wgpu blur").tw(tw!("font-mono text-[10.5px] text-[#f3f2f8]/85")),
+                    text("wgpu blur").tw(tw!("font-mono text-[11px] text-[#f3f2f8]/85")),
                     tw!("px-2.5 py-1 rounded-full bg-white/9"),
                 ),
             ],
@@ -637,41 +637,41 @@ impl LandingGlassDemo {
                     tw!("absolute inset-0"),
                 ),
             ],
-            tw!("w-full h-[32px]"),
+            tw!("w-full h-[34px]"),
         );
 
         let play_svg = if self.playing {
             svg_tw(
                 icon_pause_bars(),
-                tw!("w-[13px] h-[13px] fill-none stroke-[#12101a] stroke-[1.8]"),
+                tw!("w-[14px] h-[14px] fill-none stroke-[#12101a] stroke-[1.8]"),
             )
         } else {
             svg_tw(
                 icon_play_outline(),
-                tw!("w-[13px] h-[13px] fill-none stroke-[#12101a] stroke-[1.8]"),
+                tw!("w-[14px] h-[14px] fill-none stroke-[#12101a] stroke-[1.8]"),
             )
         };
 
         let foot_row = row_tw(
             [
-                text(time_str).tw(tw!("font-mono text-[11px] text-[#f3f2f8]/65")),
+                text(time_str).tw(tw!("font-mono text-[11.5px] text-[#f3f2f8]/65")),
                 row_tw(
                     [
                         button(svg_tw(
                             icon_skip_back(),
-                            tw!("w-[13px] h-[13px] fill-none stroke-white stroke-[1.7]"),
+                            tw!("w-[14px] h-[14px] fill-none stroke-white stroke-[1.7]"),
                         ))
                         .on_press(Msg::LandingGlassPrev)
-                        .tw(tw!("p-[9px] rounded-[8px] bg-white/8 hover:bg-white/16 active:scale-95 flex items-center justify-center cursor-pointer")),
+                        .tw(tw!("p-[10px] rounded-[9px] bg-white/8 hover:bg-white/16 active:scale-95 flex items-center justify-center cursor-pointer")),
                         button(play_svg)
                             .on_press(Msg::LandingGlassTogglePlay)
-                            .tw(tw!("p-[11px] rounded-[8px] bg-white hover:bg-[#ede9fe] active:scale-95 flex items-center justify-center cursor-pointer")),
+                            .tw(tw!("p-[12px] rounded-[9px] bg-white hover:bg-[#ede9fe] active:scale-95 flex items-center justify-center cursor-pointer")),
                         button(svg_tw(
                             icon_skip_forward(),
-                            tw!("w-[13px] h-[13px] fill-none stroke-white stroke-[1.7]"),
+                            tw!("w-[14px] h-[14px] fill-none stroke-white stroke-[1.7]"),
                         ))
                         .on_press(Msg::LandingGlassNext)
-                        .tw(tw!("p-[9px] rounded-[8px] bg-white/8 hover:bg-white/16 active:scale-95 flex items-center justify-center cursor-pointer")),
+                        .tw(tw!("p-[10px] rounded-[9px] bg-white/8 hover:bg-white/16 active:scale-95 flex items-center justify-center cursor-pointer")),
                     ],
                     tw!("items-center gap-2"),
                 ),
@@ -680,10 +680,10 @@ impl LandingGlassDemo {
         );
 
         let mut deck_style = IssStyle::new()
-            .w_px(396.0)
-            .px_px(20.0)
-            .py_px(16.0)
-            .gap_px(13.0);
+            .w_px(560.0)
+            .px_px(24.0)
+            .py_px(20.0)
+            .gap_px(16.0);
 
         if self.flags & FX_TINT != 0 {
             deck_style = deck_style.bg(iss::palette::VIOLET_600.alpha(20));
@@ -725,19 +725,19 @@ impl LandingGlassDemo {
                 ),
                 box_tw(
                     Space::new(0, 0),
-                    tw!("absolute top-[30px] left-[76px] w-[96px] h-[96px] rounded-full bg-[#a78bfa]/24"),
+                    tw!("absolute top-[30px] left-[168px] w-[140px] h-[140px] rounded-full bg-[#a78bfa]/24"),
                 ),
                 box_tw(
                     Space::new(0, 0),
-                    tw!("absolute bottom-[18px] right-[82px] w-[112px] h-[112px] rounded-full bg-[#f5d0fe]/18"),
+                    tw!("absolute bottom-[20px] right-[176px] w-[156px] h-[156px] rounded-full bg-[#f5d0fe]/18"),
                 ),
                 box_tw(
                     svg_tw(glass_wave_horizon(), tw!("w-full h-full fill-[#171429]/60")),
-                    tw!("absolute bottom-0 left-0 right-0 h-[96px]"),
+                    tw!("absolute bottom-0 left-0 right-0 h-[124px]"),
                 ),
                 box_tw(
                     deck,
-                    tw!("absolute inset-0 flex items-center justify-center p-2.5"),
+                    tw!("absolute inset-0 flex items-center justify-center p-4"),
                 ),
             ],
             tw!("w-full h-full isolate overflow-hidden bg-[#0d0c15]"),

@@ -80,8 +80,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           class="iss-poster"
           src={`${base}/renders/landing-glass.webp`}
           alt="Live Rust Iced frosted-glass media deck over layered radial light graphics"
-          width="960"
-          height="432"
+          width="2048"
+          height="640"
           loading="lazy"
           decoding="async"
         />
@@ -143,8 +143,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
             class="iss-poster"
             src={`${base}/renders/landing-theme-dark.webp`}
             alt="Live Rust Iced dark_scope native settings card"
-            width="920"
-            height="296"
+            width="1008"
+            height="324"
             loading="lazy"
             decoding="async"
           />
@@ -163,8 +163,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
             class="iss-poster"
             src={`${base}/renders/landing-theme-light.webp`}
             alt="Live Rust Iced light_scope native settings card"
-            width="920"
-            height="296"
+            width="1008"
+            height="324"
             loading="lazy"
             decoding="async"
           />
@@ -407,6 +407,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
         demoId: 'landing-states',
         logicalWidth: 460,
         logicalHeight: 236,
+        minLogicalWidth: 420,
         baseUrl,
         enableTabFocus: true,
         onStateChange: (mask) => {
@@ -430,8 +431,9 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
         host: glassHost,
         canvas: glassCanvas,
         demoId: 'landing-glass',
-        logicalWidth: 480,
-        logicalHeight: 216,
+        logicalWidth: 1024,
+        logicalHeight: 320,
+        minLogicalWidth: 600,
         baseUrl,
       });
     }
@@ -464,8 +466,9 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
         host: darkHost,
         canvas: darkCanvas,
         demoId: 'landing-theme-dark',
-        logicalWidth: 460,
-        logicalHeight: 148,
+        logicalWidth: 504,
+        logicalHeight: 162,
+        minLogicalWidth: 440,
         baseUrl,
       });
     }
@@ -475,8 +478,9 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
         host: lightHost,
         canvas: lightCanvas,
         demoId: 'landing-theme-light',
-        logicalWidth: 460,
-        logicalHeight: 148,
+        logicalWidth: 504,
+        logicalHeight: 162,
+        minLogicalWidth: 440,
         baseUrl,
       });
     }
@@ -516,6 +520,9 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     gap: 3.75rem;
     padding: 0 0 4rem;
     color: var(--v-ink);
+    max-width: 1024px;
+    width: 100%;
+    margin-inline: auto;
   }
 
   .iss-ic {
@@ -762,7 +769,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   .iss-glass-frame {
     position: relative;
     width: 100%;
-    aspect-ratio: 480 / 216;
+    aspect-ratio: 1024 / 320;
     background: #0d0c15;
     overflow: hidden;
   }
@@ -869,7 +876,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   .iss-theme-frame {
     position: relative;
     width: 100%;
-    aspect-ratio: 460 / 148;
+    aspect-ratio: 504 / 162;
   }
 
   /* BAND 4: Two-Column Closing Section */

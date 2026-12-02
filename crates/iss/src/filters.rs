@@ -1216,9 +1216,9 @@ where
 
         let blur_sigma = filters.backdrop_blur().unwrap_or(0.0).max(0.0);
 
-        let result = crate::effects::with_active_backdrop(|backdrop_pm, ox, oy, root_w, root_h| {
-            let pm_w = backdrop_pm.width() as isize;
-            let pm_h = backdrop_pm.height() as isize;
+        let result = crate::effects::with_active_backdrop(|data, pm_w_u32, pm_h_u32, ox, oy, root_w, root_h| {
+            let pm_w = pm_w_u32 as isize;
+            let pm_h = pm_h_u32 as isize;
 
             let root_x0 = ox.max(0) as isize;
             let root_y0 = oy.max(0) as isize;
@@ -1252,8 +1252,7 @@ where
             let has_radius = eff_radius.iter().any(|&r| r > 0.0);
             let snap_w = out_w as f32;
             let snap_h = out_h as f32;
-            let data = backdrop_pm.data();
-            let stride = backdrop_pm.width() as usize;
+            let stride = pm_w_u32 as usize;
 
             let handle = FILTERS_SCRATCH.with(|sc_cell| {
                 let mut sc = sc_cell.borrow_mut();
@@ -1270,7 +1269,13 @@ where
                         h = fx_mix(h, u64::from(r.to_bits()));
                     }
                     h = color_params.hash_into(h);
-                    let key = hash_bgra_rect(data, stride, bx0 as usize, by0 as usize, out_w, out_h, h);
+                    let key = if let Some(fk) = crate::effects::active_backdrop_flush_key() {
+                        h = fx_mix(h, fk);
+                        h = fx_mix(h, bx0 as u64);
+                        fx_mix(h, by0 as u64)
+                    } else {
+                        hash_bgra_rect(data, stride, bx0 as usize, by0 as usize, out_w, out_h, h)
+                    };
                     if let Some(hit) = sc.lookup_cached_image(key) {
                         return hit;
                     }
@@ -1278,25 +1283,135 @@ where
                 };
 
                 let mut out = vec![0u8; out_w * out_h * 4];
+                let max_top = eff_radius[0].max(eff_radius[1]) + 2.0;
+                let max_bot = eff_radius[2].max(eff_radius[3]) + 2.0;
+                let max_left = eff_radius[0].max(eff_radius[3]) + 2.0;
+                let max_right = eff_radius[1].max(eff_radius[2]) + 2.0;
 
                 if blur_sigma < 0.15 {
+                    // Ultra-fast integer fixed-point path when ONLY a single 3x3 saturate matrix is active
+                    // (e.g. `backdrop-saturate-150` without blur): avoids 114K float conversions & branches.
+                    let only_sat = color_pipe.sat_m.filter(|_| {
+                        color_pipe.brightness.is_none()
+                            && color_pipe.contrast.is_none()
+                            && color_pipe.gray_m.is_none()
+                            && color_pipe.hue_m.is_none()
+                            && color_pipe.invert.is_none()
+                            && color_pipe.opacity.is_none()
+                            && color_pipe.sep_m.is_none()
+                    });
+                    if let Some(m) = only_sat {
+                        let mi = [
+                            (m[0] * 256.0).round() as i32,
+                            (m[1] * 256.0).round() as i32,
+                            (m[2] * 256.0).round() as i32,
+                            (m[3] * 256.0).round() as i32,
+                            (m[4] * 256.0).round() as i32,
+                            (m[5] * 256.0).round() as i32,
+                            (m[6] * 256.0).round() as i32,
+                            (m[7] * 256.0).round() as i32,
+                            (m[8] * 256.0).round() as i32,
+                        ];
+                        for py in 0..out_h {
+                            let ly = py as f32 + 0.5;
+                            let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
+                            let sy = (by0 as usize) + py;
+                            let src_row = sy * stride + (bx0 as usize);
+                            let dst_row = py * out_w;
+                            for px in 0..out_w {
+                                let cov = if in_corner_y {
+                                    let lx = px as f32 + 0.5;
+                                    if lx < max_left || lx > (snap_w - max_right) {
+                                        let d = crate::effects::rounded_rect_sdf(
+                                            lx,
+                                            ly,
+                                            snap_w,
+                                            snap_h,
+                                            eff_radius,
+                                        );
+                                        (0.5 - d).clamp(0.0, 1.0)
+                                    } else {
+                                        1.0
+                                    }
+                                } else {
+                                    1.0
+                                };
+                                if cov <= 1e-5 {
+                                    continue;
+                                }
+                                let sbase = (src_row + px) * 4;
+                                let a_u8 = data[sbase + 3];
+                                if a_u8 == 0 {
+                                    continue;
+                                }
+                                let (r_i, g_i, b_i) = if a_u8 == 255 {
+                                    (
+                                        i32::from(data[sbase + 2]),
+                                        i32::from(data[sbase + 1]),
+                                        i32::from(data[sbase]),
+                                    )
+                                } else {
+                                    let [r0, g0, b0, _] = unpremul_bgra8(
+                                        data[sbase],
+                                        data[sbase + 1],
+                                        data[sbase + 2],
+                                        a_u8,
+                                    );
+                                    (
+                                        (r0 * 255.0).round() as i32,
+                                        (g0 * 255.0).round() as i32,
+                                        (b0 * 255.0).round() as i32,
+                                    )
+                                };
+                                let or = ((mi[0] * r_i + mi[1] * g_i + mi[2] * b_i + 128) >> 8).clamp(0, 255) as u8;
+                                let og = ((mi[3] * r_i + mi[4] * g_i + mi[5] * b_i + 128) >> 8).clamp(0, 255) as u8;
+                                let ob = ((mi[6] * r_i + mi[7] * g_i + mi[8] * b_i + 128) >> 8).clamp(0, 255) as u8;
+                                let out_a = if cov >= 0.999 {
+                                    a_u8
+                                } else {
+                                    (f32::from(a_u8) * cov).round().clamp(0.0, 255.0) as u8
+                                };
+                                if out_a == 0 {
+                                    continue;
+                                }
+                                let dbase = (dst_row + px) * 4;
+                                out[dbase] = or;
+                                out[dbase + 1] = og;
+                                out[dbase + 2] = ob;
+                                out[dbase + 3] = out_a;
+                            }
+                        }
+                        let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, out);
+                        if let Some(key) = cache_key {
+                            sc.store_cached_image(key, handle.clone());
+                        }
+                        return handle;
+                    }
+
                     // Fused single-pass fast path: read backdrop BGRA8 -> unpremul -> precompiled
-                    // backdrop color matrix + opacity -> rounded SDF clip -> RGBA8 (0 scratch buffer touches).
+                    // backdrop color matrix + opacity -> corner-only rounded SDF clip -> RGBA8.
+                    const INV_255: f32 = 1.0 / 255.0;
                     for py in 0..out_h {
                         let ly = py as f32 + 0.5;
+                        let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
                         let sy = (by0 as usize) + py;
                         let src_row = sy * stride;
                         let dst_row = py * out_w;
                         for px in 0..out_w {
-                            let cov = if has_radius {
-                                let d = crate::effects::rounded_rect_sdf(
-                                    px as f32 + 0.5,
-                                    ly,
-                                    snap_w,
-                                    snap_h,
-                                    eff_radius,
-                                );
-                                (0.5 - d).clamp(0.0, 1.0)
+                            let cov = if in_corner_y {
+                                let lx = px as f32 + 0.5;
+                                if lx < max_left || lx > (snap_w - max_right) {
+                                    let d = crate::effects::rounded_rect_sdf(
+                                        lx,
+                                        ly,
+                                        snap_w,
+                                        snap_h,
+                                        eff_radius,
+                                    );
+                                    (0.5 - d).clamp(0.0, 1.0)
+                                } else {
+                                    1.0
+                                }
                             } else {
                                 1.0
                             };
@@ -1309,8 +1424,16 @@ where
                             if a_u8 == 0 {
                                 continue;
                             }
-                            let [r0, g0, b0, a0] =
-                                unpremul_bgra8(data[sbase], data[sbase + 1], data[sbase + 2], a_u8);
+                            let [r0, g0, b0, a0] = if a_u8 == 255 {
+                                [
+                                    f32::from(data[sbase + 2]) * INV_255,
+                                    f32::from(data[sbase + 1]) * INV_255,
+                                    f32::from(data[sbase]) * INV_255,
+                                    1.0,
+                                ]
+                            } else {
+                                unpremul_bgra8(data[sbase], data[sbase + 1], data[sbase + 2], a_u8)
+                            };
                             let c = color_pipe.apply_straight(r0, g0, b0, a0);
                             let out_a = (c[3] * cov * 255.0).round().clamp(0.0, 255.0) as u8;
                             if out_a == 0 {
@@ -1330,8 +1453,151 @@ where
                     return handle;
                 }
 
+                // Direct pyramid-decimated blurred backdrop fast path for large blur radii
+                // (`backdrop-blur-md..3xl`): decimates BGRA8 straight into `ds_buf`, blurs & runs
+                // color pipeline at 1/16..1/64 pixel count, and upsamples straight to RGBA8 with
+                // zero full-res `rgba_f32` intermediate buffer!
+                let ds_factor = if blur_sigma >= 20.0 && out_w >= 32 && out_h >= 32 {
+                    8usize
+                } else if blur_sigma >= 10.0 && out_w >= 16 && out_h >= 16 {
+                    4usize
+                } else {
+                    1usize
+                };
+                if ds_factor > 1 {
+                    let FiltersScratch {
+                        ref mut tmp_f32,
+                        ref mut ds_buf,
+                        ref mut kernel,
+                        ..
+                    } = *sc;
+                    let dw = out_w.div_ceil(ds_factor);
+                    let dh = out_h.div_ceil(ds_factor);
+                    let dn = dw * dh;
+                    ds_buf.clear();
+                    ds_buf.resize(dn, [0.0; 4]);
+                    const INV_255: f32 = 1.0 / 255.0;
+                    for dy in 0..dh {
+                        let y0 = dy * ds_factor;
+                        let y1 = (y0 + ds_factor).min(out_h);
+                        for dx in 0..dw {
+                            let x0 = dx * ds_factor;
+                            let x1 = (x0 + ds_factor).min(out_w);
+                            let mut acc = [0u32; 4];
+                            let mut cnt = 0u32;
+                            for sy_rel in y0..y1 {
+                                let src_row = ((by0 as usize) + sy_rel) * stride + (bx0 as usize);
+                                for sx_rel in x0..x1 {
+                                    let b = (src_row + sx_rel) * 4;
+                                    let a = u32::from(data[b + 3]);
+                                    if a != 0 {
+                                        acc[0] += u32::from(data[b + 2]);
+                                        acc[1] += u32::from(data[b + 1]);
+                                        acc[2] += u32::from(data[b]);
+                                        acc[3] += a;
+                                    }
+                                    cnt += 1;
+                                }
+                            }
+                            let inv = INV_255 / (cnt as f32);
+                            ds_buf[dy * dw + dx] = [
+                                (acc[0] as f32) * inv,
+                                (acc[1] as f32) * inv,
+                                (acc[2] as f32) * inv,
+                                (acc[3] as f32) * inv,
+                            ];
+                        }
+                    }
+                    let sigma_ds = blur_sigma / (ds_factor as f32);
+                    gaussian_blur_rgba_premul_full(ds_buf, tmp_f32, kernel, dw, dh, sigma_ds, true);
+                    // Unpremul + color pipeline on tiny decimated buffer (64x fewer pixels!),
+                    // then scale to 0..255 straight floats for direct bilinear pack.
+                    for p in ds_buf.iter_mut() {
+                        let [r0, g0, b0, a0] = unpremul_rgba(*p);
+                        if a0 <= 1e-6 {
+                            *p = [0.0; 4];
+                        } else {
+                            let c = color_pipe.apply_straight(r0, g0, b0, a0);
+                            *p = [c[0] * 255.0, c[1] * 255.0, c[2] * 255.0, c[3] * 255.0];
+                        }
+                    }
+                    let inv_f = 1.0 / (ds_factor as f32);
+                    let max_dx = (dw - 1) as isize;
+                    let max_dy = (dh - 1) as isize;
+                    for py in 0..out_h {
+                        let ly = py as f32 + 0.5;
+                        let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
+                        let fy = (py as f32 + 0.5) * inv_f - 0.5;
+                        let iy0 = fy.floor() as isize;
+                        let ty = fy - iy0 as f32;
+                        let ity = 1.0 - ty;
+                        let sy0 = iy0.clamp(0, max_dy) as usize;
+                        let sy1 = (iy0 + 1).clamp(0, max_dy) as usize;
+                        let r0 = sy0 * dw;
+                        let r1 = sy1 * dw;
+                        let dst_row = py * out_w;
+                        for px in 0..out_w {
+                            let cov = if in_corner_y {
+                                let lx = px as f32 + 0.5;
+                                if lx < max_left || lx > (snap_w - max_right) {
+                                    let d = crate::effects::rounded_rect_sdf(
+                                        lx,
+                                        ly,
+                                        snap_w,
+                                        snap_h,
+                                        eff_radius,
+                                    );
+                                    (0.5 - d).clamp(0.0, 1.0)
+                                } else {
+                                    1.0
+                                }
+                            } else {
+                                1.0
+                            };
+                            if cov <= 1e-5 {
+                                continue;
+                            }
+                            let fx = (px as f32 + 0.5) * inv_f - 0.5;
+                            let ix0 = fx.floor() as isize;
+                            let tx = fx - ix0 as f32;
+                            let itx = 1.0 - tx;
+                            let sx0 = ix0.clamp(0, max_dx) as usize;
+                            let sx1 = (ix0 + 1).clamp(0, max_dx) as usize;
+                            let w00 = itx * ity;
+                            let w10 = tx * ity;
+                            let w01 = itx * ty;
+                            let w11 = tx * ty;
+                            let c00 = ds_buf[r0 + sx0];
+                            let c10 = ds_buf[r0 + sx1];
+                            let c01 = ds_buf[r1 + sx0];
+                            let c11 = ds_buf[r1 + sx1];
+                            let a_val = c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11;
+                            let out_a = (a_val * cov).round().clamp(0.0, 255.0) as u8;
+                            if out_a == 0 {
+                                continue;
+                            }
+                            let base = (dst_row + px) * 4;
+                            out[base] = (c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            out[base + 1] = (c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            out[base + 2] = (c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            out[base + 3] = out_a;
+                        }
+                    }
+                    let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, out);
+                    if let Some(key) = cache_key {
+                        sc.store_cached_image(key, handle.clone());
+                    }
+                    return handle;
+                }
+
                 // Blurred backdrop path: capture border-box backdrop -> downsampled separable
-                // Gaussian blur with `SkTileMode::kMirror` -> fused unpremul + color pipeline + rounded SDF clip + pack.
+                // Gaussian blur with `SkTileMode::kMirror` -> fused unpremul + color pipeline + corner-only SDF clip + pack.
                 let rn = out_w * out_h;
                 let FiltersScratch {
                     ref mut rgba_f32,
@@ -1368,17 +1634,23 @@ where
 
                 for py in 0..out_h {
                     let ly = py as f32 + 0.5;
+                    let in_corner_y = has_radius && (ly < max_top || ly > (snap_h - max_bot));
                     let row = py * out_w;
                     for px in 0..out_w {
-                        let cov = if has_radius {
-                            let d = crate::effects::rounded_rect_sdf(
-                                px as f32 + 0.5,
-                                ly,
-                                snap_w,
-                                snap_h,
-                                eff_radius,
-                            );
-                            (0.5 - d).clamp(0.0, 1.0)
+                        let cov = if in_corner_y {
+                            let lx = px as f32 + 0.5;
+                            if lx < max_left || lx > (snap_w - max_right) {
+                                let d = crate::effects::rounded_rect_sdf(
+                                    lx,
+                                    ly,
+                                    snap_w,
+                                    snap_h,
+                                    eff_radius,
+                                );
+                                (0.5 - d).clamp(0.0, 1.0)
+                            } else {
+                                1.0
+                            }
                         } else {
                             1.0
                         };
@@ -1413,43 +1685,22 @@ where
         .flatten();
 
         if let Some((x, y, w, h, handle)) = result {
-            let blended_direct = if flush_before_read {
-                if let widget_image::Handle::Rgba {
-                    width,
-                    height,
-                    pixels,
-                    ..
-                } = &handle
-                {
-                    crate::effects::blend_rgba_straight_onto_active_backdrop(
-                        x as usize,
-                        y as usize,
-                        *width as usize,
-                        *height as usize,
-                        pixels,
-                    )
-                } else {
-                    false
-                }
+            let bf_filter = if crate::effects::current_render_scale() > 1.05 {
+                adv_image::FilterMethod::Linear
             } else {
-                false
+                adv_image::FilterMethod::Nearest
             };
-            if !blended_direct {
-                renderer.draw_image(
-                    adv_image::Image::new(handle)
-                        .filter_method(adv_image::FilterMethod::Nearest)
-                        .snap(true),
-                    Rectangle {
-                        x,
-                        y,
-                        width: w as f32,
-                        height: h as f32,
-                    },
-                );
-                if flush_before_read {
-                    crate::effects::flush_active_backdrop(renderer);
-                }
-            }
+            renderer.draw_image(
+                adv_image::Image::new(handle)
+                    .filter_method(bf_filter)
+                    .snap(true),
+                Rectangle {
+                    x,
+                    y,
+                    width: w as f32,
+                    height: h as f32,
+                },
+            );
         }
         true
     }

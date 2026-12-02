@@ -295,9 +295,11 @@ pub(crate) fn gaussian_blur_alpha(
         return;
     }
 
-    let factor = if sigma >= 18.0 && w >= 64 && h >= 64 {
+    let factor = if sigma >= 20.0 && w >= 128 && h >= 128 {
+        8usize
+    } else if sigma >= 14.0 && w >= 64 && h >= 64 {
         4usize
-    } else if sigma >= 10.0 && w >= 32 && h >= 32 {
+    } else if sigma >= 8.0 && w >= 32 && h >= 32 {
         2usize
     } else {
         1usize
@@ -683,11 +685,11 @@ pub(crate) fn draw_outer_shadows<Renderer>(
         let mut pad_b = 0.0f32;
         for l in layers {
             let blur_pad = (l.blur * 1.5).ceil() + 2.0;
-            let sp = l.spread.max(0.0);
-            pad_l = pad_l.max(blur_pad + sp - l.dx);
-            pad_r = pad_r.max(blur_pad + sp + l.dx);
-            pad_t = pad_t.max(blur_pad + sp - l.dy);
-            pad_b = pad_b.max(blur_pad + sp + l.dy);
+            let eff = (blur_pad + l.spread).max(0.0);
+            pad_l = pad_l.max(eff - l.dx);
+            pad_r = pad_r.max(eff + l.dx);
+            pad_t = pad_t.max(eff - l.dy);
+            pad_b = pad_b.max(eff + l.dy);
         }
         let pl = pad_l.ceil().clamp(0.0, 160.0);
         let pr = pad_r.ceil().clamp(0.0, 160.0);
@@ -720,14 +722,32 @@ pub(crate) fn draw_outer_shadows<Renderer>(
                 ];
                 let ox = pl + l.dx - l.spread;
                 let oy = pt + l.dy - l.spread;
+                let sr_top = sr[0].max(sr[1]) + 1.5;
+                let sr_bot = sr[2].max(sr[3]) + 1.5;
+                let sr_left = sr[0].max(sr[3]) + 1.5;
+                let sr_right = sr[1].max(sr[2]) + 1.5;
 
                 for y in 0..ch {
                     let py = (y as f32 + 0.5) - oy;
                     let row = y * cw;
+                    if py <= -1.0 || py >= sh + 1.0 {
+                        sc.blur_buf[row..row + cw].fill(0.0);
+                        continue;
+                    }
+                    let y_in_flat = py >= sr_top && py <= (sh - sr_bot);
+                    let y_in_body = py >= 1.0 && py <= (sh - 1.0);
                     for x in 0..cw {
                         let px = (x as f32 + 0.5) - ox;
-                        let d = rounded_rect_sdf(px, py, sw, sh, sr);
-                        sc.blur_buf[row + x] = (0.5 - d).clamp(0.0, 1.0);
+                        if px <= -1.0 || px >= sw + 1.0 {
+                            sc.blur_buf[row + x] = 0.0;
+                        } else if (y_in_flat && px >= 1.0 && px <= (sw - 1.0))
+                            || (y_in_body && px >= sr_left && px <= (sw - sr_right))
+                        {
+                            sc.blur_buf[row + x] = 1.0;
+                        } else {
+                            let d = rounded_rect_sdf(px, py, sw, sh, sr);
+                            sc.blur_buf[row + x] = (0.5 - d).clamp(0.0, 1.0);
+                        }
                     }
                 }
                 let EffectsScratch {
@@ -759,25 +779,41 @@ pub(crate) fn draw_outer_shadows<Renderer>(
             let mut rgba = vec![0u8; n * 4];
             let bwf = bw as f32;
             let bhf = bh as f32;
+            let r_top = radii[0].max(radii[1]) + 1.5;
+            let r_bot = radii[2].max(radii[3]) + 1.5;
+            let r_left = radii[0].max(radii[3]) + 1.5;
+            let r_right = radii[1].max(radii[2]) + 1.5;
             for y in 0..ch {
                 let py = (y as f32 + 0.5) - pt;
                 let row = y * cw;
+                let y_outside = py <= -1.0 || py >= bhf + 1.0;
+                let y_in_flat = !y_outside && py >= r_top && py <= (bhf - r_bot);
+                let y_in_body = !y_outside && py >= 1.0 && py <= (bhf - 1.0);
                 for x in 0..cw {
-                    let px = (x as f32 + 0.5) - pl;
                     let p = sc.accum[row + x];
                     if p[3] <= 1e-5 {
                         continue;
                     }
-                    let box_d = rounded_rect_sdf(px, py, bwf, bhf, radii);
-                    let outside = (box_d + 0.5).clamp(0.0, 1.0);
+                    let px = (x as f32 + 0.5) - pl;
+                    let outside = if y_outside || px <= -1.0 || px >= bwf + 1.0 {
+                        1.0
+                    } else if (y_in_flat && px >= 1.0 && px <= (bwf - 1.0))
+                        || (y_in_body && px >= r_left && px <= (bwf - r_right))
+                    {
+                        continue;
+                    } else {
+                        let box_d = rounded_rect_sdf(px, py, bwf, bhf, radii);
+                        (box_d + 0.5).clamp(0.0, 1.0)
+                    };
                     let out_a = (p[3] * outside).clamp(0.0, 1.0);
                     if out_a <= 1e-5 {
                         continue;
                     }
+                    let inv_a = 255.0 / p[3];
                     let idx = (row + x) * 4;
-                    rgba[idx] = ((p[0] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
-                    rgba[idx + 1] = ((p[1] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
-                    rgba[idx + 2] = ((p[2] / p[3]) * 255.0).round().clamp(0.0, 255.0) as u8;
+                    rgba[idx] = (p[0] * inv_a).round().clamp(0.0, 255.0) as u8;
+                    rgba[idx + 1] = (p[1] * inv_a).round().clamp(0.0, 255.0) as u8;
+                    rgba[idx + 2] = (p[2] * inv_a).round().clamp(0.0, 255.0) as u8;
                     rgba[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }
@@ -801,9 +837,23 @@ pub(crate) fn draw_outer_shadows<Renderer>(
         (handle, pl, pt, out_w, out_h)
     });
 
+    let shadow_filter = {
+        #[cfg(feature = "tiny-skia")]
+        {
+            if super::compositor::current_render_scale() > 1.05 {
+                adv_image::FilterMethod::Linear
+            } else {
+                adv_image::FilterMethod::Nearest
+            }
+        }
+        #[cfg(not(feature = "tiny-skia"))]
+        {
+            adv_image::FilterMethod::Nearest
+        }
+    };
     renderer.draw_image(
         adv_image::Image::new(handle)
-            .filter_method(adv_image::FilterMethod::Nearest)
+            .filter_method(shadow_filter)
             .snap(true),
         Rectangle {
             x: bounds.x.round() - pad_left,

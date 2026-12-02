@@ -117,9 +117,8 @@ fn hash_hit_layout(layout: Layout<'_>, cursor: Cursor) -> u64 {
 #[wasm_bindgen]
 pub struct PreviewApp {
     demo: DemoState,
-    logical_width: u32,
-    logical_height: u32,
-    requested_dpr: f32,
+    phys_width: u32,
+    phys_height: u32,
     dpr: f32,
     cursor: Cursor,
     renderer: iced_tiny_skia::Renderer,
@@ -151,8 +150,7 @@ impl PreviewApp {
     ) -> Result<PreviewApp, JsValue> {
         let demo = DemoState::from_id(demo_id)
             .ok_or_else(|| JsValue::from_str(&format!("unknown ISS preview demo: {demo_id}")))?;
-        let req_dpr = dpr.clamp(1.0, 2.0);
-        let eff_dpr = Self::effective_dpr(&demo, req_dpr);
+        let eff_dpr = dpr.clamp(0.25, 3.0);
         let lw = logical_width.max(1);
         let lh = logical_height.max(1);
         let pw = ((lw as f32) * eff_dpr).round().max(1.0) as u32;
@@ -165,9 +163,8 @@ impl PreviewApp {
 
         Ok(Self {
             demo,
-            logical_width: lw,
-            logical_height: lh,
-            requested_dpr: req_dpr,
+            phys_width: pw,
+            phys_height: ph,
             dpr: eff_dpr,
             cursor: Cursor::Unavailable,
             renderer: iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0)),
@@ -189,12 +186,7 @@ impl PreviewApp {
     pub fn set_demo(&mut self, demo_id: &str) -> Result<(), JsValue> {
         let demo = DemoState::from_id(demo_id)
             .ok_or_else(|| JsValue::from_str(&format!("unknown ISS preview demo: {demo_id}")))?;
-        let eff_dpr = Self::effective_dpr(&demo, self.requested_dpr);
         self.demo = demo;
-        if (eff_dpr - self.dpr).abs() >= 0.01 {
-            self.dpr = eff_dpr;
-            self.reallocate_buffers();
-        }
         self.renderer.clear();
         self.tree = None;
         self.prev_layers.clear();
@@ -206,21 +198,28 @@ impl PreviewApp {
         Ok(())
     }
 
-    /// Resizes the logical viewport and physical backing buffer.
+    /// Resizes the logical viewport and physical backing buffer from integer logical dimensions.
     pub fn resize(&mut self, logical_width: u32, logical_height: u32, dpr: f32) {
-        let lw = logical_width.max(1);
-        let lh = logical_height.max(1);
-        let req_dpr = dpr.clamp(1.0, 2.0);
-        let eff_dpr = Self::effective_dpr(&self.demo, req_dpr);
-        self.requested_dpr = req_dpr;
-        if lw == self.logical_width
-            && lh == self.logical_height
-            && (eff_dpr - self.dpr).abs() < 0.01
+        let eff_dpr = dpr.clamp(0.25, 3.0);
+        let pw = ((logical_width.max(1) as f32) * eff_dpr).round().max(1.0) as u32;
+        let ph = ((logical_height.max(1) as f32) * eff_dpr).round().max(1.0) as u32;
+        self.resize_physical(pw, ph, eff_dpr);
+    }
+
+    /// Resizes directly to exact 1:1 physical display pixels `(phys_width, phys_height)` at
+    /// `dpr` (supporting fractional HiDPI such as `1.25` / `1.5` with zero CSS resampling).
+    pub fn resize_physical(&mut self, phys_width: u32, phys_height: u32, dpr: f32) {
+        let pw = phys_width.max(1);
+        let ph = phys_height.max(1);
+        let eff_dpr = dpr.clamp(0.25, 3.0);
+        if pw == self.phys_width
+            && ph == self.phys_height
+            && (eff_dpr - self.dpr).abs() < 0.001
         {
             return;
         }
-        self.logical_width = lw;
-        self.logical_height = lh;
+        self.phys_width = pw;
+        self.phys_height = ph;
         self.dpr = eff_dpr;
         self.reallocate_buffers();
         self.prev_layers.clear();
@@ -231,11 +230,19 @@ impl PreviewApp {
     }
 
     pub fn physical_width(&self) -> u32 {
-        ((self.logical_width as f32) * self.dpr).round().max(1.0) as u32
+        self.phys_width
     }
 
     pub fn physical_height(&self) -> u32 {
-        ((self.logical_height as f32) * self.dpr).round().max(1.0) as u32
+        self.phys_height
+    }
+
+    pub fn logical_width(&self) -> f32 {
+        (self.phys_width as f32) / self.dpr
+    }
+
+    pub fn logical_height(&self) -> f32 {
+        (self.phys_height as f32) / self.dpr
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -559,28 +566,38 @@ impl PreviewApp {
         let row_bytes = (pw as usize) * 4;
         let col_start = (px_x0 as usize) * 4;
         let col_end = (px_x1 as usize) * 4;
+        let opaque_bg = bg.a >= 0.999;
         for y in (px_y0 as usize)..(px_y1 as usize) {
             let row_off = y * row_bytes;
             let src_row = &src[row_off + col_start..row_off + col_end];
             let dst_row = &mut self.rgba_buf[row_off + col_start..row_off + col_end];
-            for (dst, px) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
-                let [b, g, r, a] = [px[0], px[1], px[2], px[3]];
-                if a == 255 {
-                    dst[0] = r;
-                    dst[1] = g;
-                    dst[2] = b;
+            if opaque_bg {
+                for (dst, px) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+                    dst[0] = px[2];
+                    dst[1] = px[1];
+                    dst[2] = px[0];
                     dst[3] = 255;
-                } else if a == 0 {
-                    dst[0] = 0;
-                    dst[1] = 0;
-                    dst[2] = 0;
-                    dst[3] = 0;
-                } else {
-                    let scale = UNPREMUL_LUT[a as usize];
-                    dst[0] = ((u32::from(r) * scale + 128) >> 8).min(255) as u8;
-                    dst[1] = ((u32::from(g) * scale + 128) >> 8).min(255) as u8;
-                    dst[2] = ((u32::from(b) * scale + 128) >> 8).min(255) as u8;
-                    dst[3] = a;
+                }
+            } else {
+                for (dst, px) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+                    let [b, g, r, a] = [px[0], px[1], px[2], px[3]];
+                    if a == 255 {
+                        dst[0] = r;
+                        dst[1] = g;
+                        dst[2] = b;
+                        dst[3] = 255;
+                    } else if a == 0 {
+                        dst[0] = 0;
+                        dst[1] = 0;
+                        dst[2] = 0;
+                        dst[3] = 0;
+                    } else {
+                        let scale = UNPREMUL_LUT[a as usize];
+                        dst[0] = ((u32::from(r) * scale + 128) >> 8).min(255) as u8;
+                        dst[1] = ((u32::from(g) * scale + 128) >> 8).min(255) as u8;
+                        dst[2] = ((u32::from(b) * scale + 128) >> 8).min(255) as u8;
+                        dst[3] = a;
+                    }
                 }
             }
         }
@@ -608,8 +625,8 @@ impl PreviewApp {
     }
 
     fn reallocate_buffers(&mut self) {
-        let pw = self.physical_width();
-        let ph = self.physical_height();
+        let pw = self.phys_width;
+        let ph = self.phys_height;
         if let (Some(pm), Some(cm)) = (tiny_skia::Pixmap::new(pw, ph), tiny_skia::Mask::new(pw, ph))
         {
             self.pixmap = pm;
@@ -618,23 +635,10 @@ impl PreviewApp {
             self.dirty_px = [0, 0, pw, ph];
         }
     }
-    /// Full-stage frosted-glass Hero demos (`Now Playing`, `Command Bar`, `Audio Mixer`) composite
-    /// inside `run_backdrop_group_clipped` at 1x logical pixels, so pixel-doubling that 1x raster
-    /// on CPU at 2x adds 4x rasterization + blit cost with zero sharpness gain. All non-backdrop
-    /// demos (Getting Started, States, Dark Mode, Native `.tw()`, Utilities) render at full HiDPI.
-    fn effective_dpr(demo: &DemoState, requested_dpr: f32) -> f32 {
-        match demo {
-            DemoState::NowPlaying(_)
-            | DemoState::CommandBar(_)
-            | DemoState::AudioMixer(_)
-            | DemoState::LandingGlass(_) => 1.0,
-            _ => requested_dpr.clamp(1.0, 2.0),
-        }
-    }
 
     fn viewport(&self) -> Viewport {
         Viewport::with_physical_size(
-            Size::new(self.physical_width(), self.physical_height()),
+            Size::new(self.phys_width, self.phys_height),
             f64::from(self.dpr),
         )
     }
@@ -744,7 +748,13 @@ mod tests {
 
     #[test]
     fn landing_glass_toggles_change_rendered_pixels() {
-        let mut app = PreviewApp::new("landing-glass", 480, 216, 1.0).expect("init landing-glass");
+        let mut app = PreviewApp::new("landing-glass", 1024, 320, 2.0).expect("init landing-glass");
+        assert_eq!(app.physical_width(), 2048);
+        assert_eq!(app.physical_height(), 640);
+        // Verify fractional 1.25x exact physical resizing too
+        app.resize_physical(1280, 400, 1.25);
+        assert_eq!(app.physical_width(), 1280);
+        assert_eq!(app.physical_height(), 400);
         assert!(app.render_frame());
         let base_rgba = app.rgba_buf.clone();
 
@@ -763,7 +773,9 @@ mod tests {
     #[test]
     fn landing_theme_dark_and_light_sync_palettes() {
         for demo_id in ["landing-theme-dark", "landing-theme-light"] {
-            let mut app = PreviewApp::new(demo_id, 460, 148, 1.0).expect("init landing theme");
+            let mut app = PreviewApp::new(demo_id, 504, 162, 2.0).expect("init landing theme");
+            assert_eq!(app.physical_width(), 1008);
+            assert_eq!(app.physical_height(), 324);
             assert!(app.render_frame());
             let orchid_rgba = app.rgba_buf.clone();
 

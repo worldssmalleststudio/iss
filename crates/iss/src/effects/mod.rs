@@ -14,7 +14,7 @@ mod text_shadow;
 pub(crate) use blend::{bg_to_mix_blend, blend_rgba};
 #[cfg(feature = "tiny-skia")]
 pub(crate) use compositor::{
-    blend_rgba_straight_onto_active_backdrop, downcast_skia_mut, flush_active_backdrop,
+    active_backdrop_flush_key, current_render_scale, downcast_skia_mut, flush_active_backdrop,
     hash_skia_layers, with_active_backdrop,
 };
 pub(crate) use compositor::{

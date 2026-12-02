@@ -489,6 +489,11 @@ where
         let eff_radius = clamp_radii_to_clip_stack(bounds, raw_radius);
 
         // Real frosted-glass `backdrop-filter` painted BEFORE the element's own surface & children.
+        // Emit the backdrop-filter image in the current layer and push a dedicated foreground layer
+        // for the element's own translucent background quad, shadows, borders, and children so:
+        // 1. Quads never paint under the backdrop image within the same tiny-skia layer.
+        // 2. The static backdrop pixmap stays immutable (100% STATIC_BACKDROP_CACHE hit + tight
+        //    per-card damage rects on interactive toggles!).
         if has_active_backdrop {
             let filters = self.cfg.cold_filters.as_ref().expect("checked");
             crate::filters::draw_backdrop_filter(
@@ -498,7 +503,62 @@ where
                 filters,
                 !flushed_backdrop,
             );
+            renderer.with_layer(*viewport, |renderer| {
+                self.draw_surface_raw_body(
+                    child_tree,
+                    renderer,
+                    theme,
+                    &child_style,
+                    resolved_text_color,
+                    hovered_state,
+                    content_layout,
+                    bounds,
+                    raw_radius,
+                    eff_radius,
+                    cursor,
+                    viewport,
+                    fallback_opacity,
+                );
+            });
+        } else {
+            self.draw_surface_raw_body(
+                child_tree,
+                renderer,
+                theme,
+                &child_style,
+                resolved_text_color,
+                hovered_state,
+                content_layout,
+                bounds,
+                raw_radius,
+                eff_radius,
+                cursor,
+                viewport,
+                fallback_opacity,
+            );
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_surface_raw_body(
+        &self,
+        child_tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        child_style: &renderer::Style,
+        resolved_text_color: Color,
+        hovered_state: Option<&iss_core::StateStyle>,
+        content_layout: Layout<'_>,
+        bounds: Rectangle,
+        raw_radius: [f32; 4],
+        eff_radius: [f32; 4],
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        fallback_opacity: f32,
+    ) where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    {
+        let child_style = *child_style;
         let eff_border_widths = hovered_state
             .map_or(self.cfg.border_widths, |hs| hs.resolve_border_widths(self.cfg.border_widths));
         let [bt, br, bb, bl] = eff_border_widths;
