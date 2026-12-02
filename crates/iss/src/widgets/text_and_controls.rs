@@ -516,7 +516,7 @@ where
 {
     let style = classes.into_iss();
     let (width, height, _) = resolve_box_lengths(&style);
-    let (align_x, align_y) = super::tw_ext::resolve_button_alignment(&style);
+    let (align_x, align_y) = super::container::resolve_box_alignment(&style, true);
     let inner: Element<'a, Message, Theme, Renderer> = if align_x.is_some() || align_y.is_some() {
         IssAlignSnap::new(
             content.into(),

@@ -555,7 +555,16 @@ where
     let isolated = style.isolation() == Some(Isolation::Isolate)
         || matches!(style.z_index(), Some(ZIndex::Value(_)));
     let stack = IssStack::new(layers_vec, user_padding(&style), inner_w, inner_h, isolated);
-    wrap_in_styled_container(stack.into(), &style, None, None, true, true)
+    wrap_in_styled_container_with_state(
+        stack.into(),
+        &style,
+        None,
+        None,
+        true,
+        true,
+        IssNodeState::NONE,
+        true,
+    )
 }
 
 /// Creates a Tailwind-styled CSS Float/Clear Block Formatting Context (`flow_tw`).
@@ -587,7 +596,16 @@ where
         Length::Shrink
     };
     let flow = IssFloatFlow::new(children_vec, Length::Fill, inner_h);
-    wrap_in_styled_container(flow.into(), &style, None, None, false, false)
+    wrap_in_styled_container_with_state(
+        flow.into(),
+        &style,
+        None,
+        None,
+        false,
+        false,
+        IssNodeState::NONE,
+        true,
+    )
 }
 
 /// Creates a Tailwind-styled raster image widget (`image_tw`) supporting CSS `object-fit` and `object-position`.
@@ -630,7 +648,16 @@ where
         style.opacity().unwrap_or(1.0)
     };
     let img = IssImage::new(handle.into(), fit, pos, img_opacity, inner_w, inner_h);
-    wrap_in_styled_container(img.into(), &style, None, None, false, false)
+    wrap_in_styled_container_with_state(
+        img.into(),
+        &style,
+        None,
+        None,
+        false,
+        false,
+        IssNodeState::NONE,
+        true,
+    )
 }
 
 /// Creates a full W3C CSS 2D Grid container (`grid_tw`).
@@ -757,7 +784,16 @@ where
     };
 
     let multicol = IssColumns::new(children_vec, cols_spec, col_gap, Length::Fill, inner_h);
-    wrap_in_styled_container(multicol.into(), &style, None, None, false, false)
+    wrap_in_styled_container_with_state(
+        multicol.into(),
+        &style,
+        None,
+        None,
+        false,
+        false,
+        IssNodeState::NONE,
+        true,
+    )
 }
 
 /// Creates a multi-line styled inline text box honoring CSS `box-decoration-break: clone | slice`.
@@ -873,6 +909,7 @@ where
         user_pad: Padding::ZERO,
         align_x: None,
         align_y: None,
+        content_is_layout_delegate: true,
         background: None,
         cold_bg: None,
         cold_effects: None,

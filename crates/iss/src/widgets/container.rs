@@ -209,6 +209,71 @@ pub(super) fn build_flex_grid_meta(style: &StyleRef<'_>) -> FlexGridItemMeta {
     }
 }
 
+/// Resolves single-child box alignment (`align_x`, `align_y`) from Tailwind flex/grid alignment
+/// utilities (`flex-col` axis swap, `justify-*`, `items-*`, `justify-items-*`/`place-items-*`)
+/// and optional `text-center`/`text-right`/`text-end` fallback. Shared across `box_tw`,
+/// `Container::tw`, `Button::tw`, `button_tw`, `Text::tw`, and `Svg::tw`.
+pub(crate) fn resolve_box_alignment(
+    style: &StyleRef<'_>,
+    include_text_align: bool,
+) -> (Option<alignment::Horizontal>, Option<alignment::Vertical>) {
+    let is_col = matches!(
+        style.flex_direction(),
+        Some(FlexDirection::Col | FlexDirection::ColReverse)
+    );
+    let align_x = if is_col {
+        match style.align_items() {
+            Some(AlignItems::Center) => Some(alignment::Horizontal::Center),
+            Some(AlignItems::End) => Some(alignment::Horizontal::Right),
+            Some(AlignItems::Start) => Some(alignment::Horizontal::Left),
+            _ => None,
+        }
+    } else {
+        match style.justify_content() {
+            Some(JustifyContent::Center | JustifyContent::Around | JustifyContent::Evenly) => {
+                Some(alignment::Horizontal::Center)
+            }
+            Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
+            Some(JustifyContent::Start) => Some(alignment::Horizontal::Left),
+            _ => None,
+        }
+    }
+    .or_else(|| match style.justify_items() {
+        Some(JustifyItems::Center) => Some(alignment::Horizontal::Center),
+        Some(JustifyItems::End) => Some(alignment::Horizontal::Right),
+        _ => None,
+    })
+    .or_else(|| {
+        if include_text_align {
+            match style.text_align() {
+                Some(TextAlign::Center) => Some(alignment::Horizontal::Center),
+                Some(TextAlign::Right | TextAlign::End) => Some(alignment::Horizontal::Right),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    });
+    let align_y = if is_col {
+        match style.justify_content() {
+            Some(JustifyContent::Center | JustifyContent::Around | JustifyContent::Evenly) => {
+                Some(alignment::Vertical::Center)
+            }
+            Some(JustifyContent::End) => Some(alignment::Vertical::Bottom),
+            Some(JustifyContent::Start) => Some(alignment::Vertical::Top),
+            _ => None,
+        }
+    } else {
+        match style.align_items() {
+            Some(AlignItems::Center) => Some(alignment::Vertical::Center),
+            Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
+            Some(AlignItems::Start) => Some(alignment::Vertical::Top),
+            _ => None,
+        }
+    };
+    (align_x, align_y)
+}
+
 #[inline]
 pub(crate) fn resolve_box_lengths_pub(style: &StyleRef<'_>) -> (Length, Length, bool) {
     resolve_box_lengths(style)
@@ -677,6 +742,8 @@ where
     if style.features().is_none()
         && style.variants().is_empty()
         && forced_state.is_empty()
+        && align_x_override.is_none()
+        && align_y_override.is_none()
         && !force_iss_box
         && !skip_user_padding
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
@@ -764,8 +831,8 @@ where
         return apply_native_container_fast(
             Container::new(content),
             style,
-            None,
-            None,
+            align_x_override,
+            align_y_override,
             content_is_layout_delegate,
             true,
         );
@@ -778,10 +845,12 @@ where
         align_y_override,
         skip_user_padding,
         hover_state,
+        content_is_layout_delegate,
     )
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn wrap_in_iss_box<'a, Message, Theme, Renderer>(
     content: Element<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
@@ -789,6 +858,7 @@ fn wrap_in_iss_box<'a, Message, Theme, Renderer>(
     align_y_override: Option<alignment::Vertical>,
     skip_user_padding: bool,
     hover_state: Option<StateStyle>,
+    content_is_layout_delegate: bool,
 ) -> Element<'a, Message, Theme, Renderer>
 where
     Message: 'a,
@@ -805,6 +875,7 @@ where
         align_y_override,
         skip_user_padding,
         hover_state,
+        content_is_layout_delegate,
     );
     let inner_elem = if cfg.is_scrollable {
         let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll));
@@ -889,6 +960,7 @@ pub(crate) fn build_iss_box_config_and_inner(
     align_y_override: Option<alignment::Vertical>,
     skip_user_padding: bool,
     hover_state: Option<StateStyle>,
+    content_is_layout_delegate: bool,
 ) -> IssBoxConfig {
     let extra = content_box_extra(style);
     let (width, height, needs_sized) = resolve_box_lengths(style);
@@ -1040,6 +1112,7 @@ pub(crate) fn build_iss_box_config_and_inner(
         user_pad: u_pad,
         align_x: align_x_override,
         align_y: align_y_override,
+        content_is_layout_delegate,
         background: raw_bg,
         cold_bg,
         cold_effects,
@@ -1167,16 +1240,7 @@ where
     if style.features().is_none() && style.variants().is_empty() && state.is_empty() {
         return build_hot_native_container(content.into(), &style, false);
     }
-    let align_x = match style.justify_content() {
-        Some(JustifyContent::Center) => Some(alignment::Horizontal::Center),
-        Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
-        _ => None,
-    };
-    let align_y = match style.align_items() {
-        Some(AlignItems::Center) => Some(alignment::Vertical::Center),
-        Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
-        _ => None,
-    };
+    let (align_x, align_y) = resolve_box_alignment(&style, false);
     wrap_in_styled_container_with_state(
         content.into(),
         &style,
@@ -1205,16 +1269,7 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    let align_x = match style.justify_content() {
-        Some(JustifyContent::Center) => Some(alignment::Horizontal::Center),
-        Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
-        _ => None,
-    };
-    let align_y = match style.align_items() {
-        Some(AlignItems::Center) => Some(alignment::Vertical::Center),
-        Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
-        _ => None,
-    };
+    let (align_x, align_y) = resolve_box_alignment(&style, false);
     wrap_in_styled_container(content.into(), &style, align_x, align_y, false, true)
 }
 

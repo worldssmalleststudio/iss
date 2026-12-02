@@ -346,7 +346,7 @@ where
         Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
         _ => None,
     };
-    let cfg = build_iss_box_config_and_inner(&sref, align_x, align_y, false, None);
+    let cfg = build_iss_box_config_and_inner(&sref, align_x, align_y, false, None, false);
     IssBox::new(inner, cfg)
 }
 

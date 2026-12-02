@@ -9,8 +9,8 @@ mod layout_and_pixel_tests {
     use iced::advanced::layout::{self, Layout};
     use iced::advanced::renderer;
     use iced::advanced::widget::tree::Tree;
-    use iced::widget::{button, container, text, Space};
-    use iced::{mouse, Color, Element, Pixels, Point, Rectangle, Size};
+    use iced::widget::{button, container, text, text_input, Space};
+    use iced::{mouse, Color, Element, Length, Pixels, Point, Rectangle, Size};
     use iced_tiny_skia::Renderer as SkiaRenderer;
 
     use crate::*;
@@ -503,5 +503,73 @@ mod layout_and_pixel_tests {
         let (bb, lb) = outer_and_leaf_bounds(&layout_tree(&btw, viewport));
         assert_eq!(bb.size(), Size::new(120.0, 32.0));
         assert_eq!(lb, Rectangle::new(Point::new(40.0, 8.0), Size::new(40.0, 16.0)));
+    }
+
+    #[test]
+    fn systemic_tw_ext_and_iss_box_fast_vs_hover_consistency() {
+        let viewport = Size::new(400.0, 300.0);
+
+        // 1. `box_tw` native fast path vs `hover:` `IssBox` slow path MUST both pass loose limits
+        //    so a `w-4 h-4` (16x16) child inside a `w-10 h-10` (40x40) box never stretches to 40x40!
+        let box_plain: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
+            box_tw(Space::new(16, 16), tw!("w-4 h-4 bg-white")),
+            tw!("w-10 h-10 bg-violet-600"),
+        );
+        let box_hover: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
+            box_tw(Space::new(16, 16), tw!("w-4 h-4 bg-white")),
+            tw!("w-10 h-10 bg-violet-600 hover:bg-violet-500"),
+        );
+        let n_plain = layout_tree(&box_plain, viewport);
+        let n_hover = layout_tree(&box_hover, viewport);
+        let (bp, lp) = outer_and_leaf_bounds(&n_plain);
+        let (bh, lh) = outer_and_leaf_bounds(&n_hover);
+        let inner_box_plain = Layout::new(&n_plain).children().next().unwrap().bounds();
+        // `IssBox` has surface node -> child (`w-4 h-4`)
+        let inner_box_hover = Layout::new(&n_hover)
+            .children()
+            .next()
+            .unwrap()
+            .children()
+            .next()
+            .unwrap()
+            .bounds();
+        assert_eq!(bp, bh, "hover: must not change outer box bounds");
+        assert_eq!(
+            inner_box_plain, inner_box_hover,
+            "hover: IssBox must match native Container loose child limits (16x16, not 40x40!)"
+        );
+        assert_eq!(inner_box_hover.size(), Size::new(16.0, 16.0));
+        assert_eq!(lp, lh);
+        assert_eq!(lh.size(), Size::new(16.0, 16.0));
+
+        // 2. `Text::tw` MUST preserve alignment when boxed (`bg-*` / `py-2` / `flex items-center justify-center`).
+        let txt_box_flex: Element<'_, Msg, iced::Theme, SkiaRenderer> = text("Hi").tw(tw!(
+            "w-[200px] h-[48px] bg-white/10 flex items-center justify-center"
+        ));
+        let (btf, ltf) = outer_and_leaf_bounds(&layout_tree(&txt_box_flex, viewport));
+        assert_eq!(btf.size(), Size::new(200.0, 48.0));
+        assert!(
+            ltf.x > 60.0 && ltf.y > 10.0,
+            "boxed Text::tw with items-center justify-center must center child, got {ltf:?}"
+        );
+
+        let txt_box_center: Element<'_, Msg, iced::Theme, SkiaRenderer> =
+            text("Hi").tw(tw!("w-[200px] py-2 bg-white/10 text-center"));
+        let (btc, ltc) = outer_and_leaf_bounds(&layout_tree(&txt_box_center, viewport));
+        assert_eq!(btc.width, 200.0);
+        assert!(
+            (ltc.width - 200.0).abs() < 0.5 || ltc.x > 60.0,
+            "boxed Text::tw with text-center must center inside 200px, got {ltc:?}"
+        );
+
+        // 3. `TextInput::tw` with outer wrapper (`cursor-text`) preserves `w-full` (`Length::Fill`)
+        //    on its outer `IssBox::size()` just like `Button::tw`.
+        let ti: Element<'_, Msg, iced::Theme, SkiaRenderer> = text_input("Search", "")
+            .tw(tw!("w-full px-4 py-2 bg-zinc-900 cursor-text"));
+        assert_eq!(
+            ti.as_widget().size().width,
+            Length::Fill,
+            "TextInput::tw with w-full + cursor-text must report Length::Fill to parent flex"
+        );
     }
 }

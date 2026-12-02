@@ -52,8 +52,8 @@ use crate::typography::{
 };
 use crate::{to_iced_color, to_iced_line_height, IntoIss};
 use super::container::{
-    apply_native_container_fast, box_tw, box_tw_state, effective_padding, resolve_box_lengths,
-    wrap_in_styled_container_with_state,
+    apply_native_container_fast, box_tw, box_tw_state, effective_padding, resolve_box_alignment,
+    resolve_box_lengths, wrap_in_styled_container_with_state,
 };
 use super::text_and_controls::{apply_input_style, InteractiveSnapshot};
 
@@ -330,71 +330,51 @@ fn length_for_native_text(len: IssLength) -> Length {
     }
 }
 
-/// Resolves horizontal and vertical child alignment for buttons (`Button::tw` and `button_tw`)
-/// honoring Tailwind flex alignment (`flex`, `flex-col`, `items-*`, `justify-*`, `place-items-*`)
-/// and `text-center`/`text-right`/`text-end` fallbacks.
-pub(crate) fn resolve_button_alignment(
+/// Wraps a native Iced control (`Button`, `TextInput`, `Checkbox`) in an outer `IssBox`/
+/// `IssSelectorBox` with already-owned surface properties stripped, preserving `width`/`height`
+/// on non-`box-content` wrappers when requested so parent flex/grid layouts see exact sizing.
+fn wrap_control_outer<'a, Message, Theme, Renderer>(
+    inner: Element<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
-) -> (Option<alignment::Horizontal>, Option<alignment::Vertical>) {
-    let is_col = matches!(
-        style.flex_direction(),
-        Some(FlexDirection::Col | FlexDirection::ColReverse)
-    );
-    let align_x = if is_col {
-        match style.align_items() {
-            Some(AlignItems::Center) => Some(alignment::Horizontal::Center),
-            Some(AlignItems::End) => Some(alignment::Horizontal::Right),
-            Some(AlignItems::Start) => Some(alignment::Horizontal::Left),
-            _ => None,
+    state: IssNodeState,
+    keep_pad: bool,
+    keep_width: bool,
+    keep_height: bool,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    let mut outer = strip_control_surface_for_outer(style, keep_pad);
+    if style.box_sizing() != Some(BoxSizing::Content) && (keep_width || keep_height) {
+        if keep_width {
+            outer.hot.width = style.effective_width();
         }
-    } else {
-        match style.justify_content() {
-            Some(JustifyContent::Center | JustifyContent::Around | JustifyContent::Evenly) => {
-                Some(alignment::Horizontal::Center)
-            }
-            Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
-            Some(JustifyContent::Start) => Some(alignment::Horizontal::Left),
-            _ => None,
+        if keep_height {
+            outer.hot.height = style.effective_height();
         }
+        outer.recompute_features();
     }
-    .or_else(|| match style.justify_items() {
-        Some(JustifyItems::Center) => Some(alignment::Horizontal::Center),
-        Some(JustifyItems::End) => Some(alignment::Horizontal::Right),
-        _ => None,
-    })
-    .or_else(|| match style.text_align() {
-        Some(TextAlign::Center) => Some(alignment::Horizontal::Center),
-        Some(TextAlign::Right | TextAlign::End) => Some(alignment::Horizontal::Right),
-        _ => None,
-    });
-    let align_y = if is_col {
-        match style.justify_content() {
-            Some(JustifyContent::Center | JustifyContent::Around | JustifyContent::Evenly) => {
-                Some(alignment::Vertical::Center)
-            }
-            Some(JustifyContent::End) => Some(alignment::Vertical::Bottom),
-            Some(JustifyContent::Start) => Some(alignment::Vertical::Top),
-            _ => None,
-        }
-    } else {
-        match style.align_items() {
-            Some(AlignItems::Center) => Some(alignment::Vertical::Center),
-            Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
-            Some(AlignItems::Start) => Some(alignment::Vertical::Top),
-            _ => None,
-        }
-    };
-    (align_x, align_y)
+    wrap_in_styled_container_with_state(
+        inner,
+        &outer.as_style_ref(),
+        None,
+        None,
+        false,
+        false,
+        state,
+        true,
+    )
 }
 
-/// Zero-tree-overhead wrapper around native `iced::widget::Button` that:
-/// 1. Applies padding deterministically in one place (never leaking Iced's `DEFAULT_PADDING`).
-/// 2. Passes loose `(0, 0)` min limits to the button's child (matching `Container` and CSS
-///    `<button>`) so fixed-size children such as `svg_tw(..., tw!("w-[16px] h-[16px]"))` never
-///    stretch up to the button's fixed dimensions (`w-10 h-10`), while `w-full`/`h-full` children
-///    still fill the inner content area.
-/// 3. Positions the child inside the button's padded content box using Tailwind `items-*`,
-///    `justify-*`, `place-items-*`, and `text-*` alignment snapped to integer pixels.
+/// Zero-tree-overhead wrapper around native `iced::widget::Button` that applies padding once,
+/// gives the button's child loose `(0, 0)` min limits (matching `Container` and CSS `<button>`),
+/// and aligns the child inside the padded content box.
 struct IssAlignedButton<'a, Message, Theme, Renderer>
 where
     Theme: button::Catalog,
@@ -423,10 +403,7 @@ where
         align_y: Option<alignment::Vertical>,
     ) -> Self {
         Self {
-            inner: inner
-                .width(Length::Shrink)
-                .height(Length::Shrink)
-                .padding(Padding::ZERO),
+            inner: inner.width(Length::Shrink).height(Length::Shrink).padding(Padding::ZERO),
             width,
             height,
             padding,
@@ -443,42 +420,12 @@ where
     Theme: button::Catalog + 'a,
     Renderer: iced::advanced::Renderer + 'a,
 {
-    #[inline]
-    fn tag(&self) -> tree::Tag {
-        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(&self.inner)
-    }
-
-    #[inline]
-    fn state(&self) -> tree::State {
-        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(
-            &self.inner,
-        )
-    }
-
-    #[inline]
-    fn children(&self) -> Vec<Tree> {
-        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::children(
-            &self.inner,
-        )
-    }
-
-    #[inline]
-    fn diff(&self, tree: &mut Tree) {
-        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::diff(
-            &self.inner,
-            tree,
-        );
-    }
-
-    #[inline]
-    fn size(&self) -> Size<Length> {
-        Size::new(self.width, self.height)
-    }
-
-    #[inline]
-    fn size_hint(&self) -> Size<Length> {
-        Size::new(self.width, self.height)
-    }
+    #[inline] fn tag(&self) -> tree::Tag { Widget::tag(&self.inner) }
+    #[inline] fn state(&self) -> tree::State { Widget::state(&self.inner) }
+    #[inline] fn children(&self) -> Vec<Tree> { Widget::children(&self.inner) }
+    #[inline] fn diff(&self, tree: &mut Tree) { Widget::diff(&self.inner, tree); }
+    #[inline] fn size(&self) -> Size<Length> { Size::new(self.width, self.height) }
+    #[inline] fn size_hint(&self) -> Size<Length> { Size::new(self.width, self.height) }
 
     fn layout(
         &self,
@@ -491,89 +438,60 @@ where
         let pad_h = pad.left + pad.right;
         let pad_v = pad.top + pad.bottom;
 
-        // Pass loose `(0, 0)` min limits with padded max bounds so fixed-size children like
-        // `svg_tw(..., tw!("w-[16px] h-[16px]"))` keep their intrinsic/fixed size instead of
-        // stretching to `w-10 h-10`, while `w-full`/`h-full` children still fill the inner box.
-        let inner_max = limits.shrink(Size::new(pad_h, pad_v)).max();
-        let content_limits = layout::Limits::new(Size::ZERO, inner_max);
-
-        let btn_node =
-            <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
-                &self.inner,
-                tree,
-                renderer,
-                &content_limits,
-            );
-
+        // Loose `(0, 0)` min limits prevent fixed-size children (`svg_tw`, `text`) from being
+        // stretched up to `w-10 h-10`, while `w-full`/`h-full` children still fill `inner_max`.
+        let content_limits = layout::Limits::new(Size::ZERO, limits.shrink(Size::new(pad_h, pad_v)).max());
+        let btn_node = Widget::layout(&self.inner, tree, renderer, &content_limits);
         let Some(content_node) = btn_node.children().first().cloned() else {
-            let size = limits.resolve(self.width, self.height, Size::new(pad_h, pad_v));
-            return layout::Node::new(size);
+            return layout::Node::new(limits.resolve(self.width, self.height, Size::new(pad_h, pad_v)));
         };
 
         let csize = content_node.size();
-        let intrinsic = Size::new(csize.width + pad_h, csize.height + pad_v);
-        let total_size = limits.resolve(self.width, self.height, intrinsic);
-
+        let total_size = limits.resolve(
+            self.width,
+            self.height,
+            Size::new(csize.width + pad_h, csize.height + pad_v),
+        );
         let avail_w = total_size.width - pad_h;
         let avail_h = total_size.height - pad_v;
 
         let x = if avail_w >= csize.width {
-            let dx = match self.align_x {
-                Some(alignment::Horizontal::Center) => ((avail_w - csize.width) * 0.5).round(),
-                Some(alignment::Horizontal::Right) => (avail_w - csize.width).round(),
-                _ => 0.0,
-            };
-            pad.left + dx.max(0.0)
+            pad.left
+                + match self.align_x {
+                    Some(alignment::Horizontal::Center) => ((avail_w - csize.width) * 0.5).round(),
+                    Some(alignment::Horizontal::Right) => (avail_w - csize.width).round(),
+                    _ => 0.0,
+                }
+                .max(0.0)
         } else {
             match self.align_x {
-                Some(alignment::Horizontal::Center) => {
-                    ((total_size.width - csize.width) * 0.5).round().max(0.0)
-                }
-                Some(alignment::Horizontal::Right) => {
-                    (total_size.width - pad.right - csize.width).round().max(0.0)
-                }
+                Some(alignment::Horizontal::Center) => ((total_size.width - csize.width) * 0.5).round().max(0.0),
+                Some(alignment::Horizontal::Right) => (total_size.width - pad.right - csize.width).round().max(0.0),
                 _ => pad.fit(csize, total_size).left,
             }
         };
-
         let y = if avail_h >= csize.height {
-            let dy = match self.align_y {
-                Some(alignment::Vertical::Center) => ((avail_h - csize.height) * 0.5).round(),
-                Some(alignment::Vertical::Bottom) => (avail_h - csize.height).round(),
-                _ => 0.0,
-            };
-            pad.top + dy.max(0.0)
+            pad.top
+                + match self.align_y {
+                    Some(alignment::Vertical::Center) => ((avail_h - csize.height) * 0.5).round(),
+                    Some(alignment::Vertical::Bottom) => (avail_h - csize.height).round(),
+                    _ => 0.0,
+                }
+                .max(0.0)
         } else {
             match self.align_y {
-                Some(alignment::Vertical::Center) => {
-                    ((total_size.height - csize.height) * 0.5).round().max(0.0)
-                }
-                Some(alignment::Vertical::Bottom) => {
-                    (total_size.height - pad.bottom - csize.height).round().max(0.0)
-                }
+                Some(alignment::Vertical::Center) => ((total_size.height - csize.height) * 0.5).round().max(0.0),
+                Some(alignment::Vertical::Bottom) => (total_size.height - pad.bottom - csize.height).round().max(0.0),
                 _ => pad.fit(csize, total_size).top,
             }
         };
 
-        let moved = content_node.move_to(Point::new(x, y));
-        layout::Node::with_children(total_size, vec![moved])
+        layout::Node::with_children(total_size, vec![content_node.move_to(Point::new(x, y))])
     }
 
     #[inline]
-    fn operate(
-        &self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::operate(
-            &self.inner,
-            tree,
-            layout,
-            renderer,
-            operation,
-        );
+    fn operate(&self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, op: &mut dyn Operation) {
+        Widget::operate(&self.inner, tree, layout, renderer, op);
     }
 
     #[inline]
@@ -588,17 +506,7 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) -> event::Status {
-        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::on_event(
-            &mut self.inner,
-            tree,
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        )
+        Widget::on_event(&mut self.inner, tree, event, layout, cursor, renderer, clipboard, shell, viewport)
     }
 
     #[inline]
@@ -612,16 +520,7 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
-            &self.inner,
-            tree,
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
+        Widget::draw(&self.inner, tree, renderer, theme, style, layout, cursor, viewport);
     }
 
     #[inline]
@@ -633,14 +532,7 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::mouse_interaction(
-            &self.inner,
-            tree,
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
+        Widget::mouse_interaction(&self.inner, tree, layout, cursor, viewport, renderer)
     }
 
     #[inline]
@@ -651,13 +543,7 @@ where
         renderer: &Renderer,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        <Button<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::overlay(
-            &mut self.inner,
-            tree,
-            layout,
-            renderer,
-            translation,
-        )
+        Widget::overlay(&mut self.inner, tree, layout, renderer, translation)
     }
 }
 
@@ -674,9 +560,7 @@ where
     }
 }
 
-/// Shared finalizer for `Button::tw` (both static and selector/theme paths), guaranteeing one
-/// deterministic padding, alignment, sizing, and outer-wrapper path regardless of `hover:` or
-/// dynamic variants.
+/// Shared finalizer for `Button::tw` (both static and selector/theme paths).
 fn finish_styled_button<'a, Message, Theme, Renderer>(
     mut btn: Button<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
@@ -694,34 +578,15 @@ where
         + 'static,
 {
     let (width, height, needs_sized) = resolve_box_lengths(style);
-    let pad = effective_padding(style);
-    let (align_x, align_y) = resolve_button_alignment(style);
+    let (align_x, align_y) = resolve_box_alignment(style, true);
     if style.is_clipped() {
         btn = btn.clip(true);
     }
     let aligned: Element<'a, Message, Theme, Renderer> =
-        IssAlignedButton::new(btn, width, height, pad, align_x, align_y).into();
+        IssAlignedButton::new(btn, width, height, effective_padding(style), align_x, align_y).into();
 
     if force_outer || needs_sized || control_needs_outer_wrapper(style, &state) {
-        let mut outer = strip_control_surface_for_outer(style, false);
-        // Preserve non-content-box width/height on the outer wrapper so `IssBox::size()` and
-        // `FlexGridItemMeta` (`has_explicit_width`/`has_explicit_height`) accurately reflect
-        // `w-full`, `w-10 h-10`, and fractional widths (`w-1/2`) to parent `IssFlex`/`IssGrid`.
-        if style.box_sizing() != Some(BoxSizing::Content) {
-            outer.hot.width = style.effective_width();
-            outer.hot.height = style.effective_height();
-            outer.recompute_features();
-        }
-        wrap_in_styled_container_with_state(
-            aligned,
-            &outer.as_style_ref(),
-            None,
-            None,
-            false,
-            false,
-            state,
-            false,
-        )
+        wrap_control_outer(aligned, style, state, false, true, true)
     } else {
         aligned
     }
@@ -920,11 +785,17 @@ where
     t = t.wrapping(resolve_fast_wrapping(style));
 
     if needs_box {
+        if style.effective_width().is_some()
+            && matches!(align_x, Some(TextAlign::Center | TextAlign::Right | TextAlign::End))
+        {
+            t = t.width(Length::Fill);
+        }
+        let (box_ax, box_ay) = resolve_box_alignment(style, true);
         wrap_in_styled_container_with_state(
             t.into(),
             style,
-            None,
-            None,
+            box_ax,
+            box_ay,
             false,
             false,
             state,
@@ -987,18 +858,9 @@ where
         state.flags().contains(NodeStateFlags::PLACEHOLDER_SHOWN),
     );
 
-    if control_needs_outer_wrapper(style, &state) {
-        let outer = strip_control_surface_for_outer(style, false);
-        wrap_in_styled_container_with_state(
-            styled.into(),
-            &outer.as_style_ref(),
-            None,
-            None,
-            false,
-            false,
-            state,
-            false,
-        )
+    let (_, _, needs_sized) = resolve_box_lengths(style);
+    if needs_sized || control_needs_outer_wrapper(style, &state) {
+        wrap_control_outer(styled.into(), style, state, false, true, false)
     } else {
         styled.into()
     }
@@ -1053,17 +915,7 @@ where
     let styled = apply_checkbox_style(cb, style, &state);
 
     if control_needs_outer_wrapper(style, &state) || style.has_padding() {
-        let outer = strip_control_surface_for_outer(style, true);
-        wrap_in_styled_container_with_state(
-            styled.into(),
-            &outer.as_style_ref(),
-            None,
-            None,
-            false,
-            false,
-            state,
-            false,
-        )
+        wrap_control_outer(styled.into(), style, state, true, false, false)
     } else {
         styled.into()
     }
@@ -1116,16 +968,7 @@ where
         return IssHidden::new().into();
     }
     let container_features = FeatureFlags(style.features().0 & FeatureFlags::CONTAINER_MASK);
-    let align_x = match style.justify_content() {
-        Some(JustifyContent::Center) => Some(alignment::Horizontal::Center),
-        Some(JustifyContent::End) => Some(alignment::Horizontal::Right),
-        _ => None,
-    };
-    let align_y = match style.align_items() {
-        Some(AlignItems::Center) => Some(alignment::Vertical::Center),
-        Some(AlignItems::End) => Some(alignment::Vertical::Bottom),
-        _ => None,
-    };
+    let (align_x, align_y) = resolve_box_alignment(style, false);
     let eff_features = if align_x.is_none() && align_y.is_none() {
         container_features.without(FeatureFlags::HAS_ALIGN_SNAP)
     } else {
@@ -1247,7 +1090,7 @@ where
             false,
             false,
             state,
-            false,
+            true,
         )
     } else {
         let (w, h, _) = resolve_box_lengths(style);
@@ -1339,17 +1182,22 @@ where
         if let Some(color) = tint {
             self = self.style(move |_theme: &Theme, _status| iced_svg::Style { color: Some(color) });
         }
+        let (align_x, align_y) = resolve_box_alignment(&style, false);
         if control_needs_outer_wrapper(&style, &state)
             || style.has_padding()
             || style.bg().is_some()
             || style.has_border()
             || style.has_border_radius()
+            || style.shadow().is_some()
+            || !style.variants().is_empty()
+            || align_x.is_some()
+            || align_y.is_some()
         {
             wrap_in_styled_container_with_state(
                 self.into(),
                 &style,
-                None,
-                None,
+                align_x,
+                align_y,
                 false,
                 false,
                 state,

@@ -96,6 +96,7 @@ pub(crate) struct IssBoxConfig {
     pub(crate) user_pad: Padding,
     pub(crate) align_x: Option<alignment::Horizontal>,
     pub(crate) align_y: Option<alignment::Vertical>,
+    pub(crate) content_is_layout_delegate: bool,
     pub(crate) background: Option<Color>,
     pub(crate) cold_bg: Option<ColdBackground>,
     pub(crate) cold_effects: Option<ColdEffects>,

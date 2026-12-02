@@ -521,12 +521,16 @@ where
         }
 
         let child_hint = self.content.as_widget().size();
-        let inner_min_w = if self.cfg.allow_overflow_x && !child_hint.width.is_fill() {
+        // True container boxes (not same-element layout/control delegates) pass loose `(0, 0)` min
+        // constraints to their child, matching `iced::widget::Container::layout` (`&limits.loose()`)
+        // and `IssBox`'s aligned branch so adding `hover:`/`shadow-lg` never stretches fixed children.
+        let loose_child = !self.cfg.content_is_layout_delegate;
+        let inner_min_w = if loose_child || (self.cfg.allow_overflow_x && !child_hint.width.is_fill()) {
             0.0
         } else {
             base_inner.min().width
         };
-        let inner_min_h = if self.cfg.allow_overflow_y && !child_hint.height.is_fill() {
+        let inner_min_h = if loose_child || (self.cfg.allow_overflow_y && !child_hint.height.is_fill()) {
             0.0
         } else {
             base_inner.min().height

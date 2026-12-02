@@ -85,6 +85,7 @@ pub(crate) fn build_selector_box_cfg(
         align_y_override,
         skip_user_padding,
         hover_state,
+        content_is_layout_delegate,
     )
 }
 
