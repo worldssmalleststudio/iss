@@ -574,8 +574,13 @@ fn replay_skia_layers(dst: &mut iced_tiny_skia::Renderer, layers: &[iced_tiny_sk
                                 transformation,
                             } => {
                                 if let Some(p) = paragraph.upgrade() {
+                                    let s = current_render_scale().clamp(1.0, 3.0);
+                                    let snapped = iced::Point::new(
+                                        (position.x * s).round() / s,
+                                        (position.y * s).round() / s,
+                                    );
                                     r.with_transformation(item_tf * *transformation, |r| {
-                                        r.fill_paragraph(&p, *position, *color, *clip_bounds);
+                                        r.fill_paragraph(&p, snapped, *color, *clip_bounds);
                                     });
                                 }
                             }
