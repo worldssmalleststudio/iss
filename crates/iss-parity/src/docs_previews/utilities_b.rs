@@ -4,7 +4,7 @@
 
 use crate::fixtures::ParityNode;
 
-use super::studio_theme::studio_art_panel;
+use super::studio_theme::studio_specimen_tile;
 use super::{compare_row, PreviewSpec};
 
 fn specimen_card(inner: ParityNode) -> ParityNode {
@@ -218,9 +218,9 @@ fn backgrounds_borders_specs() -> Vec<PreviewSpec> {
     vec![
         // Section 6: Backgrounds (8)
         PreviewSpec::util("util-background-attachment", compare_row(vec![
-            ("bg-fixed", studio_art_panel(0, "w-28 h-20 rounded-xl overflow-hidden border border-white/10 bg-fixed")),
-            ("bg-local", studio_art_panel(1, "w-28 h-20 rounded-xl overflow-hidden border border-white/10 bg-local")),
-            ("bg-scroll", studio_art_panel(2, "w-28 h-20 rounded-xl overflow-hidden border border-white/10 bg-scroll")),
+            ("bg-fixed", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden border border-white/10 bg-radial-[at_25%_25%] from-violet-500/55 via-[#241d3c] to-[#14121f] bg-fixed flex items-center justify-center shadow-md", ParityNode::text("fixed", "font-mono text-[10px] font-semibold text-[#e9d5ff]"))),
+            ("bg-local", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden border border-white/10 bg-radial-[at_50%_50%] from-violet-500/55 via-[#241d3c] to-[#14121f] bg-local flex items-center justify-center shadow-md", ParityNode::text("local", "font-mono text-[10px] font-semibold text-[#e9d5ff]"))),
+            ("bg-scroll", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden border border-white/10 bg-radial-[at_75%_75%] from-violet-500/55 via-[#241d3c] to-[#14121f] bg-scroll flex items-center justify-center shadow-md", ParityNode::text("scroll", "font-mono text-[10px] font-semibold text-[#e9d5ff]"))),
         ])),
         PreviewSpec::util("util-background-clip", compare_row(vec![
             ("bg-clip-border", ParityNode::empty_box("w-24 h-16 p-2 border-4 border-dashed border-fuchsia-300/70 bg-violet-600 rounded-xl bg-clip-border")),
@@ -265,9 +265,9 @@ fn backgrounds_borders_specs() -> Vec<PreviewSpec> {
         ])),
         // Section 7: Borders (8)
         PreviewSpec::util("util-border-radius", compare_row(vec![
-            ("rounded-none", studio_art_panel(0, "w-24 h-16 rounded-none overflow-hidden border border-white/12 shadow-md")),
-            ("rounded-xl", studio_art_panel(1, "w-24 h-16 rounded-xl overflow-hidden border border-white/12 shadow-md")),
-            ("rounded-full", studio_art_panel(2, "w-24 h-16 rounded-full overflow-hidden border border-white/12 shadow-md")),
+            ("rounded-none", studio_specimen_tile(0, "w-24 h-16 rounded-none overflow-hidden border border-white/15 shadow-md")),
+            ("rounded-xl", studio_specimen_tile(1, "w-24 h-16 rounded-xl overflow-hidden border border-white/15 shadow-md")),
+            ("rounded-full", studio_specimen_tile(2, "w-24 h-16 rounded-full overflow-hidden border border-white/15 shadow-md")),
         ])),
         PreviewSpec::util("util-border-width", compare_row(vec![
             ("border · 1px", ParityNode::box_with("w-24 h-16 rounded-xl bg-[#221f33] border border-violet-400 flex items-center justify-center", ParityNode::text("1px", "font-mono text-[10px] font-semibold text-[#c4b5fd]"))),

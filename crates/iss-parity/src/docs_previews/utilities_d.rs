@@ -7,7 +7,9 @@ use iss::{SvgLineCap, SvgLineJoin, SvgScene, SvgShape};
 
 use crate::fixtures::ParityNode;
 
-use super::studio_theme::{studio_art_panel, studio_data_table, studio_transform_ghost};
+use super::studio_theme::{
+    studio_data_table, studio_specimen_tile, studio_tile, studio_transform_ghost,
+};
 use super::{compare_row, PreviewSpec};
 
 fn star_scene() -> SvgScene {
@@ -90,12 +92,12 @@ fn transform_specs() -> Vec<PreviewSpec> {
             ("backface-hidden", ParityNode::box_with("w-24 h-14 rounded-xl bg-[#221f33] border border-white/10 shadow-md backface-hidden flex items-center justify-center", ParityNode::text("Hidden", "font-mono text-[10px] font-bold text-[#c4b5fd]"))),
         ])),
         PreviewSpec::util("util-perspective", compare_row(vec![
-            ("perspective-dramatic", ParityNode::box_with("perspective-dramatic", studio_art_panel(0, "w-20 h-14 rounded-xl overflow-hidden border border-white/15 rotate-y-30 shadow-lg"))),
-            ("perspective-distant", ParityNode::box_with("perspective-distant", studio_art_panel(0, "w-20 h-14 rounded-xl overflow-hidden border border-white/15 rotate-y-30 shadow-lg"))),
+            ("perspective-dramatic", ParityNode::box_with("perspective-dramatic", studio_specimen_tile(0, "w-20 h-14 rounded-xl overflow-hidden border border-white/15 rotate-y-30 shadow-lg"))),
+            ("perspective-distant", ParityNode::box_with("perspective-distant", studio_specimen_tile(0, "w-20 h-14 rounded-xl overflow-hidden border border-white/15 rotate-y-30 shadow-lg"))),
         ])),
         PreviewSpec::util("util-perspective-origin", compare_row(vec![
-            ("origin-left", ParityNode::box_with("perspective-normal perspective-origin-left", studio_art_panel(1, "w-20 h-14 rounded-xl overflow-hidden border border-white/15 rotate-y-25 shadow-lg"))),
-            ("origin-right", ParityNode::box_with("perspective-normal perspective-origin-right", studio_art_panel(1, "w-20 h-14 rounded-xl overflow-hidden border border-white/15 rotate-y-25 shadow-lg"))),
+            ("origin-left", ParityNode::box_with("perspective-normal perspective-origin-left", studio_specimen_tile(1, "w-20 h-14 rounded-xl overflow-hidden border border-white/15 rotate-y-25 shadow-lg"))),
+            ("origin-right", ParityNode::box_with("perspective-normal perspective-origin-right", studio_specimen_tile(1, "w-20 h-14 rounded-xl overflow-hidden border border-white/15 rotate-y-25 shadow-lg"))),
         ])),
         PreviewSpec::util("util-rotate", compare_row(vec![
             ("rotate-0", studio_transform_ghost("w-20 h-16 items-center justify-center", "w-16 h-12 rounded-lg overflow-hidden border border-white/15 rotate-0 shadow-md", 0)),
@@ -232,13 +234,13 @@ fn interactivity_svg_a11y_specs() -> Vec<PreviewSpec> {
         ])),
         PreviewSpec::util("util-scroll-snap-type", compare_row(vec![
             ("snap-x snap-mandatory", ParityNode::row("gap-1.5 snap-x snap-mandatory", vec![
-                studio_art_panel(0, "w-10 h-12 rounded-lg overflow-hidden border border-white/10 snap-start"),
-                studio_art_panel(1, "w-10 h-12 rounded-lg overflow-hidden border border-white/10 snap-start"),
-                studio_art_panel(2, "w-10 h-12 rounded-lg overflow-hidden border border-white/10 snap-start"),
+                studio_tile("01", true, "w-10 h-12 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center snap-start"),
+                studio_tile("02", false, "w-10 h-12 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center snap-start"),
+                studio_tile("03", false, "w-10 h-12 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center snap-start"),
             ])),
             ("snap-y snap-proximity", ParityNode::col("gap-1.5 snap-y snap-proximity", vec![
-                studio_art_panel(3, "w-20 h-6 rounded-lg overflow-hidden border border-white/10 snap-center"),
-                studio_art_panel(4, "w-20 h-6 rounded-lg overflow-hidden border border-white/10 snap-center"),
+                studio_tile("01", true, "w-20 h-6 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center snap-center"),
+                studio_tile("02", false, "w-20 h-6 rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center snap-center"),
             ])),
         ])),
         PreviewSpec::util("util-touch-action", compare_row(vec![

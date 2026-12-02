@@ -5,7 +5,8 @@
 use crate::fixtures::ParityNode;
 
 use super::studio_theme::{
-    studio_art_panel, studio_compact_card, studio_ruler_row, studio_tile,
+    studio_aspect_frame, studio_compact_card, studio_icon_image, studio_media_tile,
+    studio_ruler_row, studio_tile,
 };
 use super::{compare_row, PreviewSpec};
 
@@ -48,46 +49,46 @@ fn masonry_note(outer_cls: &'static str, title: &'static str, meta: &'static str
 fn layout_specs() -> Vec<PreviewSpec> {
     vec![
         PreviewSpec::util("util-aspect-ratio", compare_row(vec![
-            ("aspect-square · 1:1", studio_art_panel(0, "h-20 aspect-square rounded-xl overflow-hidden border border-white/10 shadow-md")),
-            ("aspect-video · 16:9", studio_art_panel(1, "w-36 aspect-video rounded-xl overflow-hidden border border-white/10 shadow-md")),
-            ("aspect-4/3 · 4:3", studio_art_panel(2, "w-28 aspect-4/3 rounded-xl overflow-hidden border border-white/10 shadow-md")),
+            ("aspect-square · 1:1", studio_aspect_frame("1:1", "h-20 aspect-square p-1.5 rounded-xl bg-[#221f33] border border-violet-400/40 shadow-md")),
+            ("aspect-video · 16:9", studio_aspect_frame("16:9", "w-36 aspect-video p-1.5 rounded-xl bg-[#221f33] border border-violet-400/40 shadow-md")),
+            ("aspect-4/3 · 4:3", studio_aspect_frame("4:3", "w-28 aspect-4/3 p-1.5 rounded-xl bg-[#221f33] border border-violet-400/40 shadow-md")),
         ])),
         PreviewSpec::util("util-columns", compare_row(vec![
             ("columns-2 gap-2", ParityNode::columns("w-full columns-2 gap-2", vec![
-                studio_art_panel(0, "w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
-                masonry_note("w-full h-11 mb-1.5 rounded-lg overflow-hidden border border-white/8", "Release Notes", "v0.1.0 · Dusk"),
-                studio_art_panel(1, "w-full h-10 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
-                masonry_note("w-full h-10 rounded-lg overflow-hidden border border-white/8", "Glass Blur", "16ms · SIMD"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-violet-400/30", "01 Overview", "col 1"),
+                masonry_note("w-full h-11 mb-1.5 rounded-lg overflow-hidden border border-white/8", "02 Releases", "v0.1.0 · Dusk"),
+                masonry_note("w-full h-10 mb-1.5 rounded-lg overflow-hidden border border-white/8", "03 Shaders", "wgpu · 60fps"),
+                masonry_note("w-full h-10 rounded-lg overflow-hidden border border-white/8", "04 Glass", "16ms · SIMD"),
             ])),
             ("columns-3 gap-1.5", ParityNode::columns("w-full columns-3 gap-1.5", vec![
-                studio_art_panel(0, "w-full h-10 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
-                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "Tokens", "Dusk UI"),
-                studio_art_panel(1, "w-full h-12 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
-                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "Layouts", "Flex/Grid"),
-                studio_art_panel(2, "w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
-                masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "Glass", "Blur XL"),
+                masonry_note("w-full h-10 mb-1.5 rounded-lg overflow-hidden border border-violet-400/30", "01 Core", "IR · Zero"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "02 Tokens", "Dusk UI"),
+                masonry_note("w-full h-12 mb-1.5 rounded-lg overflow-hidden border border-white/8", "03 States", "Hover"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "04 Layout", "Flex/Grid"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "05 Themes", "Dark"),
+                masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "06 Glass", "Blur XL"),
             ])),
         ])),
         PreviewSpec::util("util-break-after", compare_row(vec![
             ("break-after-auto", ParityNode::columns("w-full columns-2 gap-2", vec![
                 masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-violet-400/35 break-after-auto", "01 Intro", "auto"),
-                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "02 Body", "flow"),
-                studio_art_panel(0, "w-full h-9 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "02 Body", "col 1"),
+                masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Tail", "col 2"),
             ])),
             ("break-after-column", ParityNode::columns("w-full columns-2 gap-2", vec![
                 masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-violet-400/45 break-after-column", "01 Stop", "break-after"),
                 masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "02 Next", "col 2"),
-                studio_art_panel(1, "w-full h-9 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Tail", "col 2"),
             ])),
         ])),
         PreviewSpec::util("util-break-before", compare_row(vec![
             ("break-before-auto", ParityNode::columns("w-full columns-2 gap-2", vec![
-                studio_art_panel(0, "w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "01 Lead", "col 1"),
                 masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-violet-400/35 break-before-auto", "02 Auto", "col 1"),
                 masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Tail", "col 2"),
             ])),
             ("break-before-column", ParityNode::columns("w-full columns-2 gap-2", vec![
-                studio_art_panel(1, "w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "01 Lead", "col 1"),
                 masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-violet-400/45 break-before-column", "02 New Col", "break-before"),
                 masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Tail", "col 2"),
             ])),
@@ -95,12 +96,12 @@ fn layout_specs() -> Vec<PreviewSpec> {
         PreviewSpec::util("util-break-inside", compare_row(vec![
             ("break-inside-auto", ParityNode::columns("w-full columns-2 gap-2", vec![
                 masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "01 Card", "col 1"),
-                studio_art_panel(0, "w-full h-11 mb-1.5 rounded-lg overflow-hidden border border-violet-400/35 break-inside-auto"),
+                masonry_note("w-full h-11 mb-1.5 rounded-lg overflow-hidden border border-violet-400/35 break-inside-auto", "02 Block", "auto"),
                 masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Card", "col 2"),
             ])),
             ("break-inside-avoid", ParityNode::columns("w-full columns-2 gap-2", vec![
                 masonry_note("w-full h-9 mb-1.5 rounded-lg overflow-hidden border border-white/8", "01 Card", "col 1"),
-                studio_art_panel(1, "w-full h-11 mb-1.5 rounded-lg overflow-hidden border border-violet-400/45 break-inside-avoid"),
+                masonry_note("w-full h-11 mb-1.5 rounded-lg overflow-hidden border border-violet-400/45 break-inside-avoid", "02 Keep", "avoid"),
                 masonry_note("w-full h-9 rounded-lg overflow-hidden border border-white/8", "03 Card", "intact"),
             ])),
         ])),
@@ -127,21 +128,21 @@ fn layout_specs() -> Vec<PreviewSpec> {
         ])),
         PreviewSpec::util("util-float", compare_row(vec![
             ("float-left", ParityNode::flow("w-full p-2.5 bg-[#221f33] border border-white/8 rounded-xl", vec![
-                studio_art_panel(0, "float-left w-12 h-10 mr-2.5 rounded-lg overflow-hidden border border-white/10"),
+                studio_media_tile("float-left w-12 h-10 mr-2.5 rounded-lg overflow-hidden border border-violet-400/30"),
                 ParityNode::text("Floated left media wraps body text cleanly.", "text-[10px] text-[#a5a0b8]"),
             ])),
             ("float-right", ParityNode::flow("w-full p-2.5 bg-[#221f33] border border-white/8 rounded-xl", vec![
-                studio_art_panel(1, "float-right w-12 h-10 ml-2.5 rounded-lg overflow-hidden border border-white/10"),
+                studio_media_tile("float-right w-12 h-10 ml-2.5 rounded-lg overflow-hidden border border-violet-400/30"),
                 ParityNode::text("Floated right media wraps body text cleanly.", "text-[10px] text-[#a5a0b8]"),
             ])),
         ])),
         PreviewSpec::util("util-clear", compare_row(vec![
             ("clear-none", ParityNode::flow("w-full p-2.5 bg-[#221f33] border border-white/8 rounded-xl", vec![
-                studio_art_panel(0, "float-left w-10 h-10 mr-2 rounded-lg overflow-hidden border border-white/10"),
+                studio_media_tile("float-left w-10 h-10 mr-2 rounded-lg overflow-hidden border border-violet-400/30"),
                 ParityNode::box_with("w-20 h-6 px-2 rounded-md bg-violet-600/35 border border-violet-400/40 clear-none flex items-center", ParityNode::text("inline", "font-mono text-[9px] text-[#f2f0f7]")),
             ])),
             ("clear-left", ParityNode::flow("w-full p-2.5 bg-[#221f33] border border-white/8 rounded-xl", vec![
-                studio_art_panel(1, "float-left w-10 h-8 mr-2 mb-1.5 rounded-lg overflow-hidden border border-white/10"),
+                studio_media_tile("float-left w-10 h-8 mr-2 mb-1.5 rounded-lg overflow-hidden border border-violet-400/30"),
                 ParityNode::box_with("w-full h-5 px-2 rounded-md bg-violet-600/35 border border-violet-400/40 clear-left flex items-center", ParityNode::text("cleared below", "font-mono text-[9px] text-[#f5d0fe]")),
             ])),
         ])),
@@ -170,8 +171,14 @@ fn layout_specs() -> Vec<PreviewSpec> {
             ("object-right-bottom", ParityNode::box_with("w-28 h-20 rounded-xl overflow-hidden bg-[#14121f] border border-white/10 shadow-md", ParityNode::test_image("w-full h-full object-none object-right-bottom"))),
         ])),
         PreviewSpec::util("util-overflow", compare_row(vec![
-            ("overflow-hidden", ParityNode::box_with("w-32 h-16 p-2 rounded-xl bg-[#221f33] border border-violet-400/40 overflow-hidden shadow-md", studio_art_panel(0, "w-44 h-20 rounded-lg overflow-hidden"))),
-            ("overflow-clip", ParityNode::box_with("w-32 h-16 p-2 rounded-xl bg-[#221f33] border border-fuchsia-300/40 overflow-clip shadow-md", studio_art_panel(1, "w-44 h-20 rounded-lg overflow-hidden"))),
+            ("overflow-hidden", ParityNode::box_with("w-32 h-16 p-2 rounded-xl bg-[#221f33] border border-violet-400/40 overflow-hidden shadow-md", ParityNode::row("w-44 h-20 px-3 gap-2 rounded-lg bg-violet-600/25 border border-violet-400/45 items-center", vec![
+                ParityNode::svg(studio_icon_image(), "w-5 h-5 fill-none stroke-[#c4b5fd] stroke-[1.7]"),
+                ParityNode::text("176×80 clipped card", "font-mono text-[9px] font-semibold text-[#f2f0f7]"),
+            ]))),
+            ("overflow-clip", ParityNode::box_with("w-32 h-16 p-2 rounded-xl bg-[#221f33] border border-fuchsia-300/40 overflow-clip shadow-md", ParityNode::row("w-44 h-20 px-3 gap-2 rounded-lg bg-fuchsia-500/20 border border-fuchsia-300/45 items-center", vec![
+                ParityNode::svg(studio_icon_image(), "w-5 h-5 fill-none stroke-[#f5d0fe] stroke-[1.7]"),
+                ParityNode::text("176×80 clipped card", "font-mono text-[9px] font-semibold text-[#f2f0f7]"),
+            ]))),
         ])),
         PreviewSpec::util("util-overscroll-behavior", compare_row(vec![
             ("overscroll-auto", ParityNode::col("w-32 h-20 p-2 gap-1 rounded-xl bg-[#221f33] border border-white/8 overscroll-auto", vec![
@@ -206,7 +213,7 @@ fn layout_specs() -> Vec<PreviewSpec> {
                 studio_tile("bar", true, "absolute inset-x-3 bottom-2 h-6 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"),
             ])),
             ("inset-2", ParityNode::stack("w-28 h-20 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/35 relative", vec![
-                studio_art_panel(0, "absolute inset-2 rounded-lg overflow-hidden border border-white/12 shadow-md"),
+                studio_tile("inset-2", true, "absolute inset-2 rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"),
             ])),
         ])),
         PreviewSpec::util("util-visibility", compare_row(vec![

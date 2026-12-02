@@ -2,9 +2,29 @@
 //! (real cursor hover, opacity, backdrop blur, box-shadow, scale, rotate, and background-color).
 
 use iced::widget::{button, text, Space};
-use iss::{box_tw, col_tw, row_tw, stack_tw, tw, TwExt};
+use iss::{box_tw, col_tw, row_tw, stack_tw, svg_tw, tw, SvgLineCap, SvgLineJoin, SvgScene, TwExt};
 
 use super::{Msg, UiElement};
+
+fn lucide_scene() -> SvgScene {
+    let mut s = SvgScene::new(24.0, 24.0);
+    s.line_cap = SvgLineCap::Round;
+    s.line_join = SvgLineJoin::Round;
+    s
+}
+
+fn icon_specimen() -> SvgScene {
+    lucide_scene()
+        .path("M12 3.5 L20.5 12 L12 20.5 L3.5 12 Z")
+        .path("M12 8.2 L15.8 12 L12 15.8 L8.2 12 Z")
+}
+
+fn icon_layers() -> SvgScene {
+    lucide_scene()
+        .path("M12 3 L2 8 L12 13 L22 8 Z")
+        .path("M2 13 L12 18 L22 13")
+        .path("M2 17.5 L12 22 L22 17.5")
+}
 
 fn preset_pills<'a>(labels: &[&'static str], active: usize) -> UiElement<'a> {
     let items: Vec<UiElement<'a>> = labels
@@ -37,18 +57,14 @@ fn util_shell<'a>(stage: UiElement<'a>, footer: UiElement<'a>) -> UiElement<'a> 
     )
 }
 
-fn art_card<'a>(outer_cls: iss::TwStyle) -> UiElement<'a> {
+fn specimen_card<'a>(outer_cls: iss::TwStyle) -> UiElement<'a> {
     box_tw(
-        col_tw(
-            [
-                box_tw(Space::new(0, 0), tw!("w-full h-[3px] bg-[#7c3aed]")),
-                box_tw(Space::new(0, 0), tw!("w-full flex-1 bg-[#222030]")),
-                box_tw(
-                    box_tw(Space::new(0, 0), tw!("w-[55%] h-1 rounded-full bg-white/22")),
-                    tw!("w-full h-[28%] px-2 bg-[#16151f] border-t border-white/8 flex items-center"),
-                ),
-            ],
-            tw!("w-full h-full overflow-hidden"),
+        box_tw(
+            svg_tw(
+                icon_specimen(),
+                tw!("w-6 h-6 fill-none stroke-white/90 stroke-[1.7]"),
+            ),
+            tw!("w-full h-full bg-linear-to-br from-[#7c3aed] via-[#6d28d9] to-[#4c1d95] flex items-center justify-center"),
         ),
         outer_cls,
     )
@@ -93,7 +109,7 @@ pub fn view_opacity<'a>(idx: usize) -> UiElement<'a> {
     };
     let stage = row_tw(
         [
-            art_card(cls),
+            specimen_card(cls),
             col_tw(
                 [
                     text("Reference").tw(tw!("text-[10px] font-semibold text-[#f2f0f7]")),
@@ -142,7 +158,13 @@ pub fn view_box_shadow<'a>(idx: usize) -> UiElement<'a> {
     let stage = box_tw(
         row_tw(
             [
-                art_card(tw!("w-8 h-8 rounded-lg overflow-hidden")),
+                box_tw(
+                    svg_tw(
+                        icon_layers(),
+                        tw!("w-4 h-4 fill-none stroke-[#c4b5fd] stroke-[1.8]"),
+                    ),
+                    tw!("w-8 h-8 rounded-lg bg-violet-500/20 border border-violet-400/35 flex items-center justify-center"),
+                ),
                 col_tw(
                     [
                         text("Elevated Surface").tw(tw!("text-[11px] font-semibold text-[#f2f0f7]")),
@@ -175,7 +197,7 @@ pub fn view_scale<'a>(idx: usize) -> UiElement<'a> {
                 tw!("absolute inset-0 rounded-xl bg-violet-500/10 border border-dashed border-violet-400/40"),
             ),
             box_tw(
-                art_card(cls),
+                specimen_card(cls),
                 tw!("absolute inset-0 flex items-center justify-center"),
             ),
         ],
@@ -201,7 +223,7 @@ pub fn view_rotate<'a>(idx: usize) -> UiElement<'a> {
                 tw!("absolute inset-0 rounded-xl bg-violet-500/10 border border-dashed border-violet-400/40"),
             ),
             box_tw(
-                art_card(cls),
+                specimen_card(cls),
                 tw!("absolute inset-0 flex items-center justify-center"),
             ),
         ],

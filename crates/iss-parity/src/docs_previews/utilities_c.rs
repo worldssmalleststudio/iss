@@ -4,7 +4,7 @@
 
 use crate::fixtures::ParityNode;
 
-use super::studio_theme::{studio_art_panel, studio_backdrop_art, studio_color_art};
+use super::studio_theme::{studio_backdrop_art, studio_color_art, studio_specimen_tile};
 use super::{compare_row, PreviewSpec};
 
 fn backdrop_tile(glass_cls: &'static str) -> ParityNode {
@@ -32,9 +32,9 @@ fn effects_specs() -> Vec<PreviewSpec> {
             ("text-shadow-lg", ParityNode::box_with("px-3 py-2 rounded-xl bg-[#221f33] border border-white/8", ParityNode::text("Luminous", "text-base font-bold text-white text-shadow-lg text-shadow-fuchsia-400/75"))),
         ])),
         PreviewSpec::util("util-opacity", compare_row(vec![
-            ("opacity-25", studio_art_panel(0, "w-24 h-16 rounded-xl overflow-hidden border border-white/15 opacity-25 shadow-md")),
-            ("opacity-60", studio_art_panel(0, "w-24 h-16 rounded-xl overflow-hidden border border-white/15 opacity-60 shadow-md")),
-            ("opacity-100", studio_art_panel(0, "w-24 h-16 rounded-xl overflow-hidden border border-white/15 opacity-100 shadow-md")),
+            ("opacity-25", studio_specimen_tile(0, "w-24 h-16 rounded-xl overflow-hidden border border-white/15 opacity-25 shadow-md")),
+            ("opacity-60", studio_specimen_tile(0, "w-24 h-16 rounded-xl overflow-hidden border border-white/15 opacity-60 shadow-md")),
+            ("opacity-100", studio_specimen_tile(0, "w-24 h-16 rounded-xl overflow-hidden border border-white/15 opacity-100 shadow-md")),
         ])),
         PreviewSpec::util("util-mix-blend-mode", compare_row(vec![
             ("mix-blend-multiply", ParityNode::stack("w-28 h-20 isolate bg-[#e6dff5] rounded-xl overflow-hidden", vec![

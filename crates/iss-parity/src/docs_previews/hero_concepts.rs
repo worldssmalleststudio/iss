@@ -7,7 +7,9 @@ use iss::{IssColor, IssNodeState, IssTheme, IssThemeMode, SvgLineCap, SvgLineJoi
 
 use crate::fixtures::ParityNode;
 
-use super::studio_theme::{studio_art_panel, studio_backdrop};
+use super::studio_theme::{
+    studio_backdrop, studio_icon_layers, studio_icon_layout, studio_icon_lock, studio_icon_tile,
+};
 use super::{PreviewSpec, STAGE_BG};
 
 const HERO_BG: IssColor = IssColor::from_hex_u32(0x0f0d18);
@@ -243,13 +245,17 @@ fn getting_started_vault_card() -> PreviewSpec {
                     ParityNode::row(
                         "items-center gap-3",
                         vec![
-                            studio_art_panel(0, "w-10 h-10 rounded-xl overflow-hidden shadow-md border border-white/10"),
+                            studio_icon_tile(
+                                studio_icon_lock(),
+                                "w-10 h-10 rounded-xl bg-violet-500/15 border border-violet-400/25 flex items-center justify-center shadow-sm",
+                                "w-[18px] h-[18px] fill-none stroke-[#c4b5fd] stroke-[1.8]",
+                            ),
                             ParityNode::col(
                                 "gap-0.5",
                                 vec![
                                     ParityNode::native_text("Vault", "text-base font-bold text-[#f2f0f7]"),
                                     ParityNode::native_text(
-                                        "Encrypted keyring locked",
+                                        "Locked · 48 items",
                                         "text-xs text-[#a5a0b8]",
                                     ),
                                 ],
@@ -303,7 +309,11 @@ fn concepts_responsive() -> PreviewSpec {
     let responsive_card = ParityNode::flex(
         "w-full p-3 gap-2.5 flex-col md:flex-row bg-[#221f33] border border-white/8 rounded-xl shadow-md items-center",
         vec![
-            studio_art_panel(1, "w-full md:w-14 h-10 md:h-14 rounded-lg overflow-hidden shadow-sm"),
+            studio_icon_tile(
+                studio_icon_layout(),
+                "w-full md:w-14 h-10 md:h-14 rounded-lg bg-violet-500/15 border border-violet-400/25 flex items-center justify-center shadow-sm",
+                "w-5 h-5 fill-none stroke-[#c4b5fd] stroke-[1.8]",
+            ),
             ParityNode::col(
                 "flex-1 gap-1",
                 vec![
@@ -403,7 +413,11 @@ fn concepts_theme_vars() -> PreviewSpec {
                     ParityNode::row(
                         "gap-3 items-center",
                         vec![
-                            studio_art_panel(2, "w-11 h-11 rounded-(--radius-card) overflow-hidden shadow-md border border-white/10"),
+                            studio_icon_tile(
+                                studio_icon_layers(),
+                                "w-11 h-11 rounded-(--radius-card) bg-(--color-brand)/20 border border-(--color-brand)/45 flex items-center justify-center shadow-md",
+                                "w-5 h-5 fill-none stroke-(--color-orchid) stroke-[1.8]",
+                            ),
                             ParityNode::col(
                                 "gap-0.5",
                                 vec![

@@ -2,10 +2,31 @@
 //! - Getting Started: Vault / Unlock toggle card
 //! - Native .tw() Ergonomics: live native button, checkbox, and text_input
 
-use iced::widget::{button, checkbox, container, text, text_input, Space};
-use iss::{box_tw, col_tw, row_tw, tw, TwExt};
+use iced::widget::{button, checkbox, container, text, text_input};
+use iss::{box_tw, col_tw, row_tw, svg_tw, tw, SvgLineCap, SvgLineJoin, SvgScene, TwExt};
 
 use super::{Msg, UiElement};
+
+fn lucide_scene() -> SvgScene {
+    let mut s = SvgScene::new(24.0, 24.0);
+    s.line_cap = SvgLineCap::Round;
+    s.line_join = SvgLineJoin::Round;
+    s
+}
+
+fn icon_lock() -> SvgScene {
+    lucide_scene()
+        .path("M5 11 h14 a2 2 0 0 1 2 2 v7 a2 2 0 0 1 -2 2 H5 a2 2 0 0 1 -2 -2 v-7 a2 2 0 0 1 2 -2 Z")
+        .path("M7 11 V7 a5 5 0 0 1 10 0 v4")
+        .path("M12 15.5 v2")
+}
+
+fn icon_unlock() -> SvgScene {
+    lucide_scene()
+        .path("M5 11 h14 a2 2 0 0 1 2 2 v7 a2 2 0 0 1 -2 2 H5 a2 2 0 0 1 -2 -2 v-7 a2 2 0 0 1 2 -2 Z")
+        .path("M7 11 V7 a5 5 0 0 1 9.9 -1")
+        .path("M12 15.5 v2")
+}
 
 #[derive(Default)]
 pub struct VaultState {
@@ -20,19 +41,10 @@ impl VaultState {
     }
 
     pub fn view(&self) -> UiElement<'_> {
-        let status_row = if self.unlocked {
-            row_tw(
-                [
-                    box_tw(
-                        Space::new(0, 0),
-                        tw!("w-2 h-2 rounded-full bg-fuchsia-300"),
-                    ),
-                    text("Keyring unlocked").tw(tw!("text-xs font-medium text-[#f5d0fe]")),
-                ],
-                tw!("items-center gap-1.5"),
-            )
+        let status_row: UiElement<'_> = if self.unlocked {
+            text("Unlocked · 48 items").tw(tw!("text-xs font-medium text-[#f5d0fe]"))
         } else {
-            text("Encrypted keyring locked").tw(tw!("text-xs text-[#a5a0b8]"))
+            text("Locked · 48 items").tw(tw!("text-xs text-[#a5a0b8]"))
         };
 
         let action_btn = if self.unlocked {
@@ -51,20 +63,23 @@ impl VaultState {
             tw!("w-[412px] p-5 bg-[#1a1924] border border-white/10 rounded-2xl shadow-md")
         };
 
-        let emblem = box_tw(
-            col_tw(
-                [
-                    box_tw(Space::new(0, 0), tw!("w-full h-[3px] bg-[#7c3aed]")),
-                    box_tw(Space::new(0, 0), tw!("w-full flex-1 bg-[#222030]")),
-                    box_tw(
-                        box_tw(Space::new(0, 0), tw!("w-[58%] h-1 rounded-full bg-white/22")),
-                        tw!("w-full h-[28%] px-2 bg-[#16151f] border-t border-white/8 flex items-center"),
-                    ),
-                ],
-                tw!("w-full h-full overflow-hidden"),
-            ),
-            tw!("w-10 h-10 rounded-xl overflow-hidden shadow-md border border-white/10"),
-        );
+        let emblem = if self.unlocked {
+            box_tw(
+                svg_tw(
+                    icon_unlock(),
+                    tw!("w-[18px] h-[18px] fill-none stroke-[#f5d0fe] stroke-[1.8]"),
+                ),
+                tw!("w-10 h-10 rounded-xl bg-violet-500/25 border border-violet-400/45 flex items-center justify-center shadow-sm"),
+            )
+        } else {
+            box_tw(
+                svg_tw(
+                    icon_lock(),
+                    tw!("w-[18px] h-[18px] fill-none stroke-[#c4b5fd] stroke-[1.8]"),
+                ),
+                tw!("w-10 h-10 rounded-xl bg-violet-500/15 border border-violet-400/25 flex items-center justify-center shadow-sm"),
+            )
+        };
 
         box_tw(
             container(row_tw(

@@ -5,8 +5,9 @@
 use crate::fixtures::ParityNode;
 
 use super::studio_theme::{
-    studio_art_panel, studio_backdrop_art, studio_color_art, studio_frame_shell,
-    studio_mini_deploy_card, studio_tile, studio_transform_ghost,
+    studio_backdrop_art, studio_color_art, studio_frame_shell, studio_icon_layers,
+    studio_icon_tile, studio_mini_deploy_card, studio_specimen_tile, studio_tile,
+    studio_transform_ghost,
 };
 use super::PreviewSpec;
 
@@ -89,7 +90,7 @@ fn gap_frame(name: &'static str, row_cls: &'static str, badge: &'static str) -> 
 }
 
 fn radius_frame(name: &'static str, box_cls: &'static str, badge: &'static str) -> PreviewSpec {
-    let body = studio_art_panel(0, box_cls);
+    let body = studio_specimen_tile(0, box_cls);
     PreviewSpec::frame(name, studio_frame_shell(badge, body))
 }
 
@@ -99,7 +100,11 @@ fn shadow_frame(name: &'static str, card_cls: &'static str, badge: &'static str)
         ParityNode::row(
             card_cls,
             vec![
-                studio_art_panel(1, "w-8 h-8 rounded-lg overflow-hidden"),
+                studio_icon_tile(
+                    studio_icon_layers(),
+                    "w-8 h-8 rounded-lg bg-violet-500/20 border border-violet-400/35 flex items-center justify-center",
+                    "w-4 h-4 fill-none stroke-[#c4b5fd] stroke-[1.8]",
+                ),
                 ParityNode::col(
                     "gap-0.5",
                     vec![
@@ -126,7 +131,7 @@ fn opacity_frame(name: &'static str, box_cls: &'static str, badge: &'static str)
     let body = ParityNode::row(
         "gap-4 items-center",
         vec![
-            studio_art_panel(0, box_cls),
+            studio_specimen_tile(0, box_cls),
             ParityNode::col(
                 "w-28 h-16 px-3 rounded-xl bg-[#221f33] border border-white/8 justify-center gap-0.5",
                 vec![

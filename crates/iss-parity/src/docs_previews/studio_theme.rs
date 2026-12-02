@@ -5,7 +5,7 @@
 //! primary accent (`#7c3aed` -> `#a78bfa`), soft Orchid Pink secondary highlight (`#f5d0fe`),
 //! and precision dashed orchid guides (`bg-violet-500/10 border-violet-400/35`).
 
-use iss::IssColor;
+use iss::{IssColor, SvgLineCap, SvgLineJoin, SvgScene};
 
 use crate::fixtures::ParityNode;
 
@@ -83,46 +83,100 @@ pub fn studio_card(
     )
 }
 
-/// Clean, restrained matte UI surface block rendered natively in ISS.
-///
-/// Uses calm tonal matte elevation (`#222030` / `#242233`), a quiet `#16151f` base bar, and a
-/// single surgical Royal Orchid (`#7c3aed` / `#a78bfa`) accent strip (zero background gradients).
-pub fn studio_art_panel(seed: u8, size_cls: &'static str) -> ParityNode {
-    let (accent_cls, body_cls, bar_cls) = match seed % 4 {
-        0 => (
-            "w-full h-[3px] bg-[#7c3aed]",
-            "w-full flex-1 bg-[#222030]",
-            "w-[58%] h-1 rounded-full bg-white/22",
-        ),
-        1 => (
-            "w-full h-[3px] bg-[#a78bfa]/75",
-            "w-full flex-1 bg-[#242233]",
-            "w-[48%] h-1 rounded-full bg-white/20",
-        ),
-        2 => (
-            "w-full h-[3px] bg-[#7c3aed]/80",
-            "w-full flex-1 bg-[#1f1d2c]",
-            "w-[64%] h-1 rounded-full bg-white/22",
-        ),
-        _ => (
-            "w-full h-[3px] bg-[#a78bfa]/65",
-            "w-full flex-1 bg-[#232131]",
-            "w-[52%] h-1 rounded-full bg-white/20",
-        ),
-    };
+fn lucide_scene() -> SvgScene {
+    let mut s = SvgScene::new(24.0, 24.0);
+    s.line_cap = SvgLineCap::Round;
+    s.line_join = SvgLineJoin::Round;
+    s
+}
 
+/// Crisp Lucide-style padlock icon (`24x24` viewBox) for Vault and security cards.
+pub fn studio_icon_lock() -> SvgScene {
+    lucide_scene()
+        .path("M5 11 h14 a2 2 0 0 1 2 2 v7 a2 2 0 0 1 -2 2 H5 a2 2 0 0 1 -2 -2 v-7 a2 2 0 0 1 2 -2 Z")
+        .path("M7 11 V7 a5 5 0 0 1 10 0 v4")
+        .path("M12 15.5 v2")
+}
+
+/// Crisp Lucide-style stacked layers icon (`24x24` viewBox) for surface/token cards.
+pub fn studio_icon_layers() -> SvgScene {
+    lucide_scene()
+        .path("M12 3 L2 8 L12 13 L22 8 Z")
+        .path("M2 13 L12 18 L22 13")
+        .path("M2 17.5 L12 22 L22 17.5")
+}
+
+/// Crisp Lucide-style responsive panel icon (`24x24` viewBox) for adaptive layout cards.
+pub fn studio_icon_layout() -> SvgScene {
+    lucide_scene()
+        .path("M4 4 h16 a1.5 1.5 0 0 1 1.5 1.5 v13 a1.5 1.5 0 0 1 -1.5 1.5 H4 a1.5 1.5 0 0 1 -1.5 -1.5 v-13 A1.5 1.5 0 0 1 4 4 Z")
+        .path("M9.5 4 v16")
+        .path("M9.5 11.5 h12")
+}
+
+/// Crisp Lucide-style framed landscape icon (`24x24` viewBox) for floated media tiles.
+pub fn studio_icon_image() -> SvgScene {
+    lucide_scene()
+        .path("M4.5 4.5 h15 a1.5 1.5 0 0 1 1.5 1.5 v12 a1.5 1.5 0 0 1 -1.5 1.5 h-15 A1.5 1.5 0 0 1 3 18 V6 a1.5 1.5 0 0 1 1.5 -1.5 Z")
+        .path("M9 9.5 m-1.4 0 a1.4 1.4 0 1 0 2.8 0 a1.4 1.4 0 1 0 -2.8 0")
+        .path("M21 15.5 l-4.5 -4.5 l-4.5 4.5 l-2.5 -2.5 L3.5 19")
+}
+
+/// Crisp geometric diamond-and-axis specimen mark (`24x24` viewBox) for transform,
+/// border-radius, and opacity previews.
+pub fn studio_icon_specimen() -> SvgScene {
+    lucide_scene()
+        .path("M12 3.5 L20.5 12 L12 20.5 L3.5 12 Z")
+        .path("M12 8.2 L15.8 12 L12 15.8 L8.2 12 Z")
+}
+
+/// Tinted rounded-square icon tile rendering a crisp SVG icon natively in ISS.
+pub fn studio_icon_tile(scene: SvgScene, outer_cls: &'static str, svg_cls: &'static str) -> ParityNode {
+    ParityNode::box_with(outer_cls, ParityNode::svg(scene, svg_cls))
+}
+
+/// Clean geometric aspect-ratio frame displaying an inset dashed proportion guide and centered
+/// ratio label (`1:1`, `16:9`, `4:3`).
+pub fn studio_aspect_frame(ratio: &'static str, outer_cls: &'static str) -> ParityNode {
+    ParityNode::box_with(
+        outer_cls,
+        ParityNode::box_with(
+            "w-full h-full rounded-lg bg-violet-500/10 border border-dashed border-violet-400/35 flex items-center justify-center",
+            ParityNode::text(ratio, "font-mono text-[11px] font-semibold text-[#e9d5ff]"),
+        ),
+    )
+}
+
+/// Clean media thumbnail tile with a crisp landscape SVG icon (used by float/clear previews).
+pub fn studio_media_tile(outer_cls: &'static str) -> ParityNode {
+    ParityNode::box_with(
+        outer_cls,
+        ParityNode::box_with(
+            "w-full h-full bg-[#242038] flex items-center justify-center",
+            ParityNode::svg(
+                studio_icon_image(),
+                "w-5 h-5 fill-none stroke-[#c4b5fd] stroke-[1.7]",
+            ),
+        ),
+    )
+}
+
+/// High-contrast geometric specimen tile rendered natively in ISS for transform, opacity,
+/// perspective, and border-radius previews.
+pub fn studio_specimen_tile(seed: u8, size_cls: &'static str) -> ParityNode {
+    let fill_cls = match seed % 3 {
+        0 => "w-full h-full bg-linear-to-br from-[#7c3aed] via-[#6d28d9] to-[#4c1d95] flex items-center justify-center",
+        1 => "w-full h-full bg-linear-to-br from-[#6d28d9] via-[#5b21b6] to-[#3b1578] flex items-center justify-center",
+        _ => "w-full h-full bg-linear-to-br from-[#8b5cf6] via-[#6d28d9] to-[#4c1d95] flex items-center justify-center",
+    };
     ParityNode::box_with(
         size_cls,
-        ParityNode::col(
-            "w-full h-full overflow-hidden",
-            vec![
-                ParityNode::empty_box(accent_cls),
-                ParityNode::empty_box(body_cls),
-                ParityNode::box_with(
-                    "w-full h-[28%] px-2 bg-[#16151f] border-t border-white/8 flex items-center",
-                    ParityNode::empty_box(bar_cls),
-                ),
-            ],
+        ParityNode::box_with(
+            fill_cls,
+            ParityNode::svg(
+                studio_icon_specimen(),
+                "w-6 h-6 fill-none stroke-white/90 stroke-[1.7]",
+            ),
         ),
     )
 }
@@ -130,44 +184,23 @@ pub fn studio_art_panel(seed: u8, size_cls: &'static str) -> ParityNode {
 /// Rich color motif reserved strictly for utilities that demonstrate visual filters, masks, or
 /// blur effects where high-contrast color gradients make the effect clearly legible.
 pub fn studio_color_art(seed: u8, size_cls: &'static str) -> ParityNode {
-    let (top_cls, bar_cls) = match seed % 6 {
-        0 => (
-            "w-full flex-1 bg-radial-[at_28%_28%] from-[#f5d0fe] via-[#7c3aed] to-[#1a1333]",
-            "w-[58%] h-1 rounded-full bg-fuchsia-200/70",
-        ),
-        1 => (
-            "w-full flex-1 bg-radial-[at_76%_24%] from-[#f0abfc] via-[#6d28d9] to-[#161229]",
-            "w-[48%] h-1 rounded-full bg-violet-300/75",
-        ),
-        2 => (
-            "w-full flex-1 bg-linear-to-br from-[#311b63] via-[#8b5cf6] to-[#f5d0fe]",
-            "w-[64%] h-1 rounded-full bg-white/60",
-        ),
-        3 => (
-            "w-full flex-1 bg-radial-[at_32%_72%] from-[#c4b5fd] via-[#5b21b6] to-[#141124]",
-            "w-[52%] h-1 rounded-full bg-fuchsia-300/70",
-        ),
-        4 => (
-            "w-full flex-1 bg-conic from-[#4c1d95] via-[#f5d0fe] to-[#4c1d95]",
-            "w-[60%] h-1 rounded-full bg-violet-200/75",
-        ),
-        _ => (
-            "w-full flex-1 bg-linear-to-tr from-[#1e1b4b] via-[#7c3aed] to-[#f5d0fe]",
-            "w-[50%] h-1 rounded-full bg-fuchsia-200/75",
-        ),
+    let top_cls = match seed % 6 {
+        0 => "w-full h-full bg-radial-[at_28%_28%] from-[#f5d0fe] via-[#7c3aed] to-[#1a1333] flex items-center justify-center",
+        1 => "w-full h-full bg-radial-[at_76%_24%] from-[#f0abfc] via-[#6d28d9] to-[#161229] flex items-center justify-center",
+        2 => "w-full h-full bg-linear-to-br from-[#311b63] via-[#8b5cf6] to-[#f5d0fe] flex items-center justify-center",
+        3 => "w-full h-full bg-radial-[at_32%_72%] from-[#c4b5fd] via-[#5b21b6] to-[#141124] flex items-center justify-center",
+        4 => "w-full h-full bg-conic from-[#4c1d95] via-[#f5d0fe] to-[#4c1d95] flex items-center justify-center",
+        _ => "w-full h-full bg-linear-to-tr from-[#1e1b4b] via-[#7c3aed] to-[#f5d0fe] flex items-center justify-center",
     };
 
     ParityNode::box_with(
         size_cls,
-        ParityNode::col(
-            "w-full h-full overflow-hidden",
-            vec![
-                ParityNode::empty_box(top_cls),
-                ParityNode::box_with(
-                    "w-full h-[26%] px-2 bg-[#111018]/78 border-t border-white/10 flex items-center",
-                    ParityNode::empty_box(bar_cls),
-                ),
-            ],
+        ParityNode::box_with(
+            top_cls,
+            ParityNode::svg(
+                studio_icon_specimen(),
+                "w-7 h-7 fill-none stroke-white/85 stroke-[1.6]",
+            ),
         ),
     )
 }
@@ -322,7 +355,7 @@ pub fn studio_transform_ghost(
             ),
             ParityNode::box_with(
                 "absolute inset-0 flex items-center justify-center",
-                studio_art_panel(seed, transformed_cls),
+                studio_specimen_tile(seed, transformed_cls),
             ),
         ],
     )

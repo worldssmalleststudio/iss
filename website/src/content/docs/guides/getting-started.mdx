@@ -48,8 +48,8 @@ Import `TwExt` and call `.tw(...)` directly on built-in Iced widgets (`container
 <Tabs syncKey="api">
   <TabItem label="tw!()">
 ```rust
-use iced::widget::{button, container, text, Space};
-use iss::{box_tw, col_tw, row_tw, tw, TwExt};
+use iced::widget::{button, container, text};
+use iss::{col_tw, row_tw, tw, TwExt};
 
 #[derive(Clone)]
 enum Message {
@@ -58,15 +58,9 @@ enum Message {
 
 fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let status = if unlocked {
-        row_tw(
-            [
-                box_tw(Space::new(0, 0), tw!("w-2 h-2 rounded-full bg-fuchsia-300")),
-                text("Keyring unlocked").tw(tw!("text-xs font-medium text-[#f5d0fe]")),
-            ],
-            tw!("items-center gap-1.5"),
-        )
+        text("Unlocked · 48 items").tw(tw!("text-xs font-medium text-[#f5d0fe]"))
     } else {
-        text("Encrypted keyring locked").tw(tw!("text-xs text-[#a5a0b8]"))
+        text("Locked · 48 items").tw(tw!("text-xs text-[#a5a0b8]"))
     };
 
     let action = if unlocked {
@@ -96,7 +90,7 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
   </TabItem>
   <TabItem label="iss::typed">
 ```rust
-use iced::widget::{button, container, text, Space};
+use iced::widget::{button, container, text};
 use iss::typed::*;
 
 #[derive(Clone)]
@@ -139,15 +133,9 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     };
 
     let status = if unlocked {
-        row_tw(
-            [
-                box_tw(Space::new(0, 0), IssStyle::new().w(2).h(2).rounded_full().bg(palette::FUCHSIA_300)),
-                text("Keyring unlocked").tw(IssStyle::new().text_xs().font_medium().text_color(IssColor::hex(0xf5d0fe))),
-            ],
-            IssStyle::new().items_center().gap(1.5),
-        )
+        text("Unlocked · 48 items").tw(IssStyle::new().text_xs().font_medium().text_color(IssColor::hex(0xf5d0fe)))
     } else {
-        text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(IssColor::hex(0xa5a0b8)))
+        text("Locked · 48 items").tw(IssStyle::new().text_xs().text_color(IssColor::hex(0xa5a0b8)))
     };
 
     container(row_tw(
