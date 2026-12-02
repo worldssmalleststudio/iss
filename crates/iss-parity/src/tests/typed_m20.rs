@@ -41,7 +41,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m20() {
                     tw!("w-full items-center justify-between gap-2"),
                 ),
                 box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     tw!("w-full h-10 rounded-lg bg-linear-to-r from-(--color-a) to-(--color-b)"),
                 ),
                 row_tw(
@@ -114,7 +114,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m20() {
                     style().w_full().items_center().justify_between().gap(2),
                 ),
                 box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     style()
                         .w_full()
                         .h(10)

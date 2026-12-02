@@ -24,7 +24,7 @@ use super::typed_m4::{
                                 .into(),
                                 box_tw(
                                     box_tw(
-                                        Space::new(0, 0),
+                                        Space::new(),
                                         style().w_full().h_full().bg(palette::SKY_400).rounded_sm(),
                                     ),
                                     style()
@@ -55,7 +55,7 @@ use super::typed_m4::{
                                 .into(),
                                 box_tw(
                                     box_tw(
-                                        Space::new(0, 0),
+                                        Space::new(),
                                         style()
                                             .w_full()
                                             .h_full()
@@ -91,7 +91,7 @@ use super::typed_m4::{
                                 flow_tw(
                                     [
                                         box_tw(
-                                            Space::new(0, 0),
+                                            Space::new(),
                                             style()
                                                 .block()
                                                 .h(6)
@@ -139,11 +139,11 @@ use super::typed_m4::{
                                 row_tw(
                                     [
                                         box_tw(
-                                            Space::new(0, 0),
+                                            Space::new(),
                                             style().w(14).h(12).bg(palette::SKY_500).rounded_lg(),
                                         ),
                                         box_tw(
-                                            Space::new(0, 0),
+                                            Space::new(),
                                             style()
                                                 .hidden()
                                                 .w(14)
@@ -152,7 +152,7 @@ use super::typed_m4::{
                                                 .rounded_lg(),
                                         ),
                                         box_tw(
-                                            Space::new(0, 0),
+                                            Space::new(),
                                             style()
                                                 .w(14)
                                                 .h(12)
@@ -182,11 +182,11 @@ use super::typed_m4::{
                                 row_tw(
                                     [
                                         box_tw(
-                                            Space::new(0, 0),
+                                            Space::new(),
                                             style().w(14).h(12).bg(palette::SKY_500).rounded_lg(),
                                         ),
                                         box_tw(
-                                            Space::new(0, 0),
+                                            Space::new(),
                                             style()
                                                 .invisible()
                                                 .w(14)
@@ -195,7 +195,7 @@ use super::typed_m4::{
                                                 .rounded_lg(),
                                         ),
                                         box_tw(
-                                            Space::new(0, 0),
+                                            Space::new(),
                                             style()
                                                 .w(14)
                                                 .h(12)
@@ -564,7 +564,7 @@ use super::typed_m4::{
                     ],
                     style().w_full().gap(6),
                 ),
-                box_tw(Space::new(0, 0), style().w_full().h_px(2).bg(palette::ZINC_800)),
+                box_tw(Space::new(), style().w_full().h_px(2).bg(palette::ZINC_800)),
                 row_tw(
                     [
                         col_tw(
@@ -665,7 +665,7 @@ use super::typed_m4::{
                             [
                                 text_tw("overflow-clip", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
                                 box_tw(
-                                    box_tw(Space::new(0, 0), style().w(36).shrink_0().h(24).bg(IssColor::hex(0xF5E027)).rounded_lg()),
+                                    box_tw(Space::new(), style().w(36).shrink_0().h(24).bg(IssColor::hex(0xF5E027)).rounded_lg()),
                                     style()
                                         .overflow_clip()
                                         .w(28)
@@ -683,7 +683,7 @@ use super::typed_m4::{
                             [
                                 text_tw("overflow-x-hidden", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
                                 box_tw(
-                                    box_tw(Space::new(0, 0), style().w(36).shrink_0().h(10).bg(palette::EMERALD_500).rounded_lg()),
+                                    box_tw(Space::new(), style().w(36).shrink_0().h(10).bg(palette::EMERALD_500).rounded_lg()),
                                     style()
                                         .overflow_x_hidden()
                                         .w(28)

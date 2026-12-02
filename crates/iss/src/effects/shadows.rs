@@ -151,8 +151,8 @@ pub(crate) fn take_offscreen_renderer(
     default_font: iced::Font,
     default_size: iced::Pixels,
 ) -> iced_tiny_skia::Renderer {
-    use iced::advanced::renderer::Renderer as _;
     use iced::advanced::text::Renderer as TextRenderer;
+    use iced::advanced::Renderer as CoreRenderer;
 
     OFFSCREEN_RENDERER_POOL.with(|pool| {
         let mut p = pool.borrow_mut();
@@ -161,7 +161,7 @@ pub(crate) fn take_offscreen_renderer(
             .position(|r| r.default_font() == default_font && r.default_size() == default_size)
         {
             let mut r = p.remove(pos);
-            r.clear();
+            r.reset(Rectangle::INFINITE);
             return r;
         }
         iced_tiny_skia::Renderer::new(default_font, default_size)
@@ -208,9 +208,9 @@ impl Drop for PooledRenderer {
 /// Clears and returns an offscreen `iced_tiny_skia::Renderer` to the thread-local pool (max 6).
 #[cfg(feature = "tiny-skia")]
 pub(crate) fn recycle_offscreen_renderer(mut r: iced_tiny_skia::Renderer) {
-    use iced::advanced::renderer::Renderer as _;
+    use iced::advanced::Renderer as CoreRenderer;
 
-    r.clear();
+    r.reset(Rectangle::INFINITE);
     OFFSCREEN_RENDERER_POOL.with(|pool| {
         let mut p = pool.borrow_mut();
         if p.len() < 6 {
@@ -851,16 +851,18 @@ pub(crate) fn draw_outer_shadows<Renderer>(
             adv_image::FilterMethod::Nearest
         }
     };
+    let draw_rect = Rectangle {
+        x: bounds.x.round() - pad_left,
+        y: bounds.y.round() - pad_top,
+        width: out_w,
+        height: out_h,
+    };
     renderer.draw_image(
         adv_image::Image::new(handle)
             .filter_method(shadow_filter)
             .snap(true),
-        Rectangle {
-            x: bounds.x.round() - pad_left,
-            y: bounds.y.round() - pad_top,
-            width: out_w,
-            height: out_h,
-        },
+        draw_rect,
+        draw_rect,
     );
 }
 
@@ -1019,16 +1021,18 @@ pub(crate) fn draw_inset_shadows<Renderer>(
         handle
     });
 
+    let draw_rect = Rectangle {
+        x: inner_bounds.x.round(),
+        y: inner_bounds.y.round(),
+        width: bw as f32,
+        height: bh as f32,
+    };
     renderer.draw_image(
         adv_image::Image::new(handle)
             .filter_method(adv_image::FilterMethod::Nearest)
             .snap(true),
-        Rectangle {
-            x: inner_bounds.x.round(),
-            y: inner_bounds.y.round(),
-            width: bw as f32,
-            height: bh as f32,
-        },
+        draw_rect,
+        draw_rect,
     );
 }
 
@@ -1054,6 +1058,7 @@ pub(crate) fn draw_inset_ring<Renderer>(
                 radius: corners_to_radius(inner_radii),
             },
             shadow: Shadow::default(),
+            snap: false,
         },
         Background::Color(Color::TRANSPARENT),
     );

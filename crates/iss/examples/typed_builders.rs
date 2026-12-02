@@ -9,7 +9,8 @@ use iced::{Element, Task};
 use iss::typed::*;
 
 fn main() -> iced::Result {
-    iced::application("ISS Typed Builders", App::update, App::view)
+    iced::application(App::default, App::update, App::view)
+        .title("ISS Typed Builders")
         .window_size((600.0, 380.0))
         .run()
 }

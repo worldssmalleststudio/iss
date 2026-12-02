@@ -30,14 +30,15 @@ use crate::iss_box::IssItemMeta;
 use crate::selector_ctx::IssNodeState;
 use crate::{resolve_iced_font, to_iced_color, to_iced_line_height, IntoIss};
 
-/// Maps all 37 Tailwind CSS v4 `cursor-*` variants onto exact `iced 0.13` [`mouse::Interaction`] variants.
+/// Maps all 37 Tailwind CSS v4 `cursor-*` variants onto exact `iced 0.14` [`mouse::Interaction`] variants.
 #[inline]
 pub fn cursor_to_iced_interaction(cursor: Cursor) -> mouse::Interaction {
     match cursor {
         Cursor::Auto | Cursor::None => mouse::Interaction::None,
         Cursor::Default => mouse::Interaction::Idle,
         Cursor::Pointer | Cursor::ContextMenu => mouse::Interaction::Pointer,
-        Cursor::Wait | Cursor::Progress => mouse::Interaction::Working,
+        Cursor::Wait => mouse::Interaction::Wait,
+        Cursor::Progress => mouse::Interaction::Progress,
         Cursor::Text | Cursor::VerticalText => mouse::Interaction::Text,
         Cursor::Move | Cursor::AllScroll => mouse::Interaction::Move,
         Cursor::Help => mouse::Interaction::Help,
@@ -81,7 +82,8 @@ pub fn cursor_with_custom_to_iced_interaction(
         "auto" | "none" => mouse::Interaction::None,
         "default" => mouse::Interaction::Idle,
         "pointer" | "context-menu" => mouse::Interaction::Pointer,
-        "wait" | "progress" => mouse::Interaction::Working,
+        "wait" => mouse::Interaction::Wait,
+        "progress" => mouse::Interaction::Progress,
         "text" | "vertical-text" => mouse::Interaction::Text,
         "move" | "all-scroll" => mouse::Interaction::Move,
         "help" => mouse::Interaction::Help,
@@ -264,12 +266,18 @@ impl ScrollbarStyleSnapshot {
     /// Computes Iced [`scrollable::Style`] honoring `scrollbar-width`, `scrollbar-thumb-*`,
     /// `scrollbar-track-*`, and `color-scheme`.
     pub fn to_iced_style(self, status: scrollable::Status) -> scrollable::Style {
+        let auto_scroll = scrollable::AutoScroll {
+            background: Background::Color(Color::TRANSPARENT),
+            border: Border::default(),
+            shadow: iced::Shadow::default(),
+            icon: Color::TRANSPARENT,
+        };
         if self.width_mode == Some(ScrollbarWidth::None) {
             let empty_rail = scrollable::Rail {
                 background: None,
                 border: Border::default(),
                 scroller: scrollable::Scroller {
-                    color: Color::TRANSPARENT,
+                    background: Background::Color(Color::TRANSPARENT),
                     border: Border::default(),
                 },
             };
@@ -278,12 +286,13 @@ impl ScrollbarStyleSnapshot {
                 vertical_rail: empty_rail,
                 horizontal_rail: empty_rail,
                 gap: None,
+                auto_scroll,
             };
         }
 
         if !self.has_custom_styling {
             let scroller_color = match status {
-                scrollable::Status::Active => Color::TRANSPARENT,
+                scrollable::Status::Active { .. } => Color::TRANSPARENT,
                 scrollable::Status::Hovered { .. } => Color::from_rgba8(161, 161, 170, 0.35),
                 scrollable::Status::Dragged { .. } => Color::from_rgba8(161, 161, 170, 0.65),
             };
@@ -291,7 +300,7 @@ impl ScrollbarStyleSnapshot {
                 background: None,
                 border: Border::default(),
                 scroller: scrollable::Scroller {
-                    color: scroller_color,
+                    background: Background::Color(scroller_color),
                     border: Border {
                         color: Color::TRANSPARENT,
                         width: 0.0,
@@ -304,6 +313,7 @@ impl ScrollbarStyleSnapshot {
                 vertical_rail: rail,
                 horizontal_rail: rail,
                 gap: None,
+                auto_scroll,
             };
         }
 
@@ -315,7 +325,7 @@ impl ScrollbarStyleSnapshot {
             }
         });
         let thumb = match status {
-            scrollable::Status::Active => base_thumb,
+            scrollable::Status::Active { .. } => base_thumb,
             scrollable::Status::Hovered { .. } => Color {
                 a: (base_thumb.a * 1.1).min(1.0),
                 ..base_thumb
@@ -337,7 +347,7 @@ impl ScrollbarStyleSnapshot {
                 radius: Radius::from(3.0),
             },
             scroller: scrollable::Scroller {
-                color: thumb,
+                background: Background::Color(thumb),
                 border: Border {
                     color: Color::TRANSPARENT,
                     width: 0.0,
@@ -350,6 +360,7 @@ impl ScrollbarStyleSnapshot {
             vertical_rail: rail,
             horizontal_rail: rail,
             gap: track_bg,
+            auto_scroll,
         }
     }
 }
@@ -729,7 +740,7 @@ where
 {
     let style = classes.into_iss();
     apply_checkbox_style(
-        Checkbox::new(label, is_checked),
+        Checkbox::new(is_checked).label(label.into()),
         &style,
         &IssNodeState::NONE,
     )
@@ -761,7 +772,7 @@ pub(crate) fn apply_scrollable_style<'a, Message, Theme, Renderer>(
 where
     Theme: scrollable::Catalog + 'a,
     <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::text::Renderer + 'a,
 {
     let (scroll_x, scroll_y, explicit_y) = scrollable_axes(style);
     let sb_snap = ScrollbarStyleSnapshot::from_style(style);

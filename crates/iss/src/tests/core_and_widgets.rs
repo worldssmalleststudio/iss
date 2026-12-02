@@ -228,7 +228,7 @@ use crate::*;
             )))
         );
 
-        let focused = snap.input_style(text_input::Status::Focused);
+        let focused = snap.input_style(text_input::Status::Focused { is_hovered: false });
         assert_eq!(
             focused.border.color,
             to_iced_color(IssColor::from_hex_u32(0xf5e027))
@@ -236,7 +236,7 @@ use crate::*;
 
         let glass_in = tw!("glass-input-dark");
         let glass_snap = InteractiveSnapshot::from_style(&glass_in.as_style_ref());
-        let glass_focused = glass_snap.input_style(text_input::Status::Focused);
+        let glass_focused = glass_snap.input_style(text_input::Status::Focused { is_hovered: false });
         assert_eq!(glass_focused.border.width, 1.25);
         assert_eq!(
             glass_focused.border.color,
@@ -260,14 +260,14 @@ use crate::*;
             input_tw("Placeholder", "", tw!("w-full px-3 py-2 glass-input-dark")).into();
         let grid: Element<'_, (), iced::Theme, iced::Renderer> = grid_tw(
             [
-                box_tw(Space::new(0, 0), tw!("w-full h-8 bg-zinc-800 rounded-lg")),
-                box_tw(Space::new(0, 0), tw!("w-full h-8 bg-zinc-800 rounded-lg")),
+                box_tw(Space::new(), tw!("w-full h-8 bg-zinc-800 rounded-lg")),
+                box_tw(Space::new(), tw!("w-full h-8 bg-zinc-800 rounded-lg")),
             ],
             tw!("w-full grid-cols-2 gap-3"),
         );
         let overlay: Element<'_, (), iced::Theme, iced::Renderer> = stack_tw(
             [
-                box_tw(Space::new(0, 0), tw!("size-12 bg-zinc-800 rounded-xl")),
+                box_tw(Space::new(), tw!("size-12 bg-zinc-800 rounded-xl")),
                 box_tw(
                     text_tw("3", tw!("text-xs font-bold text-white")),
                     tw!("absolute -top-1 -right-1 px-1.5 bg-rose-500 rounded-full z-10"),
@@ -383,9 +383,9 @@ use crate::*;
 
         // Widgets build cleanly with default iced::Renderer
         let _grad_card: Element<'_, (), iced::Theme, iced::Renderer> =
-            box_tw(Space::new(80, 40), COMPILE_TIME_M9_BG);
+            box_tw(Space::new().width(80).height(40), COMPILE_TIME_M9_BG);
         let _border_card: Element<'_, (), iced::Theme, iced::Renderer> =
-            box_tw(Space::new(80, 40), COMPILE_TIME_M9_BORDERS);
+            box_tw(Space::new().width(80).height(40), COMPILE_TIME_M9_BORDERS);
 
         // Milestone 9.opt: `bg-clip-text` dispatches to ExtendedText while plain text stays fast-path
         let plain_label: IssText<'_, iced::Theme, iced::Renderer> =
@@ -476,7 +476,7 @@ use crate::*;
         let _fx_card: Element<'_, (), iced::Theme, iced::Renderer> =
             box_tw(shadowed_txt, COMPILE_TIME_M10_SHADOWS);
         let _mask_card: Element<'_, (), iced::Theme, iced::Renderer> =
-            box_tw(Space::new(64, 40), COMPILE_TIME_M10_BLEND_MASK);
+            box_tw(Space::new().width(64).height(40), COMPILE_TIME_M10_BLEND_MASK);
     }
 
     #[test]
@@ -501,15 +501,35 @@ use crate::*;
             fn fill_quad(&mut self, _quad: adv_renderer::Quad, _background: impl Into<Background>) {
                 self.quads += 1;
             }
-            fn clear(&mut self) {}
+            fn reset(&mut self, _new_bounds: Rectangle) {}
+            fn allocate_image(
+                &mut self,
+                _handle: &adv_image::Handle,
+                callback: impl FnOnce(Result<adv_image::Allocation, adv_image::Error>)
+                    + Send
+                    + 'static,
+            ) {
+                callback(Err(adv_image::Error::Unsupported));
+            }
         }
 
         impl adv_image::Renderer for MockWgpuLikeRenderer {
             type Handle = iced_widget_image::Handle;
-            fn measure_image(&self, _handle: &Self::Handle) -> Size<u32> {
-                Size::new(16, 16)
+            fn load_image(
+                &self,
+                _handle: &Self::Handle,
+            ) -> Result<adv_image::Allocation, adv_image::Error> {
+                Err(adv_image::Error::Unsupported)
             }
-            fn draw_image(&mut self, _image: adv_image::Image<Self::Handle>, _bounds: Rectangle) {
+            fn measure_image(&self, _handle: &Self::Handle) -> Option<Size<u32>> {
+                Some(Size::new(16, 16))
+            }
+            fn draw_image(
+                &mut self,
+                _image: adv_image::Image<Self::Handle>,
+                _bounds: Rectangle,
+                _clip_bounds: Rectangle,
+            ) {
                 self.images += 1;
             }
         }
@@ -521,6 +541,11 @@ use crate::*;
             const ICON_FONT: iced::font::Font = iced::font::Font::DEFAULT;
             const CHECKMARK_ICON: char = '\u{2713}';
             const ARROW_DOWN_ICON: char = '\u{25BE}';
+            const SCROLL_UP_ICON: char = '\u{25B4}';
+            const SCROLL_DOWN_ICON: char = '\u{25BE}';
+            const SCROLL_LEFT_ICON: char = '\u{25C2}';
+            const SCROLL_RIGHT_ICON: char = '\u{25B8}';
+            const ICED_LOGO: char = '\u{2744}';
             fn default_font(&self) -> iced::font::Font {
                 iced::font::Font::DEFAULT
             }
@@ -554,12 +579,12 @@ use crate::*;
         }
 
         let draw_box = |tw_style: TwStyle| -> (usize, usize) {
-            let elem: Element<'_, (), iced::Theme, MockWgpuLikeRenderer> =
-                box_tw(Space::new(40, 24), tw_style);
+            let mut elem: Element<'_, (), iced::Theme, MockWgpuLikeRenderer> =
+                box_tw(Space::new().width(40).height(24), tw_style);
             let mut tree = Tree::new(&elem);
             let mut renderer = MockWgpuLikeRenderer::default();
             let limits = layout::Limits::new(Size::ZERO, Size::new(200.0, 200.0));
-            let node = elem.as_widget().layout(&mut tree, &renderer, &limits);
+            let node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
             let vp = Rectangle::new(Point::ORIGIN, Size::new(200.0, 200.0));
             elem.as_widget().draw(
                 &tree,

@@ -8,7 +8,7 @@ use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::border::Border;
 use iced::{
-    event, mouse, Background, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector,
+    mouse, Background, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector,
 };
 
 use iss_core::{BoxDecorationBreak, TextAlign};
@@ -124,6 +124,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
                             radius: corners_to_radius(radius),
                         },
                         shadow: self.shadow,
+                        snap: false,
                     },
                     self.background
                         .map(Background::Color)
@@ -145,6 +146,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
                         radius: corners_to_radius(radius),
                     },
                     shadow: self.shadow,
+                    snap: false,
                 },
                 self.background
                     .map(Background::Color)
@@ -187,6 +189,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
                                 radius: corners_to_radius(radius),
                             },
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(Color::TRANSPARENT),
                     );
@@ -206,6 +209,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
                     },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(self.border_color),
             );
@@ -221,6 +225,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
                     },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(self.border_color),
             );
@@ -236,6 +241,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
                     },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(self.border_color),
             );
@@ -251,6 +257,7 @@ impl<'a, Message, Theme, Renderer> IssBoxDecoration<'a, Message, Theme, Renderer
                     },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(self.border_color),
             );
@@ -276,7 +283,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -292,9 +299,9 @@ where
         let mut frag_widths: Vec<f32> = Vec::with_capacity(total);
         let mut max_w: f32 = 0.0;
 
-        for (i, line) in self.lines.iter().enumerate() {
-            let node = line
-                .as_widget()
+        for i in 0..total {
+            let node = self.lines[i]
+                .as_widget_mut()
                 .layout(&mut tree.children[i], renderer, &loose);
             let (pl, pr, bl, br, _) = self.fragment_edges(i, total);
             let fw = bl + pl + node.size().width + pr + br;
@@ -323,7 +330,7 @@ where
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -331,36 +338,36 @@ where
     ) {
         for ((child, child_tree), child_layout) in self
             .lines
-            .iter()
+            .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
         {
             child
-                .as_widget()
+                .as_widget_mut()
                 .operate(child_tree, child_layout, renderer, operation);
         }
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         for ((child, child_tree), child_layout) in self
             .lines
             .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
         {
-            let status = child.as_widget_mut().on_event(
+            child.as_widget_mut().update(
                 child_tree,
-                event.clone(),
+                event,
                 child_layout,
                 cursor,
                 renderer,
@@ -368,11 +375,10 @@ where
                 shell,
                 viewport,
             );
-            if status == event::Status::Captured {
-                return status;
+            if shell.is_event_captured() {
+                return;
             }
         }
-        event::Status::Ignored
     }
 
     fn draw(
@@ -451,11 +457,12 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        overlay::from_children(&mut self.lines, tree, layout, renderer, translation)
+        overlay::from_children(&mut self.lines, tree, layout, renderer, viewport, translation)
     }
 }
 

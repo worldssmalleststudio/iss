@@ -429,7 +429,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         _tree: &mut Tree,
         _renderer: &Renderer,
         limits: &layout::Limits,
@@ -494,9 +494,11 @@ where
                             adv_image::FilterMethod::Nearest
                         },
                         rotation: iced::Radians(0.0),
+                        border_radius: iced::border::Radius::default(),
                         opacity: 1.0,
                         snap: true,
                     },
+                    draw_bounds,
                     draw_bounds,
                 );
             }
@@ -523,6 +525,7 @@ where
                             radius: 0.0.into(),
                         },
                         shadow: Shadow::default(),
+                        snap: false,
                     },
                     Background::Color(fill.unwrap_or(Color::TRANSPARENT)),
                 );

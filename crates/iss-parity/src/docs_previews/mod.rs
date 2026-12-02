@@ -96,7 +96,7 @@ pub fn render_node_hidpi(
 
     let phys_w = logical_width * scale;
     let phys_h = logical_height * scale;
-    let viewport = Viewport::with_physical_size(Size::new(phys_w, phys_h), f64::from(scale));
+    let viewport = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale as f32);
     let mut renderer = iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0));
 
     let element = node.to_iced_with(logical_width as f32, is_dark);
@@ -105,6 +105,17 @@ pub fn render_node_hidpi(
         viewport.logical_size(),
         Cache::new(),
         &mut renderer,
+    );
+    let mut clipboard = iced::advanced::clipboard::Null;
+    let mut messages = Vec::new();
+    let _ = ui.update(
+        &[iced::Event::Window(iced::window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        ))],
+        mouse::Cursor::Unavailable,
+        &mut renderer,
+        &mut clipboard,
+        &mut messages,
     );
     iss::with_render_scale(scale as f32, || {
         ui.draw(
@@ -125,7 +136,6 @@ pub fn render_node_hidpi(
         &viewport,
         &[damage],
         to_iced_color(bg_color),
-        &[] as &[&str],
     );
 
     let mut rgba = Vec::with_capacity((phys_w * phys_h * 4) as usize);

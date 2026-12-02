@@ -51,7 +51,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         _tree: &mut Tree,
         _renderer: &Renderer,
         limits: &layout::Limits,
@@ -82,6 +82,7 @@ where
                         bounds,
                         border: Border::default(),
                         shadow: Shadow::default(),
+                        snap: false,
                     },
                     Background::Color(self.color),
                 );
@@ -94,6 +95,7 @@ where
                             bounds,
                             border: Border::default(),
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(self.color),
                     );
@@ -110,6 +112,7 @@ where
                                 },
                                 border: Border::default(),
                                 shadow: Shadow::default(),
+                                snap: false,
                             },
                             Background::Color(self.color),
                         );
@@ -123,6 +126,7 @@ where
                                 },
                                 border: Border::default(),
                                 shadow: Shadow::default(),
+                                snap: false,
                             },
                             Background::Color(self.color),
                         );
@@ -137,6 +141,7 @@ where
                                 },
                                 border: Border::default(),
                                 shadow: Shadow::default(),
+                                snap: false,
                             },
                             Background::Color(self.color),
                         );
@@ -150,6 +155,7 @@ where
                                 },
                                 border: Border::default(),
                                 shadow: Shadow::default(),
+                                snap: false,
                             },
                             Background::Color(self.color),
                         );

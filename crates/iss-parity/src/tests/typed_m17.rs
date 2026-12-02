@@ -70,7 +70,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                                 tw!("flex-1"),
                             ),
                             box_tw_state(
-                                Space::new(0, 0),
+                                Space::new(),
                                 tw!("w-12 h-6 rounded-md bg-zinc-800 empty:bg-violet-600"),
                                 IssNodeState::new().empty(),
                             ),
@@ -192,7 +192,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                                 style().flex_1(),
                             ),
                             box_tw_state(
-                                Space::new(0, 0),
+                                Space::new(),
                                 style().w(12).h(6).rounded_md().bg(palette::ZINC_800).empty(|s| s.bg(palette::VIOLET_600)),
                                 IssNodeState::new().empty(),
                             ),
@@ -289,7 +289,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                         vec![
                             text_tw("Outer", style().text_xs().font_medium().text_color(palette::ZINC_200)).into(),
                             box_tw(
-                                box_tw(Space::new(0, 0), style().w(0).h(0)),
+                                box_tw(Space::new(), style().w(0).h(0)),
                                 style().w(8).h(4).rounded_sm().bg(palette::ZINC_700).group_hover_named("card", |s| s.bg(palette::EMERALD_500)),
                             ),
                         ],
@@ -299,7 +299,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                         vec![
                             text_tw("Card", style().text_xs().font_medium().text_color(palette::ZINC_200)).into(),
                             box_tw(
-                                box_tw(Space::new(0, 0), style().w(0).h(0)),
+                                box_tw(Space::new(), style().w(0).h(0)),
                                 style().w(8).h(4).rounded_sm().bg(palette::ZINC_700).group_hover_named("card", |s| s.bg(palette::EMERALD_500)),
                             ),
                         ],
@@ -315,21 +315,21 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                     text_tw("Peer", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
                     row_tw(
                         vec![
-                            box_tw_state(Space::new(0, 0), style().peer().w(4).h(4).rounded_sm().bg(palette::EMERALD_500), checked.clone().empty()),
+                            box_tw_state(Space::new(), style().peer().w(4).h(4).rounded_sm().bg(palette::EMERALD_500), checked.clone().empty()),
                             box_tw(text_tw("Checked", style().text_xs().font_semibold().text_color(palette::WHITE)), style().flex_1().px(2).py(1).rounded_md().bg(palette::ZINC_800).peer_checked(|s| s.bg(palette::EMERALD_700))),
                         ],
                         style().w_full().gap(2).items_center(),
                     ),
                     row_tw(
                         vec![
-                            box_tw_state(Space::new(0, 0), style().peer().w(4).h(4).rounded_sm().bg(palette::ROSE_500), invalid.empty()),
+                            box_tw_state(Space::new(), style().peer().w(4).h(4).rounded_sm().bg(palette::ROSE_500), invalid.empty()),
                             box_tw(text_tw("Invalid", style().text_xs().font_semibold().text_color(palette::WHITE)), style().flex_1().px(2).py(1).rounded_md().bg(palette::ZINC_800).peer_invalid(|s| s.bg(palette::ROSE_700))),
                         ],
                         style().w_full().gap(2).items_center(),
                     ),
                     row_tw(
                         vec![
-                            box_tw_state(Space::new(0, 0), style().peer_named("toggle").w(4).h(4).rounded_full().bg(palette::SKY_500), checked.clone().empty()),
+                            box_tw_state(Space::new(), style().peer_named("toggle").w(4).h(4).rounded_full().bg(palette::SKY_500), checked.clone().empty()),
                             box_tw(text_tw("Toggle", style().text_xs().font_semibold().text_color(palette::WHITE)), style().flex_1().px(2).py(1).rounded_md().bg(palette::ZINC_800).peer_checked_named("toggle", |s| s.bg(palette::SKY_700))),
                         ],
                         style().w_full().gap(2).items_center(),
@@ -342,7 +342,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                     text_tw("Has / In", style().text_xs().font_semibold().text_color(palette::ZINC_400)).into(),
                     row_tw(
                         vec![
-                            box_tw_state(Space::new(0, 0), style().w(4).h(4).rounded_sm().bg(palette::SKY_500), checked.empty()),
+                            box_tw_state(Space::new(), style().w(4).h(4).rounded_sm().bg(palette::SKY_500), checked.empty()),
                             text_tw("Has", style().text_xs().font_semibold().text_color(palette::SKY_200)).into(),
                         ],
                         style().w_full().p(2).gap(2).items_center().rounded_lg().border().border_color(palette::ZINC_700).bg(palette::ZINC_950).has_checked(|s| s.border_color(palette::SKY_400).bg(palette::SKY_950)),
@@ -396,10 +396,10 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                         .tw(tw!("w-full px-3 py-1.5 bg-zinc-950 border border-zinc-700 rounded-lg text-xs text-zinc-100")),
                     row_tw(
                         vec![
-                            checkbox("Zero-copy fast path", true)
+                            checkbox(true).label("Zero-copy fast path")
                                 .on_toggle(|_| ())
                                 .tw(tw!("accent-sky-500 border-zinc-600 rounded-sm text-xs text-zinc-200 gap-2 scheme-dark")),
-                            checkbox("Debug borders", false)
+                            checkbox(false).label("Debug borders")
                                 .on_toggle(|_| ())
                                 .tw(tw!("accent-emerald-500 border-zinc-600 rounded-sm text-xs text-zinc-400 gap-2 scheme-dark")),
                         ],
@@ -448,10 +448,10 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m17() {
                         .tw(style().w_full().px(3).py(1.5).bg(palette::ZINC_950).border().border_color(palette::ZINC_700).rounded_lg().text_xs().text_color(palette::ZINC_100)),
                     row_tw(
                         vec![
-                            checkbox("Zero-copy fast path", true)
+                            checkbox(true).label("Zero-copy fast path")
                                 .on_toggle(|_| ())
                                 .tw(style().accent(palette::SKY_500).border_color(palette::ZINC_600).rounded_sm().text_xs().text_color(palette::ZINC_200).gap(2).scheme_dark()),
-                            checkbox("Debug borders", false)
+                            checkbox(false).label("Debug borders")
                                 .on_toggle(|_| ())
                                 .tw(style().accent(palette::EMERALD_500).border_color(palette::ZINC_600).rounded_sm().text_xs().text_color(palette::ZINC_400).gap(2).scheme_dark()),
                         ],
@@ -531,7 +531,7 @@ fn native_tw_ergonomics_is_bit_identical_to_wrapper_helpers() {
             text_input("Search", "tailwind-v4")
                 .on_input(|_| ())
                 .tw(tw!("w-full px-3 py-1.5 bg-zinc-950 border border-zinc-700 rounded-lg text-xs text-white")),
-            checkbox("Enabled", true)
+            checkbox(true).label("Enabled")
                 .on_toggle(|_| ())
                 .tw(tw!("accent-sky-500 border-zinc-600 rounded-sm text-xs text-zinc-200 gap-2 scheme-dark")),
         ],
@@ -554,7 +554,7 @@ fn native_tw_ergonomics_is_bit_identical_to_wrapper_helpers() {
             )
             .on_input(|_| ())
             .into(),
-            checkbox("Enabled", true)
+            checkbox(true).label("Enabled")
                 .on_toggle(|_| ())
                 .tw(style()
                     .accent(palette::SKY_500)

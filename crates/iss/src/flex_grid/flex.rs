@@ -6,7 +6,7 @@ use iced::advanced::renderer;
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
-use iced::{event, mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
+use iced::{mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
 
 use iss_core::{
     AlignContent, AlignItems, FlexDirection, FlexWrap, IssLength, JustifyContent, VerticalAlign,
@@ -105,7 +105,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -198,7 +198,7 @@ where
                     let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                     let _sel_guard =
                         ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers);
-                    let _ = self.children[i].as_widget().layout(
+                    let _ = self.children[i].as_widget_mut().layout(
                         &mut tree.children[i],
                         renderer,
                         &probe_limits,
@@ -300,7 +300,7 @@ where
                         let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                         ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
                     });
-                    let probe = self.children[i].as_widget().layout(
+                    let probe = self.children[i].as_widget_mut().layout(
                         &mut tree.children[i],
                         renderer,
                         &probe_limits,
@@ -333,7 +333,7 @@ where
                     let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                     ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
                 });
-                let probe = self.children[i].as_widget().layout(
+                let probe = self.children[i].as_widget_mut().layout(
                     &mut tree.children[i],
                     renderer,
                     &probe_limits,
@@ -578,7 +578,7 @@ where
                 });
                 let node =
                     self.children[i]
-                        .as_widget()
+                        .as_widget_mut()
                         .layout(&mut tree.children[i], renderer, &c_limits);
                 let sz = node.size();
                 let cr = if is_row { sz.height } else { sz.width };
@@ -754,7 +754,7 @@ where
                         let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                         ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
                     });
-                    self.children[i].as_widget().layout(
+                    self.children[i].as_widget_mut().layout(
                         &mut tree.children[i],
                         renderer,
                         &stretch_limits,
@@ -864,7 +864,7 @@ where
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -872,27 +872,27 @@ where
     ) {
         for ((child, child_tree), child_layout) in self
             .children
-            .iter()
+            .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
         {
             child
-                .as_widget()
+                .as_widget_mut()
                 .operate(child_tree, child_layout, renderer, operation);
         }
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         let layouts: Vec<Layout<'_>> = layout.children().collect();
         let order = tree
             .state
@@ -901,9 +901,9 @@ where
             .clone();
         for &idx in order.iter().rev() {
             if idx < self.children.len() && idx < layouts.len() {
-                let status = self.children[idx].as_widget_mut().on_event(
+                self.children[idx].as_widget_mut().update(
                     &mut tree.children[idx],
-                    event.clone(),
+                    event,
                     layouts[idx],
                     cursor,
                     renderer,
@@ -911,12 +911,11 @@ where
                     shell,
                     viewport,
                 );
-                if status == event::Status::Captured {
-                    return status;
+                if shell.is_event_captured() {
+                    return;
                 }
             }
         }
-        event::Status::Ignored
     }
 
     fn draw(
@@ -998,11 +997,12 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        overlay::from_children(&mut self.children, tree, layout, renderer, translation)
+        overlay::from_children(&mut self.children, tree, layout, renderer, viewport, translation)
     }
 }
 

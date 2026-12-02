@@ -1,6 +1,6 @@
 //! First-class native Iced `.tw(...)` widget ergonomics ([`TwExt`]).
 //!
-//! Styling native Iced 0.13 widgets directly with `.tw(tw!("..."))`, `.tw(IssStyle::new()...)`,
+//! Styling native Iced 0.14 widgets directly with `.tw(tw!("..."))`, `.tw(IssStyle::new()...)`,
 //! or `.tw(vp.tw(tw!("...")))` applies ISS styles **directly** onto the underlying native widget
 //! without redundant wrapper layers whenever possible:
 //!
@@ -38,7 +38,7 @@ use iced::widget::{
     text_input, Button, Checkbox, Column, Container, Row, Scrollable, Space, Stack, Svg, Text,
     TextInput,
 };
-use iced::{event, mouse, ContentFit, Element, Event, Length, Padding, Point, Rectangle, Size, Vector};
+use iced::{mouse, ContentFit, Element, Event, Length, Padding, Point, Rectangle, Size, Vector};
 
 use iss_core::*;
 
@@ -57,7 +57,7 @@ use super::container::{
 };
 use super::text_and_controls::{apply_input_style, InteractiveSnapshot};
 
-/// Extension trait adding direct Tailwind CSS v4 `.tw(...)` styling to native Iced 0.13 widgets
+/// Extension trait adding direct Tailwind CSS v4 `.tw(...)` styling to native Iced 0.14 widgets
 /// and [`Element`]s.
 ///
 /// Accepts compile-time `tw!("...")`, typed [`IssStyle`] builders, responsive `vp.tw(...)`, and
@@ -428,7 +428,7 @@ where
     #[inline] fn size_hint(&self) -> Size<Length> { Size::new(self.width, self.height) }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -441,7 +441,7 @@ where
         // Loose `(0, 0)` min limits prevent fixed-size children (`svg_tw`, `text`) from being
         // stretched up to `w-10 h-10`, while `w-full`/`h-full` children still fill `inner_max`.
         let content_limits = layout::Limits::new(Size::ZERO, limits.shrink(Size::new(pad_h, pad_v)).max());
-        let btn_node = Widget::layout(&self.inner, tree, renderer, &content_limits);
+        let btn_node = Widget::layout(&mut self.inner, tree, renderer, &content_limits);
         let Some(content_node) = btn_node.children().first().cloned() else {
             return layout::Node::new(limits.resolve(self.width, self.height, Size::new(pad_h, pad_v)));
         };
@@ -490,23 +490,23 @@ where
     }
 
     #[inline]
-    fn operate(&self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, op: &mut dyn Operation) {
-        Widget::operate(&self.inner, tree, layout, renderer, op);
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, op: &mut dyn Operation) {
+        Widget::operate(&mut self.inner, tree, layout, renderer, op);
     }
 
     #[inline]
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
-        Widget::on_event(&mut self.inner, tree, event, layout, cursor, renderer, clipboard, shell, viewport)
+    ) {
+        Widget::update(&mut self.inner, tree, event, layout, cursor, renderer, clipboard, shell, viewport);
     }
 
     #[inline]
@@ -539,11 +539,12 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        Widget::overlay(&mut self.inner, tree, layout, renderer, translation)
+        Widget::overlay(&mut self.inner, tree, layout, renderer, viewport, translation)
     }
 }
 

@@ -151,7 +151,8 @@ impl NativeTwState {
                 ),
                 row_tw(
                     [
-                        checkbox("Enable frosted glass", self.checked)
+                        checkbox(self.checked)
+                            .label("Enable frosted glass")
                             .on_toggle(Msg::ToggleNativeCheck)
                             .tw(tw!("accent-violet-500 text-xs text-[#f2f0f7] cursor-pointer")),
                         text(if self.checked { "active" } else { "paused" }).tw(

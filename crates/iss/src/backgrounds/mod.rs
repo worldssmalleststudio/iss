@@ -197,6 +197,7 @@ pub(crate) fn draw_background<Renderer>(
                         radius: corners_to_radius(eff_radius),
                     },
                     shadow,
+                    snap: false,
                 },
                 Background::Color(bg_color.unwrap_or(Color::TRANSPARENT)),
             );
@@ -211,6 +212,7 @@ pub(crate) fn draw_background<Renderer>(
                     radius: corners_to_radius(eff_radius),
                 },
                 shadow,
+                snap: false,
             },
             Background::Color(Color::TRANSPARENT),
         );
@@ -247,6 +249,7 @@ pub(crate) fn draw_background<Renderer>(
                             radius: corners_to_radius(clip_radii),
                         },
                         shadow: Shadow::default(),
+                        snap: false,
                     },
                     Background::Color(color),
                 );
@@ -283,6 +286,7 @@ pub(crate) fn draw_background<Renderer>(
                         radius: corners_to_radius(clip_radii),
                     },
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Gradient(Gradient::Linear(linear)),
             );
@@ -302,16 +306,18 @@ pub(crate) fn draw_background<Renderer>(
     let snapped_y = clip_rect.y.round();
     let snapped_w = (clip_rect.x + clip_rect.width).round() - snapped_x;
     let snapped_h = (clip_rect.y + clip_rect.height).round() - snapped_y;
+    let draw_rect = Rectangle {
+        x: snapped_x,
+        y: snapped_y,
+        width: snapped_w.max(1.0),
+        height: snapped_h.max(1.0),
+    };
     renderer.draw_image(
         adv_image::Image::new(handle)
             .filter_method(adv_image::FilterMethod::Nearest)
             .snap(true),
-        Rectangle {
-            x: snapped_x,
-            y: snapped_y,
-            width: snapped_w.max(1.0),
-            height: snapped_h.max(1.0),
-        },
+        draw_rect,
+        draw_rect,
     );
 }
 

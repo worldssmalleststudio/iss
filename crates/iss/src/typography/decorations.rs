@@ -54,6 +54,7 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
                 },
                 border: Border::default(),
                 shadow: Shadow::default(),
+                snap: false,
             },
             Background::Color(color),
         );
@@ -129,7 +130,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -172,27 +173,18 @@ where
 
         // Native single-paragraph fast mode (100.00% bit-identical to `iced::widget::Text::draw`).
         if let Some(ref para) = state.native_para {
-            let x = match para.horizontal_alignment() {
-                alignment::Horizontal::Left => bounds.x,
-                alignment::Horizontal::Center => bounds.center_x(),
-                alignment::Horizontal::Right => bounds.x + bounds.width,
-            };
-            let y = match para.vertical_alignment() {
-                alignment::Vertical::Top => bounds.y,
-                alignment::Vertical::Center => bounds.center_y(),
-                alignment::Vertical::Bottom => bounds.y + bounds.height,
-            };
+            let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
             if !text_shadows.is_empty() {
                 crate::effects::draw_paragraph_text_shadow(
                     renderer,
                     para,
-                    Point::new(x, y),
+                    anchor,
                     *viewport,
                     base_text_hash,
                     &text_shadows,
                 );
             }
-            renderer.fill_paragraph(para, Point::new(x, y), color, *viewport);
+            renderer.fill_paragraph(para, anchor, color, *viewport);
             return;
         }
 
@@ -228,6 +220,7 @@ where
                                 radius: corners_to_radius(dc.radius),
                             },
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(bg),
                     );
@@ -268,6 +261,7 @@ where
                                     radius: corners_to_radius(rad),
                                 },
                                 shadow: Shadow::default(),
+                                snap: false,
                             },
                             Background::Color(bg),
                         );
@@ -437,16 +431,16 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let Some(ext) = self.build_extended() else {
+        let Some(mut ext) = self.build_extended() else {
             return layout::Node::new(Size::ZERO);
         };
         <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
-            &ext, tree, renderer, limits,
+            &mut ext, tree, renderer, limits,
         )
     }
 
@@ -854,12 +848,12 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        match &self.inner {
+        match &mut self.inner {
             IssTextInner::Fast(t) => {
                 <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
                     t, tree, renderer, limits,

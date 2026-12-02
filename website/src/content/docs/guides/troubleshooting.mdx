@@ -65,7 +65,7 @@ let card = container(col_tw(
 
 Check two things:
 
-1. **Cargo features:** Keep the default `tiny-skia` feature enabled in `Cargo.toml` (`iss = "0.1.0"`). If you set `default-features = false, features = ["wgpu"]`, software blur/mask effects fall back gracefully to solid fills.
+1. **Cargo features:** Keep the default `tiny-skia` feature enabled in `Cargo.toml` (`iss = "0.2"`). If you set `default-features = false, features = ["wgpu"]`, software blur/mask effects fall back gracefully to solid fills.
 2. **Translucent background + `isolate`:** `backdrop-blur-xl` blurs content *behind* the card. Make sure the parent stage has `isolate` (e.g. `stack_tw(..., tw!("isolate ..."))`) and the glass card uses a translucent background like `bg-[#120f1d]/65` instead of an opaque `bg-zinc-900`.
 
 ### `dark:*` or `(--token)` classes do not update at runtime

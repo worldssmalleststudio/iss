@@ -317,14 +317,14 @@ use crate::*;
             (Cursor::Auto, Interaction::None),
             (Cursor::Default, Interaction::Idle),
             (Cursor::Pointer, Interaction::Pointer),
-            (Cursor::Wait, Interaction::Working),
+            (Cursor::Wait, Interaction::Wait),
             (Cursor::Text, Interaction::Text),
             (Cursor::Move, Interaction::Move),
             (Cursor::Help, Interaction::Help),
             (Cursor::NotAllowed, Interaction::NotAllowed),
             (Cursor::None, Interaction::None),
             (Cursor::ContextMenu, Interaction::Pointer),
-            (Cursor::Progress, Interaction::Working),
+            (Cursor::Progress, Interaction::Progress),
             (Cursor::Cell, Interaction::Cell),
             (Cursor::Crosshair, Interaction::Crosshair),
             (Cursor::VerticalText, Interaction::Text),
@@ -388,7 +388,7 @@ use crate::*;
         let _cb: iced::widget::Checkbox<'_, (), iced::Theme, iced::Renderer> =
             checkbox_tw("Enable", true, tw!("accent-sky-500 scheme-dark text-xs text-white"));
         let _sb: Element<'_, (), iced::Theme, iced::Renderer> =
-            scroll_box_tw(Space::new(0, 0), tw!("w-40 h-24 overflow-y-auto scrollbar-thin scrollbar-thumb-sky-500 scroll-p-2"));
+            scroll_box_tw(Space::new(), tw!("w-40 h-24 overflow-y-auto scrollbar-thin scrollbar-thumb-sky-500 scroll-p-2"));
         let _inp: TextInput<'_, (), iced::Theme, iced::Renderer> =
             input_tw("Type", "", tw!("caret-rose-500 field-sizing-content appearance-none"));
     }
@@ -412,10 +412,10 @@ use crate::*;
         let limits = Limits::new(Size::ZERO, Size::new(300.0, 200.0));
 
         // 1. Verify IssBox::mouse_interaction returns exact cursor interaction when hovered
-        let cursor_box: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
-            box_tw(Space::new(0, 0), tw!("w-24 h-12 cursor-grab bg-sky-500"));
+        let mut cursor_box: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
+            box_tw(Space::new(), tw!("w-24 h-12 cursor-grab bg-sky-500"));
         let mut tree = Tree::new(cursor_box.as_widget());
-        let layout_node = cursor_box.as_widget().layout(&mut tree, &renderer, &limits);
+        let layout_node = cursor_box.as_widget_mut().layout(&mut tree, &renderer, &limits);
         let layout = iced::advanced::Layout::new(&layout_node);
 
         let inside = mouse::Cursor::Available(Point::new(20.0, 20.0));
@@ -430,11 +430,11 @@ use crate::*;
         );
 
         // 2. Verify `pointer-events-none` suppresses clicks AND cursor interaction on a child Button
-        let blocked_btn = button_tw(Space::new(80, 32), tw!("w-20 h-8 bg-sky-500")).on_press("blocked");
+        let blocked_btn = button_tw(Space::new().width(80).height(32), tw!("w-20 h-8 bg-sky-500")).on_press("blocked");
         let mut blocked_box: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
             box_tw(blocked_btn, tw!("w-24 h-12 pointer-events-none cursor-pointer"));
         let mut blocked_tree = Tree::new(blocked_box.as_widget());
-        let blocked_node = blocked_box.as_widget().layout(&mut blocked_tree, &renderer, &limits);
+        let blocked_node = blocked_box.as_widget_mut().layout(&mut blocked_tree, &renderer, &limits);
         let blocked_layout = iced::advanced::Layout::new(&blocked_node);
 
         assert_eq!(
@@ -450,40 +450,43 @@ use crate::*;
         );
 
         let mut msgs = Vec::new();
-        let mut shell = Shell::new(&mut msgs);
         let mut clip = NoopClipboard;
         let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-        let s1 = blocked_box.as_widget_mut().on_event(
+        let mut shell1 = Shell::new(&mut msgs);
+        blocked_box.as_widget_mut().update(
             &mut blocked_tree,
-            press.clone(),
+            &press,
             blocked_layout,
             inside,
             &renderer,
             &mut clip,
-            &mut shell,
+            &mut shell1,
             &viewport,
         );
-        let s2 = blocked_box.as_widget_mut().on_event(
+        let s1 = shell1.event_status();
+        let mut shell2 = Shell::new(&mut msgs);
+        blocked_box.as_widget_mut().update(
             &mut blocked_tree,
-            release.clone(),
+            &release,
             blocked_layout,
             inside,
             &renderer,
             &mut clip,
-            &mut shell,
+            &mut shell2,
             &viewport,
         );
+        let s2 = shell2.event_status();
         assert_eq!(s1, event::Status::Ignored);
         assert_eq!(s2, event::Status::Ignored);
         assert!(msgs.is_empty(), "pointer-events-none must suppress button clicks");
 
         // 3. Verify nested `pointer-events-auto` descendant inside `pointer-events-none` opts back IN
         // while a plain sibling button inside the same `pointer-events-none` parent stays suppressed!
-        let sibling_blocked = button_tw(Space::new(60, 32), tw!("w-[60px] h-8 bg-rose-500"))
+        let sibling_blocked = button_tw(Space::new().width(60).height(32), tw!("w-[60px] h-8 bg-rose-500"))
             .on_press("sibling_blocked");
         let child_enabled = box_tw(
-            button_tw(Space::new(60, 32), tw!("w-[60px] h-8 bg-emerald-500"))
+            button_tw(Space::new().width(60).height(32), tw!("w-[60px] h-8 bg-emerald-500"))
                 .on_press("child_enabled"),
             tw!("pointer-events-auto cursor-zoom-in"),
         );
@@ -492,7 +495,7 @@ use crate::*;
             tw!("w-48 h-12 pointer-events-none"),
         );
         let mut layered_tree = Tree::new(layered.as_widget());
-        let layered_node = layered.as_widget().layout(&mut layered_tree, &renderer, &limits);
+        let layered_node = layered.as_widget_mut().layout(&mut layered_tree, &renderer, &limits);
         let layered_layout = iced::advanced::Layout::new(&layered_node);
 
         // Over sibling_blocked (x=20, y=16): still suppressed!
@@ -508,27 +511,32 @@ use crate::*;
             mouse::Interaction::None
         );
         let mut sib_msgs = Vec::new();
-        let mut sib_shell = Shell::new(&mut sib_msgs);
-        layered.as_widget_mut().on_event(
-            &mut layered_tree,
-            press.clone(),
-            layered_layout,
-            over_sibling,
-            &renderer,
-            &mut clip,
-            &mut sib_shell,
-            &viewport,
-        );
-        layered.as_widget_mut().on_event(
-            &mut layered_tree,
-            release.clone(),
-            layered_layout,
-            over_sibling,
-            &renderer,
-            &mut clip,
-            &mut sib_shell,
-            &viewport,
-        );
+        {
+            let mut sib_shell = Shell::new(&mut sib_msgs);
+            layered.as_widget_mut().update(
+                &mut layered_tree,
+                &press,
+                layered_layout,
+                over_sibling,
+                &renderer,
+                &mut clip,
+                &mut sib_shell,
+                &viewport,
+            );
+        }
+        {
+            let mut sib_shell = Shell::new(&mut sib_msgs);
+            layered.as_widget_mut().update(
+                &mut layered_tree,
+                &release,
+                layered_layout,
+                over_sibling,
+                &renderer,
+                &mut clip,
+                &mut sib_shell,
+                &viewport,
+            );
+        }
         assert!(sib_msgs.is_empty(), "plain sibling inside pointer-events-none must stay blocked");
 
         // Over child_enabled (x=90, y=16): opted back in via pointer-events-auto!
@@ -545,39 +553,46 @@ use crate::*;
             "nested pointer-events-auto button must restore interaction"
         );
         let mut ok_msgs = Vec::new();
-        let mut ok_shell = Shell::new(&mut ok_msgs);
-        let st_p = layered.as_widget_mut().on_event(
-            &mut layered_tree,
-            press,
-            layered_layout,
-            over_enabled,
-            &renderer,
-            &mut clip,
-            &mut ok_shell,
-            &viewport,
-        );
-        let st_r = layered.as_widget_mut().on_event(
-            &mut layered_tree,
-            release,
-            layered_layout,
-            over_enabled,
-            &renderer,
-            &mut clip,
-            &mut ok_shell,
-            &viewport,
-        );
+        let st_p = {
+            let mut ok_shell = Shell::new(&mut ok_msgs);
+            layered.as_widget_mut().update(
+                &mut layered_tree,
+                &press,
+                layered_layout,
+                over_enabled,
+                &renderer,
+                &mut clip,
+                &mut ok_shell,
+                &viewport,
+            );
+            ok_shell.event_status()
+        };
+        let st_r = {
+            let mut ok_shell = Shell::new(&mut ok_msgs);
+            layered.as_widget_mut().update(
+                &mut layered_tree,
+                &release,
+                layered_layout,
+                over_enabled,
+                &renderer,
+                &mut clip,
+                &mut ok_shell,
+                &viewport,
+            );
+            ok_shell.event_status()
+        };
         assert_eq!(st_p, event::Status::Captured);
         assert_eq!(st_r, event::Status::Captured);
         assert_eq!(ok_msgs, vec!["child_enabled"]);
 
         // 4. Verify nested `pointer-events-auto` wrapping non-button widget returns its own `cursor-zoom-in`
-        let zoom_child: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
+        let mut zoom_child: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
             box_tw(
-                box_tw(Space::new(60, 32), tw!("w-[60px] h-8 pointer-events-auto cursor-zoom-in")),
+                box_tw(Space::new().width(60).height(32), tw!("w-[60px] h-8 pointer-events-auto cursor-zoom-in")),
                 tw!("w-32 h-12 pointer-events-none"),
             );
         let mut z_tree = Tree::new(zoom_child.as_widget());
-        let z_node = zoom_child.as_widget().layout(&mut z_tree, &renderer, &limits);
+        let z_node = zoom_child.as_widget_mut().layout(&mut z_tree, &renderer, &limits);
         let z_layout = iced::advanced::Layout::new(&z_node);
         assert_eq!(
             zoom_child.as_widget().mouse_interaction(
@@ -592,10 +607,10 @@ use crate::*;
 
         // 5. M14.opt: `hover:cursor-pointer` WITHOUT a base `cursor-*` must still route
         // through `IssBox` and return `Interaction::Pointer` on hover!
-        let hover_only: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
-            box_tw(Space::new(80, 32), tw!("w-20 h-8 hover:cursor-pointer"));
+        let mut hover_only: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
+            box_tw(Space::new().width(80).height(32), tw!("w-20 h-8 hover:cursor-pointer"));
         let mut h_tree = Tree::new(hover_only.as_widget());
-        let h_node = hover_only.as_widget().layout(&mut h_tree, &renderer, &limits);
+        let h_node = hover_only.as_widget_mut().layout(&mut h_tree, &renderer, &limits);
         let h_layout = iced::advanced::Layout::new(&h_node);
         assert_eq!(
             hover_only.as_widget().mouse_interaction(
@@ -622,7 +637,7 @@ use crate::*;
         // 6. M14.opt: 3-level nesting `pointer-events-none` -> `pointer-events-auto` -> `pointer-events-none`
         // must re-suppress the innermost child while keeping the middle level interactive.
         let inner_suppressed = box_tw(
-            button_tw(Space::new(40, 24), tw!("w-10 h-6 bg-rose-500")).on_press("inner_blocked"),
+            button_tw(Space::new().width(40).height(24), tw!("w-10 h-6 bg-rose-500")).on_press("inner_blocked"),
             tw!("pointer-events-none cursor-grab"),
         );
         let middle_enabled = box_tw(
@@ -632,7 +647,7 @@ use crate::*;
         let mut tri_nested: Element<'_, &'static str, iced::Theme, iced_tiny_skia::Renderer> =
             box_tw(middle_enabled, tw!("w-32 h-16 pointer-events-none"));
         let mut tri_tree = Tree::new(tri_nested.as_widget());
-        let tri_node = tri_nested.as_widget().layout(&mut tri_tree, &renderer, &limits);
+        let tri_node = tri_nested.as_widget_mut().layout(&mut tri_tree, &renderer, &limits);
         let tri_layout = iced::advanced::Layout::new(&tri_node);
 
         // Over inner_suppressed (x=10, y=10): innermost button is blocked, middle's ZoomOut applies
@@ -649,29 +664,34 @@ use crate::*;
             "inner pointer-events-none must suppress its button and fall through to middle pointer-events-auto cursor"
         );
         let mut tri_msgs = Vec::new();
-        let mut tri_shell = Shell::new(&mut tri_msgs);
         let p_ev = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         let r_ev = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-        tri_nested.as_widget_mut().on_event(
-            &mut tri_tree,
-            p_ev,
-            tri_layout,
-            over_inner,
-            &renderer,
-            &mut clip,
-            &mut tri_shell,
-            &viewport,
-        );
-        tri_nested.as_widget_mut().on_event(
-            &mut tri_tree,
-            r_ev,
-            tri_layout,
-            over_inner,
-            &renderer,
-            &mut clip,
-            &mut tri_shell,
-            &viewport,
-        );
+        {
+            let mut tri_shell = Shell::new(&mut tri_msgs);
+            tri_nested.as_widget_mut().update(
+                &mut tri_tree,
+                &p_ev,
+                tri_layout,
+                over_inner,
+                &renderer,
+                &mut clip,
+                &mut tri_shell,
+                &viewport,
+            );
+        }
+        {
+            let mut tri_shell = Shell::new(&mut tri_msgs);
+            tri_nested.as_widget_mut().update(
+                &mut tri_tree,
+                &r_ev,
+                tri_layout,
+                over_inner,
+                &renderer,
+                &mut clip,
+                &mut tri_shell,
+                &viewport,
+            );
+        }
         assert!(
             tri_msgs.is_empty(),
             "innermost pointer-events-none inside pointer-events-auto must block button presses"

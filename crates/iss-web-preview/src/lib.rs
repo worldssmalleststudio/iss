@@ -1,6 +1,6 @@
-//! Real live Rust Iced 0.13 + ISS WebAssembly interactive preview runtime.
+//! Real live Rust Iced 0.14 + ISS WebAssembly interactive preview runtime.
 //!
-//! Drives Iced widgets (`Tree`, `Layout`, `Widget::on_event/mouse_interaction/draw`) and
+//! Drives Iced widgets (`Tree`, `Layout`, `Widget::update/mouse_interaction/draw`) and
 //! `iced_tiny_skia::Renderer` directly into a persistent offscreen `tiny_skia::Pixmap`,
 //! exposing a zero-copy RGBA8 buffer pointer for blitting onto an HTML5 2D `<canvas>`.
 //! Zero `winit` / `wgpu` overhead, zero scroll hijacking, zero per-frame 1.5 MB copies,
@@ -27,7 +27,7 @@ use crate::demos::{DemoState, Msg};
 
 static FAMILIES_SET: AtomicBool = AtomicBool::new(false);
 
-/// Minimal no-op clipboard implementation for headless `Widget::on_event`.
+/// Minimal no-op clipboard implementation for headless `Widget::update`.
 struct NoopClipboard;
 
 impl Clipboard for NoopClipboard {
@@ -57,16 +57,24 @@ pub fn load_font(bytes: &[u8]) {
 pub fn interaction_to_css(interaction: Interaction) -> &'static str {
     match interaction {
         Interaction::None | Interaction::Idle => "default",
+        Interaction::Hidden => "none",
+        Interaction::ContextMenu => "context-menu",
         Interaction::Pointer => "pointer",
         Interaction::Grab => "grab",
         Interaction::Grabbing => "grabbing",
         Interaction::Text => "text",
         Interaction::Crosshair => "crosshair",
-        Interaction::Working => "progress",
+        Interaction::Progress => "progress",
+        Interaction::Wait => "wait",
+        Interaction::Alias => "alias",
+        Interaction::NoDrop => "no-drop",
         Interaction::ResizingHorizontally => "ew-resize",
         Interaction::ResizingVertically => "ns-resize",
         Interaction::ResizingDiagonallyUp => "nesw-resize",
         Interaction::ResizingDiagonallyDown => "nwse-resize",
+        Interaction::ResizingColumn => "col-resize",
+        Interaction::ResizingRow => "row-resize",
+        Interaction::AllScroll => "all-scroll",
         Interaction::NotAllowed => "not-allowed",
         Interaction::ZoomIn => "zoom-in",
         Interaction::ZoomOut => "zoom-out",
@@ -187,7 +195,7 @@ impl PreviewApp {
         let demo = DemoState::from_id(demo_id)
             .ok_or_else(|| JsValue::from_str(&format!("unknown ISS preview demo: {demo_id}")))?;
         self.demo = demo;
-        self.renderer.clear();
+        self.renderer.reset(Rectangle::INFINITE);
         self.tree = None;
         self.prev_layers.clear();
         self.prev_paragraphs.clear();
@@ -393,6 +401,7 @@ impl PreviewApp {
                 location: keyboard::Location::Standard,
                 modifiers: mods,
                 text: typed,
+                repeat: false,
             }),
             true,
         );
@@ -421,7 +430,7 @@ impl PreviewApp {
         let vp_rect = Rectangle::with_size(log_size);
         let limits = Limits::new(Size::ZERO, log_size);
 
-        let elem = self.demo.view();
+        let mut elem = self.demo.view();
         let mut tree = match self.tree.take() {
             Some(mut t) => {
                 t.diff(&elem);
@@ -429,7 +438,7 @@ impl PreviewApp {
             }
             None => Tree::new(&elem),
         };
-        let node = elem.as_widget().layout(&mut tree, &self.renderer, &limits);
+        let node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
         let layout = Layout::new(&node);
 
         let hit_hash = hash_hit_layout(layout, self.cursor);
@@ -452,9 +461,27 @@ impl PreviewApp {
         }
         self.last_hit_hash = hit_hash;
 
-        // CRITICAL: Always clear the tiny-skia layer stack before `Widget::draw` so primitives,
+        // Iced 0.14 native controls (`Button`, `Checkbox`, `TextInput`, `Scrollable`) compute
+        // their active/hovered/pressed/focused status on `Window::RedrawRequested` before `draw`.
+        let mut redraw_msgs = Vec::new();
+        let mut redraw_shell = Shell::new(&mut redraw_msgs);
+        let mut clipboard = NoopClipboard;
+        elem.as_widget_mut().update(
+            &mut tree,
+            &Event::Window(iced::window::Event::RedrawRequested(
+                iced::time::Instant::now(),
+            )),
+            layout,
+            self.cursor,
+            &self.renderer,
+            &mut clipboard,
+            &mut redraw_shell,
+            &vp_rect,
+        );
+
+        // CRITICAL: Always reset the tiny-skia layer stack before `Widget::draw` so primitives,
         // semi-transparent surfaces, and raster blur images never accumulate across frames.
-        self.renderer.clear();
+        self.renderer.reset(vp_rect);
 
         let dpr = self.dpr;
         iss::with_render_scale(dpr, || {
@@ -545,7 +572,6 @@ impl PreviewApp {
             &viewport,
             &[damage_logical],
             bg,
-            &[] as &[&str],
         );
 
         // Un-premultiply ONLY the damaged physical sub-rectangle from tiny-skia BGRA into straight
@@ -639,7 +665,7 @@ impl PreviewApp {
     fn viewport(&self) -> Viewport {
         Viewport::with_physical_size(
             Size::new(self.phys_width, self.phys_height),
-            f64::from(self.dpr),
+            self.dpr,
         )
     }
 
@@ -658,19 +684,20 @@ impl PreviewApp {
             }
             None => Tree::new(&elem),
         };
-        let node = elem.as_widget().layout(&mut tree, &self.renderer, &limits);
-        let status = {
+        let node = elem.as_widget_mut().layout(&mut tree, &self.renderer, &limits);
+        let captured = {
             let mut shell = Shell::new(&mut messages);
-            elem.as_widget_mut().on_event(
+            elem.as_widget_mut().update(
                 &mut tree,
-                event,
+                &event,
                 Layout::new(&node),
                 self.cursor,
                 &self.renderer,
                 &mut clipboard,
                 &mut shell,
                 &vp_rect,
-            )
+            );
+            shell.is_event_captured()
         };
         self.tree = Some(tree);
         drop(elem);
@@ -680,7 +707,6 @@ impl PreviewApp {
             self.demo.update(msg);
         }
 
-        let captured = matches!(status, iced::event::Status::Captured);
         self.dirty = true;
         if had_messages || (force_if_captured && captured) {
             self.force_repaint = true;

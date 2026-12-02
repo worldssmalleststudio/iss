@@ -69,15 +69,15 @@ mod layout_tests {
             .iter()
             .map(|(cls, _)| {
                 let st = iss_core::parse_classes(cls).expect("valid child classes");
-                box_tw(Space::new(0.0, 0.0), st)
+                box_tw(Space::new(), st)
             })
             .collect();
 
-        let elem: TestElem = columns_tw(children, style);
+        let mut elem: TestElem = columns_tw(children, style);
         let mut tree = Tree::new(&elem);
         let renderer = test_renderer();
         let limits = Limits::new(Size::ZERO, Size::new(container_width, 1000.0));
-        let root = elem.as_widget().layout(&mut tree, &renderer, &limits);
+        let root = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
 
         let (cols_node, ox, oy) = find_columns_node(&root, 0.0, 0.0, item_specs.len())
             .expect("find IssColumns node with expected children");
@@ -212,16 +212,16 @@ mod layout_tests {
     #[test]
     fn columns_tw_macro_and_typed_layout_match() {
         let children: Vec<TestElem> = vec![
-            box_tw(Space::new(0.0, 0.0), tw!("w-full h-10 mb-1.5 bg-violet-600")),
-            box_tw(Space::new(0.0, 0.0), tw!("w-full h-8 mb-1.5 bg-purple-500")),
-            box_tw(Space::new(0.0, 0.0), tw!("w-full h-9 mb-1.5 bg-violet-400")),
-            box_tw(Space::new(0.0, 0.0), tw!("w-full h-6 bg-pink-400")),
+            box_tw(Space::new(), tw!("w-full h-10 mb-1.5 bg-violet-600")),
+            box_tw(Space::new(), tw!("w-full h-8 mb-1.5 bg-purple-500")),
+            box_tw(Space::new(), tw!("w-full h-9 mb-1.5 bg-violet-400")),
+            box_tw(Space::new(), tw!("w-full h-6 bg-pink-400")),
         ];
-        let elem: TestElem = columns_tw(children, tw!("w-full columns-2 gap-1.5"));
+        let mut elem: TestElem = columns_tw(children, tw!("w-full columns-2 gap-1.5"));
         let mut tree = Tree::new(&elem);
         let renderer = test_renderer();
         let root = elem
-            .as_widget()
+            .as_widget_mut()
             .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, Size::new(200.0, 500.0)));
         assert!(root.size().height >= 70.0 && root.size().height <= 90.0);
     }

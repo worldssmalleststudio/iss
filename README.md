@@ -4,9 +4,25 @@
 
 # ISS (Iced Style Sheet)
 
-ISS is a styling library for Iced 0.13 that brings Tailwind CSS v4 utility classes and typed Rust builders over one shared style IR. The `tw!()` macro parses and validates class strings at compile time, so typos fail during compilation instead of at runtime. The workspace contains no `unsafe` code.
+ISS is a styling library for Iced 0.14 that brings Tailwind CSS v4 utility classes and typed Rust builders over one shared style IR. The `tw!()` macro parses and validates class strings at compile time, so typos fail during compilation instead of at runtime. The workspace contains no `unsafe` code.
 
 Documentation: [iss.worldssmalleststudio.com](https://iss.worldssmalleststudio.com/) | Repository: [github.com/worldssmalleststudio/iss](https://github.com/worldssmalleststudio/iss)
+
+## Installation
+
+`iss 0.2` targets **Iced 0.14**:
+
+```bash
+cargo add iced iss
+```
+
+```toml
+[dependencies]
+iced = "0.14"
+iss = "0.2"
+```
+
+Need Iced 0.13? Use `iss = "0.1"` (`v0.1.0` remains on crates.io for Iced 0.13).
 
 ## Quick start
 
@@ -130,7 +146,7 @@ Because the `tw!()` macro and typed builders share one `StyleOp` schema, you can
 
 ## Workspace crates
 
-- `crates/iss`: Iced 0.13 integration (`wgpu` and `tiny-skia`), `TwExt::tw`, scoped providers (`theme_provider`, `dark_scope`, `light_scope`, `dir_rtl`), widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`, `table_tw`, `svg_tw`), `theme!()`, and the `iss::typed` / `iss::short` preludes.
+- `crates/iss`: Iced 0.14 integration (`wgpu` and `tiny-skia`), `TwExt::tw`, scoped providers (`theme_provider`, `dark_scope`, `light_scope`, `dir_rtl`), widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`, `table_tw`, `svg_tw`), `theme!()`, and the `iss::typed` / `iss::short` preludes.
 - `crates/iss-core`: Zero-dependency style IR, `IssTheme` token registry, Tailwind CSS v4 parser, typed builders, color palette, and inline/rule CSS emitter.
 - `crates/iss-macros`: Zero-dependency `tw!()` proc-macro with compile-time validation and typo suggestions.
 - `crates/iss-parity`: Offscreen HTML (headless Chromium) vs Iced (`iced_tiny_skia`) pixel comparison harness (`publish = false`).
@@ -143,7 +159,7 @@ To build with `wgpu` only (omitting the `tiny-skia` raster stack):
 
 ```toml
 [dependencies]
-iss = { version = "0.1.0", default-features = false, features = ["wgpu"] }
+iss = { version = "0.2", default-features = false, features = ["wgpu"] }
 ```
 
 ## Benchmarks and parity

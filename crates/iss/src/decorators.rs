@@ -11,7 +11,7 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::border::Radius;
-use iced::{event, mouse, Element, Event, Length, Padding, Point, Rectangle, Size, Vector};
+use iced::{mouse, Element, Event, Length, Padding, Point, Rectangle, Size, Vector};
 
 use crate::iss_box::IssItemMeta;
 
@@ -262,32 +262,32 @@ where
     fn diff(&self, tree: &mut Tree) { self.content.as_widget().diff(tree); }
     fn size(&self) -> Size<Length> { self.content.as_widget().size() }
 
-    fn layout(&self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget().layout(tree, renderer, limits)
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        self.content.as_widget_mut().layout(tree, renderer, limits)
     }
 
-    fn operate(&self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget().operate(tree, layout, renderer, operation);
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        self.content.as_widget_mut().operate(tree, layout, renderer, operation);
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         let clip_bounds = layout
             .bounds()
             .intersection(viewport)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
-        self.content.as_widget_mut().on_event(
+        self.content.as_widget_mut().update(
             tree, event, layout, cursor, renderer, clipboard, shell, &clip_bounds,
-        )
+        );
     }
 
     fn draw(
@@ -335,11 +335,12 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(tree, layout, renderer, translation)
+        self.content.as_widget_mut().overlay(tree, layout, renderer, viewport, translation)
     }
 }
 
@@ -378,28 +379,28 @@ where
     fn diff(&self, tree: &mut Tree) { self.content.as_widget().diff(tree); }
     fn size(&self) -> Size<Length> { self.content.as_widget().size() }
 
-    fn layout(&self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget().layout(tree, renderer, limits)
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        self.content.as_widget_mut().layout(tree, renderer, limits)
     }
 
-    fn operate(&self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget().operate(tree, layout, renderer, operation);
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        self.content.as_widget_mut().operate(tree, layout, renderer, operation);
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
-        self.content.as_widget_mut().on_event(
+    ) {
+        self.content.as_widget_mut().update(
             tree, event, layout, cursor, renderer, clipboard, shell, viewport,
-        )
+        );
     }
 
     fn draw(
@@ -430,11 +431,12 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(tree, layout, renderer, translation)
+        self.content.as_widget_mut().overlay(tree, layout, renderer, viewport, translation)
     }
 }
 
@@ -495,9 +497,9 @@ where
         s
     }
 
-    fn layout(&self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
         let loose = limits.loose();
-        let mut child_node = self.content.as_widget().layout(tree, renderer, &loose);
+        let mut child_node = self.content.as_widget_mut().layout(tree, renderer, &loose);
         let child_size = child_node.size();
 
         let width = if self.align_x.is_some() && self.fill_x && limits.max().width.is_finite() {
@@ -526,24 +528,24 @@ where
         layout::Node::with_children(Size::new(width, height), vec![child_node])
     }
 
-    fn operate(&self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget().operate(tree, layout.children().next().unwrap(), renderer, operation);
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        self.content.as_widget_mut().operate(tree, layout.children().next().unwrap(), renderer, operation);
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
-        self.content.as_widget_mut().on_event(
+    ) {
+        self.content.as_widget_mut().update(
             tree, event, layout.children().next().unwrap(), cursor, renderer, clipboard, shell, viewport,
-        )
+        );
     }
 
     fn draw(
@@ -577,12 +579,13 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         self.content.as_widget_mut().overlay(
-            tree, layout.children().next().unwrap(), renderer, translation,
+            tree, layout.children().next().unwrap(), renderer, viewport, translation,
         )
     }
 }
@@ -673,7 +676,7 @@ where
 
     fn size(&self) -> Size<Length> { Size::new(self.width, self.height) }
 
-    fn layout(&self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
         let pad_h = self.base_padding.left + self.base_padding.right;
         let pad_v = self.base_padding.top + self.base_padding.bottom;
         let base_limits = limits.loose().shrink(Size::new(pad_h, pad_v));
@@ -682,13 +685,13 @@ where
         let mut intrinsic_w: f32 = 0.0;
         let mut intrinsic_h: f32 = 0.0;
 
-        for (i, child) in self.children.iter().enumerate() {
+        for (i, child) in self.children.iter_mut().enumerate() {
             let is_out_of_flow = Self::child_pos_info(&tree.children[i])
                 .map(|st| !st.is_relative)
                 .unwrap_or(false);
             if !is_out_of_flow {
                 let node = child
-                    .as_widget()
+                    .as_widget_mut()
                     .layout(&mut tree.children[i], renderer, &base_limits)
                     .move_to(Point::new(self.base_padding.left, self.base_padding.top));
                 intrinsic_w = intrinsic_w.max(node.size().width + pad_h);
@@ -704,10 +707,10 @@ where
         );
 
         let overlay_limits = layout::Limits::new(stack_size, stack_size);
-        for (i, child) in self.children.iter().enumerate() {
+        for (i, child) in self.children.iter_mut().enumerate() {
             if nodes[i].is_none() {
                 let node = child
-                    .as_widget()
+                    .as_widget_mut()
                     .layout(&mut tree.children[i], renderer, &overlay_limits);
                 nodes[i] = Some(node);
             }
@@ -719,34 +722,34 @@ where
         )
     }
 
-    fn operate(&self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
         for ((child, child_tree), child_layout) in self
             .children
-            .iter()
+            .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
         {
-            child.as_widget().operate(child_tree, child_layout, renderer, operation);
+            child.as_widget_mut().operate(child_tree, child_layout, renderer, operation);
         }
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         let layouts: Vec<Layout<'_>> = layout.children().collect();
         let order = self.z_sorted_indices(tree);
         for i in order.into_iter().rev() {
-            let status = self.children[i].as_widget_mut().on_event(
+            self.children[i].as_widget_mut().update(
                 &mut tree.children[i],
-                event.clone(),
+                event,
                 layouts[i],
                 cursor,
                 renderer,
@@ -754,11 +757,10 @@ where
                 shell,
                 viewport,
             );
-            if status == event::Status::Captured {
-                return status;
+            if shell.is_event_captured() {
+                return;
             }
         }
-        event::Status::Ignored
     }
 
     fn draw(
@@ -904,11 +906,12 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        overlay::from_children(&mut self.children, tree, layout, renderer, translation)
+        overlay::from_children(&mut self.children, tree, layout, renderer, viewport, translation)
     }
 }
 

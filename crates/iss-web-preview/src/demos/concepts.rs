@@ -185,7 +185,7 @@ impl ThemeVarsDemo {
                 row_tw(
                     [
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             tw!("w-10 h-10 rounded-(--radius-card) bg-(--color-brand) shadow-md border border-white/15"),
                         ),
                         col_tw(

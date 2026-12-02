@@ -13,7 +13,7 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::{
-    event, mouse, Element, Event, Length, Point, Rectangle, Size, Vector,
+    mouse, Element, Event, Length, Point, Rectangle, Size, Vector,
 };
 
 use iss_core::{Clear, Float, ObjectFit, ObjectPosition, OverscrollBehavior, Visibility};
@@ -62,7 +62,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         _tree: &mut Tree,
         _renderer: &Renderer,
         _limits: &layout::Limits,
@@ -146,7 +146,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -154,13 +154,13 @@ where
         match self.visibility {
             Visibility::Collapse => layout::Node::new(Size::ZERO),
             Visibility::Visible | Visibility::Hidden => {
-                self.content.as_widget().layout(tree, renderer, limits)
+                self.content.as_widget_mut().layout(tree, renderer, limits)
             }
         }
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -168,28 +168,26 @@ where
     ) {
         if self.visibility == Visibility::Visible {
             self.content
-                .as_widget()
+                .as_widget_mut()
                 .operate(tree, layout, renderer, operation);
         }
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         if self.visibility == Visibility::Visible {
-            self.content.as_widget_mut().on_event(
+            self.content.as_widget_mut().update(
                 tree, event, layout, cursor, renderer, clipboard, shell, viewport,
-            )
-        } else {
-            event::Status::Ignored
+            );
         }
     }
 
@@ -230,14 +228,15 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         if self.visibility == Visibility::Visible {
             self.content
                 .as_widget_mut()
-                .overlay(tree, layout, renderer, translation)
+                .overlay(tree, layout, renderer, viewport, translation)
         } else {
             None
         }
@@ -312,46 +311,46 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        self.content.as_widget().layout(tree, renderer, limits)
+        self.content.as_widget_mut().layout(tree, renderer, limits)
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
         self.content
-            .as_widget()
+            .as_widget_mut()
             .operate(tree, layout, renderer, operation);
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
-        let wheel_delta = match &event {
+    ) {
+        let wheel_delta = match event {
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => Some(*delta),
             _ => None,
         };
-        let status = self.content.as_widget_mut().on_event(
+        self.content.as_widget_mut().update(
             tree, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
-        if status == event::Status::Captured {
-            return status;
+        if shell.is_event_captured() {
+            return;
         }
         if let Some(delta) = wheel_delta {
             if cursor.is_over(layout.bounds()) {
@@ -363,11 +362,10 @@ where
                 if (dx.abs() > 0.0 && Self::blocks_chaining(self.overscroll_x))
                     || (dy.abs() > 0.0 && Self::blocks_chaining(self.overscroll_y))
                 {
-                    return event::Status::Captured;
+                    shell.capture_event();
                 }
             }
         }
-        event::Status::Ignored
     }
 
     fn draw(
@@ -401,13 +399,14 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         self.content
             .as_widget_mut()
-            .overlay(tree, layout, renderer, translation)
+            .overlay(tree, layout, renderer, viewport, translation)
     }
 }
 
@@ -568,7 +567,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -585,7 +584,7 @@ where
         let mut cursor_y: f32 = 0.0;
         let mut float_top_floor: f32 = 0.0;
 
-        for (i, child) in self.children.iter().enumerate() {
+        for (i, child) in self.children.iter_mut().enumerate() {
             let meta = find_float_meta(&tree.children[i]);
             let cleared_y = apply_clear_y(meta.clear, cursor_y, &left_floats, &right_floats);
 
@@ -593,7 +592,7 @@ where
                 Some(Float::Left | Float::Start) => {
                     let loose = layout::Limits::new(Size::ZERO, Size::new(container_w, f32::INFINITY));
                     let node = child
-                        .as_widget()
+                        .as_widget_mut()
                         .layout(&mut tree.children[i], renderer, &loose);
                     let sz = node.size();
                     let mut y = cleared_y.max(float_top_floor);
@@ -621,7 +620,7 @@ where
                 Some(Float::Right | Float::End) => {
                     let loose = layout::Limits::new(Size::ZERO, Size::new(container_w, f32::INFINITY));
                     let node = child
-                        .as_widget()
+                        .as_widget_mut()
                         .layout(&mut tree.children[i], renderer, &loose);
                     let sz = node.size();
                     let mut y = cleared_y.max(float_top_floor);
@@ -658,7 +657,7 @@ where
                             Size::new(min_w, 0.0),
                             Size::new(avail_w, f32::INFINITY),
                         );
-                        let node = child.as_widget().layout(
+                        let node = child.as_widget_mut().layout(
                             &mut tree.children[i],
                             renderer,
                             &child_limits,
@@ -691,7 +690,7 @@ where
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -699,36 +698,36 @@ where
     ) {
         for ((child, child_tree), child_layout) in self
             .children
-            .iter()
+            .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
         {
             child
-                .as_widget()
+                .as_widget_mut()
                 .operate(child_tree, child_layout, renderer, operation);
         }
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         for ((child, child_tree), child_layout) in self
             .children
             .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
         {
-            let status = child.as_widget_mut().on_event(
+            child.as_widget_mut().update(
                 child_tree,
-                event.clone(),
+                event,
                 child_layout,
                 cursor,
                 renderer,
@@ -736,11 +735,10 @@ where
                 shell,
                 viewport,
             );
-            if status == event::Status::Captured {
-                return status;
+            if shell.is_event_captured() {
+                return;
             }
         }
-        event::Status::Ignored
     }
 
     fn draw(
@@ -808,11 +806,12 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        overlay::from_children(&mut self.children, tree, layout, renderer, translation)
+        overlay::from_children(&mut self.children, tree, layout, renderer, viewport, translation)
     }
 }
 
@@ -909,12 +908,12 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         _tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let natural = renderer.measure_image(&self.handle);
+        let natural = renderer.measure_image(&self.handle).unwrap_or(Size::new(0, 0));
         let intrinsic = Size::new(natural.width as f32, natural.height as f32);
         let resolved = limits.resolve(self.width, self.height, intrinsic);
         layout::Node::new(resolved)
@@ -934,7 +933,9 @@ where
         if bounds.width <= 0.0 || bounds.height <= 0.0 {
             return;
         }
-        let natural = renderer.measure_image(&self.handle);
+        let Some(natural) = renderer.measure_image(&self.handle) else {
+            return;
+        };
         if natural.width == 0 || natural.height == 0 {
             return;
         }
@@ -954,7 +955,7 @@ where
 
         if let Some(clip) = bounds.intersection(viewport) {
             renderer.with_layer(clip, |renderer| {
-                renderer.draw_image(img, draw_rect);
+                renderer.draw_image(img, draw_rect, clip);
             });
         }
     }

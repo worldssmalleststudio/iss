@@ -38,8 +38,8 @@ pub(super) fn measure_str_plain<P: Paragraph<Font = Font>>(
         size: Pixels(size),
         line_height,
         font,
-        horizontal_alignment: alignment::Horizontal::Left,
-        vertical_alignment: alignment::Vertical::Top,
+        align_x: adv_text::Alignment::Left,
+        align_y: alignment::Vertical::Top,
         shaping: adv_text::Shaping::Advanced,
         wrapping: adv_text::Wrapping::None,
     });

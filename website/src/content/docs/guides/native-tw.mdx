@@ -112,8 +112,8 @@ let toolbar = row_tw(
 // Wrapping tag bar
 let tags = flex_tw(
     [
-        container(text("v0.1.0").tw(tw!("text-xs text-violet-200"))).tw(tw!("px-2.5 py-1 bg-violet-500/20 rounded-full")),
-        container(text("iced 0.13").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
+        container(text("v0.2.0").tw(tw!("text-xs text-violet-200"))).tw(tw!("px-2.5 py-1 bg-violet-500/20 rounded-full")),
+        container(text("iced 0.14").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
         container(text("tailwind v4").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
     ],
     tw!("flex-row flex-wrap gap-2"),
@@ -146,9 +146,9 @@ let toolbar = row_tw(
 
 let tags = flex_tw(
     [
-        container(text("v0.1.0").tw(IssStyle::new().text_xs().text_color(palette::VIOLET_200)))
+        container(text("v0.2.0").tw(IssStyle::new().text_xs().text_color(palette::VIOLET_200)))
             .tw(IssStyle::new().px(2.5).py(1).bg(palette::VIOLET_500.alpha(0.2)).rounded_full()),
-        container(text("iced 0.13").tw(IssStyle::new().text_xs().text_color(palette::ZINC_200)))
+        container(text("iced 0.14").tw(IssStyle::new().text_xs().text_color(palette::ZINC_200)))
             .tw(IssStyle::new().px(2.5).py(1).bg(palette::ZINC_800).rounded_full()),
     ],
     IssStyle::new().flex_row().flex_wrap().gap(2),

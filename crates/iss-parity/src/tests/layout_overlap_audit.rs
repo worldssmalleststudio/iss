@@ -60,13 +60,13 @@ fn collect_sibling_overlaps(
 fn layout_spec(spec: &PreviewSpec) -> Node {
     ensure_pinned_fonts_loaded();
     let renderer = iced_tiny_skia::Renderer::new(Font::with_name("Inter"), Pixels(16.0));
-    let elem = spec.root.to_iced_with(spec.width as f32, spec.is_dark);
+    let mut elem = spec.root.to_iced_with(spec.width as f32, spec.is_dark);
     let mut tree = Tree::new(&elem);
     let limits = Limits::new(
         Size::ZERO,
         Size::new(spec.width as f32, spec.height as f32),
     );
-    elem.as_widget().layout(&mut tree, &renderer, &limits)
+    elem.as_widget_mut().layout(&mut tree, &renderer, &limits)
 }
 
 #[test]

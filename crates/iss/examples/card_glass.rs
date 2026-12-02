@@ -11,7 +11,8 @@ use iss::{
 };
 
 fn main() -> iced::Result {
-    iced::application("ISS Glass Card", App::update, App::view)
+    iced::application(App::default, App::update, App::view)
+        .title("ISS Glass Card")
         .window_size((600.0, 380.0))
         .run()
 }

@@ -142,7 +142,7 @@ where
     }
 
     fn layout_surface(
-        &self,
+        &mut self,
         child_tree: &mut Tree,
         renderer: &Renderer,
         box_limits: &layout::Limits,
@@ -318,7 +318,7 @@ where
     }
 
     fn layout_surface_inner(
-        &self,
+        &mut self,
         child_tree: &mut Tree,
         renderer: &Renderer,
         sized_limits: &layout::Limits,
@@ -341,7 +341,7 @@ where
             let inner_limits = limits.shrink(Size::new(pad_h, pad_v));
             let content_node = self
                 .content
-                .as_widget()
+                .as_widget_mut()
                 .layout(child_tree, renderer, &inner_limits)
                 .move_to(Point::new(b_pad.left, b_pad.top));
             let intrinsic = Size::new(
@@ -401,7 +401,7 @@ where
             let content_limits = ctr_limits.loose().shrink(Size::new(u_h, u_v));
             let mut content_node =
                 self.content
-                    .as_widget()
+                    .as_widget_mut()
                     .layout(child_tree, renderer, &content_limits);
             let csize = content_node.size();
             let padded_size = ctr_limits.resolve(
@@ -480,7 +480,7 @@ where
                 Size::new(inner_max_w, inner_max_h),
             );
             let loose = align_limits.loose();
-            let mut content_node = self.content.as_widget().layout(child_tree, renderer, &loose);
+            let mut content_node = self.content.as_widget_mut().layout(child_tree, renderer, &loose);
             let csize = content_node.size();
             let aligned_w = if self.cfg.align_x.is_some()
                 && !matches!(self.cfg.width, Length::Shrink)
@@ -551,7 +551,7 @@ where
         );
         let content_node = self
             .content
-            .as_widget()
+            .as_widget_mut()
             .layout(child_tree, renderer, &inner_limits)
             .move_to(Point::new(total_pad.left, total_pad.top));
         let intrinsic = Size::new(
@@ -563,7 +563,7 @@ where
     }
 
     pub(super) fn layout_with_margin(
-        &self,
+        &mut self,
         child_tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,

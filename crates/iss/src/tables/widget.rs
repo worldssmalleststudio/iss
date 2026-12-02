@@ -9,7 +9,7 @@ use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::border::Border;
 use iced::widget::image as widget_image;
-use iced::{event, mouse, Background, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector};
+use iced::{mouse, Background, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector};
 
 use iss_core::{BorderCollapse, BorderStyle, CaptionSide, IssLength, TableLayout, TextAlign, VerticalAlign};
 
@@ -75,7 +75,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -181,8 +181,8 @@ where
                 st.scratch_explicit.clear();
                 st.scratch_explicit.resize(num_cols, None);
                 let mut idx = base_idx;
-                for row in &self.rows {
-                    for (c, cell) in row.cells.iter().enumerate() {
+                for row in &mut self.rows {
+                    for (c, cell) in row.cells.iter_mut().enumerate() {
                         let cell_pad_x = cell.cfg.pad[3] + cell.cfg.pad[1];
                         let cell_bw_x = if collapse {
                             0.0
@@ -190,7 +190,7 @@ where
                             cell.cfg.border_widths[3] + cell.cfg.border_widths[1]
                         };
                         let probe_max = layout::Limits::new(Size::ZERO, Size::new(10000.0, 10000.0));
-                        let n_max = cell.content.as_widget().layout(
+                        let n_max = cell.content.as_widget_mut().layout(
                             &mut tree.children[idx],
                             renderer,
                             &probe_max,
@@ -200,7 +200,7 @@ where
                             st.scratch_max_w[c] = nat;
                         }
                         let probe_min = layout::Limits::new(Size::ZERO, Size::new(1.0, 10000.0));
-                        let n_min = cell.content.as_widget().layout(
+                        let n_min = cell.content.as_widget_mut().layout(
                             &mut tree.children[idx],
                             renderer,
                             &probe_min,
@@ -274,12 +274,12 @@ where
         let mut caption_node: Option<layout::Node> = None;
         let mut caption_outer_h = 0.0f32;
         let mut caption_box_h = 0.0f32;
-        if let Some(cap) = &self.caption {
+        if let Some(cap) = &mut self.caption {
             let cap_inner_w = (grid_w - cap.pad[3] - cap.pad[1] - cap.margin[3] - cap.margin[1]).max(0.0);
             let cap_limits = layout::Limits::new(Size::ZERO, Size::new(cap_inner_w, max_size.height));
             let cn = cap
                 .content
-                .as_widget()
+                .as_widget_mut()
                 .layout(&mut tree.children[0], renderer, &cap_limits);
             caption_box_h = (cn.size().height + cap.pad[0] + cap.pad[2]).ceil();
             caption_outer_h = caption_box_h + cap.margin[0] + cap.margin[2];
@@ -291,9 +291,9 @@ where
         st.row_heights.resize(num_rows, 0.0);
         let mut cell_nodes: Vec<layout::Node> = Vec::with_capacity(tree.children.len());
         let mut idx = base_idx;
-        for (r_idx, row) in self.rows.iter().enumerate() {
+        for (r_idx, row) in self.rows.iter_mut().enumerate() {
             let mut rh = 0.0f32;
-            for (c_idx, cell) in row.cells.iter().enumerate() {
+            for (c_idx, cell) in row.cells.iter_mut().enumerate() {
                 let cw = st.col_widths[c_idx];
                 let cell_bw_x = if collapse {
                     0.0
@@ -310,7 +310,7 @@ where
                     layout::Limits::new(Size::ZERO, Size::new(content_w, max_size.height));
                 let node = cell
                     .content
-                    .as_widget()
+                    .as_widget_mut()
                     .layout(&mut tree.children[idx], renderer, &cell_limits);
                 let mut ch = (node.size().height + cell.cfg.pad[0] + cell.cfg.pad[2] + cell_bw_y).ceil();
                 if let Some(eh) = Self::resolve_explicit_len(cell.cfg.height, max_size.height) {
@@ -456,7 +456,7 @@ where
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -464,19 +464,19 @@ where
     ) {
         let mut layouts = layout.children();
         let mut idx = 0;
-        if let Some(cap) = &self.caption {
+        if let Some(cap) = &mut self.caption {
             if let Some(cl) = layouts.next() {
                 cap.content
-                    .as_widget()
+                    .as_widget_mut()
                     .operate(&mut tree.children[idx], cl, renderer, operation);
             }
             idx += 1;
         }
-        for row in &self.rows {
-            for cell in &row.cells {
+        for row in &mut self.rows {
+            for cell in &mut row.cells {
                 if let Some(cl) = layouts.next() {
                     cell.content
-                        .as_widget()
+                        .as_widget_mut()
                         .operate(&mut tree.children[idx], cl, renderer, operation);
                 }
                 idx += 1;
@@ -484,24 +484,24 @@ where
         }
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         let mut layouts = layout.children();
         let mut idx = 0;
         if let Some(cap) = &mut self.caption {
             if let Some(cl) = layouts.next() {
-                let st = cap.content.as_widget_mut().on_event(
+                cap.content.as_widget_mut().update(
                     &mut tree.children[idx],
-                    event.clone(),
+                    event,
                     cl,
                     cursor,
                     renderer,
@@ -509,8 +509,8 @@ where
                     shell,
                     viewport,
                 );
-                if st == event::Status::Captured {
-                    return st;
+                if shell.is_event_captured() {
+                    return;
                 }
             }
             idx += 1;
@@ -518,9 +518,9 @@ where
         for row in &mut self.rows {
             for cell in &mut row.cells {
                 if let Some(cl) = layouts.next() {
-                    let st = cell.content.as_widget_mut().on_event(
+                    cell.content.as_widget_mut().update(
                         &mut tree.children[idx],
-                        event.clone(),
+                        event,
                         cl,
                         cursor,
                         renderer,
@@ -528,14 +528,13 @@ where
                         shell,
                         viewport,
                     );
-                    if st == event::Status::Captured {
-                        return st;
+                    if shell.is_event_captured() {
+                        return;
                     }
                 }
                 idx += 1;
             }
         }
-        event::Status::Ignored
     }
 
     fn draw(
@@ -571,6 +570,7 @@ where
                         radius: corners_to_radius(self.border_radius),
                     },
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(bg),
             );
@@ -605,6 +605,7 @@ where
                             bounds: abs_rect,
                             border: Border::default(),
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(cbg),
                     );
@@ -655,6 +656,7 @@ where
                                 radius: corners_to_radius(rad),
                             },
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(bg),
                     );
@@ -705,6 +707,7 @@ where
                                     bounds: rect,
                                     border: Border::default(),
                                     shadow: Shadow::default(),
+                                    snap: false,
                                 },
                                 Background::Color(b.color),
                             );
@@ -728,6 +731,7 @@ where
                                         bounds: seg,
                                         border: Border::default(),
                                         shadow: Shadow::default(),
+                                        snap: false,
                                     },
                                     Background::Color(b.color),
                                 );
@@ -754,6 +758,7 @@ where
                                         bounds: seg,
                                         border: Border::default(),
                                         shadow: Shadow::default(),
+                                        snap: false,
                                     },
                                     Background::Color(b.color),
                                 );
@@ -766,6 +771,7 @@ where
                                     bounds: rect,
                                     border: Border::default(),
                                     shadow: Shadow::default(),
+                                    snap: false,
                                 },
                                 Background::Color(b.color),
                             );
@@ -865,8 +871,9 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let mut layouts = layout.children();
@@ -874,7 +881,10 @@ where
         let mut overlays: Vec<overlay::Element<'b, Message, Theme, Renderer>> = Vec::new();
         if let Some(cap) = &mut self.caption {
             if let (Some(ct), Some(cl)) = (child_trees.next(), layouts.next()) {
-                if let Some(ov) = cap.content.as_widget_mut().overlay(ct, cl, renderer, translation)
+                if let Some(ov) =
+                    cap.content
+                        .as_widget_mut()
+                        .overlay(ct, cl, renderer, viewport, translation)
                 {
                     overlays.push(ov);
                 }
@@ -886,7 +896,7 @@ where
                     if let Some(ov) =
                         cell.content
                             .as_widget_mut()
-                            .overlay(ct, cl, renderer, translation)
+                            .overlay(ct, cl, renderer, viewport, translation)
                     {
                         overlays.push(ov);
                     }

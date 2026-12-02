@@ -721,6 +721,7 @@ where
                                     radius: corners_to_radius(eff_radius),
                                 },
                                 shadow: quad_shadow,
+                                snap: false,
                             },
                             bg_color
                                 .map(Background::Color)
@@ -739,6 +740,7 @@ where
                                     radius: corners_to_radius(eff_radius),
                                 },
                                 shadow: quad_shadow,
+                                snap: false,
                             },
                             bg_color
                                 .map(Background::Color)
@@ -780,6 +782,7 @@ where
                                 radius: corners_to_radius(eff_radius),
                             },
                             shadow: quad_shadow,
+                            snap: false,
                         },
                         bg_color
                             .map(Background::Color)
@@ -839,6 +842,7 @@ where
                             radius: corners_to_radius(eff_radius),
                         },
                         shadow: quad_shadow,
+                        snap: false,
                     },
                     bg_color
                         .map(Background::Color)
@@ -972,6 +976,7 @@ where
                         radius: corners_to_radius(outer_r),
                     },
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(Color::TRANSPARENT),
             );

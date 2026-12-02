@@ -14,7 +14,7 @@ use crate::fixtures::*;
                 row_tw(
                     [
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w(24)
                                 .aspect_square()
@@ -25,7 +25,7 @@ use crate::fixtures::*;
                                 .overflow_hidden(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w(40)
                                 .aspect_video()
@@ -35,7 +35,7 @@ use crate::fixtures::*;
                                 .rounded_xl(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w(32)
                                 .aspect_ratio(4, 3)
@@ -50,7 +50,7 @@ use crate::fixtures::*;
                 row_tw(
                     [
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .h(20)
                                 .aspect_ratio(3, 2)
@@ -74,7 +74,7 @@ use crate::fixtures::*;
                                 .rounded_xl(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_px(168)
                                 .aspect_ratio(21, 9)
@@ -89,7 +89,7 @@ use crate::fixtures::*;
                 grid_tw(
                     [
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .aspect_video()
@@ -100,7 +100,7 @@ use crate::fixtures::*;
                                 .overflow_hidden(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .aspect_video()
@@ -111,7 +111,7 @@ use crate::fixtures::*;
                                 .overflow_hidden(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .aspect_video()
@@ -146,7 +146,7 @@ use crate::fixtures::*;
                 columns_tw(
                     [
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .aspect_video()
@@ -158,7 +158,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(16)
@@ -170,7 +170,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(14)
@@ -180,7 +180,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .aspect_ratio(16, 10)
@@ -192,7 +192,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(24)
@@ -204,7 +204,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(12)
@@ -219,13 +219,13 @@ use crate::fixtures::*;
                     style().w_full().columns(3).gap(3),
                 ),
                 box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     style().w_full().h_px(1).bg(palette::ZINC_800),
                 ),
                 columns_tw(
                     [
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(10)
@@ -235,7 +235,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(12)
@@ -245,7 +245,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(12)
@@ -255,7 +255,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(10)
@@ -265,7 +265,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(10)
@@ -275,7 +275,7 @@ use crate::fixtures::*;
                                 .break_inside_avoid(),
                         ),
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style()
                                 .w_full()
                                 .h(12)
@@ -320,7 +320,7 @@ use crate::fixtures::*;
                             )
                             .into(),
                             box_tw(
-                                Space::new(0, 0),
+                                Space::new(),
                                 style().w_full().h(8).bg(palette::SKY_500).rounded_lg(),
                             ),
                         ],
@@ -344,11 +344,11 @@ use crate::fixtures::*;
                             )
                             .into(),
                             box_tw(
-                                Space::new(0, 0),
+                                Space::new(),
                                 style().w_full().h(6).bg(palette::ZINC_800).rounded_md(),
                             ),
                             box_tw(
-                                Space::new(0, 0),
+                                Space::new(),
                                 style().w_full().h(6).bg(palette::ZINC_800).rounded_md(),
                             ),
                         ],
@@ -371,7 +371,7 @@ use crate::fixtures::*;
                             )
                             .into(),
                             box_tw(
-                                Space::new(0, 0),
+                                Space::new(),
                                 style()
                                     .w_full()
                                     .h(6)
@@ -379,7 +379,7 @@ use crate::fixtures::*;
                                     .rounded_md(),
                             ),
                             box_tw(
-                                Space::new(0, 0),
+                                Space::new(),
                                 style().w_full().h(6).bg(palette::ZINC_800).rounded_md(),
                             ),
                         ],
@@ -434,7 +434,7 @@ use crate::fixtures::*;
                             )
                             .into(),
                             box_tw(
-                                Space::new(0, 0),
+                                Space::new(),
                                 style()
                                     .w_full()
                                     .h(10)
@@ -442,7 +442,7 @@ use crate::fixtures::*;
                                     .rounded_lg(),
                             ),
                             box_tw(
-                                Space::new(0, 0),
+                                Space::new(),
                                 style()
                                     .w_full()
                                     .h(10)

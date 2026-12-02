@@ -97,16 +97,17 @@ fn milestone17_native_tw_ergonomics_accepts_tw_typed_and_viewport() {
     let _ti: Element<'_, Msg> = text_input("Name", "iss")
         .on_input(Msg::Input)
         .tw(tw!("w-full px-3 py-1.5 bg-zinc-950 border border-zinc-700 rounded-lg text-xs text-white"));
-    let _cb: Element<'_, Msg> = checkbox("Fast path", true)
+    let _cb: Element<'_, Msg> = checkbox(true)
+        .label("Fast path")
         .on_toggle(Msg::Toggle)
         .tw(tw!("accent-sky-500 border-zinc-600 rounded-sm text-xs text-zinc-200 gap-2 scheme-dark"));
-    let _c: Element<'_, Msg> = container(Space::new(10, 10))
+    let _c: Element<'_, Msg> = container(Space::new().width(10).height(10))
         .tw(tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl"));
-    let _sc: Element<'_, Msg> = scrollable(Space::new(100, 400))
+    let _sc: Element<'_, Msg> = scrollable(Space::new().width(100).height(400))
         .tw(tw!("w-full h-40 bg-zinc-950 rounded-lg scrollbar-thin scrollbar-thumb-sky-500"));
     let handle = svg::Handle::from_memory(b"<svg viewBox=\"0 0 10 10\"></svg>".to_vec());
     let _sv: Element<'_, Msg> = svg(handle).tw(tw!("size-6 fill-sky-400"));
-    let raw_el: Element<'_, Msg> = Space::new(8, 8).into();
+    let raw_el: Element<'_, Msg> = Space::new().width(8).height(8).into();
     let _el: Element<'_, Msg> = raw_el.tw(tw!("p-2 bg-zinc-900 rounded-md"));
 
     // Explicit deterministic state via `.tw_state(...)`
@@ -183,7 +184,8 @@ fn milestone17_opt_native_tw_edge_cases_and_important_cascade() {
     let _ti_edge: Element<'_, Msg> = text_input("Email", "")
         .on_input(Msg::Input)
         .tw(tw!("w-full px-3 py-1.5 bg-zinc-950 border border-zinc-700 ring-2 focus:ring-sky-400 disabled:opacity-50 cursor-text rounded-lg text-xs text-white"));
-    let _cb_edge: Element<'_, Msg> = checkbox("Accept", true)
+    let _cb_edge: Element<'_, Msg> = checkbox(true)
+        .label("Accept")
         .on_toggle(Msg::Toggle)
         .tw(tw!("accent-sky-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 text-xs text-white"));
 

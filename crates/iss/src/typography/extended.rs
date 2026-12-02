@@ -208,8 +208,8 @@ where
                     size: resolved_size,
                     line_height: iced_lh,
                     font: resolved_font,
-                    horizontal_alignment: h_align,
-                    vertical_alignment: alignment::Vertical::Top,
+                    align_x: h_align.into(),
+                    align_y: alignment::Vertical::Top,
                     shaping: adv_text::Shaping::Advanced,
                     wrapping: self.cfg.fast_wrapping,
                 });

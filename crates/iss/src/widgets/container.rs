@@ -545,6 +545,7 @@ where
                     radius: corners_to_radius(eff_r),
                 },
                 shadow,
+                snap: false,
             }
         });
         if !content_is_layout_delegate {
@@ -648,6 +649,7 @@ where
                     radius: corners_to_radius(eff_r),
                 },
                 shadow,
+                snap: false,
             }
         });
     }
@@ -940,7 +942,7 @@ where
     Renderer: iced::advanced::Renderer + 'a,
 {
     if style == BorderStyle::Solid {
-        Container::new(Space::new(0, 0))
+        Container::new(Space::new())
             .width(width)
             .height(height)
             .style(move |_theme: &Theme| container::Style {

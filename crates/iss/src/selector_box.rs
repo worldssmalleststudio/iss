@@ -17,7 +17,7 @@ use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::alignment;
 use iced::widget::{container, image as widget_image, scrollable};
-use iced::{event, mouse, Event, Length, Rectangle, Size, Vector};
+use iced::{mouse, Event, Length, Rectangle, Size, Vector};
 
 use iss_core::{IssStyle, NodeAttr, NodeStateFlags, StyleOp, Visibility};
 
@@ -225,13 +225,13 @@ where
 
     #[inline]
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
         <container::Container<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
-            &self.inner,
+            &mut self.inner,
             &mut tree.children[0],
             renderer,
             limits,
@@ -240,14 +240,14 @@ where
 
     #[inline]
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
         <container::Container<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::operate(
-            &self.inner,
+            &mut self.inner,
             &mut tree.children[0],
             layout,
             renderer,
@@ -256,18 +256,18 @@ where
     }
 
     #[inline]
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
-        <container::Container<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::on_event(
+    ) {
+        <container::Container<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::update(
             &mut self.inner,
             &mut tree.children[0],
             event,
@@ -277,7 +277,7 @@ where
             clipboard,
             shell,
             viewport,
-        )
+        );
     }
 
     #[inline]
@@ -326,8 +326,9 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         <container::Container<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::overlay(
@@ -335,6 +336,7 @@ where
             &mut tree.children[0],
             layout,
             renderer,
+            viewport,
             translation,
         )
     }
@@ -572,7 +574,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -632,7 +634,7 @@ where
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -686,17 +688,17 @@ where
         });
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         let surface_bounds = layout
             .children()
             .next()
@@ -705,7 +707,7 @@ where
         {
             let st = tree.state.downcast_mut::<IssSelectorTreeState>();
             st.live_hover = is_over;
-            match &event {
+            match event {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if is_over => {
                     st.live_pressed = true;
                 }
@@ -726,7 +728,7 @@ where
         let (effective, rtl) =
             self.resolve_effective_style(self_states, desc_states, &desc_attrs, child_hint);
         if effective.is_hidden() || effective.is_sr_only() {
-            return event::Status::Ignored;
+            return;
         }
         let cfg = self.build_cfg(&effective, rtl);
         let sref = self.base_style.as_style_ref();
@@ -752,7 +754,7 @@ where
             ContainerQueryGuard::none()
         };
         self.with_tmp_box(cfg, |tmp| {
-            <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::on_event(
+            <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::update(
                 tmp,
                 &mut tree.children[0],
                 event,
@@ -762,8 +764,8 @@ where
                 clipboard,
                 shell,
                 viewport,
-            )
-        })
+            );
+        });
     }
 
     fn draw(
@@ -897,8 +899,9 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let surface_layout = layout.children().next()?;
@@ -907,6 +910,7 @@ where
             &mut tree.children[0].children[0],
             content_layout,
             renderer,
+            viewport,
             translation,
         )
     }

@@ -9,7 +9,7 @@ use iced::advanced::widget::{tree, Tree, Widget};
 use iced::advanced::Clipboard;
 use iced::advanced::Shell;
 use iced::widget::{button, text, Space};
-use iced::{event, mouse, Event, Length, Rectangle, Size, Theme};
+use iced::{mouse, Event, Length, Rectangle, Size, Theme};
 use iss::{box_tw, col_tw, row_tw, stack_tw, svg_tw, tw, IssStyle, SvgLineCap, SvgLineJoin, SvgScene, SvgShape, TwExt};
 
 use super::{Msg, UiElement};
@@ -23,15 +23,15 @@ fn twilight_stage<'a>(foreground: UiElement<'a>, light_stage: bool) -> UiElement
     stack_tw(
         [
             box_tw(
-                Space::new(0, 0),
+                Space::new(),
                 tw!("absolute -top-10 -left-8 w-52 h-52 rounded-full bg-violet-600/55 blur-3xl"),
             ),
             box_tw(
-                Space::new(0, 0),
+                Space::new(),
                 tw!("absolute -bottom-12 -right-6 w-52 h-52 rounded-full bg-pink-400/40 blur-3xl"),
             ),
             box_tw(
-                Space::new(0, 0),
+                Space::new(),
                 tw!("absolute top-4 right-10 w-36 h-36 rounded-full bg-sky-200/25 blur-3xl"),
             ),
             box_tw(
@@ -86,13 +86,13 @@ impl<'a> Widget<Msg, Theme, iced_tiny_skia::Renderer> for ScrubBar<'a> {
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &iced_tiny_skia::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
         self.content
-            .as_widget()
+            .as_widget_mut()
             .layout(&mut tree.children[0], renderer, limits)
     }
 
@@ -117,17 +117,17 @@ impl<'a> Widget<Msg, Theme, iced_tiny_skia::Renderer> for ScrubBar<'a> {
         );
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _renderer: &iced_tiny_skia::Renderer,
         _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Msg>,
         _viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         let state = tree.state.downcast_mut::<ScrubState>();
         let bounds = layout.bounds();
         let hit_bounds = Rectangle {
@@ -143,24 +143,23 @@ impl<'a> Widget<Msg, Theme, iced_tiny_skia::Renderer> for ScrubBar<'a> {
                     state.dragging = true;
                     let pct = (pos.x / bounds.width.max(1.0)).clamp(0.0, 1.0);
                     shell.publish((self.on_change)(pct));
-                    return event::Status::Captured;
+                    shell.capture_event();
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
                 let pct = ((position.x - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0);
                 shell.publish((self.on_change)(pct));
-                return event::Status::Captured;
+                shell.capture_event();
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
             | Event::Mouse(mouse::Event::CursorLeft)
                 if state.dragging =>
             {
                 state.dragging = false;
-                return event::Status::Captured;
+                shell.capture_event();
             }
             _ => {}
         }
-        event::Status::Ignored
     }
 
     fn mouse_interaction(
@@ -322,7 +321,7 @@ impl NowPlayingState {
 
         let progress_bar = scrub_bar(
             box_tw(
-                box_tw(Space::new(0, 0), fill_style),
+                box_tw(Space::new(), fill_style),
                 tw!("w-full h-[5px] rounded-full bg-white/10 overflow-hidden"),
             ),
             Msg::SeekTrack,
@@ -350,7 +349,7 @@ impl NowPlayingState {
             [
                 row_tw(
                     [
-                        box_tw(Space::new(0, 0), art_cls),
+                        box_tw(Space::new(), art_cls),
                         col_tw(
                             [
                                 text(title).tw(tw!("text-[15px] font-semibold text-[#f4f2fa]")),
@@ -571,7 +570,7 @@ impl AudioMixerState {
 
                 let meter = scrub_bar(
                     box_tw(
-                        box_tw(Space::new(0, 0), fill_style),
+                        box_tw(Space::new(), fill_style),
                         tw!("w-full h-[7px] rounded-full bg-white/10 overflow-hidden"),
                     ),
                     move |p| Msg::SetChannelLevel(idx, p),

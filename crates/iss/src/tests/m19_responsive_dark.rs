@@ -72,9 +72,9 @@ fn iced_layout_container_queries_adapt_identical_component_and_hide_children() {
     fn adaptive_card() -> TestElem {
         flex_tw(
             [
-                box_tw(Space::new(0, 0), tw!("w-10 h-10 bg-sky-500")),
-                box_tw(Space::new(0, 0), tw!("w-10 h-10 bg-emerald-500")),
-                box_tw(Space::new(0, 0), tw!("w-10 h-10 bg-rose-500 @max-[220px]:hidden")),
+                box_tw(Space::new(), tw!("w-10 h-10 bg-sky-500")),
+                box_tw(Space::new(), tw!("w-10 h-10 bg-emerald-500")),
+                box_tw(Space::new(), tw!("w-10 h-10 bg-rose-500 @max-[220px]:hidden")),
             ],
             tw!("flex flex-col @min-[220px]:flex-row gap-2"),
         )
@@ -84,10 +84,10 @@ fn iced_layout_container_queries_adapt_identical_component_and_hide_children() {
     let limits = Limits::new(Size::ZERO, Size::new(500.0, 400.0));
 
     // Narrow container (180px): flex-col (width ~40px), 3rd item hidden -> 2 items stacked vertically (40+8+40 = 88px).
-    let narrow_pane: TestElem = box_tw(adaptive_card(), tw!("@container w-[180px]"));
+    let mut narrow_pane: TestElem = box_tw(adaptive_card(), tw!("@container w-[180px]"));
     let mut narrow_tree = Tree::new(&narrow_pane);
     let narrow_node = narrow_pane
-        .as_widget()
+        .as_widget_mut()
         .layout(&mut narrow_tree, &renderer, &limits);
     assert!((narrow_node.size().width - 180.0).abs() < 1.0);
     assert!(
@@ -97,10 +97,10 @@ fn iced_layout_container_queries_adapt_identical_component_and_hide_children() {
     );
 
     // Wide container (280px): @min-[220px]:flex-row -> 3 items side by side -> height = 40px!
-    let wide_pane: TestElem = box_tw(adaptive_card(), tw!("@container w-[280px]"));
+    let mut wide_pane: TestElem = box_tw(adaptive_card(), tw!("@container w-[280px]"));
     let mut wide_tree = Tree::new(&wide_pane);
     let wide_node = wide_pane
-        .as_widget()
+        .as_widget_mut()
         .layout(&mut wide_tree, &renderer, &limits);
     assert!((wide_node.size().width - 280.0).abs() < 1.0);
     assert!(
@@ -119,30 +119,30 @@ fn iced_layout_named_container_query_grid_cols() {
     let make_grid = || -> TestElem {
         grid_tw(
             [
-                box_tw(Space::new(0, 0), tw!("h-10 bg-sky-500")),
-                box_tw(Space::new(0, 0), tw!("h-10 bg-emerald-500")),
+                box_tw(Space::new(), tw!("h-10 bg-sky-500")),
+                box_tw(Space::new(), tw!("h-10 bg-emerald-500")),
             ],
             tw!("grid grid-cols-1 @min-[200px]/sidebar:grid-cols-2 gap-2 w-full"),
         )
     };
 
     // Named sidebar container at 160px -> 1 column (height = 40 + 8 + 40 = 88px).
-    let narrow: TestElem = box_tw(
+    let mut narrow: TestElem = box_tw(
         box_tw(make_grid(), tw!("@container w-full")),
         tw!("@container/sidebar w-[160px]"),
     );
     let mut nt = Tree::new(&narrow);
-    let nn = narrow.as_widget().layout(&mut nt, &renderer, &limits);
+    let nn = narrow.as_widget_mut().layout(&mut nt, &renderer, &limits);
     assert!((nn.size().height - 88.0).abs() < 1.0, "got {}", nn.size().height);
 
     // Named sidebar container at 240px (with an inner unnamed @container narrower than 200px) ->
     // named query `@min-[200px]/sidebar:` still matches the outer 240px sidebar -> 2 columns (height = 40px)!
-    let wide: TestElem = box_tw(
+    let mut wide: TestElem = box_tw(
         box_tw(make_grid(), tw!("@container w-[150px]")),
         tw!("@container/sidebar w-[240px]"),
     );
     let mut wt = Tree::new(&wide);
-    let wn = wide.as_widget().layout(&mut wt, &renderer, &limits);
+    let wn = wide.as_widget_mut().layout(&mut wt, &renderer, &limits);
     assert!((wn.size().height - 40.0).abs() < 1.0, "got {}", wn.size().height);
 }
 
@@ -172,37 +172,37 @@ fn scoped_dark_mode_and_nested_light_island_and_fast_paths() {
         let limits = Limits::new(Size::ZERO, Size::new(400.0, 200.0));
 
         // Light root -> 40px wide
-        let light_box: TestElem = box_tw(Space::new(0, 0), scoped);
+        let mut light_box: TestElem = box_tw(Space::new(), scoped);
         let mut lt = Tree::new(&light_box);
-        let ln = light_box.as_widget().layout(&mut lt, &renderer, &limits);
+        let ln = light_box.as_widget_mut().layout(&mut lt, &renderer, &limits);
         assert!((ln.size().width - 40.0).abs() < 0.5);
 
         // Inside `dark_scope` -> 80px wide
-        let dark_box: TestElem = dark_scope(box_tw(Space::new(0, 0), scoped));
+        let mut dark_box: TestElem = dark_scope(box_tw(Space::new(), scoped));
         let mut dt = Tree::new(&dark_box);
-        let dn = dark_box.as_widget().layout(&mut dt, &renderer, &limits);
+        let dn = dark_box.as_widget_mut().layout(&mut dt, &renderer, &limits);
         assert!((dn.size().width - 80.0).abs() < 0.5);
 
         // Light island inside `dark_scope` -> back to 40px wide!
-        let island: TestElem = dark_scope(light_scope(box_tw(Space::new(0, 0), scoped)));
+        let mut island: TestElem = dark_scope(light_scope(box_tw(Space::new(), scoped)));
         let mut it = Tree::new(&island);
-        let in_node = island.as_widget().layout(&mut it, &renderer, &limits);
+        let in_node = island.as_widget_mut().layout(&mut it, &renderer, &limits);
         assert!((in_node.size().width - 40.0).abs() < 0.5);
 
         // `data-theme="dark"` attribute scope via `box_tw_state` -> 80px wide!
-        let data_panel: TestElem = box_tw_state(
-            box_tw(Space::new(0, 0), scoped),
+        let mut data_panel: TestElem = box_tw_state(
+            box_tw(Space::new(), scoped),
             tw!("p-0"),
             IssNodeState::new().with_data("theme", "dark"),
         );
         let mut pt = Tree::new(&data_panel);
-        let pn = data_panel.as_widget().layout(&mut pt, &renderer, &limits);
+        let pn = data_panel.as_widget_mut().layout(&mut pt, &renderer, &limits);
         assert!((pn.size().width - 80.0).abs() < 0.5);
 
         // `theme_scope(true, ...)`
-        let ts: TestElem = theme_scope(true, box_tw(Space::new(0, 0), scoped));
+        let mut ts: TestElem = theme_scope(true, box_tw(Space::new(), scoped));
         let mut tst = Tree::new(&ts);
-        let tsn = ts.as_widget().layout(&mut tst, &renderer, &limits);
+        let tsn = ts.as_widget_mut().layout(&mut tst, &renderer, &limits);
         assert!((tsn.size().width - 80.0).abs() < 0.5);
     }
 
@@ -234,15 +234,15 @@ fn m19_opt_audit_container_normal_skip_content_box_and_custom_data_attr_runtime(
     // 1. `@container-normal` MUST NOT trap size queries: child skips narrow 160px `@container-normal`
     //    wrapper and queries the enclosing 420px `@container` ancestor (`@sm:` = 384px matches!).
     let probe = tw!("w-8 h-10 @sm:h-24");
-    let skipped_tree: TestElem = col_tw(
+    let mut skipped_tree: TestElem = col_tw(
         vec![col_tw(
-            vec![box_tw(Space::new(0, 0), probe)],
+            vec![box_tw(Space::new(), probe)],
             tw!("@container-normal w-[160px]"),
         )],
         tw!("@container w-[420px]"),
     );
     let mut t1 = Tree::new(&skipped_tree);
-    let n1 = skipped_tree.as_widget().layout(&mut t1, &renderer, &limits);
+    let n1 = skipped_tree.as_widget_mut().layout(&mut t1, &renderer, &limits);
     assert!(
         (n1.size().height - 96.0).abs() < 1.0,
         "@container-normal must be skipped so child sees outer 420px container -> @sm:h-24 (96px); got height {}",
@@ -253,9 +253,9 @@ fn m19_opt_audit_container_normal_skip_content_box_and_custom_data_attr_runtime(
     let vp_md = IssViewport::new(800.0);
     let disabled_style = vp_md.resolve(tw!("@container md:@container-normal w-[420px]"));
     assert!(!disabled_style.is_query_container());
-    let disabled_tree: TestElem = col_tw(vec![box_tw(Space::new(0, 0), probe)], disabled_style);
+    let mut disabled_tree: TestElem = col_tw(vec![box_tw(Space::new(), probe)], disabled_style);
     let mut t2 = Tree::new(&disabled_tree);
-    let n2 = disabled_tree.as_widget().layout(&mut t2, &renderer, &limits);
+    let n2 = disabled_tree.as_widget_mut().layout(&mut t2, &renderer, &limits);
     assert!(
         (n2.size().height - 40.0).abs() < 1.0,
         "md:@container-normal must disable container behavior at 800px -> h-10 (40px); got height {}",
@@ -267,12 +267,12 @@ fn m19_opt_audit_container_normal_skip_content_box_and_custom_data_attr_runtime(
     //    Child matches `@min-[220px]:h-20` (80px) and NOT `@min-[221px]:h-32` (128px).
     //    Outer height = 80 + 32 (py-4) + 8 (border-4) = 120px.
     let cb_probe = tw!("w-8 h-10 @min-[220px]:h-20 @min-[221px]:h-32");
-    let cb_tree: TestElem = col_tw(
-        vec![box_tw(Space::new(0, 0), cb_probe)],
+    let mut cb_tree: TestElem = col_tw(
+        vec![box_tw(Space::new(), cb_probe)],
         tw!("@container w-[260px] p-4 border-4"),
     );
     let mut t3 = Tree::new(&cb_tree);
-    let n3 = cb_tree.as_widget().layout(&mut t3, &renderer, &limits);
+    let n3 = cb_tree.as_widget_mut().layout(&mut t3, &renderer, &limits);
     assert!(
         (n3.size().height - 120.0).abs() < 1.0,
         "content-box width must be exactly 220px (260 - 32 pad - 8 border) -> h-20 (80 + 40 insets = 120px), got {}",
@@ -282,12 +282,12 @@ fn m19_opt_audit_container_normal_skip_content_box_and_custom_data_attr_runtime(
     // 4. Custom `IssThemeMode::data_attr("mode", "night")` with nested `data-mode="day"` light reset:
     let vp_night = IssViewport::new(480.0).with_theme_mode(IssThemeMode::data_attr("mode", "night"));
     let dark_probe = vp_night.resolve(tw!("w-10 dark:w-24 h-8"));
-    let custom_dark_tree: TestElem = box_tw_state(
+    let mut custom_dark_tree: TestElem = box_tw_state(
         row_tw(
             vec![
-                box_tw(Space::new(0, 0), dark_probe.clone()),
+                box_tw(Space::new(), dark_probe.clone()),
                 box_tw_state(
-                    box_tw(Space::new(0, 0), dark_probe),
+                    box_tw(Space::new(), dark_probe),
                     tw!("p-0"),
                     IssNodeState::new().with_data("mode", "day"),
                 ),
@@ -299,7 +299,7 @@ fn m19_opt_audit_container_normal_skip_content_box_and_custom_data_attr_runtime(
     );
     crate::with_media_prefs(&vp_night, || {
         let mut t4 = Tree::new(&custom_dark_tree);
-        let n4 = custom_dark_tree.as_widget().layout(&mut t4, &renderer, &limits);
+        let n4 = custom_dark_tree.as_widget_mut().layout(&mut t4, &renderer, &limits);
         // Width should be 96 (night dark:w-24) + 8 (gap-2) + 40 (day reset w-10) = 144px!
         assert!(
             (n4.size().width - 144.0).abs() < 1.5,

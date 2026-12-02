@@ -525,7 +525,7 @@ impl ParityNode {
                 let is_empty = child.is_none();
                 let inner: ParityElement = match child {
                     Some(c) => c.to_iced_vp(vp),
-                    None => Space::new(0, 0).into(),
+                    None => Space::new().into(),
                 };
                 if is_empty && style.has_selector_features() {
                     box_tw_state(inner, style, IssNodeState::new().empty())
@@ -648,7 +648,7 @@ impl ParityNode {
                 let style = ctx.resolve(*classes);
                 let inner: ParityElement = match child {
                     Some(c) => c.to_iced_vp(vp),
-                    None => Space::new(0, 0).into(),
+                    None => Space::new().into(),
                 };
                 box_tw(inner, style)
             }
@@ -663,7 +663,7 @@ impl ParityNode {
                 let style = interpolate_styles(from_s, to_s, *elapsed_ms);
                 let inner: ParityElement = match child {
                     Some(c) => c.to_iced_vp(vp),
-                    None => Space::new(0, 0).into(),
+                    None => Space::new().into(),
                 };
                 box_tw(inner, style)
             }
@@ -689,7 +689,7 @@ impl ParityNode {
                 };
                 let inner: ParityElement = match child {
                     Some(c) => c.to_iced_vp(vp),
-                    None => Space::new(0, 0).into(),
+                    None => Space::new().into(),
                 };
                 box_tw_state(inner, style, eff_state)
             }
@@ -738,7 +738,7 @@ impl ParityNode {
                 classes,
             } => {
                 let style = resolve(classes);
-                checkbox(*label, *checked).on_toggle(|_| ()).tw(style)
+                checkbox(*checked).label(*label).on_toggle(|_| ()).tw(style)
             }
             Self::NativeTextInput {
                 placeholder,

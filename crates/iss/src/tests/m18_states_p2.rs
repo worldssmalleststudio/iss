@@ -146,7 +146,7 @@ fn milestone18_pseudo_element_widgets_and_dir_scope_construct_cleanly() {
 
     let _rtl_tree: Element<'_, ()> = dir_rtl(col_tw(
         [
-            dir_ltr(box_tw(Space::new(16, 16), tw!("ps-4 bg-zinc-800"))),
+            dir_ltr(box_tw(Space::new().width(16).height(16), tw!("ps-4 bg-zinc-800"))),
             row_tw(
                 [
                     box_tw_state(

@@ -1,4 +1,4 @@
-//! ISS (Iced Style Sheet): Tailwind CSS v4 utilities and typed Rust builders for Iced 0.13
+//! ISS (Iced Style Sheet): Tailwind CSS v4 utilities and typed Rust builders for Iced 0.14
 //! over one unified [`IssStyle`] IR.
 //!
 //! # Entrypoints

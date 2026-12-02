@@ -148,7 +148,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -176,7 +176,7 @@ where
         let need_sel = !direct_ops.is_empty()
             || peer_snaps.is_some()
             || tree.children.iter().any(crate::selector_ctx::is_selector_tree);
-        for (i, child) in self.items.iter().enumerate() {
+        for i in 0..n {
             let _sel_guard = need_sel.then(|| {
                 let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
                 crate::selector_ctx::ChildSelectorGuard::enter(
@@ -209,14 +209,14 @@ where
             } else {
                 None
             };
-            let node = child
-                .as_widget()
+            let node = self.items[i]
+                .as_widget_mut()
                 .layout(&mut tree.children[i], renderer, &child_limits);
             let sz = node.size();
             max_child_w = max_child_w.max(sz.width);
             nodes.push(node.move_to(Point::new(0.0, cur_y)));
             cur_y += sz.height;
-            if i + 1 < self.items.len() {
+            if i + 1 < n {
                 cur_y += self.gap_y;
             }
         }
@@ -287,6 +287,7 @@ where
                                 radius: Radius::from(d * 0.5),
                             },
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(marker_col),
                     );

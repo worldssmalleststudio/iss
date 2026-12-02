@@ -145,6 +145,17 @@ pub fn render_iced_element_sized(
         Cache::new(),
         &mut renderer,
     );
+    let mut clipboard = iced::advanced::clipboard::Null;
+    let mut messages = Vec::new();
+    let _ = ui.update(
+        &[iced::Event::Window(iced::window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        ))],
+        mouse::Cursor::Unavailable,
+        &mut renderer,
+        &mut clipboard,
+        &mut messages,
+    );
     ui.draw(
         &mut renderer,
         &Theme::Dark,
@@ -163,7 +174,6 @@ pub fn render_iced_element_sized(
         &viewport,
         &[damage],
         bg,
-        &[] as &[&str],
     );
 
     // `iced_tiny_skia::engine::into_color` stores premultiplied BGRA in `tiny_skia::Pixmap`.
@@ -504,7 +514,7 @@ pub fn format_parity_markdown(results: &[ParityMetrics]) -> String {
         VIEWPORT_WIDTH, VIEWPORT_HEIGHT
     ));
     md.push_str("- **HTML Reference:** Headless Chromium (`/usr/bin/helium-browser --headless=new`)\n");
-    md.push_str("- **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.13`)\n");
+    md.push_str("- **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.14`)\n");
     md.push_str("- **Pinned Fonts:** Exact identical SIL OFL `Inter` (`400/500/600/700`) + `Liberation Serif` (`400/700/italic`) + `Liberation Mono` (`400/700/italic`) bytes loaded into both HTML `@font-face` and `iced_tiny_skia` `font_system`\n");
     md.push_str("- **Pixel Tolerance:** `<= 8/255` per RGB channel (strict geometric + color fidelity)\n\n");
     md.push_str("| Fixture | Tailwind Docs Page | Viewport | Match % (<=8 tol) | Exact Match % | RGB MAE | Threshold | Status |\n");

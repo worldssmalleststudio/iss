@@ -8,7 +8,7 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::widget::image as widget_image;
-use iced::{event, mouse, Event, Length, Point, Rectangle, Size, Vector};
+use iced::{mouse, Event, Length, Point, Rectangle, Size, Vector};
 
 use iss_core::{PointerEvents, Visibility};
 
@@ -53,7 +53,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -166,7 +166,7 @@ where
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -177,7 +177,7 @@ where
         }
         if let Some(surface_layout) = layout.children().next() {
             if let Some(content_layout) = surface_layout.children().next() {
-                self.content.as_widget().operate(
+                self.content.as_widget_mut().operate(
                     &mut tree.children[0],
                     content_layout,
                     renderer,
@@ -187,25 +187,25 @@ where
         }
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         if self.cfg.visibility != Visibility::Visible {
-            return event::Status::Ignored;
+            return;
         }
         let Some(surface_layout) = layout.children().next() else {
-            return event::Status::Ignored;
+            return;
         };
         let Some(content_layout) = surface_layout.children().next() else {
-            return event::Status::Ignored;
+            return;
         };
 
         // Zero-cost fast path: skip PointerEventsGuard and subtree walk whenever neither
@@ -225,11 +225,11 @@ where
             && matches!(event, Event::Mouse(_) | Event::Touch(_))
             && !subtree_has_pointer_events_auto(&tree.children[0])
         {
-            return event::Status::Ignored;
+            return;
         }
 
         let wheel_delta = if !suppressed && self.cfg.is_scrollable {
-            match &event {
+            match event {
                 Event::Mouse(mouse::Event::WheelScrolled { delta }) => Some(*delta),
                 _ => None,
             }
@@ -242,7 +242,7 @@ where
         } else {
             *viewport
         };
-        let status = self.content.as_widget_mut().on_event(
+        self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
             content_layout,
@@ -252,8 +252,8 @@ where
             shell,
             &child_viewport,
         );
-        if status == event::Status::Captured {
-            return status;
+        if shell.is_event_captured() {
+            return;
         }
         if let Some(delta) = wheel_delta {
             if eff_cursor.is_over(surface_layout.bounds()) {
@@ -265,11 +265,10 @@ where
                 if (dx.abs() > 0.0 && Self::blocks_overscroll(self.cfg.overscroll_x))
                     || (dy.abs() > 0.0 && Self::blocks_overscroll(self.cfg.overscroll_y))
                 {
-                    return event::Status::Captured;
+                    shell.capture_event();
                 }
             }
         }
-        event::Status::Ignored
     }
 
     fn draw(
@@ -451,8 +450,9 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         if self.cfg.visibility != Visibility::Visible {
@@ -464,6 +464,7 @@ where
             &mut tree.children[0],
             content_layout,
             renderer,
+            viewport,
             translation,
         )
     }

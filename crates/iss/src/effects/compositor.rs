@@ -416,7 +416,6 @@ where
                 &vp,
                 &[local_vp],
                 Color::TRANSPARENT,
-                &[] as &[&str],
             );
             sc.recycle_clip_mask(clip_mask);
 
@@ -452,16 +451,18 @@ where
 
         if let Some(rgba) = rgba {
             let handle = widget_image::Handle::from_rgba(cap_w, cap_h, rgba);
+            let draw_rect = Rectangle {
+                x: x0,
+                y: y0,
+                width: cap_w as f32,
+                height: cap_h as f32,
+            };
             renderer.draw_image(
                 adv_image::Image::new(handle)
                     .filter_method(adv_image::FilterMethod::Nearest)
                     .snap(true),
-                Rectangle {
-                    x: x0,
-                    y: y0,
-                    width: cap_w as f32,
-                    height: cap_h as f32,
-                },
+                draw_rect,
+                draw_rect,
             );
         }
         true
@@ -552,11 +553,19 @@ fn replay_skia_layers(dst: &mut iced_tiny_skia::Renderer, layers: &[iced_tiny_sk
             }
             for img in &l.images {
                 match img {
-                    iced_graphics::Image::Raster(image, bounds) => {
-                        r.draw_image(image.clone(), *bounds);
+                    iced_graphics::Image::Raster {
+                        image,
+                        bounds,
+                        clip_bounds,
+                    } => {
+                        r.draw_image(image.clone(), *bounds, *clip_bounds);
                     }
-                    iced_graphics::Image::Vector(svg, bounds) => {
-                        r.draw_svg(svg.clone(), *bounds);
+                    iced_graphics::Image::Vector {
+                        svg,
+                        bounds,
+                        clip_bounds,
+                    } => {
+                        r.draw_svg(svg.clone(), *bounds, *clip_bounds);
                     }
                 }
             }
@@ -685,13 +694,13 @@ pub(crate) fn hash_skia_layers(layers: &[iced_tiny_skia::Layer]) -> Option<u64> 
         h = mix(h, layer.images.len() as u64);
         for img in &layer.images {
             match img {
-                iced_graphics::Image::Raster(image, bounds) => {
+                iced_graphics::Image::Raster { image, bounds, .. } => {
                     h = mix_rect(h, *bounds);
                     let mut dh = std::collections::hash_map::DefaultHasher::new();
                     image.handle.id().hash(&mut dh);
                     h = mix(h, dh.finish());
                 }
-                iced_graphics::Image::Vector(svg, bounds) => {
+                iced_graphics::Image::Vector { svg, bounds, .. } => {
                     h = mix_rect(h, *bounds);
                     h = mix(h, svg.handle.id());
                     if let Some(c) = svg.color {
@@ -880,7 +889,6 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                             &vp,
                             &[damage],
                             Color::TRANSPARENT,
-                            &[] as &[&str],
                         );
                         let EffectsScratch {
                             ref pm_bytes,
@@ -1125,8 +1133,8 @@ where
                 }
                 for img in &l.images {
                     match img {
-                        iced_graphics::Image::Raster(_, b)
-                        | iced_graphics::Image::Vector(_, b) => expand(*b),
+                        iced_graphics::Image::Raster { bounds: b, .. }
+                        | iced_graphics::Image::Vector { bounds: b, .. } => expand(*b),
                     }
                 }
                 if !l.text.is_empty() || !l.primitives.is_empty() {
@@ -1245,7 +1253,6 @@ where
                             &vp,
                             &[damage],
                             Color::TRANSPARENT,
-                            &[] as &[&str],
                         );
                         sc.recycle_clip_mask(clip_mask);
                         let rgba = crop_bgra_to_rgba(&sc.pm_bytes, stride, tx0, ty0, tw, th);
@@ -1266,16 +1273,18 @@ where
                 } else {
                     adv_image::FilterMethod::Nearest
                 };
+                let draw_rect = Rectangle {
+                    x: x0 as f32,
+                    y: y0 as f32,
+                    width: out_w as f32,
+                    height: out_h as f32,
+                };
                 renderer.draw_image(
                     adv_image::Image::new(handle)
                         .filter_method(bg_filter)
                         .snap(true),
-                    Rectangle {
-                        x: x0 as f32,
-                        y: y0 as f32,
-                        width: out_w as f32,
-                        height: out_h as f32,
-                    },
+                    draw_rect,
+                    draw_rect,
                 );
             }
             if can_replay {
@@ -1293,16 +1302,18 @@ where
                     replay_skia_layers(r, group_skia.layers());
                 });
             } else if let Some((handle, tx0, ty0, tw, th)) = fg_opt {
+                let draw_rect = Rectangle {
+                    x: tx0 as f32,
+                    y: ty0 as f32,
+                    width: tw as f32,
+                    height: th as f32,
+                };
                 renderer.draw_image(
                     adv_image::Image::new(handle)
                         .filter_method(adv_image::FilterMethod::Nearest)
                         .snap(true),
-                    Rectangle {
-                        x: tx0 as f32,
-                        y: ty0 as f32,
-                        width: tw as f32,
-                        height: th as f32,
-                    },
+                    draw_rect,
+                    draw_rect,
                 );
             }
             return true;
@@ -1337,7 +1348,6 @@ where
                                     &vp,
                                     &[damage],
                                     Color::TRANSPARENT,
-                                    &[] as &[&str],
                                 );
                                 let EffectsScratch {
                                     ref pm_bytes,
@@ -1406,16 +1416,18 @@ where
 
         if let Some(rgba) = rgba_opt {
             let handle = widget_image::Handle::from_rgba(out_w as u32, out_h as u32, rgba);
+            let draw_rect = Rectangle {
+                x: x0 as f32,
+                y: y0 as f32,
+                width: out_w as f32,
+                height: out_h as f32,
+            };
             renderer.draw_image(
                 adv_image::Image::new(handle)
                     .filter_method(adv_image::FilterMethod::Nearest)
                     .snap(true),
-                Rectangle {
-                    x: x0 as f32,
-                    y: y0 as f32,
-                    width: out_w as f32,
-                    height: out_h as f32,
-                },
+                draw_rect,
+                draw_rect,
             );
         }
         true
@@ -1508,7 +1520,7 @@ where
             let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, cap_w, cap_h)?;
             let vp = iced_graphics::Viewport::with_physical_size(
                 iced::Size::new(cap_w, cap_h),
-                f64::from(scale),
+                scale,
             );
             offscreen.draw(
                 &mut pixmap,
@@ -1516,7 +1528,6 @@ where
                 &vp,
                 &[local_vp],
                 Color::TRANSPARENT,
-                &[] as &[&str],
             );
             sc.recycle_clip_mask(clip_mask);
 
@@ -1593,16 +1604,18 @@ where
 
         if let Some(rgba) = rgba {
             let handle = widget_image::Handle::from_rgba(cap_w, cap_h, rgba);
+            let draw_rect = Rectangle {
+                x: x0,
+                y: y0,
+                width: log_w,
+                height: log_h,
+            };
             renderer.draw_image(
                 adv_image::Image::new(handle)
                     .filter_method(adv_image::FilterMethod::Nearest)
                     .snap(true),
-                Rectangle {
-                    x: x0,
-                    y: y0,
-                    width: log_w,
-                    height: log_h,
-                },
+                draw_rect,
+                draw_rect,
             );
         }
         true
@@ -1678,7 +1691,6 @@ where
                                 &vp,
                                 &[damage],
                                 Color::TRANSPARENT,
-                                &[] as &[&str],
                             );
                             BACKDROP_STACK.with(|s| {
                                 let mut stack = s.borrow_mut();
@@ -1751,7 +1763,6 @@ where
                                 &vp,
                                 &[damage],
                                 Color::TRANSPARENT,
-                                &[] as &[&str],
                             );
                             let bx0 = (bounds.x - 64.0).floor().max(0.0) as usize;
                             let by0 = (bounds.y - 64.0).floor().max(0.0) as usize;

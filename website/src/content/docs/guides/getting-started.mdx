@@ -10,13 +10,17 @@ Style native Rust Iced widgets with compile-time validated Tailwind CSS v4 utili
 
 ## 1. Install ISS
 
-Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iss`.
+`iss 0.2` targets **Iced 0.14**. Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iced iss`.
 
 ```toml
 [dependencies]
-iced = "0.13"
-iss = "0.1.0"
+iced = "0.14"
+iss = "0.2"
 ```
+
+:::note[Using Iced 0.13?]
+If your project is still on Iced 0.13, use `iss = "0.1"` (`v0.1.0` stays on crates.io for Iced 0.13).
+:::
 
 ### Cargo Features
 

@@ -135,7 +135,7 @@ use super::optional_out_dir;
                             [
                                 row_tw(
                                     [
-                                        box_tw(Space::new(0, 0), icon_s),
+                                        box_tw(Space::new(), icon_s),
                                         text_tw("Vault Key", title_s).into(),
                                     ],
                                     style().items_center().gap(2),
@@ -190,7 +190,7 @@ use super::optional_out_dir;
                             row_tw(
                                 [
                                     box_tw(
-                                        Space::new(0, 0),
+                                        Space::new(),
                                         style().size(10).bg(IssColor::hex(0xF5E027)).rounded_xl(),
                                     ),
                                     col_tw(
@@ -237,7 +237,7 @@ use super::optional_out_dir;
                         style().w_full().items_center().justify_between().gap(3),
                     ),
                     box_tw(
-                        Space::new(0, 0),
+                        Space::new(),
                         style().w_full().h_px(1).bg(IssColor::hex(0x27272A)),
                     ),
                     row_tw(
@@ -373,7 +373,7 @@ use super::optional_out_dir;
                 row_tw(
                     [
                         box_tw(
-                            Space::new(0, 0),
+                            Space::new(),
                             style().size(6).bg(IssColor::hex(0xF5E027)).rounded_md(),
                         ),
                         text_tw(
@@ -862,7 +862,7 @@ use super::optional_out_dir;
                         tw!("text-xs font-medium text-zinc-400"),
                     )
                     .into(),
-                    mk_box(mk_box(Space::new(0, 0).into(), s_bar_fg), s_bar_bg),
+                    mk_box(mk_box(Space::new().into(), s_bar_fg), s_bar_bg),
                 ],
                 s_footer,
             );

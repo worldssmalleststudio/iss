@@ -12,7 +12,7 @@ use iced::advanced::renderer;
 use iced::advanced::widget::{Tree, Widget};
 use iced::advanced::{Clipboard, Shell};
 use iced::widget::{button, text, Space};
-use iced::{event, mouse, Event, Length, Rectangle, Size, Theme};
+use iced::{mouse, Event, Length, Rectangle, Size, Theme};
 use iss::{
     box_tw, col_tw, dark_scope, light_scope, row_tw, row_tw_state, stack_tw, svg_tw,
     theme_provider, tw, IssColor, IssNodeState, IssStyle, IssTheme, SvgLineCap, SvgLineJoin,
@@ -223,13 +223,13 @@ impl<'a> Widget<Msg, Theme, iced_tiny_skia::Renderer> for StateProbe<'a> {
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &iced_tiny_skia::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
         self.content
-            .as_widget()
+            .as_widget_mut()
             .layout(&mut tree.children[0], renderer, limits)
     }
 
@@ -254,22 +254,22 @@ impl<'a> Widget<Msg, Theme, iced_tiny_skia::Renderer> for StateProbe<'a> {
         );
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &iced_tiny_skia::Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Msg>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         let bounds = layout.bounds();
         let over = cursor.is_over(bounds);
         let mut cur = self.bits.get();
 
-        match (self.kind, &event) {
+        match (self.kind, event) {
             (ProbeKind::Group, Event::Mouse(mouse::Event::CursorMoved { .. })) => {
                 if over {
                     cur |= STATE_BIT_GROUP;
@@ -316,7 +316,7 @@ impl<'a> Widget<Msg, Theme, iced_tiny_skia::Renderer> for StateProbe<'a> {
         }
         self.bits.set(cur);
 
-        self.content.as_widget_mut().on_event(
+        self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
             layout,
@@ -325,7 +325,7 @@ impl<'a> Widget<Msg, Theme, iced_tiny_skia::Renderer> for StateProbe<'a> {
             clipboard,
             shell,
             viewport,
-        )
+        );
     }
 
     fn mouse_interaction(
@@ -712,23 +712,23 @@ impl LandingGlassDemo {
             [
                 // Seamless analytical radial light orbs drawn natively in Iced (zero box seams, cached in FLUSH_CACHE)
                 box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     tw!("absolute inset-0 bg-radial-[at_22%_32%] from-[#7c3aed]/72 to-transparent to-68%"),
                 ),
                 box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     tw!("absolute inset-0 bg-radial-[at_76%_68%] from-[#ec4899]/52 to-transparent to-65%"),
                 ),
                 box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     tw!("absolute inset-0 bg-radial-[at_54%_18%] from-[#38bdf8]/44 to-transparent to-62%"),
                 ),
                 box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     tw!("absolute top-[30px] left-[168px] w-[140px] h-[140px] rounded-full bg-[#a78bfa]/24"),
                 ),
                 box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     tw!("absolute bottom-[20px] right-[176px] w-[156px] h-[156px] rounded-full bg-[#f5d0fe]/18"),
                 ),
                 box_tw(
@@ -942,12 +942,12 @@ impl LandingThemeDemo {
 
         let meter_fill = if self.enabled {
             box_tw(
-                Space::new(0, 0),
+                Space::new(),
                 tw!("w-[72%] h-full rounded-full bg-(--color-accent)"),
             )
         } else {
             box_tw(
-                Space::new(0, 0),
+                Space::new(),
                 tw!("w-[18%] h-full rounded-full bg-[#c5c0d6] dark:bg-white/20"),
             )
         };

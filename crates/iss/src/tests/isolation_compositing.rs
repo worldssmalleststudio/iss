@@ -13,12 +13,12 @@ mod pixel_tests {
 
     type TestElem = Element<'static, (), Theme, iced_tiny_skia::Renderer>;
 
-    fn render_rgba(elem: TestElem, w: u32, h: u32) -> Vec<u8> {
+    fn render_rgba(mut elem: TestElem, w: u32, h: u32) -> Vec<u8> {
         let viewport = Viewport::with_physical_size(Size::new(w, h), 1.0);
         let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
         let mut tree = Tree::new(&elem);
         let limits = Limits::new(Size::ZERO, Size::new(w as f32, h as f32));
-        let node = elem.as_widget().layout(&mut tree, &renderer, &limits);
+        let node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
         let vp_rect = Rectangle::new(Point::ORIGIN, Size::new(w as f32, h as f32));
         elem.as_widget().draw(
             &tree,
@@ -37,7 +37,6 @@ mod pixel_tests {
             &viewport,
             &[Rectangle::with_size(viewport.logical_size())],
             Color::BLACK,
-            &[] as &[&str],
         );
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
         for px in pixmap.data().chunks_exact(4) {
@@ -80,11 +79,11 @@ mod pixel_tests {
         let mut outer_children: Vec<TestElem> = vec![stack_tw(
             [
                 box_tw(
-                    Space::new(0.0, 0.0),
+                    Space::new(),
                     tw!("absolute top-[16px] left-[12px] w-[48px] h-[48px] rounded-full bg-[#7c3aed]"),
                 ),
                 box_tw(
-                    Space::new(0.0, 0.0),
+                    Space::new(),
                     tw!("absolute top-[16px] left-[44px] w-[48px] h-[48px] rounded-full bg-white mix-blend-difference"),
                 ),
             ],
@@ -95,7 +94,7 @@ mod pixel_tests {
             // Forces an outer active backdrop group even when inner wrapper is `isolate`,
             // testing nested isolation group compositing.
             outer_children.push(box_tw(
-                Space::new(0.0, 0.0),
+                Space::new(),
                 tw!("absolute top-[2px] left-[2px] w-[6px] h-[6px] bg-white mix-blend-screen"),
             ));
         }

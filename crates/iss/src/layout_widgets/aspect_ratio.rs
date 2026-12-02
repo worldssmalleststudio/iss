@@ -6,7 +6,7 @@ use iced::advanced::renderer;
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
-use iced::{event, mouse, Element, Event, Length, Rectangle, Size, Vector};
+use iced::{mouse, Element, Event, Length, Rectangle, Size, Vector};
 
 use iss_core::IssLength;
 
@@ -114,7 +114,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -196,7 +196,7 @@ where
             (None, None) => {
                 let probe_limits =
                     layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h));
-                let probe = self.content.as_widget().layout(tree, renderer, &probe_limits);
+                let probe = self.content.as_widget_mut().layout(tree, renderer, &probe_limits);
                 let psize = probe.size();
                 if psize.width > 0.0 {
                     let rw = psize.width.clamp(min_w, max_w);
@@ -213,36 +213,36 @@ where
         };
 
         self.content
-            .as_widget()
+            .as_widget_mut()
             .layout(tree, renderer, &child_limits)
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
         self.content
-            .as_widget()
+            .as_widget_mut()
             .operate(tree, layout, renderer, operation);
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
-        self.content.as_widget_mut().on_event(
+    ) {
+        self.content.as_widget_mut().update(
             tree, event, layout, cursor, renderer, clipboard, shell, viewport,
-        )
+        );
     }
 
     fn draw(
@@ -276,13 +276,14 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         self.content
             .as_widget_mut()
-            .overlay(tree, layout, renderer, translation)
+            .overlay(tree, layout, renderer, viewport, translation)
     }
 }
 

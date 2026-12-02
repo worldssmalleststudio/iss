@@ -10,7 +10,7 @@ use iced::advanced::Widget;
 use iced::alignment;
 use iced::font::Font;
 use iced::widget::{container, image as widget_image, scrollable, Space};
-use iced::{mouse, Color, Element, Length, Pixels, Point, Rectangle, Size};
+use iced::{mouse, Color, Element, Length, Pixels, Rectangle, Size};
 
 use iss_core::{
     AlignItems, ContentValue, Display, Float, IssOffset, IssStyle, LetterSpacing, LineHeight,
@@ -250,7 +250,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -271,8 +271,8 @@ where
             size: Pixels(size),
             line_height: lh,
             font,
-            horizontal_alignment: self.align,
-            vertical_alignment: alignment::Vertical::Top,
+            align_x: self.align.into(),
+            align_y: alignment::Vertical::Top,
             shaping: adv_text::Shaping::Advanced,
             wrapping: adv_text::Wrapping::None,
         });
@@ -298,13 +298,9 @@ where
             .downcast_ref::<PseudoTextState<Renderer::Paragraph>>();
         let Some(ref para) = st.para else { return };
         let bounds = layout.bounds();
-        let x = match para.horizontal_alignment() {
-            alignment::Horizontal::Left => bounds.x,
-            alignment::Horizontal::Center => bounds.center_x(),
-            alignment::Horizontal::Right => bounds.x + bounds.width,
-        };
+        let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
         let col = self.color.unwrap_or(defaults.text_color);
-        renderer.fill_paragraph(para, Point::new(x, bounds.y), col, *viewport);
+        renderer.fill_paragraph(para, anchor, col, *viewport);
     }
 }
 
@@ -324,7 +320,7 @@ where
     let sref = ps.as_style_ref();
     let raw_txt = sref.content_str().unwrap_or("");
     let inner: Element<'a, Message, Theme, Renderer> = if raw_txt.is_empty() {
-        Space::new(0, 0).into()
+        Space::new().into()
     } else {
         let txt = apply_text_transform(raw_txt, sref.text_transform());
         Element::new(PseudoTextLeaf {
@@ -451,9 +447,11 @@ where
             handle,
             filter_method: adv_image::FilterMethod::Nearest,
             rotation: iced::Radians(0.0),
+            border_radius: iced::border::Radius::default(),
             opacity: 1.0,
             snap: true,
         },
+        dst,
         dst,
     );
     true

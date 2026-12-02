@@ -61,9 +61,9 @@ impl TransformsScratch {
         default_font: iced::Font,
         default_size: iced::Pixels,
     ) -> iced_tiny_skia::Renderer {
-        use iced::advanced::Renderer as _;
+        use iced::advanced::Renderer as CoreRenderer;
         if let Some(mut r) = self.renderer_pool.pop() {
-            r.clear();
+            r.reset(Rectangle::INFINITE);
             r
         } else {
             iced_tiny_skia::Renderer::new(default_font, default_size)
@@ -71,8 +71,8 @@ impl TransformsScratch {
     }
 
     pub(super) fn recycle_renderer(&mut self, mut r: iced_tiny_skia::Renderer) {
-        use iced::advanced::Renderer as _;
-        r.clear();
+        use iced::advanced::Renderer as CoreRenderer;
+        r.reset(Rectangle::INFINITE);
         if self.renderer_pool.len() < 4 {
             self.renderer_pool.push(r);
         }
@@ -502,7 +502,7 @@ where
             let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, cap_w, cap_h)?;
             let vp = iced_graphics::Viewport::with_physical_size(
                 iced::Size::new(cap_w, cap_h),
-                f64::from(ss),
+                ss as f32,
             );
             offscreen.draw(
                 &mut pixmap,
@@ -510,7 +510,6 @@ where
                 &vp,
                 &[local_vp],
                 iced::Color::TRANSPARENT,
-                &[] as &[&str],
             );
             sc.recycle_clip_mask(clip_mask);
             sc.recycle_renderer(offscreen);
@@ -523,16 +522,18 @@ where
 
         if let Some(rgba) = rgba {
             let handle = widget_image::Handle::from_rgba(dst_w, dst_h, rgba);
+            let draw_rect = Rectangle {
+                x: dst_x0,
+                y: dst_y0,
+                width: dst_w as f32,
+                height: dst_h as f32,
+            };
             renderer.draw_image(
                 adv_image::Image::new(handle)
                     .filter_method(adv_image::FilterMethod::Nearest)
                     .snap(true),
-                Rectangle {
-                    x: dst_x0,
-                    y: dst_y0,
-                    width: dst_w as f32,
-                    height: dst_h as f32,
-                },
+                draw_rect,
+                draw_rect,
             );
         }
         true
@@ -612,7 +613,7 @@ where
             let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, phys_w, phys_h)?;
             let vp = iced_graphics::Viewport::with_physical_size(
                 iced::Size::new(phys_w, phys_h),
-                f64::from(zoom),
+                zoom,
             );
             offscreen.draw(
                 &mut pixmap,
@@ -620,7 +621,6 @@ where
                 &vp,
                 &[local_vp],
                 iced::Color::TRANSPARENT,
-                &[] as &[&str],
             );
             sc.recycle_clip_mask(clip_mask);
             sc.recycle_renderer(offscreen);
@@ -650,16 +650,18 @@ where
 
         if let Some(rgba) = rgba {
             let handle = widget_image::Handle::from_rgba(phys_w, phys_h, rgba);
+            let draw_rect = Rectangle {
+                x: unzoomed_bounds.x.round(),
+                y: unzoomed_bounds.y.round(),
+                width: phys_w as f32,
+                height: phys_h as f32,
+            };
             renderer.draw_image(
                 adv_image::Image::new(handle)
                     .filter_method(adv_image::FilterMethod::Nearest)
                     .snap(true),
-                Rectangle {
-                    x: unzoomed_bounds.x.round(),
-                    y: unzoomed_bounds.y.round(),
-                    width: phys_w as f32,
-                    height: phys_h as f32,
-                },
+                draw_rect,
+                draw_rect,
             );
         }
         true

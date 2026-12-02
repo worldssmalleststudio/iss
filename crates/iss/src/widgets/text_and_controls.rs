@@ -395,6 +395,7 @@ impl InteractiveSnapshot {
                 radius: corners_to_radius(radius),
             },
             shadow,
+            snap: false,
         }
     }
 
@@ -402,7 +403,7 @@ impl InteractiveSnapshot {
         let state_opt: Option<&StateStyle> = match status {
             text_input::Status::Active => None,
             text_input::Status::Hovered => Some(&self.hover),
-            text_input::Status::Focused => Some(&self.focus),
+            text_input::Status::Focused { .. } => Some(&self.focus),
             text_input::Status::Disabled => Some(&self.disabled),
         };
         let opacity = state_opt.and_then(|s| s.opacity).or(self.opacity);
@@ -625,10 +626,13 @@ where
                         .union(NodeStateFlags::HOVER)
                         .union(NodeStateFlags::ENABLED);
                 }
-                text_input::Status::Focused => {
+                text_input::Status::Focused { is_hovered } => {
                     self_f = self_f
                         .union(NodeStateFlags::FOCUS)
                         .union(NodeStateFlags::ENABLED);
+                    if is_hovered {
+                        self_f = self_f.union(NodeStateFlags::HOVER);
+                    }
                 }
                 text_input::Status::Disabled => self_f = self_f.union(NodeStateFlags::DISABLED),
                 text_input::Status::Active => {

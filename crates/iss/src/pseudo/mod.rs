@@ -26,7 +26,7 @@ use iced::advanced::{Clipboard, Shell, Widget};
 use iced::alignment;
 use iced::font::Font;
 use iced::widget::{container, image as widget_image, scrollable};
-use iced::{event, mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
+use iced::{mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
 
 use iss_core::{AlignItems, IssStyle, NodeAttr, NodeStateFlags, PseudoElement};
 
@@ -85,7 +85,7 @@ where
     fn diff(&self, _tree: &mut Tree) {}
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -100,7 +100,7 @@ where
             let mut cur_y = 0.0_f32;
             let mut max_w = 0.0_f32;
             let mut before_node = layout::Node::new(Size::ZERO);
-            if let Some(ref b) = self.before {
+            if let Some(ref mut b) = self.before {
                 tree.children[1].diff(b as &dyn Widget<Message, Theme, Renderer>);
                 let bn = <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
                     b,
@@ -115,8 +115,8 @@ where
             }
             let main_node = self
                 .main
-                .borrow()
-                .as_widget()
+                .borrow_mut()
+                .as_widget_mut()
                 .layout(&mut tree.children[0], renderer, &loose);
             let msz = main_node.size();
             max_w = max_w.max(msz.width);
@@ -124,7 +124,7 @@ where
             cur_y += msz.height;
 
             let mut after_node = layout::Node::new(Size::ZERO);
-            if let Some(ref a) = self.after {
+            if let Some(ref mut a) = self.after {
                 cur_y += self.gap;
                 tree.children[2].diff(a as &dyn Widget<Message, Theme, Renderer>);
                 let an = <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
@@ -145,7 +145,7 @@ where
         // Horizontal inline flow (before -> main -> after in LTR; after -> main -> before in RTL).
         let mut before_raw = None;
         let mut before_w = 0.0_f32;
-        if let Some(ref b) = self.before {
+        if let Some(ref mut b) = self.before {
             tree.children[1].diff(b as &dyn Widget<Message, Theme, Renderer>);
             let bn = <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
                 b,
@@ -158,7 +158,7 @@ where
         }
         let mut after_raw = None;
         let mut after_w = 0.0_f32;
-        if let Some(ref a) = self.after {
+        if let Some(ref mut a) = self.after {
             tree.children[2].diff(a as &dyn Widget<Message, Theme, Renderer>);
             let an = <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
                 a,
@@ -179,8 +179,8 @@ where
         let main_limits = layout::Limits::new(Size::ZERO, Size::new(rem_w, max.height));
         let main_raw = self
             .main
-            .borrow()
-            .as_widget()
+            .borrow_mut()
+            .as_widget_mut()
             .layout(&mut tree.children[0], renderer, &main_limits);
 
         let bh = before_raw.as_ref().map_or(0.0, |n| n.size().height);
@@ -225,7 +225,7 @@ where
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -234,26 +234,26 @@ where
         if let (Some(main_layout), Some(mt)) = (layout.children().next(), tree.children.first_mut())
         {
             self.main
-                .borrow()
-                .as_widget()
+                .borrow_mut()
+                .as_widget_mut()
                 .operate(mt, main_layout, renderer, operation);
         }
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         if let (Some(main_layout), Some(mt)) = (layout.children().next(), tree.children.first_mut())
         {
-            return self.main.borrow_mut().as_widget_mut().on_event(
+            self.main.borrow_mut().as_widget_mut().update(
                 mt,
                 event,
                 main_layout,
@@ -264,7 +264,6 @@ where
                 viewport,
             );
         }
-        event::Status::Ignored
     }
 
     fn draw(
@@ -444,7 +443,7 @@ impl<'a, Message, Theme, Renderer> IssPseudoBox<'a, Message, Theme, Renderer> {
 
     fn layout_abs_pseudo(
         ps: &IssStyle,
-        pbox: &IssBox<'a, Message, Theme, Renderer>,
+        pbox: &mut IssBox<'a, Message, Theme, Renderer>,
         ptree: &mut Tree,
         renderer: &Renderer,
         pad_box: Rectangle,
@@ -582,7 +581,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -614,7 +613,7 @@ where
             None => (None, None),
         };
 
-        let host_box = self.build_host_box(
+        let mut host_box = self.build_host_box(
             &effective,
             before_inflow.as_ref(),
             after_inflow.as_ref(),
@@ -650,7 +649,7 @@ where
         };
 
         let host_node = <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
-            &host_box,
+            &mut host_box,
             &mut tree.children[0],
             renderer,
             limits,
@@ -670,14 +669,14 @@ where
         };
 
         let abs_before_node = if let Some(ref ps) = before_abs {
-            let pbox = build_pseudo_box(ps, rtl);
-            Self::layout_abs_pseudo(ps, &pbox, &mut tree.children[1], renderer, pad_box, host_pad)
+            let mut pbox = build_pseudo_box(ps, rtl);
+            Self::layout_abs_pseudo(ps, &mut pbox, &mut tree.children[1], renderer, pad_box, host_pad)
         } else {
             layout::Node::new(Size::ZERO)
         };
         let abs_after_node = if let Some(ref ps) = after_abs {
-            let pbox = build_pseudo_box(ps, rtl);
-            Self::layout_abs_pseudo(ps, &pbox, &mut tree.children[2], renderer, pad_box, host_pad)
+            let mut pbox = build_pseudo_box(ps, rtl);
+            Self::layout_abs_pseudo(ps, &mut pbox, &mut tree.children[2], renderer, pad_box, host_pad)
         } else {
             layout::Node::new(Size::ZERO)
         };
@@ -686,7 +685,7 @@ where
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -704,7 +703,7 @@ where
             self.resolve_state_and_pseudos(self_states, desc_states, &desc_attrs);
         let before_inflow = before_opt.filter(|ps| !is_pseudo_absolute(ps));
         let after_inflow = after_opt.filter(|ps| !is_pseudo_absolute(ps));
-        let host_box = self.build_host_box(
+        let mut host_box = self.build_host_box(
             &effective,
             before_inflow.as_ref(),
             after_inflow.as_ref(),
@@ -738,7 +737,7 @@ where
             ContainerQueryGuard::none()
         };
         <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::operate(
-            &host_box,
+            &mut host_box,
             &mut tree.children[0],
             host_layout,
             renderer,
@@ -746,19 +745,19 @@ where
         );
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         let Some(host_layout) = layout.children().next() else {
-            return event::Status::Ignored;
+            return;
         };
         let surface_bounds = host_layout
             .children()
@@ -768,7 +767,7 @@ where
         {
             let st = tree.state.downcast_mut::<IssSelectorTreeState>();
             st.live_hover = is_over;
-            match &event {
+            match event {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if is_over => {
                     st.live_pressed = true;
                 }
@@ -788,7 +787,7 @@ where
         let (effective, before_opt, after_opt, rtl) =
             self.resolve_state_and_pseudos(self_states, desc_states, &desc_attrs);
         if effective.is_hidden() || effective.is_sr_only() {
-            return event::Status::Ignored;
+            return;
         }
         let before_inflow = before_opt.filter(|ps| !is_pseudo_absolute(ps));
         let after_inflow = after_opt.filter(|ps| !is_pseudo_absolute(ps));
@@ -821,7 +820,7 @@ where
         } else {
             ContainerQueryGuard::none()
         };
-        <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::on_event(
+        <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::update(
             &mut host_box,
             &mut tree.children[0],
             event,
@@ -831,7 +830,7 @@ where
             clipboard,
             shell,
             viewport,
-        )
+        );
     }
 
     fn draw(
@@ -1097,8 +1096,9 @@ where
     fn overlay<'b>(
         &'b mut self,
         _tree: &'b mut Tree,
-        _layout: Layout<'_>,
+        _layout: Layout<'b>,
         _renderer: &Renderer,
+        _viewport: &Rectangle,
         _translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         None

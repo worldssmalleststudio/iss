@@ -133,9 +133,9 @@ where
                 });
                 if idx < last_idx {
                     if justify == JustifyContent::Between {
-                        out.push(Space::with_width(Length::Fill).into());
+                        out.push(Space::new().width(Length::Fill).into());
                     } else if gap_x > 0.0 {
-                        out.push(Space::with_width(Length::Fixed(gap_x)).into());
+                        out.push(Space::new().width(Length::Fixed(gap_x)).into());
                     }
                     out.push(make_divider(
                         Length::Fixed(dw),
@@ -340,9 +340,9 @@ where
                 });
                 if idx < last_idx {
                     if justify == JustifyContent::Between {
-                        out.push(Space::with_height(Length::Fill).into());
+                        out.push(Space::new().height(Length::Fill).into());
                     } else if gap_y > 0.0 {
-                        out.push(Space::with_height(Length::Fixed(gap_y)).into());
+                        out.push(Space::new().height(Length::Fixed(gap_y)).into());
                     }
                     out.push(make_divider(
                         Length::Fill,

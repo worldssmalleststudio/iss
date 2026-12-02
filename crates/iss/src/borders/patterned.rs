@@ -67,6 +67,7 @@ pub(super) fn draw_h_dash_run<Renderer: iced::advanced::Renderer>(
                     bounds: Rectangle { x: cx, y: y.round(), width: dw, height: dot },
                     border: Border { color: Color::TRANSPARENT, width: 0.0, radius: r },
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(color),
             );
@@ -81,6 +82,7 @@ pub(super) fn draw_h_dash_run<Renderer: iced::advanced::Renderer>(
                     bounds: Rectangle { x: x0.round(), y: y.round(), width: len.round(), height: thickness },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(color),
             );
@@ -99,6 +101,7 @@ pub(super) fn draw_h_dash_run<Renderer: iced::advanced::Renderer>(
                     bounds: Rectangle { x: cx, y: y.round(), width: dw, height: thickness },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(color),
             );
@@ -141,6 +144,7 @@ pub(super) fn draw_v_dash_run<Renderer: iced::advanced::Renderer>(
                     bounds: Rectangle { x: x.round(), y: cy, width: dot, height: dh },
                     border: Border { color: Color::TRANSPARENT, width: 0.0, radius: r },
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(color),
             );
@@ -155,6 +159,7 @@ pub(super) fn draw_v_dash_run<Renderer: iced::advanced::Renderer>(
                     bounds: Rectangle { x: x.round(), y: y0.round(), width: thickness, height: len.round() },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(color),
             );
@@ -173,6 +178,7 @@ pub(super) fn draw_v_dash_run<Renderer: iced::advanced::Renderer>(
                     bounds: Rectangle { x: x.round(), y: cy, width: thickness, height: dh },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(color),
             );
@@ -216,6 +222,7 @@ fn draw_corner_arc_pattern<Renderer: iced::advanced::Renderer>(
                     bounds: Rectangle { x: px, y: py, width: thickness, height: thickness },
                     border: Border { color: Color::TRANSPARENT, width: 0.0, radius: stamp_r },
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(color),
             );
@@ -236,6 +243,7 @@ fn draw_corner_arc_pattern<Renderer: iced::advanced::Renderer>(
                         bounds: Rectangle { x: px, y: py, width: thickness, height: thickness },
                         border: Border { color: Color::TRANSPARENT, width: 0.0, radius: stamp_r },
                         shadow: Shadow::default(),
+                        snap: false,
                     },
                     Background::Color(color),
                 );
@@ -513,6 +521,7 @@ fn draw_patterned_borders<Renderer>(
                 adv_image::Image::new(handle)
                     .filter_method(adv_image::FilterMethod::Nearest)
                     .snap(true),
+                bounds,
                 bounds,
             );
             return;

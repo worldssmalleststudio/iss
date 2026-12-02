@@ -6,7 +6,7 @@ use iced::advanced::renderer;
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
-use iced::{event, mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
+use iced::{mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
 
 use iss_core::{BreakEdge, BreakInside, Columns};
 
@@ -137,7 +137,7 @@ where
     }
 
     fn layout(
-        &self,
+        &mut self,
         tree: &mut Tree,
         renderer: &Renderer,
         limits: &layout::Limits,
@@ -162,7 +162,7 @@ where
         let mut nodes: Vec<layout::Node> = Vec::with_capacity(self.children.len());
         let mut metas: Vec<BreakMetaState> = Vec::with_capacity(self.children.len());
 
-        for (i, child) in self.children.iter().enumerate() {
+        for (i, child) in self.children.iter_mut().enumerate() {
             let meta = if tree.children[i].tag == item_tag {
                 let m = *tree.children[i].state.downcast_ref::<IssItemMeta>();
                 BreakMetaState {
@@ -180,7 +180,7 @@ where
                 }
             };
             let node = child
-                .as_widget()
+                .as_widget_mut()
                 .layout(&mut tree.children[i], renderer, &child_limits);
             nodes.push(node);
             metas.push(meta);
@@ -286,7 +286,7 @@ where
     }
 
     fn operate(
-        &self,
+        &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
         renderer: &Renderer,
@@ -294,36 +294,36 @@ where
     ) {
         for ((child, child_tree), child_layout) in self
             .children
-            .iter()
+            .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
         {
             child
-                .as_widget()
+                .as_widget_mut()
                 .operate(child_tree, child_layout, renderer, operation);
         }
     }
 
-    fn on_event(
+    fn update(
         &mut self,
         tree: &mut Tree,
-        event: Event,
+        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
-    ) -> event::Status {
+    ) {
         for ((child, child_tree), child_layout) in self
             .children
             .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
         {
-            let status = child.as_widget_mut().on_event(
+            child.as_widget_mut().update(
                 child_tree,
-                event.clone(),
+                event,
                 child_layout,
                 cursor,
                 renderer,
@@ -331,11 +331,10 @@ where
                 shell,
                 viewport,
             );
-            if status == event::Status::Captured {
-                return status;
+            if shell.is_event_captured() {
+                return;
             }
         }
-        event::Status::Ignored
     }
 
     fn draw(
@@ -403,11 +402,12 @@ where
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'_>,
+        layout: Layout<'b>,
         renderer: &Renderer,
+        viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        overlay::from_children(&mut self.children, tree, layout, renderer, translation)
+        overlay::from_children(&mut self.children, tree, layout, renderer, viewport, translation)
     }
 }
 

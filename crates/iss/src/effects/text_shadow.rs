@@ -115,16 +115,9 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
             ) {
                 let min_b = skia_para.min_bounds();
                 if min_b.width > 0.0 && min_b.height > 0.0 {
-                    let tl_x = match skia_para.horizontal_alignment() {
-                        iced::alignment::Horizontal::Left => pos.x,
-                        iced::alignment::Horizontal::Center => pos.x - min_b.width * 0.5,
-                        iced::alignment::Horizontal::Right => pos.x - min_b.width,
-                    };
-                    let tl_y = match skia_para.vertical_alignment() {
-                        iced::alignment::Vertical::Top => pos.y,
-                        iced::alignment::Vertical::Center => pos.y - min_b.height * 0.5,
-                        iced::alignment::Vertical::Bottom => pos.y - min_b.height,
-                    };
+                    // In Iced 0.14 `fill_paragraph` takes the top-left anchor directly.
+                    let tl_x = pos.x;
+                    let tl_y = pos.y;
 
                     let mut pad_l = 2.0f32;
                     let mut pad_r = 2.0f32;
@@ -218,7 +211,6 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                                 &vp,
                                 &[local_clip],
                                 Color::TRANSPARENT,
-                                &[] as &[&str],
                             );
                             sc.recycle_clip_mask(clip_mask);
 
@@ -323,17 +315,19 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                     if let Some((handle, pad_left, pad_top, out_w, out_h)) = cached {
                         let draw_x = (tl_x - pad_left).floor();
                         let draw_y = (tl_y - pad_top).floor();
+                        let draw_rect = Rectangle {
+                            x: draw_x,
+                            y: draw_y,
+                            width: out_w,
+                            height: out_h,
+                        };
                         adv_image::Renderer::draw_image(
                             skia,
                             adv_image::Image::new(handle)
                                 .filter_method(adv_image::FilterMethod::Nearest)
                                 .snap(true),
-                            Rectangle {
-                                x: draw_x,
-                                y: draw_y,
-                                width: out_w,
-                                height: out_h,
-                            },
+                            draw_rect,
+                            draw_rect,
                         );
                         return;
                     }

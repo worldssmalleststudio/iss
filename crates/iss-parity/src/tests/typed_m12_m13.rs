@@ -138,7 +138,7 @@ use super::typed_m6_m8::m6_empty;
                                     ),
                                 ),
                                 box_tw(
-                                    Space::new(0, 0),
+                                    Space::new(),
                                     ctx_ping.resolve(
                                         style()
                                             .w(10)
@@ -204,8 +204,8 @@ use super::typed_m6_m8::m6_empty;
                         .into(),
                         col_tw(
                             [
-                                box_tw(Space::new(0, 0), tr1),
-                                box_tw(Space::new(0, 0), tr2),
+                                box_tw(Space::new(), tr1),
+                                box_tw(Space::new(), tr2),
                             ],
                             style().w_full().flex_1().gap(2).justify_center(),
                         ),

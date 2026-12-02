@@ -135,9 +135,9 @@ pub fn view_backdrop_blur<'a>(idx: usize) -> UiElement<'a> {
     };
     let stage = stack_tw(
         [
-            box_tw(Space::new(0, 0), tw!("absolute top-2 left-8 w-20 h-20 rounded-full bg-[#f5d0fe]/85")),
-            box_tw(Space::new(0, 0), tw!("absolute bottom-2 right-10 w-24 h-14 rounded-xl bg-[#312e81]/90")),
-            box_tw(Space::new(0, 0), tw!("absolute top-3 right-28 w-16 h-16 rounded-full bg-violet-300/80")),
+            box_tw(Space::new(), tw!("absolute top-2 left-8 w-20 h-20 rounded-full bg-[#f5d0fe]/85")),
+            box_tw(Space::new(), tw!("absolute bottom-2 right-10 w-24 h-14 rounded-xl bg-[#312e81]/90")),
+            box_tw(Space::new(), tw!("absolute top-3 right-28 w-16 h-16 rounded-full bg-violet-300/80")),
             box_tw(
                 box_tw(text("Frosted Glass").tw(tw!("text-xs font-semibold text-[#f2f0f7]")), glass),
                 tw!("absolute inset-0 flex items-center justify-center"),
@@ -193,7 +193,7 @@ pub fn view_scale<'a>(idx: usize) -> UiElement<'a> {
     let stage = stack_tw(
         [
             box_tw(
-                Space::new(0, 0),
+                Space::new(),
                 tw!("absolute inset-0 rounded-xl bg-violet-500/10 border border-dashed border-violet-400/40"),
             ),
             box_tw(
@@ -219,7 +219,7 @@ pub fn view_rotate<'a>(idx: usize) -> UiElement<'a> {
     let stage = stack_tw(
         [
             box_tw(
-                Space::new(0, 0),
+                Space::new(),
                 tw!("absolute inset-0 rounded-xl bg-violet-500/10 border border-dashed border-violet-400/40"),
             ),
             box_tw(

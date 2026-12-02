@@ -221,7 +221,7 @@ fn native_text_input_and_checkbox_tw_resolve_live_caret_and_theme_tokens() {
             let eff =
                 crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
             crate::widgets::InteractiveSnapshot::from_style(&eff.as_style_ref())
-                .input_style(iced::widget::text_input::Status::Focused)
+                .input_style(iced::widget::text_input::Status::Focused { is_hovered: false })
         })
     };
 
@@ -248,7 +248,8 @@ fn native_text_input_and_checkbox_tw_resolve_live_caret_and_theme_tokens() {
                 text_input("Token", "ok")
                     .on_input(|_| ())
                     .tw(input_tw_style),
-                checkbox("Live accent", true)
+                checkbox(true)
+                    .label("Live accent")
                     .on_toggle(|_| ())
                     .tw(tw!("accent-(--color-primary) border-(--color-border) text-(--color-fg)")),
             ],
@@ -265,15 +266,30 @@ fn native_text_input_and_checkbox_tw_render_live_theme_provider_pixels() {
     use iced::advanced::widget::Tree;
     use iced::{mouse, Color, Font, Pixels, Point, Rectangle, Size};
 
-    let render_rgba = |elem: Element<'_, (), iced::Theme, iced_tiny_skia::Renderer>,
+    let render_rgba = |mut elem: Element<'_, (), iced::Theme, iced_tiny_skia::Renderer>,
                        w: u32,
                        h: u32|
      -> Vec<u8> {
         let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
         let mut tree = Tree::new(&elem);
         let limits = Limits::new(Size::ZERO, Size::new(w as f32, h as f32));
-        let node = elem.as_widget().layout(&mut tree, &renderer, &limits);
+        let node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
         let vp = Rectangle::new(Point::ORIGIN, Size::new(w as f32, h as f32));
+        let mut clipboard = iced::advanced::clipboard::Null;
+        let mut messages = Vec::new();
+        let mut shell = iced::advanced::Shell::new(&mut messages);
+        elem.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(
+                iced::time::Instant::now(),
+            )),
+            iced::advanced::Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut clipboard,
+            &mut shell,
+            &vp,
+        );
         elem.as_widget().draw(
             &tree,
             &mut renderer,
@@ -287,13 +303,12 @@ fn native_text_input_and_checkbox_tw_render_live_theme_provider_pixels() {
         );
         let mut pixmap = tiny_skia::Pixmap::new(w, h).expect("pixmap");
         let mut clip_mask = tiny_skia::Mask::new(w, h).expect("mask");
-        renderer.draw::<&str>(
+        renderer.draw(
             &mut pixmap.as_mut(),
             &mut clip_mask,
             &iced_graphics::Viewport::with_physical_size(Size::new(w, h), 1.0),
             &[vp],
             Color::BLACK,
-            &[],
         );
         pixmap.data().to_vec()
     };
@@ -359,7 +374,7 @@ fn native_text_input_and_checkbox_tw_render_live_theme_provider_pixels() {
     let cb_cobalt = render_rgba(
         theme_provider(
             cobalt,
-            checkbox("", true).on_toggle(|_| ()).tw(CB_STYLE),
+            checkbox(true).label("").on_toggle(|_| ()).tw(CB_STYLE),
         ),
         48,
         48,
@@ -367,7 +382,7 @@ fn native_text_input_and_checkbox_tw_render_live_theme_provider_pixels() {
     let cb_amber = render_rgba(
         theme_provider(
             amber,
-            checkbox("", true).on_toggle(|_| ()).tw(CB_STYLE),
+            checkbox(true).label("").on_toggle(|_| ()).tw(CB_STYLE),
         ),
         48,
         48,
@@ -383,7 +398,7 @@ fn native_text_input_and_checkbox_tw_render_live_theme_provider_pixels() {
 
     // 3. `checkbox_tw` and `Checkbox::tw` agree bit-for-bit on default accent (#0ea5e9) and `accent-current`.
     let def_legacy = render_rgba(checkbox_tw("", true, tw!("w-[20px]")).on_toggle(|_| ()).into(), 32, 32);
-    let def_tw = render_rgba(checkbox("", true).on_toggle(|_| ()).tw(tw!("w-[20px]")), 32, 32);
+    let def_tw = render_rgba(checkbox(true).label("").on_toggle(|_| ()).tw(tw!("w-[20px]")), 32, 32);
     assert_eq!(def_legacy, def_tw, "checkbox_tw and Checkbox::tw must render identically on default accent");
     assert!(
         has_rgb_near(&def_tw, 0x0e, 0xa5, 0xe9),
@@ -398,7 +413,8 @@ fn native_text_input_and_checkbox_tw_render_live_theme_provider_pixels() {
         32,
     );
     let cur_tw = render_rgba(
-        checkbox("", true)
+        checkbox(true)
+            .label("")
             .on_toggle(|_| ())
             .tw(tw!("w-[20px] text-emerald-500 accent-current")),
         32,

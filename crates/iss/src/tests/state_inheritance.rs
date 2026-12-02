@@ -175,7 +175,7 @@ fn interactive_snapshot_button_and_input_inherit_all_base_properties() {
     let isnap = InteractiveSnapshot::from_style(&inp.as_style_ref());
     let i_act = isnap.input_style(text_input::Status::Active);
     let i_hov = isnap.input_style(text_input::Status::Hovered);
-    let i_foc = isnap.input_style(text_input::Status::Focused);
+    let i_foc = isnap.input_style(text_input::Status::Focused { is_hovered: false });
     let i_dis = isnap.input_style(text_input::Status::Disabled);
 
     for (name, st) in [
@@ -207,7 +207,7 @@ fn interactive_snapshot_button_and_input_inherit_all_base_properties() {
         parse_classes("rounded-xl bg-zinc-900 border border-zinc-700 ring-2 focus:ring-sky-400")
             .unwrap();
     let rsnap = InteractiveSnapshot::from_style(&inp_ring.as_style_ref());
-    let r_foc = rsnap.input_style(text_input::Status::Focused);
+    let r_foc = rsnap.input_style(text_input::Status::Focused { is_hovered: false });
     assert_eq!(r_foc.border.radius, iced::border::Radius::from(12.0));
     assert_eq!(r_foc.border.width, 2.0);
     assert_eq!(r_foc.border.color, to_iced_color(palette::SKY_400));
@@ -242,15 +242,15 @@ mod pixel_regression {
         let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
         let mut tree = Tree::new(&elem);
         let limits = Limits::new(Size::ZERO, Size::new(w as f32, h as f32));
-        let mut node = elem.as_widget().layout(&mut tree, &renderer, &limits);
+        let mut node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
         let vp = Rectangle::new(Point::ORIGIN, Size::new(w as f32, h as f32));
         let mut clipboard = DummyClipboard;
         let mut messages = Vec::new();
         for ev in events {
             let mut shell = Shell::new(&mut messages);
-            let _ = elem.as_widget_mut().on_event(
+            elem.as_widget_mut().update(
                 &mut tree,
-                ev.clone(),
+                ev,
                 iced::advanced::Layout::new(&node),
                 cursor,
                 &renderer,
@@ -258,7 +258,22 @@ mod pixel_regression {
                 &mut shell,
                 &vp,
             );
-            node = elem.as_widget().layout(&mut tree, &renderer, &limits);
+            node = elem.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        }
+        {
+            let mut shell = Shell::new(&mut messages);
+            elem.as_widget_mut().update(
+                &mut tree,
+                &Event::Window(iced::window::Event::RedrawRequested(
+                    iced::time::Instant::now(),
+                )),
+                iced::advanced::Layout::new(&node),
+                cursor,
+                &renderer,
+                &mut clipboard,
+                &mut shell,
+                &vp,
+            );
         }
         let bounds = node.bounds();
         elem.as_widget().draw(
@@ -274,13 +289,12 @@ mod pixel_regression {
         );
         let mut pixmap = tiny_skia::Pixmap::new(w, h).expect("pixmap");
         let mut clip_mask = tiny_skia::Mask::new(w, h).expect("mask");
-        renderer.draw::<&str>(
+        renderer.draw(
             &mut pixmap.as_mut(),
             &mut clip_mask,
             &iced_graphics::Viewport::with_physical_size(Size::new(w, h), 1.0),
             &[vp],
             CANVAS_BG,
-            &[],
         );
         (pixmap.data().to_vec(), bounds)
     }
@@ -521,7 +535,8 @@ mod pixel_regression {
 
         // 2. `Checkbox::tw` with outer wrapper (`cursor-pointer`) preserves `rounded-lg` on Hovered (unchecked & checked)
         let cb_unchecked: Element<'static, Msg, iced::Theme, iced_tiny_skia::Renderer> =
-            checkbox("", false)
+            checkbox(false)
+                .label("")
                 .on_toggle(Msg::Toggle)
                 .tw(tw!(
                     "w-[28px] rounded-lg bg-zinc-900 border-2 border-zinc-600 hover:border-violet-400 hover:bg-zinc-800 accent-violet-600 cursor-pointer"

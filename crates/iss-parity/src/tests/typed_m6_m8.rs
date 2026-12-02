@@ -443,7 +443,7 @@ use crate::fixtures::*;
     pub(super) fn m6_empty(box_style: iss::IssStyle) -> crate::fixtures::ParityElement {
         use iced::widget::Space;
         use iss::box_tw;
-        box_tw(Space::new(0, 0), box_style)
+        box_tw(Space::new(), box_style)
     }
 
     #[inline(never)]

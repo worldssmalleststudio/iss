@@ -21,13 +21,13 @@ mod layout_and_pixel_tests {
     }
 
     fn layout_tree<M: 'static>(
-        elem: &Element<'_, M, iced::Theme, SkiaRenderer>,
+        elem: &mut Element<'_, M, iced::Theme, SkiaRenderer>,
         viewport: Size,
     ) -> layout::Node {
         let renderer = SkiaRenderer::new(iced::Font::DEFAULT, Pixels(16.0));
-        let mut tree = Tree::new(elem);
+        let mut tree = Tree::new(&*elem);
         let limits = layout::Limits::new(Size::ZERO, viewport);
-        elem.as_widget().layout(&mut tree, &renderer, &limits)
+        elem.as_widget_mut().layout(&mut tree, &renderer, &limits)
     }
 
     /// Recursively collects leaf layout bounds (nodes with no children) in absolute coordinates.
@@ -62,14 +62,14 @@ mod layout_and_pixel_tests {
         let viewport = Size::new(400.0, 200.0);
 
         // 1. Fixed-width button WITH `hover:` vs WITHOUT `hover:` vs WITH `@theme` + `cursor-pointer`
-        let btn_plain: Element<'_, Msg, iced::Theme, SkiaRenderer> =
+        let mut btn_plain: Element<'_, Msg, iced::Theme, SkiaRenderer> =
             button(text("A").tw(tw!("text-[12px]")))
                 .on_press(Msg::Click)
                 .tw(tw!(
                     "w-[120px] py-2 flex items-center justify-center bg-white/7"
                 ));
 
-        let btn_hover: Element<'_, Msg, iced::Theme, SkiaRenderer> =
+        let mut btn_hover: Element<'_, Msg, iced::Theme, SkiaRenderer> =
             button(text("A").tw(tw!("text-[12px]")))
                 .on_press(Msg::Click)
                 .tw(tw!(
@@ -77,7 +77,7 @@ mod layout_and_pixel_tests {
                 ));
 
         let theme = Arc::new(IssTheme::new().color("accent", palette::VIOLET_600));
-        let btn_themed: Element<'_, Msg, iced::Theme, SkiaRenderer> = theme_provider(
+        let mut btn_themed: Element<'_, Msg, iced::Theme, SkiaRenderer> = theme_provider(
             theme,
             button(text("A").tw(tw!("text-[12px]")))
                 .on_press(Msg::Click)
@@ -86,9 +86,9 @@ mod layout_and_pixel_tests {
                 )),
         );
 
-        let n_plain = layout_tree(&btn_plain, viewport);
-        let n_hover = layout_tree(&btn_hover, viewport);
-        let n_themed = layout_tree(&btn_themed, viewport);
+        let n_plain = layout_tree(&mut btn_plain, viewport);
+        let n_hover = layout_tree(&mut btn_hover, viewport);
+        let n_themed = layout_tree(&mut btn_themed, viewport);
 
         let (b_plain, c_plain) = outer_and_leaf_bounds(&n_plain);
         let (b_hover, c_hover) = outer_and_leaf_bounds(&n_hover);
@@ -135,7 +135,7 @@ mod layout_and_pixel_tests {
 
         // 2. Flex-row swatch pills (exact native-demo `Lavender` vs `Terracotta` vs `Emerald` repro)
         let theme2 = Arc::new(IssTheme::new().color("accent", palette::VIOLET_600));
-        let swatch_row: Element<'_, Msg, iced::Theme, SkiaRenderer> = theme_provider(
+        let mut swatch_row: Element<'_, Msg, iced::Theme, SkiaRenderer> = theme_provider(
             theme2,
             row_tw(
                 [
@@ -158,7 +158,7 @@ mod layout_and_pixel_tests {
                 tw!("w-[380px] gap-2"),
             ),
         );
-        let n_row = layout_tree(&swatch_row, Size::new(400.0, 200.0));
+        let n_row = layout_tree(&mut swatch_row, Size::new(400.0, 200.0));
         let row_layout = Layout::new(&n_row);
         // `row_tw` -> container -> `IssFlex` -> 3 buttons
         let flex_layout = row_layout.children().next().unwrap();
@@ -185,26 +185,26 @@ mod layout_and_pixel_tests {
         }
 
         // 3. `justify-end` / `items-end` / `text-center` / `flex-col` alignment variants
-        let btn_end: Element<'_, Msg, iced::Theme, SkiaRenderer> = button(Space::new(20, 10))
+        let mut btn_end: Element<'_, Msg, iced::Theme, SkiaRenderer> = button(Space::new().width(20).height(10))
             .on_press(Msg::Click)
             .tw(tw!("w-[100px] h-[50px] p-2 flex items-end justify-end"));
-        let n_end = layout_tree(&btn_end, viewport);
+        let n_end = layout_tree(&mut btn_end, viewport);
         let (b_end, c_end) = outer_and_leaf_bounds(&n_end);
         assert_eq!(b_end.size(), Size::new(100.0, 50.0));
         assert_eq!(c_end, Rectangle::new(Point::new(72.0, 32.0), Size::new(20.0, 10.0)));
 
-        let btn_text_center: Element<'_, Msg, iced::Theme, SkiaRenderer> =
-            button(Space::new(20, 10))
+        let mut btn_text_center: Element<'_, Msg, iced::Theme, SkiaRenderer> =
+            button(Space::new().width(20).height(10))
                 .on_press(Msg::Click)
                 .tw(tw!("w-[100px] h-[40px] text-center"));
-        let n_tc = layout_tree(&btn_text_center, viewport);
+        let n_tc = layout_tree(&mut btn_text_center, viewport);
         let (_, c_tc) = outer_and_leaf_bounds(&n_tc);
         assert_eq!(c_tc, Rectangle::new(Point::new(40.0, 0.0), Size::new(20.0, 10.0)));
 
-        let btn_col: Element<'_, Msg, iced::Theme, SkiaRenderer> = button(Space::new(20, 10))
+        let mut btn_col: Element<'_, Msg, iced::Theme, SkiaRenderer> = button(Space::new().width(20).height(10))
             .on_press(Msg::Click)
             .tw(tw!("w-[100px] h-[50px] flex flex-col items-center justify-end"));
-        let n_col = layout_tree(&btn_col, viewport);
+        let n_col = layout_tree(&mut btn_col, viewport);
         let (_, c_col) = outer_and_leaf_bounds(&n_col);
         assert_eq!(c_col, Rectangle::new(Point::new(40.0, 40.0), Size::new(20.0, 10.0)));
     }
@@ -221,7 +221,7 @@ mod layout_and_pixel_tests {
         let play_icon = || SvgScene::new(24.0, 24.0).path("M8 5.14v14l11-7-11-7z");
 
         // 1. Exact native-demo skip button: 16x16 SVG inside 40x40 (`w-10 h-10`) circular button
-        let skip_btn: Element<'_, Msg, iced::Theme, SkiaRenderer> = button(svg_tw(
+        let mut skip_btn: Element<'_, Msg, iced::Theme, SkiaRenderer> = button(svg_tw(
             skip_icon(),
             tw!("w-[16px] h-[16px] fill-none stroke-white/80 stroke-[1.8]"),
         ))
@@ -230,7 +230,7 @@ mod layout_and_pixel_tests {
             "w-10 h-10 rounded-full bg-white/8 hover:bg-white/16 active:scale-95 flex items-center justify-center cursor-pointer"
         ));
 
-        let n_skip = layout_tree(&skip_btn, Size::new(200.0, 200.0));
+        let n_skip = layout_tree(&mut skip_btn, Size::new(200.0, 200.0));
         let (b_skip, svg_skip) = outer_and_leaf_bounds(&n_skip);
         assert_eq!(b_skip, Rectangle::new(Point::ORIGIN, Size::new(40.0, 40.0)));
         assert_eq!(
@@ -245,7 +245,7 @@ mod layout_and_pixel_tests {
                 .color("accent", palette::VIOLET_600)
                 .color("accent-hover", palette::VIOLET_500),
         );
-        let play_btn: Element<'_, Msg, iced::Theme, SkiaRenderer> = theme_provider(
+        let mut play_btn: Element<'_, Msg, iced::Theme, SkiaRenderer> = theme_provider(
             theme,
             button(svg_tw(play_icon(), tw!("w-[18px] h-[18px] fill-white")))
                 .on_press(Msg::Click)
@@ -253,7 +253,7 @@ mod layout_and_pixel_tests {
                     "w-12 h-12 rounded-full bg-(--color-accent) hover:bg-(--color-accent-hover) active:scale-95 flex items-center justify-center shadow-lg cursor-pointer"
                 )),
         );
-        let n_play = layout_tree(&play_btn, Size::new(200.0, 200.0));
+        let n_play = layout_tree(&mut play_btn, Size::new(200.0, 200.0));
         let (b_play, svg_play) = outer_and_leaf_bounds(&n_play);
         assert_eq!(b_play, Rectangle::new(Point::ORIGIN, Size::new(48.0, 48.0)));
         assert_eq!(
@@ -264,33 +264,33 @@ mod layout_and_pixel_tests {
 
         // 3. Even WITHOUT `flex items-center justify-center`, explicit `w-[16px] h-[16px]`
         //    SVG inside `w-10 h-10` button or `box_tw` must NOT stretch to 40x40!
-        let plain_btn: Element<'_, Msg, iced::Theme, SkiaRenderer> =
+        let mut plain_btn: Element<'_, Msg, iced::Theme, SkiaRenderer> =
             button(svg_tw(skip_icon(), tw!("w-[16px] h-[16px] fill-white")))
                 .on_press(Msg::Click)
                 .tw(tw!("w-10 h-10 bg-zinc-800"));
-        let (_, svg_plain) = outer_and_leaf_bounds(&layout_tree(&plain_btn, Size::new(200.0, 200.0)));
+        let (_, svg_plain) = outer_and_leaf_bounds(&layout_tree(&mut plain_btn, Size::new(200.0, 200.0)));
         assert_eq!(svg_plain.size(), Size::new(16.0, 16.0));
 
-        let plain_box: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
+        let mut plain_box: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
             svg_tw(skip_icon(), tw!("w-[16px] h-[16px] fill-white")),
             tw!("w-10 h-10 bg-zinc-800 shadow-lg"),
         );
-        let (_, svg_box) = outer_and_leaf_bounds(&layout_tree(&plain_box, Size::new(200.0, 200.0)));
+        let (_, svg_box) = outer_and_leaf_bounds(&layout_tree(&mut plain_box, Size::new(200.0, 200.0)));
         assert_eq!(svg_box.size(), Size::new(16.0, 16.0));
 
         // 4. `w-full h-full` SVG still fills its parent container cleanly (waveform case)
-        let full_svg: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
+        let mut full_svg: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
             svg_tw(play_icon(), tw!("w-full h-full fill-white")),
             tw!("w-[200px] h-[40px]"),
         );
-        let (_, svg_full) = outer_and_leaf_bounds(&layout_tree(&full_svg, Size::new(300.0, 200.0)));
+        let (_, svg_full) = outer_and_leaf_bounds(&layout_tree(&mut full_svg, Size::new(300.0, 200.0)));
         assert_eq!(svg_full.size(), Size::new(200.0, 40.0));
 
         // 5. Pixel check: render solid white 16x16 square SVG inside 40x40 violet circle button.
         //    Center (20, 20) MUST be white, while (6, 20) inside circle ring (outside 12..28)
         //    MUST be pure violet with ZERO white SVG overflow!
         let sq_icon = SvgScene::new(24.0, 24.0).rect(0.0, 0.0, 24.0, 24.0);
-        let pix_btn: Element<'_, Msg, iced::Theme, SkiaRenderer> =
+        let mut pix_btn: Element<'_, Msg, iced::Theme, SkiaRenderer> =
             button(svg_tw(sq_icon, tw!("w-[16px] h-[16px] fill-white")))
                 .on_press(Msg::Click)
                 .tw(tw!(
@@ -300,10 +300,25 @@ mod layout_and_pixel_tests {
         let mut renderer = SkiaRenderer::new(iced::Font::DEFAULT, Pixels(16.0));
         let mut tree = Tree::new(&pix_btn);
         let viewport = Rectangle::with_size(Size::new(40.0, 40.0));
-        let node = pix_btn.as_widget().layout(
+        let node = pix_btn.as_widget_mut().layout(
             &mut tree,
             &renderer,
             &layout::Limits::new(Size::ZERO, viewport.size()),
+        );
+        let mut clipboard = iced::advanced::clipboard::Null;
+        let mut messages = Vec::new();
+        let mut shell = iced::advanced::Shell::new(&mut messages);
+        pix_btn.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(
+                iced::time::Instant::now(),
+            )),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut clipboard,
+            &mut shell,
+            &viewport,
         );
         pix_btn.as_widget().draw(
             &tree,
@@ -326,7 +341,6 @@ mod layout_and_pixel_tests {
             &iced_graphics::Viewport::with_physical_size(Size::new(40, 40), 1.0),
             &[viewport],
             Color::BLACK,
-            &[] as &[&str],
         );
         // `iced_tiny_skia::Renderer::draw` writes BGRA premultiplied bytes.
         let px_rgba = |x: usize, y: usize| -> [u8; 4] {
@@ -382,7 +396,7 @@ mod layout_and_pixel_tests {
                                 ],
                                 tw!("w-full items-center justify-between"),
                             ),
-                            box_tw(Space::new(0, 0), tw!("w-full h-[10px] rounded-full bg-white/10")),
+                            box_tw(Space::new(), tw!("w-full h-[10px] rounded-full bg-white/10")),
                         ],
                         tw!("w-full gap-2"),
                     )
@@ -429,7 +443,7 @@ mod layout_and_pixel_tests {
             tw!("w-full gap-2.5"),
         );
 
-        let mixer_card: Element<'_, Msg, iced::Theme, SkiaRenderer> = theme_provider(
+        let mut mixer_card: Element<'_, Msg, iced::Theme, SkiaRenderer> = theme_provider(
             theme,
             col_tw(
                 [
@@ -447,7 +461,7 @@ mod layout_and_pixel_tests {
             ),
         );
 
-        let node = layout_tree(&mixer_card, Size::new(500.0, 600.0));
+        let node = layout_tree(&mut mixer_card, Size::new(500.0, 600.0));
         let root = Layout::new(&node);
         let card_bounds = root.bounds();
         assert_eq!(card_bounds.width, 460.0);
@@ -478,29 +492,29 @@ mod layout_and_pixel_tests {
         let viewport = Size::new(400.0, 600.0);
 
         // `Container::tw` with pre-existing `.padding(10)` must behave identically with & without `hover:`.
-        let c_plain: Element<'_, Msg, iced::Theme, SkiaRenderer> = container(Space::new(40, 20))
+        let mut c_plain: Element<'_, Msg, iced::Theme, SkiaRenderer> = container(Space::new().width(40).height(20))
             .padding(10)
             .tw(tw!("w-[120px] py-2 bg-white/7 flex items-center justify-center"));
-        let c_hover: Element<'_, Msg, iced::Theme, SkiaRenderer> = container(Space::new(40, 20))
+        let mut c_hover: Element<'_, Msg, iced::Theme, SkiaRenderer> = container(Space::new().width(40).height(20))
             .padding(10)
             .tw(tw!(
                 "w-[120px] py-2 bg-white/7 hover:bg-white/12 flex items-center justify-center"
             ));
-        let (bc_p, lc_p) = outer_and_leaf_bounds(&layout_tree(&c_plain, viewport));
-        let (bc_h, lc_h) = outer_and_leaf_bounds(&layout_tree(&c_hover, viewport));
+        let (bc_p, lc_p) = outer_and_leaf_bounds(&layout_tree(&mut c_plain, viewport));
+        let (bc_h, lc_h) = outer_and_leaf_bounds(&layout_tree(&mut c_hover, viewport));
         assert_eq!(bc_p, bc_h, "Container::tw bounds must match with/without hover:");
         assert_eq!(lc_p, lc_h, "Container::tw child rect must match with/without hover:");
         assert_eq!(bc_p.size(), Size::new(120.0, 36.0));
         assert_eq!(lc_p, Rectangle::new(Point::new(40.0, 8.0), Size::new(40.0, 20.0)));
 
         // `button_tw` with `py-2 items-center justify-center` (shrink height) must NOT expand to 600px!
-        let btw: Element<'_, Msg, iced::Theme, SkiaRenderer> = button_tw(
-            Space::new(40, 16),
+        let mut btw: Element<'_, Msg, iced::Theme, SkiaRenderer> = button_tw(
+            Space::new().width(40).height(16),
             tw!("w-[120px] py-2 flex items-center justify-center bg-sky-500"),
         )
         .on_press(Msg::Click)
         .into();
-        let (bb, lb) = outer_and_leaf_bounds(&layout_tree(&btw, viewport));
+        let (bb, lb) = outer_and_leaf_bounds(&layout_tree(&mut btw, viewport));
         assert_eq!(bb.size(), Size::new(120.0, 32.0));
         assert_eq!(lb, Rectangle::new(Point::new(40.0, 8.0), Size::new(40.0, 16.0)));
     }
@@ -511,16 +525,16 @@ mod layout_and_pixel_tests {
 
         // 1. `box_tw` native fast path vs `hover:` `IssBox` slow path MUST both pass loose limits
         //    so a `w-4 h-4` (16x16) child inside a `w-10 h-10` (40x40) box never stretches to 40x40!
-        let box_plain: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
-            box_tw(Space::new(16, 16), tw!("w-4 h-4 bg-white")),
+        let mut box_plain: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
+            box_tw(Space::new().width(16).height(16), tw!("w-4 h-4 bg-white")),
             tw!("w-10 h-10 bg-violet-600"),
         );
-        let box_hover: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
-            box_tw(Space::new(16, 16), tw!("w-4 h-4 bg-white")),
+        let mut box_hover: Element<'_, Msg, iced::Theme, SkiaRenderer> = box_tw(
+            box_tw(Space::new().width(16).height(16), tw!("w-4 h-4 bg-white")),
             tw!("w-10 h-10 bg-violet-600 hover:bg-violet-500"),
         );
-        let n_plain = layout_tree(&box_plain, viewport);
-        let n_hover = layout_tree(&box_hover, viewport);
+        let n_plain = layout_tree(&mut box_plain, viewport);
+        let n_hover = layout_tree(&mut box_hover, viewport);
         let (bp, lp) = outer_and_leaf_bounds(&n_plain);
         let (bh, lh) = outer_and_leaf_bounds(&n_hover);
         let inner_box_plain = Layout::new(&n_plain).children().next().unwrap().bounds();
@@ -543,19 +557,19 @@ mod layout_and_pixel_tests {
         assert_eq!(lh.size(), Size::new(16.0, 16.0));
 
         // 2. `Text::tw` MUST preserve alignment when boxed (`bg-*` / `py-2` / `flex items-center justify-center`).
-        let txt_box_flex: Element<'_, Msg, iced::Theme, SkiaRenderer> = text("Hi").tw(tw!(
+        let mut txt_box_flex: Element<'_, Msg, iced::Theme, SkiaRenderer> = text("Hi").tw(tw!(
             "w-[200px] h-[48px] bg-white/10 flex items-center justify-center"
         ));
-        let (btf, ltf) = outer_and_leaf_bounds(&layout_tree(&txt_box_flex, viewport));
+        let (btf, ltf) = outer_and_leaf_bounds(&layout_tree(&mut txt_box_flex, viewport));
         assert_eq!(btf.size(), Size::new(200.0, 48.0));
         assert!(
             ltf.x > 60.0 && ltf.y > 10.0,
             "boxed Text::tw with items-center justify-center must center child, got {ltf:?}"
         );
 
-        let txt_box_center: Element<'_, Msg, iced::Theme, SkiaRenderer> =
+        let mut txt_box_center: Element<'_, Msg, iced::Theme, SkiaRenderer> =
             text("Hi").tw(tw!("w-[200px] py-2 bg-white/10 text-center"));
-        let (btc, ltc) = outer_and_leaf_bounds(&layout_tree(&txt_box_center, viewport));
+        let (btc, ltc) = outer_and_leaf_bounds(&layout_tree(&mut txt_box_center, viewport));
         assert_eq!(btc.width, 200.0);
         assert!(
             (ltc.width - 200.0).abs() < 0.5 || ltc.x > 60.0,

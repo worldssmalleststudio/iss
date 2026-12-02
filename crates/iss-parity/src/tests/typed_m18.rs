@@ -328,7 +328,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                     ),
                     row_tw(
                         vec![
-                            box_tw_state(Space::new(0, 0), style().peer().w(4).h(4).rounded_sm().bg(palette::ROSE_500), IssNodeState::new().with_data_flag("error").empty()),
+                            box_tw_state(Space::new(), style().peer().w(4).h(4).rounded_sm().bg(palette::ROSE_500), IssNodeState::new().with_data_flag("error").empty()),
                             box_tw(
                                 text_tw("Error", style().text_xs().font_semibold().text_color(palette::WHITE)),
                                 style().flex_1().px(2).py(1).rounded_md().bg(palette::ZINC_800).peer_data("error", |s| s.bg(palette::ROSE_700)),
@@ -437,7 +437,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                             text_tw("Contrast", style().text_xs().font_semibold().text_color(palette::WHITE)).into(),
                             row_tw(
                                 vec![
-                                    box_tw(Space::new(0, 0), vp_port.clone().with_animation_time(1.0).resolve(anim_style())),
+                                    box_tw(Space::new(), vp_port.clone().with_animation_time(1.0).resolve(anim_style())),
                                     box_tw(text_tw("Portrait", style().text_xs().font_bold().text_color(palette::WHITE)), vp_port.resolve(orient_badge())),
                                 ],
                                 style().w_full().gap(2).items_center(),
@@ -450,7 +450,7 @@ fn typed_rust_builder_surface_is_bit_identical_to_tw_surface_m18() {
                             text_tw("Forced", style().text_xs().font_semibold().text_color(palette::WHITE)).into(),
                             row_tw(
                                 vec![
-                                    box_tw(Space::new(0, 0), vp_land.clone().with_animation_time(1.0).resolve(anim_style())),
+                                    box_tw(Space::new(), vp_land.clone().with_animation_time(1.0).resolve(anim_style())),
                                     box_tw(text_tw("Landscape", style().text_xs().font_bold().text_color(palette::WHITE)), vp_land.resolve(orient_badge())),
                                 ],
                                 style().w_full().gap(2).items_center(),

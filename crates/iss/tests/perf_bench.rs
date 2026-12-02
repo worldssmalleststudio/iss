@@ -65,7 +65,7 @@ fn benchmark_core_style_and_view_construction() {
             let card = col_tw(
                 [
                     text_tw("Card Title", tw!("text-sm font-semibold text-white")).into(),
-                    box_tw(Space::new(0, 0), tw!("w-full h-4 bg-zinc-800 rounded-md")),
+                    box_tw(Space::new(), tw!("w-full h-4 bg-zinc-800 rounded-md")),
                 ],
                 tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl gap-2"),
             );
@@ -81,7 +81,7 @@ fn benchmark_core_style_and_view_construction() {
             let card = col_tw(
                 [
                     text_tw("Card Title", tw!("text-sm font-semibold text-white")).into(),
-                    box_tw(Space::new(0, 0), tw!("w-full h-4 bg-zinc-800 rounded-md")),
+                    box_tw(Space::new(), tw!("w-full h-4 bg-zinc-800 rounded-md")),
                 ],
                 tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl gap-2"),
             );
@@ -101,7 +101,7 @@ fn benchmark_core_style_and_view_construction() {
             ));
             let row = row_tw(
                 [box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     vp.resolve(tw!("w-8 h-8 bg-zinc-200 dark:bg-zinc-800 rounded-lg")),
                 )],
                 st,
@@ -120,7 +120,7 @@ fn benchmark_core_style_and_view_construction() {
             ));
             let row = row_tw(
                 [box_tw(
-                    Space::new(0, 0),
+                    Space::new(),
                     vp.resolve(tw!("w-8 h-8 bg-zinc-200 dark:bg-zinc-800 rounded-lg")),
                 )],
                 st,
@@ -161,7 +161,7 @@ fn benchmark_core_style_and_view_construction() {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
             nodes.push(box_tw(
-                Space::new(0, 0),
+                Space::new(),
                 tw!("p-4 bg-zinc-900 border border-zinc-800 rounded-xl"),
             ));
         }
@@ -219,7 +219,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..10 {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m9_style));
+            nodes.push(box_tw(Space::new(), m9_style));
         }
         black_box(nodes);
     }
@@ -227,7 +227,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..iterations {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m9_style));
+            nodes.push(box_tw(Space::new(), m9_style));
         }
         black_box(nodes);
     }
@@ -258,7 +258,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..10 {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m10_style));
+            nodes.push(box_tw(Space::new(), m10_style));
         }
         black_box(nodes);
     }
@@ -266,7 +266,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..iterations {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m10_style));
+            nodes.push(box_tw(Space::new(), m10_style));
         }
         black_box(nodes);
     }
@@ -302,7 +302,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..10 {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m11_style));
+            nodes.push(box_tw(Space::new(), m11_style));
         }
         black_box(nodes);
     }
@@ -310,7 +310,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..iterations {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m11_style));
+            nodes.push(box_tw(Space::new(), m11_style));
         }
         black_box(nodes);
     }
@@ -344,7 +344,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..10 {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m12_tr_style));
+            nodes.push(box_tw(Space::new(), m12_tr_style));
         }
         black_box(nodes);
     }
@@ -352,7 +352,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..iterations {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m12_tr_style));
+            nodes.push(box_tw(Space::new(), m12_tr_style));
         }
         black_box(nodes);
     }
@@ -451,7 +451,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..10 {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m14_box_style));
+            nodes.push(box_tw(Space::new(), m14_box_style));
         }
         black_box(nodes);
     }
@@ -459,7 +459,7 @@ fn benchmark_core_style_and_view_construction() {
     for _ in 0..iterations {
         let mut nodes: Vec<Element<'_, (), iced::Theme, iced::Renderer>> = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            nodes.push(box_tw(Space::new(0, 0), m14_box_style));
+            nodes.push(box_tw(Space::new(), m14_box_style));
         }
         black_box(nodes);
     }

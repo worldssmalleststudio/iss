@@ -190,6 +190,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                         radius: corners_to_radius(eff_radius),
                     },
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(Color::TRANSPARENT),
             );
@@ -210,6 +211,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                     bounds: Rectangle { x: bounds.x, y: bounds.y, width: bounds.width, height: bt },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(ct),
             );
@@ -225,6 +227,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                     },
                     border: Border::default(),
                     shadow: Shadow::default(),
+                    snap: false,
                 },
                 Background::Color(cb),
             );
@@ -238,6 +241,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                         bounds: Rectangle { x: bounds.x, y, width: bl, height: h },
                         border: Border::default(),
                         shadow: Shadow::default(),
+                        snap: false,
                     },
                     Background::Color(cl),
                 );
@@ -256,6 +260,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                             },
                             border: Border::default(),
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(cl),
                     );
@@ -274,6 +279,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                             },
                             border: Border::default(),
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(cl),
                     );
@@ -294,6 +300,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                         },
                         border: Border::default(),
                         shadow: Shadow::default(),
+                        snap: false,
                     },
                     Background::Color(cr),
                 );
@@ -311,6 +318,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                             },
                             border: Border::default(),
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(cr),
                     );
@@ -329,6 +337,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                             },
                             border: Border::default(),
                             shadow: Shadow::default(),
+                            snap: false,
                         },
                         Background::Color(cr),
                     );
@@ -354,6 +363,7 @@ fn draw_solid_borders<Renderer: iced::advanced::Renderer>(
                             radius: corners_to_radius(eff_radius),
                         },
                         shadow: Shadow::default(),
+                        snap: false,
                     },
                     Background::Color(Color::TRANSPARENT),
                 );

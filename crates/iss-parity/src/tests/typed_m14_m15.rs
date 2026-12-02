@@ -50,11 +50,11 @@ use iss::typed::*;
                             stack_tw(
                                 vec![
                                     box_tw(
-                                        Space::new(0, 0),
+                                        Space::new(),
                                         tw!("absolute top-3 left-3 w-12 h-20 bg-indigo-700 rounded-lg"),
                                     ),
                                     box_tw(
-                                        Space::new(0, 0),
+                                        Space::new(),
                                         tw!("absolute bottom-3 right-4 w-16 h-16 bg-emerald-500 rounded-full"),
                                     ),
                                     col_tw(
@@ -68,7 +68,7 @@ use iss::typed::*;
                                                     .into(),
                                                     box_tw(
                                                         box_tw(
-                                                            Space::new(0, 0),
+                                                            Space::new(),
                                                             tw!("w-3 h-3 bg-white/80 rounded-xs"),
                                                         ),
                                                         tw!("w-7 h-7 bg-sky-500 rounded-md rotate-6 scale-105 opacity-90 items-center justify-center"),
@@ -98,21 +98,21 @@ use iss::typed::*;
                                         vec![
                                             box_tw(
                                                 box_tw(
-                                                    Space::new(0, 0),
+                                                    Space::new(),
                                                     tw!("w-4 h-4 bg-emerald-200/75 rounded-sm"),
                                                 ),
                                                 tw!("flex-1 block-10 bg-emerald-600/80 rounded-lg inset-shadow-sm items-center justify-center"),
                                             ),
                                             box_tw(
                                                 box_tw(
-                                                    Space::new(0, 0),
+                                                    Space::new(),
                                                     tw!("w-4 h-4 bg-violet-200/75 rounded-full"),
                                                 ),
                                                 tw!("flex-1 block-10 bg-violet-600/80 rounded-lg shadow-md opacity-80 items-center justify-center"),
                                             ),
                                             box_tw(
                                                 box_tw(
-                                                    Space::new(0, 0),
+                                                    Space::new(),
                                                     tw!("w-4 h-4 bg-zinc-950/70 rounded-sm"),
                                                 ),
                                                 tw!("flex-1 block-10 bg-amber-500/85 rounded-lg items-center justify-center"),
@@ -128,7 +128,7 @@ use iss::typed::*;
                                             )
                                             .into(),
                                             box_tw(
-                                                Space::new(0, 0),
+                                                Space::new(),
                                                 tw!("inline-12 block-4 bg-linear-to-r from-emerald-500 to-sky-500 rounded-full"),
                                             ),
                                         ],
@@ -215,7 +215,7 @@ use iss::typed::*;
                             stack_tw(
                                 vec![
                                     box_tw(
-                                        Space::new(0, 0),
+                                        Space::new(),
                                         style()
                                             .absolute()
                                             .top(3)
@@ -226,7 +226,7 @@ use iss::typed::*;
                                             .rounded_lg(),
                                     ),
                                     box_tw(
-                                        Space::new(0, 0),
+                                        Space::new(),
                                         style()
                                             .absolute()
                                             .bottom(3)
@@ -250,7 +250,7 @@ use iss::typed::*;
                                                     .into(),
                                                     box_tw(
                                                         box_tw(
-                                                            Space::new(0, 0),
+                                                            Space::new(),
                                                             style()
                                                                 .w(3)
                                                                 .h(3)
@@ -319,7 +319,7 @@ use iss::typed::*;
                                         vec![
                                             box_tw(
                                                 box_tw(
-                                                    Space::new(0, 0),
+                                                    Space::new(),
                                                     style()
                                                         .w(4)
                                                         .h(4)
@@ -337,7 +337,7 @@ use iss::typed::*;
                                             ),
                                             box_tw(
                                                 box_tw(
-                                                    Space::new(0, 0),
+                                                    Space::new(),
                                                     style()
                                                         .w(4)
                                                         .h(4)
@@ -356,7 +356,7 @@ use iss::typed::*;
                                             ),
                                             box_tw(
                                                 box_tw(
-                                                    Space::new(0, 0),
+                                                    Space::new(),
                                                     style()
                                                         .w(4)
                                                         .h(4)
@@ -385,7 +385,7 @@ use iss::typed::*;
                                             )
                                             .into(),
                                             box_tw(
-                                                Space::new(0, 0),
+                                                Space::new(),
                                                 style()
                                                     .inline_u(12)
                                                     .block_u(4)
@@ -499,7 +499,7 @@ use iss::typed::*;
                                 row_tw(
                                     [
                                         box_tw(
-                                            box_tw(Space::new(0, 0), style().w(2).h(2).bg(palette::WHITE).rounded_full()),
+                                            box_tw(Space::new(), style().w(2).h(2).bg(palette::WHITE).rounded_full()),
                                             style().w(5).h(5).bg(palette::EMERALD_500).rounded_full().items_center().justify_center().accent(palette::EMERALD_500).appearance_none(),
                                         ),
                                         text_tw("Emerald", style().text_xs().font_medium().text_color(palette::ZINC_200).select_none()).into(),
@@ -520,7 +520,7 @@ use iss::typed::*;
                                 row_tw(
                                     [
                                         text_tw("Rose", style().text_xs().font_mono().text_color(palette::ZINC_100).select_text()).into(),
-                                        box_tw(Space::new(0, 0), style().w(0.5).h(3.5).bg(palette::ROSE_500)),
+                                        box_tw(Space::new(), style().w(0.5).h(3.5).bg(palette::ROSE_500)),
                                     ],
                                     style().w_full().px(2.5).py(1.5).bg(palette::ZINC_950).border().border_color(palette::ROSE_500.with_opacity(0.7)).rounded_md().items_center().gap(1).caret(palette::ROSE_500).field_sizing_fixed().appearance_none(),
                                 ),
@@ -544,14 +544,14 @@ use iss::typed::*;
                                 col_tw(
                                     [
                                         text_tw("Dark", style().text_xs().font_bold().text_color(palette::WHITE)).into(),
-                                        box_tw(Space::new(0, 0), style().w_full().h(2).bg(palette::SKY_500).rounded_sm()),
+                                        box_tw(Space::new(), style().w_full().h(2).bg(palette::SKY_500).rounded_sm()),
                                     ],
                                     style().flex_1().p(2.5).gap(1.5).bg(palette::ZINC_950).border().border_color(palette::ZINC_700).rounded_lg().scheme_dark(),
                                 ),
                                 col_tw(
                                     [
                                         text_tw("Light", style().text_xs().font_bold().text_color(palette::ZINC_900)).into(),
-                                        box_tw(Space::new(0, 0), style().w_full().h(2).bg(palette::EMERALD_500).rounded_sm()),
+                                        box_tw(Space::new(), style().w_full().h(2).bg(palette::EMERALD_500).rounded_sm()),
                                     ],
                                     style().flex_1().p(2.5).gap(1.5).bg(palette::ZINC_100).border().border_color(palette::ZINC_300).rounded_lg().scheme_light(),
                                 ),
@@ -761,7 +761,7 @@ use iss::typed::*;
                         stack_tw(
                             [
                                 box_tw(
-                                    box_tw(iced::widget::Space::new(0, 0), style().w(8).h(3).bg(palette::ZINC_800).rounded_sm()),
+                                    box_tw(iced::widget::Space::new(), style().w(8).h(3).bg(palette::ZINC_800).rounded_sm()),
                                     style().w_full().h_full().p(2).items_start().justify_start(),
                                 ),
                                 box_tw(

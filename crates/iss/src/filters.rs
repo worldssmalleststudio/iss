@@ -1007,7 +1007,6 @@ where
                 &vp,
                 &[local_vp],
                 Color::TRANSPARENT,
-                &[] as &[&str],
             );
             sc.recycle_clip_mask(clip_mask);
 
@@ -1152,16 +1151,18 @@ where
         });
 
         if let Some(handle) = handle_opt {
+            let draw_rect = Rectangle {
+                x: x0,
+                y: y0,
+                width: cap_w as f32,
+                height: cap_h as f32,
+            };
             renderer.draw_image(
                 adv_image::Image::new(handle)
                     .filter_method(adv_image::FilterMethod::Nearest)
                     .snap(true),
-                Rectangle {
-                    x: x0,
-                    y: y0,
-                    width: cap_w as f32,
-                    height: cap_h as f32,
-                },
+                draw_rect,
+                draw_rect,
             );
         }
         true
@@ -1690,16 +1691,18 @@ where
             } else {
                 adv_image::FilterMethod::Nearest
             };
+            let draw_rect = Rectangle {
+                x,
+                y,
+                width: w as f32,
+                height: h as f32,
+            };
             renderer.draw_image(
                 adv_image::Image::new(handle)
                     .filter_method(bf_filter)
                     .snap(true),
-                Rectangle {
-                    x,
-                    y,
-                    width: w as f32,
-                    height: h as f32,
-                },
+                draw_rect,
+                draw_rect,
             );
         }
         true
