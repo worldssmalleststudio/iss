@@ -198,7 +198,7 @@ fn icon_prev() -> SvgScene {
     s.line_cap = SvgLineCap::Round;
     s.line_join = SvgLineJoin::Round;
     s.shapes
-        .push(SvgShape::Polygon(vec![(16.0, 6.0), (8.0, 12.0), (16.0, 18.0)]));
+        .push(SvgShape::Polygon(vec![(16.5, 4.5), (5.5, 12.0), (16.5, 19.5)]));
     s
 }
 
@@ -207,7 +207,7 @@ fn icon_next() -> SvgScene {
     s.line_cap = SvgLineCap::Round;
     s.line_join = SvgLineJoin::Round;
     s.shapes
-        .push(SvgShape::Polygon(vec![(8.0, 6.0), (16.0, 12.0), (8.0, 18.0)]));
+        .push(SvgShape::Polygon(vec![(7.5, 4.5), (18.5, 12.0), (7.5, 19.5)]));
     s
 }
 
@@ -215,28 +215,29 @@ fn icon_play() -> SvgScene {
     let mut s = SvgScene::new(24.0, 24.0);
     s.line_cap = SvgLineCap::Round;
     s.line_join = SvgLineJoin::Round;
+    // Slightly optically nudged right so the play triangle sits visually centered in a circle.
     s.shapes
-        .push(SvgShape::Polygon(vec![(8.0, 5.5), (18.5, 12.0), (8.0, 18.5)]));
+        .push(SvgShape::Polygon(vec![(7.0, 3.5), (21.0, 12.0), (7.0, 20.5)]));
     s
 }
 
 fn icon_pause() -> SvgScene {
     let mut s = SvgScene::new(24.0, 24.0);
     s.shapes.push(SvgShape::Rect {
-        x: 6.5,
-        y: 5.0,
-        w: 4.0,
-        h: 14.0,
-        rx: 1.2,
-        ry: 1.2,
+        x: 5.5,
+        y: 3.5,
+        w: 4.5,
+        h: 17.0,
+        rx: 1.4,
+        ry: 1.4,
     });
     s.shapes.push(SvgShape::Rect {
-        x: 13.5,
-        y: 5.0,
-        w: 4.0,
-        h: 14.0,
-        rx: 1.2,
-        ry: 1.2,
+        x: 14.0,
+        y: 3.5,
+        w: 4.5,
+        h: 17.0,
+        rx: 1.4,
+        ry: 1.4,
     });
     s
 }
@@ -334,15 +335,15 @@ impl NowPlayingState {
         };
 
         let play_btn_cls = if self.playing {
-            tw!("w-[40px] h-[40px] rounded-full bg-violet-500 hover:bg-violet-400 active:scale-95 flex items-center justify-center cursor-pointer")
+            tw!("w-[36px] h-[36px] rounded-full bg-violet-500 hover:bg-violet-400 active:scale-95 flex items-center justify-center cursor-pointer")
         } else {
-            tw!("w-[40px] h-[40px] rounded-full bg-fuchsia-200 hover:bg-fuchsia-100 active:scale-95 flex items-center justify-center cursor-pointer")
+            tw!("w-[36px] h-[36px] rounded-full bg-fuchsia-200 hover:bg-fuchsia-100 active:scale-95 flex items-center justify-center cursor-pointer")
         };
 
         let play_svg_cls = if self.playing {
-            tw!("w-4 h-4 fill-white")
+            tw!("w-[13px] h-[13px] fill-white")
         } else {
-            tw!("w-4 h-4 fill-[#161124]")
+            tw!("w-[13px] h-[13px] fill-[#161124]")
         };
 
         let card = col_tw(
@@ -375,15 +376,15 @@ impl NowPlayingState {
                 ),
                 row_tw(
                     [
-                        button(svg_tw(icon_prev(), tw!("w-3.5 h-3.5 fill-violet-100")))
+                        button(svg_tw(icon_prev(), tw!("w-[12px] h-[12px] fill-violet-100")))
                             .on_press(Msg::PrevTrack)
-                            .tw(tw!("w-[34px] h-[34px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer")),
+                            .tw(tw!("w-[32px] h-[32px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer")),
                         button(svg_tw(play_icon, play_svg_cls))
                             .on_press(Msg::TogglePlay)
                             .tw(play_btn_cls),
-                        button(svg_tw(icon_next(), tw!("w-3.5 h-3.5 fill-violet-100")))
+                        button(svg_tw(icon_next(), tw!("w-[12px] h-[12px] fill-violet-100")))
                             .on_press(Msg::NextTrack)
-                            .tw(tw!("w-[34px] h-[34px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer")),
+                            .tw(tw!("w-[32px] h-[32px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer")),
                     ],
                     tw!("w-full items-center justify-center gap-4 pt-0.5"),
                 ),

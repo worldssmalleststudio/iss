@@ -41,9 +41,9 @@ fn icon_prev() -> SvgScene {
     s.line_cap = SvgLineCap::Round;
     s.line_join = SvgLineJoin::Round;
     s.shapes.push(SvgShape::Polygon(vec![
-        (16.0, 6.0),
-        (8.0, 12.0),
-        (16.0, 18.0),
+        (16.5, 4.5),
+        (5.5, 12.0),
+        (16.5, 19.5),
     ]));
     s
 }
@@ -53,31 +53,23 @@ fn icon_next() -> SvgScene {
     s.line_cap = SvgLineCap::Round;
     s.line_join = SvgLineJoin::Round;
     s.shapes.push(SvgShape::Polygon(vec![
-        (8.0, 6.0),
-        (16.0, 12.0),
-        (8.0, 18.0),
+        (7.5, 4.5),
+        (18.5, 12.0),
+        (7.5, 19.5),
     ]));
     s
 }
 
-fn icon_pause() -> SvgScene {
+fn icon_play() -> SvgScene {
     let mut s = SvgScene::new(24.0, 24.0);
-    s.shapes.push(SvgShape::Rect {
-        x: 6.5,
-        y: 5.0,
-        w: 4.0,
-        h: 14.0,
-        rx: 1.2,
-        ry: 1.2,
-    });
-    s.shapes.push(SvgShape::Rect {
-        x: 13.5,
-        y: 5.0,
-        w: 4.0,
-        h: 14.0,
-        rx: 1.2,
-        ry: 1.2,
-    });
+    s.line_cap = SvgLineCap::Round;
+    s.line_join = SvgLineJoin::Round;
+    // Slightly optically nudged right so the play triangle sits visually centered in a circle.
+    s.shapes.push(SvgShape::Polygon(vec![
+        (7.0, 3.5),
+        (21.0, 12.0),
+        (7.0, 20.5),
+    ]));
     s
 }
 
@@ -125,16 +117,16 @@ fn hero_now_playing() -> PreviewSpec {
                 "w-full items-center justify-center gap-4 pt-0.5",
                 vec![
                     ParityNode::box_with(
-                        "w-[34px] h-[34px] rounded-full bg-white/10 flex items-center justify-center",
-                        ParityNode::svg(icon_prev(), "w-3.5 h-3.5 fill-violet-100"),
+                        "w-[32px] h-[32px] rounded-full bg-white/10 flex items-center justify-center",
+                        ParityNode::svg(icon_prev(), "w-[12px] h-[12px] fill-violet-100"),
                     ),
                     ParityNode::box_with(
-                        "w-[40px] h-[40px] rounded-full bg-fuchsia-200 flex items-center justify-center shadow-md shadow-fuchsia-200/30",
-                        ParityNode::svg(icon_pause(), "w-4 h-4 fill-[#161124]"),
+                        "w-[36px] h-[36px] rounded-full bg-fuchsia-200 flex items-center justify-center shadow-md shadow-fuchsia-200/30",
+                        ParityNode::svg(icon_play(), "w-[13px] h-[13px] fill-[#161124]"),
                     ),
                     ParityNode::box_with(
-                        "w-[34px] h-[34px] rounded-full bg-white/10 flex items-center justify-center",
-                        ParityNode::svg(icon_next(), "w-3.5 h-3.5 fill-violet-100"),
+                        "w-[32px] h-[32px] rounded-full bg-white/10 flex items-center justify-center",
+                        ParityNode::svg(icon_next(), "w-[12px] h-[12px] fill-violet-100"),
                     ),
                 ],
             ),

@@ -1,11 +1,36 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+
+function computeWasmVersion() {
+  const hash = createHash('sha256');
+  let hashedAny = false;
+  for (const rel of ['./public/wasm/iss_web_preview.js', './public/wasm/iss_web_preview_bg.wasm']) {
+    try {
+      const path = fileURLToPath(new URL(rel, import.meta.url));
+      hash.update(readFileSync(path));
+      hashedAny = true;
+    } catch {
+      // Fall back to build timestamp if WASM has not been generated yet.
+    }
+  }
+  return hashedAny ? hash.digest('hex').slice(0, 10) : Date.now().toString(36);
+}
+
+const wasmVersion = computeWasmVersion();
 
 export default defineConfig({
   site: 'https://iss.worldssmalleststudio.com',
   base: '/',
   outDir: '../docs',
   trailingSlash: 'ignore',
+  vite: {
+    define: {
+      __ISS_WASM_VERSION__: JSON.stringify(wasmVersion),
+    },
+  },
   integrations: [
     starlight({
       title: 'ISS',

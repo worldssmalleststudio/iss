@@ -64,14 +64,22 @@ const FONT_FILES = [
   'LiberationMono-Regular.ttf',
 ];
 
+declare const __ISS_WASM_VERSION__: string | undefined;
+
+const WASM_VERSION =
+  typeof __ISS_WASM_VERSION__ === 'string' && __ISS_WASM_VERSION__.length > 0
+    ? __ISS_WASM_VERSION__
+    : 'dev';
+
 let wasmPromise: Promise<LoadedWasm> | null = null;
 
 export function loadIssWasm(baseUrl: string): Promise<LoadedWasm> {
   if (wasmPromise) return wasmPromise;
   const cleanBase = baseUrl.replace(/\/$/, '');
+  const versionQuery = `?v=${encodeURIComponent(WASM_VERSION)}`;
   wasmPromise = (async () => {
-    const jsUrl = `${cleanBase}/wasm/iss_web_preview.js`;
-    const wasmUrl = `${cleanBase}/wasm/iss_web_preview_bg.wasm`;
+    const jsUrl = `${cleanBase}/wasm/iss_web_preview.js${versionQuery}`;
+    const wasmUrl = `${cleanBase}/wasm/iss_web_preview_bg.wasm${versionQuery}`;
     const mod = (await import(/* @vite-ignore */ jsUrl)) as IssWasmModule;
     const [initOut, fontBufs] = await Promise.all([
       mod.default({ module_or_path: wasmUrl }),
