@@ -141,9 +141,8 @@ const HERO_PRESETS = {
             />
           </div>
           <span class="iss-stage-cap" id="issHeroBadge">
-            <span class="iss-hero-dot" aria-hidden="true"></span>
-            <Icon name="layers" size={12} />
-            <span id="issHeroBadgeText">ISS preview</span>
+            <Icon name="layers" size={14} />
+            <span id="issHeroBadgeText">Interactive Iced</span>
           </span>
         </div>
       </div>
@@ -165,7 +164,6 @@ const HERO_PRESETS = {
     const imgSlot = document.getElementById('issHeroImg') as HTMLImageElement | null;
     const stage = document.getElementById('issHeroStage');
     const canvas = document.getElementById('issHeroCanvas') as HTMLCanvasElement | null;
-    const badgeText = document.getElementById('issHeroBadgeText');
     const tabs = Array.from(studio.querySelectorAll<HTMLButtonElement>('.iss-tab'));
     const apiBtns = Array.from(studio.querySelectorAll<HTMLButtonElement>('.iss-api-seg button'));
 
@@ -182,9 +180,6 @@ const HERO_PRESETS = {
         logicalWidth: 460,
         logicalHeight: 296,
         baseUrl,
-        onHydrated: () => {
-          if (badgeText) badgeText.textContent = 'Live ISS';
-        },
       });
     }
 
@@ -536,28 +531,16 @@ const HERO_PRESETS = {
   .iss-stage-cap {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.42rem;
     margin-top: 0.45rem;
     font-family: var(--sl-font-mono);
     font-size: 0.7rem;
-    color: rgba(226, 222, 238, 0.62);
-  }
-
-  .iss-hero-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: rgba(226, 222, 238, 0.35);
-    transition: background 180ms ease, box-shadow 180ms ease;
-  }
-
-  .iss-stage-side.is-live .iss-hero-dot {
-    background: #34d399;
-    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+    color: rgba(226, 222, 238, 0.56);
+    transition: color 180ms ease;
   }
 
   .iss-stage-side.is-live .iss-stage-cap {
-    color: #a7f3d0;
+    color: rgba(226, 222, 238, 0.76);
   }
 
   @media (max-width: 960px) {

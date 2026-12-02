@@ -52,8 +52,12 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
         </div>
         <div class="iss-stage-foot">
           <span class="iss-live-pill">
-            <span class="iss-live-dot" aria-hidden="true"></span>
-            <span id="issStatesBadge">ISS preview</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" />
+              <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" />
+              <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" />
+            </svg>
+            <span id="issStatesBadge">Interactive Iced</span>
           </span>
           <span class="iss-stage-hint">Hover, click, or Tab-focus the native Iced controls</span>
         </div>
@@ -98,8 +102,12 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           <button type="button" class="iss-fx-pill" aria-pressed="false" data-bit="16">bg-violet-600/20</button>
         </div>
         <span class="iss-live-pill">
-          <span class="iss-live-dot" aria-hidden="true"></span>
-          <span id="issGlassBadge">ISS preview</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" />
+            <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" />
+            <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" />
+          </svg>
+          <span id="issGlassBadge">Interactive Iced</span>
         </span>
       </div>
     </div>
@@ -391,7 +399,6 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
 
     const statesHost = document.getElementById('issStatesHost');
     const statesCanvas = document.getElementById('issStatesCanvas') as HTMLCanvasElement | null;
-    const statesBadge = document.getElementById('issStatesBadge');
 
     if (statesHost && statesCanvas) {
       mountIssCanvas({
@@ -402,9 +409,6 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
         logicalHeight: 236,
         baseUrl,
         enableTabFocus: true,
-        onHydrated: () => {
-          if (statesBadge) statesBadge.textContent = 'Live ISS';
-        },
         onStateChange: (mask) => {
           stateMask = mask;
           renderTracerCode();
@@ -419,7 +423,6 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     let glassFlags = 1 | 2 | 4 | 8; // backdrop-blur-xl, backdrop-saturate-150, rounded-2xl, shadow-2xl
     const glassHost = document.getElementById('issGlassHost');
     const glassCanvas = document.getElementById('issGlassCanvas') as HTMLCanvasElement | null;
-    const glassBadge = document.getElementById('issGlassBadge');
     let glassCtrl: MountedController | null = null;
 
     if (glassHost && glassCanvas) {
@@ -430,9 +433,6 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
         logicalWidth: 480,
         logicalHeight: 216,
         baseUrl,
-        onHydrated: () => {
-          if (glassBadge) glassBadge.textContent = 'Live ISS';
-        },
       });
     }
 
@@ -629,23 +629,11 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     font-size: 0.7rem;
     color: var(--v-muted);
     flex-shrink: 0;
-  }
-
-  .iss-live-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: rgba(226, 222, 238, 0.35);
-    transition: background 180ms ease, box-shadow 180ms ease;
-  }
-
-  .is-live .iss-live-dot {
-    background: #34d399;
-    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+    transition: color 180ms ease;
   }
 
   .is-live .iss-live-pill {
-    color: #a7f3d0;
+    color: var(--v-ink2);
   }
 
   /* BAND 1: Live Variant Tracer */

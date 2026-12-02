@@ -31,10 +31,10 @@ const posterSrc = `${base}/renders/${poster}`;
 >
   <div class="iss-live-head">
     <div class="iss-live-badge" data-live-badge>
-      <span class="iss-live-dot" aria-hidden="true"></span>
-      <Icon name="layers" size={13} />
-      <span data-live-label>ISS preview</span>
+      <Icon name="layers" size={14} />
+      <span data-live-label>Interactive Iced</span>
     </div>
+    <span class="iss-live-engine">Rust · WASM</span>
   </div>
 
   <div class="iss-live-stage">
@@ -72,7 +72,6 @@ const posterSrc = `${base}/renders/${poster}`;
       if (host.dataset.bound === '1') return;
       host.dataset.bound = '1';
       const canvas = host.querySelector<HTMLCanvasElement>('[data-iss-canvas]');
-      const label = host.querySelector<HTMLElement>('[data-live-label]');
       if (!canvas) return;
       mountIssCanvas({
         host,
@@ -81,9 +80,6 @@ const posterSrc = `${base}/renders/${poster}`;
         logicalWidth: Number(host.dataset.width || '520'),
         logicalHeight: Number(host.dataset.height || '184'),
         baseUrl: host.dataset.base ?? '',
-        onHydrated: () => {
-          if (label) label.textContent = 'Live ISS';
-        },
       });
     });
   }
@@ -118,26 +114,14 @@ const posterSrc = `${base}/renders/${poster}`;
     align-items: center;
     gap: 0.42rem;
     font-size: 0.74rem;
-    font-weight: 600;
+    font-weight: 500;
     letter-spacing: 0.01em;
-    color: var(--sl-color-text-accent);
-  }
-
-  .iss-live-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: var(--iss-muted);
-    transition: background 180ms ease, box-shadow 180ms ease;
-  }
-
-  .iss-live-card.is-live .iss-live-dot {
-    background: #34d399;
-    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+    color: var(--iss-muted);
+    transition: color 180ms ease;
   }
 
   .iss-live-card.is-live .iss-live-badge {
-    color: #a7f3d0;
+    color: var(--iss-ink-2);
   }
 
   .iss-live-engine {
