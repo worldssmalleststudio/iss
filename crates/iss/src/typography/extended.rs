@@ -569,11 +569,10 @@ where
         for (_, w, ind, _) in &raw_lines {
             max_line_w = max_line_w.max((*w + *ind).max(0.0));
         }
-        if let Some((_, _, _, _, _, _, _, _, _, after_adv)) = &after_span_info {
-            if let Some((_, w, ind, _)) = raw_lines.last() {
+        if let Some((_, _, _, _, _, _, _, _, _, after_adv)) = &after_span_info
+            && let Some((_, w, ind, _)) = raw_lines.last() {
                 max_line_w = max_line_w.max((*w + *ind + *after_adv).max(0.0));
             }
-        }
 
         let total_h = ((raw_lines.len().max(1) as f32) * line_h_px).max(drop_cap_min_h);
         let final_w = if max_w.is_finite() && (self.cfg.clip_overflow || self.cfg.truncate) {
@@ -649,8 +648,8 @@ where
                     w += prefix_shift;
                 }
             }
-            if line_idx + 1 == total_lines {
-                if let Some((ml, pad, rad, bg, col, bw, bh, y_off, rpara, aadv)) = after_sp.take() {
+            if line_idx + 1 == total_lines
+                && let Some((ml, pad, rad, bg, col, bw, bh, y_off, rpara, aadv)) = after_sp.take() {
                     spans.push(PlacedSpan {
                         x_offset: w + ml + pad[3],
                         y_offset: y_off + pad[0],
@@ -660,7 +659,6 @@ where
                     });
                     w += aadv;
                 }
-            }
             measured.push(MeasuredLine {
                 width: w,
                 indent: ind,

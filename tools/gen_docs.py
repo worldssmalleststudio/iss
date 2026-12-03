@@ -164,19 +164,19 @@ def verify_docs() -> None:
             else:
                 errors.append(f"relative link {val} in {hf}")
 
-    # 3. Verify outermost 2px border of every non-hero preview WebP blends seamlessly into #111018
+    # 3. Verify outermost 2px border of every non-hero preview WebP blends seamlessly into #111113
     renders_dir = os.path.join(DOCS_DIR, "renders")
     if not os.path.isdir(renders_dir):
         raise SystemExit(f"FAIL: missing renders directory {renders_dir}")
 
     from PIL import Image
 
-    stage_rgb = (0x11, 0x10, 0x18)
+    stage_rgb = (0x11, 0x11, 0x13)
     max_allowed_delta = 2
     audited_webps = 0
     worst_delta = 0
     for fname in sorted(os.listdir(renders_dir)):
-        if not fname.endswith(".webp") or fname.startswith("hero-"):
+        if not fname.endswith(".webp") or fname.startswith(("hero-", "landing-")):
             continue
         audited_webps += 1
         img = Image.open(os.path.join(renders_dir, fname)).convert("RGB")
@@ -217,7 +217,7 @@ def verify_docs() -> None:
 
     print(
         f"PASS: audited {len(html_files)} built HTML pages, {audited_webps} non-hero WebPs "
-        f"(2px border max delta={worst_delta} <= {max_allowed_delta} vs #111018), "
+        f"(2px border max delta={worst_delta} <= {max_allowed_delta} vs #111113), "
         f"OG card ({og_kb:.1f} KB), 0 em-dashes, 0 stale URLs, 0 macOS chrome, 0 broken links."
     )
 

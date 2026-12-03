@@ -237,9 +237,9 @@ pub(crate) fn draw_background<Renderer>(
 
     // Solid background-color layer (underneath background-image per CSS spec).
     // When `bg-blend-*` blends a gradient over `bg_color`, both layers are composited together below.
-    if !blend_solid_with_grad {
-        if let Some(color) = bg_color {
-            if color.a > 0.0 {
+    if !blend_solid_with_grad
+        && let Some(color) = bg_color
+            && color.a > 0.0 {
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds: clip_rect,
@@ -254,8 +254,6 @@ pub(crate) fn draw_background<Renderer>(
                     Background::Color(color),
                 );
             }
-        }
-    }
 
     let Some(cb) = cold_bg else {
         return;
@@ -275,8 +273,8 @@ pub(crate) fn draw_background<Renderer>(
     );
 
     // Fast path: cardinal linear gradient filling the exact clip box with no tiling/offset/blending.
-    if !blend_solid_with_grad {
-        if let Some(linear) = try_native_cardinal_linear(cb, clip_rect, origin_rect, opacity) {
+    if !blend_solid_with_grad
+        && let Some(linear) = try_native_cardinal_linear(cb, clip_rect, origin_rect, opacity) {
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: clip_rect,
@@ -292,7 +290,6 @@ pub(crate) fn draw_background<Renderer>(
             );
             return;
         }
-    }
 
     let blend_base = if blend_solid_with_grad {
         Some((bg_color.unwrap(), blend_mode.unwrap()))

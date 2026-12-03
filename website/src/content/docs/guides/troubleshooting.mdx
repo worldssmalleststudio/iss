@@ -21,7 +21,7 @@ Variant prefix typos and invalid shades produce targeted hints as well:
 
 ```text
 error: tw! error: unknown Tailwind class 'hovr:bg-zinc-800' (did you mean 'hover:bg-zinc-800'?)
-error: tw! error: unknown Tailwind class 'bg-violet-550' (hint: valid Tailwind color shades are 50, 100..900, 950)
+error: tw! error: unknown Tailwind class 'bg-orange-550' (hint: valid Tailwind color shades are 50, 100..900, 950)
 ```
 
 Note that `tw!()` expects a **single string literal** (`tw!("p-4 bg-zinc-900")`). If you want to split a long style across variables or compose conditional classes, use [`.mix()`](/guides/reusable-styles/).
@@ -32,7 +32,7 @@ ISS targets **Tailwind CSS v4**. Several v3 utility names were renamed or replac
 
 | Tailwind v3 | Tailwind v4 (Use in ISS) | What ISS Does |
 | --- | --- | --- |
-| `bg-opacity-50` / `text-opacity-75` | `bg-violet-500/50` / `text-white/75` | Compile error with `/alpha` migration hint |
+| `bg-opacity-50` / `text-opacity-75` | `bg-orange-500/50` / `text-white/75` | Compile error with `/alpha` migration hint |
 | `flex-shrink-0` / `flex-shrink` | `shrink-0` / `shrink` | Compile error suggesting `shrink-0` / `shrink` |
 | `flex-grow-0` / `flex-grow` | `grow-0` / `grow` | Compile error suggesting `grow-0` / `grow` |
 | `overflow-ellipsis` | `text-ellipsis` | Compile error suggesting `text-ellipsis` |
@@ -66,7 +66,7 @@ let card = container(col_tw(
 Check two things:
 
 1. **Cargo features:** Keep the default `tiny-skia` feature enabled in `Cargo.toml` (`iss = "0.2"`). If you set `default-features = false, features = ["wgpu"]`, software blur/mask effects fall back gracefully to solid fills.
-2. **Translucent background + `isolate`:** `backdrop-blur-xl` blurs content *behind* the card. Make sure the parent stage has `isolate` (e.g. `stack_tw(..., tw!("isolate ..."))`) and the glass card uses a translucent background like `bg-[#120f1d]/65` instead of an opaque `bg-zinc-900`.
+2. **Translucent background + `isolate`:** `backdrop-blur-xl` blurs content *behind* the card. Make sure the parent stage has `isolate` (e.g. `stack_tw(..., tw!("isolate ..."))`) and the glass card uses a translucent background like `bg-[#141416]/72` instead of an opaque `bg-zinc-900`.
 
 ### `dark:*` or `(--token)` classes do not update at runtime
 

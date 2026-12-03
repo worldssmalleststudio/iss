@@ -95,8 +95,8 @@ fn parse_translate_coord(rest: &str, neg: bool) -> Option<BgCoord> {
     if rest == "px" {
         return Some(BgCoord::Px(if neg { -1.0 } else { 1.0 }));
     }
-    if let Some((num_s, den_s)) = rest.split_once('/') {
-        if !rest.starts_with('[') {
+    if let Some((num_s, den_s)) = rest.split_once('/')
+        && !rest.starts_with('[') {
             let n: f32 = num_s.parse().ok()?;
             let d: f32 = den_s.parse().ok()?;
             if n.is_finite() && d.is_finite() && d > 0.0 {
@@ -105,7 +105,6 @@ fn parse_translate_coord(rest: &str, neg: bool) -> Option<BgCoord> {
             }
             return None;
         }
-    }
     if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let s = inner.trim();
         if let Some(p) = eval_css_calc(s, CalcUnit::Percent) {

@@ -14,25 +14,25 @@ use iss::{box_tw, col_tw, row_tw, stack_tw, svg_tw, tw, IssStyle, SvgLineCap, Sv
 
 use super::{Msg, UiElement};
 
-fn twilight_stage<'a>(foreground: UiElement<'a>, light_stage: bool) -> UiElement<'a> {
+fn studio_stage<'a>(foreground: UiElement<'a>, light_stage: bool) -> UiElement<'a> {
     let stage_cls = if light_stage {
-        tw!("w-full h-full isolate overflow-hidden bg-linear-to-br from-[#ece5fa] via-[#e2d8f7] to-[#f4e4f7]")
+        tw!("w-full h-full isolate overflow-hidden bg-linear-to-br from-[#f4efe8] via-[#ede7de] to-[#f7f6f3]")
     } else {
-        tw!("w-full h-full isolate overflow-hidden bg-linear-to-br from-[#19132b] via-[#131020] to-[#0f0d18]")
+        tw!("w-full h-full isolate overflow-hidden bg-linear-to-br from-[#1b1714] via-[#141416] to-[#111113]")
     };
     stack_tw(
         [
             box_tw(
                 Space::new(),
-                tw!("absolute -top-10 -left-8 w-52 h-52 rounded-full bg-violet-600/55 blur-3xl"),
+                tw!("absolute -top-10 -left-8 w-52 h-52 rounded-full bg-orange-600/45 blur-3xl"),
             ),
             box_tw(
                 Space::new(),
-                tw!("absolute -bottom-12 -right-6 w-52 h-52 rounded-full bg-pink-400/40 blur-3xl"),
+                tw!("absolute -bottom-12 -right-6 w-52 h-52 rounded-full bg-amber-400/28 blur-3xl"),
             ),
             box_tw(
                 Space::new(),
-                tw!("absolute top-4 right-10 w-36 h-36 rounded-full bg-sky-200/25 blur-3xl"),
+                tw!("absolute top-4 right-10 w-36 h-36 rounded-full bg-sky-300/18 blur-3xl"),
             ),
             box_tw(
                 foreground,
@@ -214,7 +214,6 @@ fn icon_play() -> SvgScene {
     let mut s = SvgScene::new(24.0, 24.0);
     s.line_cap = SvgLineCap::Round;
     s.line_join = SvgLineJoin::Round;
-    // Slightly optically nudged right so the play triangle sits visually centered in a circle.
     s.shapes
         .push(SvgShape::Polygon(vec![(7.0, 3.5), (21.0, 12.0), (7.0, 20.5)]));
     s
@@ -243,8 +242,8 @@ fn icon_pause() -> SvgScene {
 
 const TRACKS: [(&str, &str, f32); 3] = [
     ("Midnight Drift", "Hyprland Audio - PipeWire", 216.0),
-    ("Hyprland Haze", "Wayland Synth - PipeWire", 198.0),
-    ("Wayland Nocturne", "Royal Orchid - PipeWire", 244.0),
+    ("Carbon Haze", "Wayland Synth - PipeWire", 198.0),
+    ("Studio Nocturne", "Studio Monitor - PipeWire", 244.0),
 ];
 
 pub struct NowPlayingState {
@@ -305,9 +304,9 @@ impl NowPlayingState {
         let t_tot = format!("{}:{:02}", total / 60, total % 60);
 
         let art_cls = match self.track_idx {
-            0 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-violet-600 via-purple-400 to-fuchsia-200 shadow-lg shadow-violet-600/50"),
-            1 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-indigo-600 via-sky-400 to-fuchsia-200 shadow-lg shadow-sky-500/40"),
-            _ => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-fuchsia-600 via-pink-400 to-amber-200 shadow-lg shadow-fuchsia-500/45"),
+            0 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-orange-600 via-orange-400 to-amber-200 shadow-lg shadow-orange-600/40"),
+            1 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-sky-600 via-sky-400 to-amber-200 shadow-lg shadow-sky-500/35"),
+            _ => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-amber-600 via-orange-400 to-zinc-200 shadow-lg shadow-amber-500/35"),
         };
 
         let fill_px = (288.0 * self.progress.clamp(0.02, 1.0)).round();
@@ -316,8 +315,8 @@ impl NowPlayingState {
             .h_px(5.0)
             .rounded_full()
             .bg_linear_to_r()
-            .from_color(iss::palette::VIOLET_400)
-            .to_color(iss::palette::FUCHSIA_200);
+            .from_color(iss::palette::ORANGE_500)
+            .to_color(iss::palette::AMBER_300);
 
         let progress_bar = scrub_bar(
             box_tw(
@@ -334,15 +333,15 @@ impl NowPlayingState {
         };
 
         let play_btn_cls = if self.playing {
-            tw!("w-[36px] h-[36px] rounded-full bg-violet-500 hover:bg-violet-400 active:scale-95 flex items-center justify-center cursor-pointer")
+            tw!("w-[36px] h-[36px] rounded-full bg-orange-600 hover:bg-orange-500 active:scale-95 flex items-center justify-center cursor-pointer")
         } else {
-            tw!("w-[36px] h-[36px] rounded-full bg-fuchsia-200 hover:bg-fuchsia-100 active:scale-95 flex items-center justify-center cursor-pointer")
+            tw!("w-[36px] h-[36px] rounded-full bg-white hover:bg-zinc-200 active:scale-95 flex items-center justify-center cursor-pointer")
         };
 
         let play_svg_cls = if self.playing {
             tw!("w-[13px] h-[13px] fill-white")
         } else {
-            tw!("w-[13px] h-[13px] fill-[#161124]")
+            tw!("w-[13px] h-[13px] fill-[#141416]")
         };
 
         let card = col_tw(
@@ -352,8 +351,8 @@ impl NowPlayingState {
                         box_tw(Space::new(), art_cls),
                         col_tw(
                             [
-                                text(title).tw(tw!("text-[15px] font-semibold text-[#f4f2fa]")),
-                                text(artist).tw(tw!("text-[12px] text-violet-100/65")),
+                                text(title).tw(tw!("text-[15px] font-semibold text-[#f4f4f5]")),
+                                text(artist).tw(tw!("text-[12px] text-[#a1a1aa]")),
                             ],
                             tw!("flex-1 gap-0.5"),
                         ),
@@ -365,8 +364,8 @@ impl NowPlayingState {
                         progress_bar,
                         row_tw(
                             [
-                                text(t_now).tw(tw!("font-mono text-[10px] text-violet-100/55")),
-                                text(t_tot).tw(tw!("font-mono text-[10px] text-violet-100/55")),
+                                text(t_now).tw(tw!("text-[10.5px] font-medium text-[#a1a1aa]")),
+                                text(t_tot).tw(tw!("text-[10.5px] font-medium text-[#a1a1aa]")),
                             ],
                             tw!("w-full justify-between"),
                         ),
@@ -375,23 +374,23 @@ impl NowPlayingState {
                 ),
                 row_tw(
                     [
-                        button(svg_tw(icon_prev(), tw!("w-[12px] h-[12px] fill-violet-100")))
+                        button(svg_tw(icon_prev(), tw!("w-[12px] h-[12px] fill-zinc-200")))
                             .on_press(Msg::PrevTrack)
                             .tw(tw!("w-[32px] h-[32px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer")),
                         button(svg_tw(play_icon, play_svg_cls))
                             .on_press(Msg::TogglePlay)
                             .tw(play_btn_cls),
-                        button(svg_tw(icon_next(), tw!("w-[12px] h-[12px] fill-violet-100")))
+                        button(svg_tw(icon_next(), tw!("w-[12px] h-[12px] fill-zinc-200")))
                             .on_press(Msg::NextTrack)
                             .tw(tw!("w-[32px] h-[32px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer")),
                     ],
                     tw!("w-full items-center justify-center gap-4 pt-0.5"),
                 ),
             ],
-            tw!("w-[324px] p-[18px] gap-3.5 rounded-[18px] bg-[#120f1d]/62 backdrop-blur-xl shadow-2xl border border-white/10"),
+            tw!("w-[324px] p-[18px] gap-3.5 rounded-[18px] bg-[#141416]/72 backdrop-blur-xl shadow-2xl border border-white/10"),
         );
 
-        twilight_stage(card, false)
+        studio_stage(card, false)
     }
 }
 
@@ -446,9 +445,9 @@ impl CommandBarState {
             ),
             (
                 if self.light_theme {
-                    "Switch Theme (Daylight)"
+                    "Switch Theme (Warm Stone)"
                 } else {
-                    "Switch Theme (Dusk)"
+                    "Switch Theme (Matte Carbon)"
                 },
                 "Ctrl+T",
             ),
@@ -456,28 +455,28 @@ impl CommandBarState {
         ];
 
         let card_cls = match (self.frosted, self.light_theme) {
-            (true, false) => tw!("w-[336px] rounded-2xl overflow-hidden bg-[#110f1b]/72 backdrop-blur-xl shadow-2xl border border-white/10"),
-            (false, false) => tw!("w-[336px] rounded-2xl overflow-hidden bg-[#110f1b] shadow-2xl border border-white/15"),
-            (true, true) => tw!("w-[336px] rounded-2xl overflow-hidden bg-white/75 backdrop-blur-xl shadow-2xl border border-violet-900/15"),
-            (false, true) => tw!("w-[336px] rounded-2xl overflow-hidden bg-white shadow-2xl border border-violet-900/15"),
+            (true, false) => tw!("w-[336px] rounded-2xl overflow-hidden bg-[#141416]/80 backdrop-blur-xl shadow-2xl border border-white/10"),
+            (false, false) => tw!("w-[336px] rounded-2xl overflow-hidden bg-[#141416] shadow-2xl border border-white/14"),
+            (true, true) => tw!("w-[336px] rounded-2xl overflow-hidden bg-white/80 backdrop-blur-xl shadow-2xl border border-black/10"),
+            (false, true) => tw!("w-[336px] rounded-2xl overflow-hidden bg-white shadow-2xl border border-black/10"),
         };
 
         let header_cls = if self.light_theme {
-            tw!("w-full px-4 py-3 bg-violet-950/5 hover:bg-violet-950/10 border-b border-violet-950/10 items-center justify-between cursor-pointer")
+            tw!("w-full px-4 py-3 bg-black/4 hover:bg-black/8 border-b border-black/8 items-center justify-between cursor-pointer")
         } else {
             tw!("w-full px-4 py-3 bg-white/5 hover:bg-white/10 border-b border-white/10 items-center justify-between cursor-pointer")
         };
 
         let query_cls = if self.light_theme {
-            tw!("text-[13px] font-medium text-zinc-900")
+            tw!("text-[13px] font-medium text-[#171614]")
         } else {
-            tw!("text-[13px] font-medium text-[#f4f2fa]")
+            tw!("text-[13px] font-medium text-[#f4f4f5]")
         };
 
         let esc_cls = if self.light_theme {
-            tw!("font-mono text-[10px] text-zinc-500")
+            tw!("text-[10.5px] font-medium text-[#6e6a63]")
         } else {
-            tw!("font-mono text-[10px] text-violet-100/55")
+            tw!("text-[10.5px] font-medium text-[#a1a1aa]")
         };
 
         let row_elems: Vec<UiElement<'_>> = rows
@@ -486,21 +485,21 @@ impl CommandBarState {
             .map(|(i, (label, key))| {
                 let is_sel = i == self.selected;
                 let btn_cls = match (is_sel, self.light_theme) {
-                    (true, false) => tw!("w-full px-3 py-2 rounded-lg bg-violet-400/24 hover:bg-violet-400/32 active:scale-99 cursor-pointer"),
-                    (false, false) => tw!("w-full px-3 py-2 rounded-lg bg-transparent hover:bg-violet-400/16 active:bg-violet-400/24 cursor-pointer"),
-                    (true, true) => tw!("w-full px-3 py-2 rounded-lg bg-violet-600/16 hover:bg-violet-600/24 active:scale-99 cursor-pointer"),
-                    (false, true) => tw!("w-full px-3 py-2 rounded-lg bg-transparent hover:bg-violet-600/10 active:bg-violet-600/16 cursor-pointer"),
+                    (true, false) => tw!("w-full px-3 py-2 rounded-lg bg-orange-500/20 hover:bg-orange-500/28 active:scale-99 cursor-pointer"),
+                    (false, false) => tw!("w-full px-3 py-2 rounded-lg bg-transparent hover:bg-white/8 active:bg-white/14 cursor-pointer"),
+                    (true, true) => tw!("w-full px-3 py-2 rounded-lg bg-orange-600/12 hover:bg-orange-600/18 active:scale-99 cursor-pointer"),
+                    (false, true) => tw!("w-full px-3 py-2 rounded-lg bg-transparent hover:bg-black/6 active:bg-black/10 cursor-pointer"),
                 };
                 let lbl_cls = match (is_sel, self.light_theme) {
                     (true, false) => tw!("text-[12px] font-medium text-white"),
-                    (false, false) => tw!("text-[12px] text-violet-100/75"),
-                    (true, true) => tw!("text-[12px] font-semibold text-violet-950"),
-                    (false, true) => tw!("text-[12px] text-zinc-700"),
+                    (false, false) => tw!("text-[12px] text-[#d4d4d8]"),
+                    (true, true) => tw!("text-[12px] font-semibold text-orange-950"),
+                    (false, true) => tw!("text-[12px] text-[#4a4640]"),
                 };
                 let k_cls = if self.light_theme {
-                    tw!("font-mono text-[10px] text-violet-900/60")
+                    tw!("text-[10.5px] font-medium text-[#6e6a63]")
                 } else {
-                    tw!("font-mono text-[10px] text-violet-100/60")
+                    tw!("text-[10.5px] font-medium text-[#a1a1aa]")
                 };
 
                 button(row_tw(
@@ -524,7 +523,7 @@ impl CommandBarState {
 
         let palette = col_tw([header_btn, col_tw(row_elems, tw!("w-full p-2 gap-1"))], card_cls);
 
-        twilight_stage(palette, self.light_theme)
+        studio_stage(palette, self.light_theme)
     }
 }
 
@@ -544,10 +543,10 @@ const CHANNELS: [&str; 3] = ["Master Output", "Spotify", "Microphone"];
 
 impl AudioMixerState {
     pub fn update(&mut self, msg: Msg) {
-        if let Msg::SetChannelLevel(idx, pct) = msg {
-            if let Some(slot) = self.levels.get_mut(idx) {
-                *slot = pct.clamp(0.04, 1.0);
-            }
+        if let Msg::SetChannelLevel(idx, pct) = msg
+            && let Some(slot) = self.levels.get_mut(idx)
+        {
+            *slot = pct.clamp(0.04, 1.0);
         }
     }
 
@@ -564,9 +563,9 @@ impl AudioMixerState {
                     .h_px(7.0)
                     .rounded_full()
                     .bg_linear_to_r()
-                    .from_color(iss::palette::VIOLET_600)
-                    .via_color(iss::palette::PURPLE_400)
-                    .to_color(iss::palette::FUCHSIA_200);
+                    .from_color(iss::palette::ORANGE_600)
+                    .via_color(iss::palette::ORANGE_400)
+                    .to_color(iss::palette::AMBER_300);
 
                 let meter = scrub_bar(
                     box_tw(
@@ -580,8 +579,8 @@ impl AudioMixerState {
                     [
                         row_tw(
                             [
-                                text(name).tw(tw!("text-[12px] font-medium text-[#f4f2fa]")),
-                                text(pct_txt).tw(tw!("font-mono text-[11px] text-fuchsia-200")),
+                                text(name).tw(tw!("text-[12px] font-medium text-[#f4f4f5]")),
+                                text(pct_txt).tw(tw!("text-[11px] font-medium text-orange-300")),
                             ],
                             tw!("w-full items-center justify-between"),
                         ),
@@ -594,9 +593,9 @@ impl AudioMixerState {
 
         let card = col_tw(
             bars,
-            tw!("w-[324px] p-[18px] gap-3.5 rounded-[18px] bg-[#120f1d]/64 backdrop-blur-xl shadow-2xl border border-white/10"),
+            tw!("w-[324px] p-[18px] gap-3.5 rounded-[18px] bg-[#141416]/74 backdrop-blur-xl shadow-2xl border border-white/10"),
         );
 
-        twilight_stage(card, false)
+        studio_stage(card, false)
     }
 }

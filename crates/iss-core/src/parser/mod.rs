@@ -30,24 +30,21 @@ pub(crate) trait StyleSink {
 
     #[inline]
     fn set_pad(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
-        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
-            if tv == rv && rv == bv && bv == lv {
+        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l)
+            && tv == rv && rv == bv && bv == lv {
                 self.push_op(StyleOp::Pad { mask: 0b1111, px: tv });
                 return;
             }
-        }
-        if let (Some(tv), None, Some(bv), None) = (t, r, b, l) {
-            if tv == bv {
+        if let (Some(tv), None, Some(bv), None) = (t, r, b, l)
+            && tv == bv {
                 self.push_op(StyleOp::Pad { mask: 0b0101, px: tv });
                 return;
             }
-        }
-        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l) {
-            if rv == lv {
+        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l)
+            && rv == lv {
                 self.push_op(StyleOp::Pad { mask: 0b1010, px: rv });
                 return;
             }
-        }
         if let Some(v) = t { self.push_op(StyleOp::Pad { mask: 0b0001, px: v }); }
         if let Some(v) = r { self.push_op(StyleOp::Pad { mask: 0b0010, px: v }); }
         if let Some(v) = b { self.push_op(StyleOp::Pad { mask: 0b0100, px: v }); }
@@ -70,24 +67,21 @@ pub(crate) trait StyleSink {
         clear_x_auto: bool,
     ) {
         let clr = if clear_x_auto { 0b10000 } else { 0 };
-        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
-            if tv == rv && rv == bv && bv == lv {
+        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l)
+            && tv == rv && rv == bv && bv == lv {
                 self.push_op(StyleOp::Margin { mask: 0b01111 | clr, px: tv });
                 return;
             }
-        }
-        if let (Some(tv), None, Some(bv), None) = (t, r, b, l) {
-            if tv == bv {
+        if let (Some(tv), None, Some(bv), None) = (t, r, b, l)
+            && tv == bv {
                 self.push_op(StyleOp::Margin { mask: 0b00101 | clr, px: tv });
                 return;
             }
-        }
-        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l) {
-            if rv == lv {
+        if let (None, Some(rv), None, Some(lv)) = (t, r, b, l)
+            && rv == lv {
                 self.push_op(StyleOp::Margin { mask: 0b01010 | clr, px: rv });
                 return;
             }
-        }
         if let Some(v) = t { self.push_op(StyleOp::Margin { mask: 0b00001, px: v }); }
         if let Some(v) = r { self.push_op(StyleOp::Margin { mask: 0b00010 | clr, px: v }); }
         if let Some(v) = b { self.push_op(StyleOp::Margin { mask: 0b00100, px: v }); }
@@ -282,12 +276,11 @@ pub(crate) trait StyleSink {
     #[inline] fn set_opacity(&mut self, op: f32) { self.push_op(StyleOp::Opacity(op)); }
     #[inline]
     fn set_border_widths(&mut self, t: Option<f32>, r: Option<f32>, b: Option<f32>, l: Option<f32>) {
-        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l) {
-            if tv == rv && rv == bv && bv == lv {
+        if let (Some(tv), Some(rv), Some(bv), Some(lv)) = (t, r, b, l)
+            && tv == rv && rv == bv && bv == lv {
                 self.push_op(StyleOp::BorderWidth { mask: 0b1111, px: tv });
                 return;
             }
-        }
         if let Some(v) = t { self.push_op(StyleOp::BorderWidth { mask: 0b0001, px: v }); }
         if let Some(v) = r { self.push_op(StyleOp::BorderWidth { mask: 0b0010, px: v }); }
         if let Some(v) = b { self.push_op(StyleOp::BorderWidth { mask: 0b0100, px: v }); }
@@ -332,12 +325,11 @@ pub(crate) trait StyleSink {
         if mask == 0 {
             return;
         }
-        if same {
-            if let Some(px) = first_val {
+        if same
+            && let Some(px) = first_val {
                 self.push_op(StyleOp::BorderRadius { mask, px });
                 return;
             }
-        }
         for (i, &opt) in corners.iter().enumerate() {
             if let Some(px) = opt {
                 self.push_op(StyleOp::BorderRadius { mask: 1u8 << i, px });
@@ -362,12 +354,11 @@ pub(crate) trait StyleSink {
         if mask == 0 {
             return;
         }
-        if same {
-            if let Some(px) = first_val {
+        if same
+            && let Some(px) = first_val {
                 self.push_op(StyleOp::BorderRadiusLogical { mask, px });
                 return;
             }
-        }
         for (i, &opt) in corners.iter().enumerate() {
             if let Some(px) = opt {
                 self.push_op(StyleOp::BorderRadiusLogical { mask: 1u8 << i, px });

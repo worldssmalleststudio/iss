@@ -9,8 +9,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
-edition = "2021"
+version = "0.2.1"
+edition = "2024"
+rust-version = "1.88"
 authors = ["Jagrit Gumber"]
 license = "MIT"
 repository = "https://github.com/worldssmalleststudio/iss"
@@ -24,7 +25,7 @@ lto = "thin"
 [profile.wasm-release]
 inherits = "release"
 opt-level = "s"
-lto = true
+lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true

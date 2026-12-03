@@ -10,17 +10,13 @@ Style native Rust Iced widgets with compile-time validated Tailwind CSS v4 utili
 
 ## 1. Install ISS
 
-`iss 0.2` targets **Iced 0.14**. Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iced iss`.
+Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iss`.
 
 ```toml
 [dependencies]
 iced = "0.14"
 iss = "0.2"
 ```
-
-:::note[Using Iced 0.13?]
-If your project is still on Iced 0.13, use `iss = "0.1"` (`v0.1.0` stays on crates.io for Iced 0.13).
-:::
 
 ### Cargo Features
 
@@ -33,7 +29,7 @@ Default features enable both `wgpu` and `tiny-skia` so gradients, frosted glass 
 | `tiny-skia` | Yes | Software renderer (`default-features = false, features = ["tiny-skia"]`) for CPU-only, headless, or WebAssembly builds |
 
 :::tip[Frosted glass (`backdrop-blur-*`)]
-To render translucent frosted glass over background content, wrap the background and glass panel in an `isolate` container (`stack_tw` or `box_tw`) and give the glass card a translucent fill such as `bg-[#120f1d]/62 backdrop-blur-xl`.
+To render translucent frosted glass over background content, wrap the background and glass panel in an `isolate` container (`stack_tw` or `box_tw`) and give the glass card a translucent fill such as `bg-[#141416]/72 backdrop-blur-xl`.
 :::
 
 ## 2. Style Your First Widget
@@ -52,8 +48,8 @@ Import `TwExt` and call `.tw(...)` directly on built-in Iced widgets (`container
 <Tabs syncKey="api">
   <TabItem label="tw!()">
 ```rust
-use iced::widget::{button, container, text};
-use iss::{col_tw, row_tw, tw, TwExt};
+use iced::widget::{button, container, text, Space};
+use iss::{box_tw, col_tw, row_tw, tw, TwExt};
 
 #[derive(Clone)]
 enum Message {
@@ -62,39 +58,45 @@ enum Message {
 
 fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let status = if unlocked {
-        text("Unlocked · 48 items").tw(tw!("text-xs font-medium text-[#f5d0fe]"))
+        row_tw(
+            [
+                box_tw(Space::new(), tw!("w-2 h-2 rounded-full bg-orange-400")),
+                text("Keyring unlocked").tw(tw!("text-xs font-medium text-orange-300")),
+            ],
+            tw!("items-center gap-1.5"),
+        )
     } else {
-        text("Locked · 48 items").tw(tw!("text-xs text-[#a5a0b8]"))
+        text("Encrypted keyring locked").tw(tw!("text-xs text-[#a1a1aa]"))
     };
 
     let action = if unlocked {
-        button(text("Lock").tw(tw!("text-sm font-semibold text-[#f2f0f7]")))
+        button(text("Lock").tw(tw!("text-sm font-semibold text-[#f4f4f5]")))
             .on_press(Message::ToggleLock)
-            .tw(tw!("px-4 py-2 bg-[#2a2442] hover:bg-[#362e54] active:bg-[#221d36] border border-violet-400/35 rounded-xl cursor-pointer"))
+            .tw(tw!("px-4 py-2 bg-[#232327] hover:bg-[#2c2c31] active:bg-[#1b1b1f] border border-orange-400/35 rounded-xl cursor-pointer"))
     } else {
         button(text("Unlock").tw(tw!("text-sm font-semibold text-white")))
             .on_press(Message::ToggleLock)
-            .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-xl shadow-lg shadow-violet-600/35 cursor-pointer"))
+            .tw(tw!("px-4 py-2 bg-orange-600 hover:bg-orange-500 active:bg-orange-700 rounded-xl shadow-lg shadow-orange-600/30 cursor-pointer"))
     };
 
     container(row_tw(
         [
-            col_tw([text("Vault").tw(tw!("text-base font-bold text-[#f2f0f7]")), status], tw!("gap-0.5")),
+            col_tw([text("Vault").tw(tw!("text-base font-bold text-[#f4f4f5]")), status], tw!("gap-0.5")),
             action,
         ],
         tw!("w-full items-center justify-between gap-3.5"),
     ))
     .tw(if unlocked {
-        tw!("w-[412px] p-5 bg-[#1a1826] border border-violet-400/40 rounded-2xl shadow-2xl")
+        tw!("w-[412px] p-5 bg-[#151517] border border-orange-500/40 rounded-2xl shadow-2xl")
     } else {
-        tw!("w-[412px] p-5 bg-[#1a1826] border border-white/10 rounded-2xl shadow-2xl")
+        tw!("w-[412px] p-5 bg-[#151517] border border-white/10 rounded-2xl shadow-2xl")
     })
 }
 ```
   </TabItem>
   <TabItem label="iss::typed">
 ```rust
-use iced::widget::{button, container, text};
+use iced::widget::{button, container, text, Space};
 use iss::typed::*;
 
 #[derive(Clone)]
@@ -106,9 +108,9 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let card = IssStyle::new()
         .w_px(412.0)
         .p(5)
-        .bg(IssColor::hex(0x1a1826))
+        .bg(IssColor::hex(0x151517))
         .border()
-        .border_color(if unlocked { palette::VIOLET_400.alpha(0.4) } else { palette::WHITE.alpha(0.1) })
+        .border_color(if unlocked { palette::ORANGE_500.alpha(0.4) } else { palette::WHITE.alpha(0.1) })
         .rounded_2xl()
         .shadow_2xl();
 
@@ -116,37 +118,43 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
         IssStyle::new()
             .px(4)
             .py(2)
-            .bg(IssColor::hex(0x2a2442))
-            .hover(|s| s.bg(IssColor::hex(0x362e54)))
-            .active(|s| s.bg(IssColor::hex(0x221d36)))
+            .bg(IssColor::hex(0x232327))
+            .hover(|s| s.bg(IssColor::hex(0x2c2c31)))
+            .active(|s| s.bg(IssColor::hex(0x1b1b1f)))
             .border()
-            .border_color(palette::VIOLET_400.alpha(0.35))
+            .border_color(palette::ORANGE_400.alpha(0.35))
             .rounded_xl()
             .cursor_pointer()
     } else {
         IssStyle::new()
             .px(4)
             .py(2)
-            .bg(palette::VIOLET_600)
-            .hover(|s| s.bg(palette::VIOLET_500))
-            .active(|s| s.bg(palette::VIOLET_700))
+            .bg(palette::ORANGE_600)
+            .hover(|s| s.bg(palette::ORANGE_500))
+            .active(|s| s.bg(palette::ORANGE_700))
             .rounded_xl()
             .shadow_lg()
-            .shadow_color(palette::VIOLET_600.alpha(0.35))
+            .shadow_color(palette::ORANGE_600.alpha(0.3))
             .cursor_pointer()
     };
 
     let status = if unlocked {
-        text("Unlocked · 48 items").tw(IssStyle::new().text_xs().font_medium().text_color(IssColor::hex(0xf5d0fe)))
+        row_tw(
+            [
+                box_tw(Space::new(), IssStyle::new().w(2).h(2).rounded_full().bg(palette::ORANGE_400)),
+                text("Keyring unlocked").tw(IssStyle::new().text_xs().font_medium().text_color(palette::ORANGE_300)),
+            ],
+            IssStyle::new().items_center().gap(1.5),
+        )
     } else {
-        text("Locked · 48 items").tw(IssStyle::new().text_xs().text_color(IssColor::hex(0xa5a0b8)))
+        text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(IssColor::hex(0xa1a1aa)))
     };
 
     container(row_tw(
         [
             col_tw(
                 [
-                    text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(IssColor::hex(0xf2f0f7))),
+                    text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(IssColor::hex(0xf4f4f5))),
                     status,
                 ],
                 IssStyle::new().gap(0.5),

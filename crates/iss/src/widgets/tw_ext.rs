@@ -754,11 +754,10 @@ where
                 .variants()
                 .iter()
                 .any(|e| e.key.has_dark() && matches!(e.op, StyleOp::TextColor(_))));
-    if !has_dynamic_text_color {
-        if let Some(c) = style.resolved_text_color(None) {
+    if !has_dynamic_text_color
+        && let Some(c) = style.resolved_text_color(None) {
             t = t.color(to_iced_color(c));
         }
-    }
     let align_x = style.text_align();
     let needs_box = text_style_needs_box_wrapper(style, &state);
     if !needs_box {

@@ -209,13 +209,12 @@ where
                         if mn > st.scratch_min_w[c] {
                             st.scratch_min_w[c] = mn;
                         }
-                        if st.scratch_explicit[c].is_none() {
-                            if let Some(ew) =
+                        if st.scratch_explicit[c].is_none()
+                            && let Some(ew) =
                                 Self::resolve_explicit_len(cell.cfg.width, avail_cols_w)
                             {
                                 st.scratch_explicit[c] = Some(ew);
                             }
-                        }
                         idx += 1;
                     }
                 }
@@ -879,28 +878,25 @@ where
         let mut layouts = layout.children();
         let mut child_trees = tree.children.iter_mut();
         let mut overlays: Vec<overlay::Element<'b, Message, Theme, Renderer>> = Vec::new();
-        if let Some(cap) = &mut self.caption {
-            if let (Some(ct), Some(cl)) = (child_trees.next(), layouts.next()) {
-                if let Some(ov) =
+        if let Some(cap) = &mut self.caption
+            && let (Some(ct), Some(cl)) = (child_trees.next(), layouts.next())
+                && let Some(ov) =
                     cap.content
                         .as_widget_mut()
                         .overlay(ct, cl, renderer, viewport, translation)
                 {
                     overlays.push(ov);
                 }
-            }
-        }
         for row in &mut self.rows {
             for cell in &mut row.cells {
-                if let (Some(ct), Some(cl)) = (child_trees.next(), layouts.next()) {
-                    if let Some(ov) =
+                if let (Some(ct), Some(cl)) = (child_trees.next(), layouts.next())
+                    && let Some(ov) =
                         cell.content
                             .as_widget_mut()
                             .overlay(ct, cl, renderer, viewport, translation)
                     {
                         overlays.push(ov);
                     }
-                }
             }
         }
         if overlays.is_empty() {

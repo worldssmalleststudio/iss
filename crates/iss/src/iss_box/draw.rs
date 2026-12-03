@@ -131,8 +131,8 @@ where
                 .and_then(|tr| crate::transforms::perspective_ctx_for_container(tr, eff_bounds))
                 .map(|ctx| crate::transforms::PerspectiveGuard::push(Some(ctx)));
 
-            if let Some(z) = zoom_opt {
-                if crate::transforms::draw_subtree_with_zoom(r, bounds, z, |zr, zvp| {
+            if let Some(z) = zoom_opt
+                && crate::transforms::draw_subtree_with_zoom(r, bounds, z, |zr, zvp| {
                     self.draw_surface_with_blend(
                         child_tree,
                         zr,
@@ -146,7 +146,6 @@ where
                 }) {
                     return;
                 }
-            }
 
             self.draw_surface_with_blend(
                 child_tree,
@@ -198,8 +197,8 @@ where
             .and_then(ColdEffects::mix_blend_mode)
             .filter(|&m| m != MixBlendMode::Normal);
 
-        if let Some(mode) = mix_blend {
-            if crate::effects::draw_with_mix_blend(renderer, bounds, mode, viewport, |r, vp| {
+        if let Some(mode) = mix_blend
+            && crate::effects::draw_with_mix_blend(renderer, bounds, mode, viewport, |r, vp| {
                 self.draw_surface_layered(
                     child_tree,
                     r,
@@ -213,7 +212,6 @@ where
             }) {
                 return;
             }
-        }
 
         self.draw_surface_layered(
             child_tree,
@@ -583,8 +581,8 @@ where
             eff_shadow_preset,
             self.cfg.cold_effects.as_ref(),
         );
-        if custom_outer {
-            if let Some(preset) = eff_shadow_preset {
+        if custom_outer
+            && let Some(preset) = eff_shadow_preset {
                 let layers = crate::effects::resolve_outer_shadow_layers(
                     preset,
                     self.cfg.cold_effects.as_ref(),
@@ -593,7 +591,6 @@ where
                 );
                 crate::effects::draw_outer_shadows(renderer, bounds, eff_radius, &layers);
             }
-        }
         let quad_shadow = if custom_outer {
             Shadow::default()
         } else if let Some(hs_sh) = hovered_state.and_then(|hs| hs.shadow) {

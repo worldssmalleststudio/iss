@@ -293,7 +293,7 @@ where
                     );
                 }
                 ListStyleType::Decimal | ListStyleType::Custom => {
-                    if let Some(Some((mw, ref para))) = list_state.markers.get(i) {
+                    if let Some(Some((mw, para))) = list_state.markers.get(i) {
                         let mx = match self.position {
                             ListStylePosition::Outside => (cb.x - *mw - self.font_size * 0.30).round(),
                             ListStylePosition::Inside => cb.x,

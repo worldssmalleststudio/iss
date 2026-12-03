@@ -13,8 +13,8 @@ Define live design tokens with `IssTheme` or Tailwind CSS v4 `@theme` syntax via
   poster="concepts-theme-vars.webp"
   width={520}
   height={168}
-  alt="Live Rust Iced card mutating IssTheme @theme variables via Violet, Rose, and Emerald swatches"
-  caption="Click Violet, Rose, or Emerald to mutate live IssTheme @theme tokens at runtime"
+  alt="Live Rust Iced card mutating IssTheme @theme variables via Vermilion, Sky, and Amber swatches"
+  caption="Click Vermilion, Sky, or Amber to mutate live IssTheme @theme tokens at runtime"
 />
 
 ## Supported `@theme` Namespaces
@@ -30,20 +30,20 @@ use std::sync::Arc;
 use iced::widget::{button, text};
 use iss::{col_tw, theme, theme_provider, tw, TwExt};
 
-let royal = Arc::new(theme!(
+let carbon = Arc::new(theme!(
     r#"@theme {
-        --color-surface: #1b1729;
-        --color-brand: #7c3aed;
-        --color-orchid: #f5d0fe;
+        --color-surface: #151517;
+        --color-brand: #ea580c;
+        --color-highlight: #fdba74;
         --radius-card: 16px;
     }"#
 ));
 
 let view = theme_provider(
-    royal,
+    carbon,
     col_tw(
         [
-            text("Themed Card").tw(tw!("text-sm font-bold text-(--color-orchid)")),
+            text("Themed Card").tw(tw!("text-sm font-bold text-(--color-highlight)")),
             button(text("Action").tw(tw!("text-xs font-semibold text-white")))
                 .on_press(Message::Action)
                 .tw(tw!("px-3 py-1.5 rounded-lg bg-(--color-brand) hover:bg-(--color-brand)/85")),
@@ -59,11 +59,11 @@ use std::sync::Arc;
 use iced::widget::{button, text};
 use iss::typed::*;
 
-let royal = Arc::new(
+let carbon = Arc::new(
     IssTheme::new()
-        .color("surface", IssColor::hex(0x1b1729))
-        .color("brand", palette::VIOLET_600)
-        .color("orchid", palette::FUCHSIA_200)
+        .color("surface", IssColor::hex(0x151517))
+        .color("brand", palette::ORANGE_600)
+        .color("highlight", palette::ORANGE_300)
         .radius("card", 16.0),
 );
 
@@ -81,10 +81,10 @@ let btn_style = IssStyle::new()
     .hover(|s| s.bg_var_alpha("--color-brand", 0.85));
 
 let view = theme_provider(
-    royal,
+    carbon,
     col_tw(
         [
-            text("Themed Card").tw(IssStyle::new().text_sm().font_bold().text_color_var("--color-orchid")),
+            text("Themed Card").tw(IssStyle::new().text_sm().font_bold().text_color_var("--color-highlight")),
             button(text("Action").tw(IssStyle::new().text_xs().font_semibold().text_color(palette::WHITE)))
                 .on_press(Message::Action)
                 .tw(btn_style),
@@ -102,6 +102,6 @@ let view = theme_provider(
 | --- | --- | --- |
 | Shorthand `(--var)` | `bg-(--color-surface)`, `p-(--spacing-card)`, `rounded-(--radius-card)` | Resolves token live from nearest `theme_provider` |
 | Alpha modifier `(--var)/alpha` | `bg-(--color-brand)/20`, `hover:bg-(--color-brand)/85` | Applies opacity dynamically to resolved token color |
-| Fallback `[var(--a, fallback)]` | `bg-[var(--color-accent,#7c3aed)]`, `p-[var(--pad,12px)]` | Uses fallback value when the custom property is absent |
+| Fallback `[var(--a, fallback)]` | `bg-[var(--color-accent,#ea580c)]`, `p-[var(--pad,12px)]` | Uses fallback value when the custom property is absent |
 | Nested `var()` fallbacks | `text-[var(--fg-brand,var(--fg-default,#f8fafc))]` | Walks balanced nested fallbacks deterministically |
 | Typed builder methods | `.bg_var("--color-surface")`, `.bg_var_alpha("--color-brand", 0.2)` | Live theme variable binding on `IssStyle` |

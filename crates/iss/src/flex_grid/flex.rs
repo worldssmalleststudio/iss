@@ -711,8 +711,8 @@ where
                 };
                 for &idx in line {
                     let m = metas[idx];
-                    if let Some(va) = m.vertical_align {
-                        if let Some(ref nd) = nodes[idx] {
+                    if let Some(va) = m.vertical_align
+                        && let Some(ref nd) = nodes[idx] {
                             let h = nd.size().height;
                             let off = match va {
                                 VerticalAlign::Sub => (base_y - item_baseline[idx] + 4.0).round(),
@@ -722,7 +722,6 @@ where
                             };
                             effective_lc = effective_lc.max(off + h);
                         }
-                    }
                 }
             }
 

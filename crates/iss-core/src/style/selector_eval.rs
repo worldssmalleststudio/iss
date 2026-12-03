@@ -509,11 +509,10 @@ impl SelectorEvalContext {
         tokens: &[InlineStr<24>],
     ) -> bool {
         let cleaned = raw.trim().trim_start_matches(':');
-        if let Some(st) = SimpleState::from_name(cleaned) {
-            if states.contains(st.to_flag()) {
+        if let Some(st) = SimpleState::from_name(cleaned)
+            && states.contains(st.to_flag()) {
                 return true;
             }
-        }
         tokens
             .iter()
             .any(|t| t.as_str() == raw || t.as_str() == cleaned)

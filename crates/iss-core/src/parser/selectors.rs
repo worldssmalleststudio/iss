@@ -35,24 +35,21 @@ pub(super) fn try_apply_selector_marker(markers: &mut SelectorMarkers, token: &s
         markers.set_container(ContainerType::Normal);
         return true;
     }
-    if let Some(name) = token.strip_prefix("@container/") {
-        if is_valid_ident(name) {
+    if let Some(name) = token.strip_prefix("@container/")
+        && is_valid_ident(name) {
             markers.set_container_named(name);
             return true;
         }
-    }
-    if let Some(name) = token.strip_prefix("group/") {
-        if is_valid_ident(name) {
+    if let Some(name) = token.strip_prefix("group/")
+        && is_valid_ident(name) {
             markers.add_group_name(name);
             return true;
         }
-    }
-    if let Some(name) = token.strip_prefix("peer/") {
-        if is_valid_ident(name) {
+    if let Some(name) = token.strip_prefix("peer/")
+        && is_valid_ident(name) {
             markers.add_peer_name(name);
             return true;
         }
-    }
     false
 }
 
@@ -269,16 +266,14 @@ pub(super) fn parse_extended_variant_prefix(prefix: &str) -> Option<SelectorAtom
     }
 
     // Arbitrary viewport breakpoints (`min-[320px]:`, `max-[600px]:`, `min-[30rem]:`, `max-[40em]:`)
-    if let Some(rest) = prefix.strip_prefix("min-") {
-        if let Some(px) = parse_query_length_px(rest) {
+    if let Some(rest) = prefix.strip_prefix("min-")
+        && let Some(px) = parse_query_length_px(rest) {
             return Some(SelectorAtom::ViewportMin(px_to_le_bytes(px)));
         }
-    }
-    if let Some(rest) = prefix.strip_prefix("max-") {
-        if let Some(px) = parse_query_length_px(rest) {
+    if let Some(rest) = prefix.strip_prefix("max-")
+        && let Some(px) = parse_query_length_px(rest) {
             return Some(SelectorAtom::ViewportMax(px_to_le_bytes(px)));
         }
-    }
 
     // Container query variants (`@3xs:`..`@7xl:`, `@max-3xs:`..`@max-7xl:`,
     // `@min-[...]:`, `@max-[...]:`, and named `/<name>` forms).

@@ -352,8 +352,8 @@ where
         if shell.is_event_captured() {
             return;
         }
-        if let Some(delta) = wheel_delta {
-            if cursor.is_over(layout.bounds()) {
+        if let Some(delta) = wheel_delta
+            && cursor.is_over(layout.bounds()) {
                 let (dx, dy) = match delta {
                     mouse::ScrollDelta::Lines { x, y } | mouse::ScrollDelta::Pixels { x, y } => {
                         (x, y)
@@ -365,7 +365,6 @@ where
                     shell.capture_event();
                 }
             }
-        }
     }
 
     fn draw(

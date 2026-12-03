@@ -566,28 +566,24 @@ impl IssStyle {
                     self.cold
                         .make_mut()
                         .set_logical_bits(ColdLayout::LOGICAL_SCROLL_M_START_BIT);
-                } else if (mask & 0b1000) != 0 {
-                    if let Some(c) = self.cold.as_ref() {
-                        if (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_M_START_BIT) != 0 {
+                } else if (mask & 0b1000) != 0
+                    && let Some(c) = self.cold.as_ref()
+                        && (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_M_START_BIT) != 0 {
                             self.cold
                                 .make_mut()
                                 .clear_logical_bits(ColdLayout::LOGICAL_SCROLL_M_START_BIT);
                         }
-                    }
-                }
                 if (mask & 0x20) != 0 {
                     self.cold
                         .make_mut()
                         .set_logical_bits(ColdLayout::LOGICAL_SCROLL_M_END_BIT);
-                } else if (mask & 0b0010) != 0 {
-                    if let Some(c) = self.cold.as_ref() {
-                        if (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_M_END_BIT) != 0 {
+                } else if (mask & 0b0010) != 0
+                    && let Some(c) = self.cold.as_ref()
+                        && (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_M_END_BIT) != 0 {
                             self.cold
                                 .make_mut()
                                 .clear_logical_bits(ColdLayout::LOGICAL_SCROLL_M_END_BIT);
                         }
-                    }
-                }
             }
             StyleOp::ScrollPadding { mask, px } => {
                 self.cold
@@ -597,28 +593,24 @@ impl IssStyle {
                     self.cold
                         .make_mut()
                         .set_logical_bits(ColdLayout::LOGICAL_SCROLL_P_START_BIT);
-                } else if (mask & 0b1000) != 0 {
-                    if let Some(c) = self.cold.as_ref() {
-                        if (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_P_START_BIT) != 0 {
+                } else if (mask & 0b1000) != 0
+                    && let Some(c) = self.cold.as_ref()
+                        && (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_P_START_BIT) != 0 {
                             self.cold
                                 .make_mut()
                                 .clear_logical_bits(ColdLayout::LOGICAL_SCROLL_P_START_BIT);
                         }
-                    }
-                }
                 if (mask & 0x20) != 0 {
                     self.cold
                         .make_mut()
                         .set_logical_bits(ColdLayout::LOGICAL_SCROLL_P_END_BIT);
-                } else if (mask & 0b0010) != 0 {
-                    if let Some(c) = self.cold.as_ref() {
-                        if (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_P_END_BIT) != 0 {
+                } else if (mask & 0b0010) != 0
+                    && let Some(c) = self.cold.as_ref()
+                        && (c.logical_bits() & ColdLayout::LOGICAL_SCROLL_P_END_BIT) != 0 {
                             self.cold
                                 .make_mut()
                                 .clear_logical_bits(ColdLayout::LOGICAL_SCROLL_P_END_BIT);
                         }
-                    }
-                }
             }
             StyleOp::ScrollSnapAlign(a) => {
                 self.cold.make_mut_interactivity().set_scroll_snap_align(Some(a));

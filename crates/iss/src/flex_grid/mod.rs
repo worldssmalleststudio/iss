@@ -58,16 +58,14 @@ where
             break;
         }
     }
-    if cur_tree.tag == tree::Tag::of::<IssSelectorTreeState>() {
-        if let Some(inner_tree) = cur_tree.children.first() {
-            if inner_tree.tag == tree::Tag::of::<IssItemMeta>() {
+    if cur_tree.tag == tree::Tag::of::<IssSelectorTreeState>()
+        && let Some(inner_tree) = cur_tree.children.first()
+            && inner_tree.tag == tree::Tag::of::<IssItemMeta>() {
                 let meta = *inner_tree.state.downcast_ref::<IssItemMeta>();
                 if meta.has_flex_grid {
                     return meta.flex_grid;
                 }
             }
-        }
-    }
     if cur_tree.tag == tree::Tag::of::<IssItemMeta>() {
         let meta = *cur_tree.state.downcast_ref::<IssItemMeta>();
         if meta.has_flex_grid {

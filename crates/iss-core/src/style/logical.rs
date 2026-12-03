@@ -478,11 +478,10 @@ impl<'a> StyleRef<'a> {
                 }
                 if entry.chain.len == 1 || ctx.matches_chain_ignoring_pseudo(&entry.chain) {
                     let k = query_cascade_key(entry.key, &entry.chain);
-                    if let Some(pk) = prev_key {
-                        if k < pk {
+                    if let Some(pk) = prev_key
+                        && k < pk {
                             needs_sort = true;
                         }
-                    }
                     prev_key = Some(k);
                     if overflow.is_empty() && stack_len < stack_buf.len() {
                         stack_buf[stack_len] = (k, idx);

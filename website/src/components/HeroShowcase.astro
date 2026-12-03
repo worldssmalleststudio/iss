@@ -8,19 +8,19 @@ const HERO_PRESETS = {
     demoId: 'now-playing',
     img: `${base}/renders/hero-now-playing.webp`,
     alt: 'Live Rust Iced + ISS frosted-glass Now Playing widget',
-    tw: `<span class="tb">container</span>(player)
-    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"w-[324px] p-[18px] rounded-[18px] bg-[#120f1d]/62 backdrop-blur-xl shadow-2xl"</span>
-    ))
+    tw: `<span class="tb">container</span>(player).<span class="tb">tw</span>(<span class="tk">tw!</span>(
+    <span class="ts">"w-[324px] p-[18px] rounded-[18px] \\
+     bg-[#141416]/72 backdrop-blur-xl shadow-2xl"</span>
+))
 
-<span class="tb">container</span>(progress)
-    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"h-[5px] w-[62%] rounded-full bg-linear-to-r from-violet-400 to-fuchsia-200"</span>
-    ))`,
+<span class="tb">container</span>(progress).<span class="tb">tw</span>(<span class="tk">tw!</span>(
+    <span class="ts">"h-[5px] w-[62%] rounded-full \\
+     bg-linear-to-r from-orange-500 to-amber-300"</span>
+))`,
     typed: `<span class="tk">let</span> card = <span class="tn">IssStyle</span>::<span class="tb">new</span>()
     .<span class="tb">w_px</span>(<span class="tn">324.0</span>).<span class="tb">p_px</span>(<span class="tn">18.0</span>)
     .<span class="tb">rounded_px</span>(<span class="tn">18.0</span>)
-    .<span class="tb">bg</span>(<span class="tn">IssColor</span>::<span class="tb">hex</span>(<span class="tn">0x120f1d</span>).<span class="tb">alpha</span>(<span class="tn">0.62</span>))
+    .<span class="tb">bg</span>(<span class="tn">IssColor</span>::<span class="tb">hex</span>(<span class="tn">0x141416</span>).<span class="tb">alpha</span>(<span class="tn">0.72</span>))
     .<span class="tb">backdrop_blur_xl</span>().<span class="tb">shadow_2xl</span>();
 
 <span class="tb">container</span>(player).<span class="tb">tw</span>(card)`,
@@ -29,14 +29,14 @@ const HERO_PRESETS = {
     demoId: 'command-bar',
     img: `${base}/renders/hero-command-bar.webp`,
     alt: 'Live Rust Iced + ISS frosted-glass Command Bar widget',
-    tw: `<span class="tb">container</span>(palette)
-    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"w-[336px] rounded-2xl overflow-hidden bg-[#110f1b]/78 backdrop-blur-xl shadow-2xl"</span>
-    ))
+    tw: `<span class="tb">container</span>(palette).<span class="tb">tw</span>(<span class="tk">tw!</span>(
+    <span class="ts">"w-[336px] rounded-2xl overflow-hidden \\
+     bg-[#141416]/82 backdrop-blur-xl shadow-2xl"</span>
+))
 
 <span class="tb">row_tw</span>(
     [label, shortcut],
-    <span class="tk">tw!</span>(<span class="ts">"px-3 py-2 rounded-lg bg-violet-400/22 text-white"</span>),
+    <span class="tk">tw!</span>(<span class="ts">"px-3 py-2 rounded-lg bg-orange-500/20 text-white"</span>),
 )`,
     typed: `<span class="tb">container</span>(palette)
     .<span class="tb">tw</span>(<span class="tn">IssStyle</span>::<span class="tb">new</span>()
@@ -47,28 +47,28 @@ const HERO_PRESETS = {
     demoId: 'audio-mixer',
     img: `${base}/renders/hero-audio-mixer.webp`,
     alt: 'Live Rust Iced + ISS frosted-glass Audio Mixer widget',
-    tw: `<span class="tb">container</span>(channels)
-    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"w-[324px] p-[18px] rounded-[18px] bg-[#120f1d]/64 backdrop-blur-xl"</span>
-    ))
+    tw: `<span class="tb">container</span>(channels).<span class="tb">tw</span>(<span class="tk">tw!</span>(
+    <span class="ts">"w-[324px] p-[18px] rounded-[18px] \\
+     bg-[#141416]/74 backdrop-blur-xl"</span>
+))
 
-<span class="tb">container</span>(meter)
-    .<span class="tb">tw</span>(<span class="tk">tw!</span>(
-        <span class="ts">"h-[7px] w-[82%] rounded-full bg-linear-to-r from-violet-600 to-fuchsia-200"</span>
-    ))`,
+<span class="tb">container</span>(meter).<span class="tb">tw</span>(<span class="tk">tw!</span>(
+    <span class="ts">"h-[7px] w-[82%] rounded-full \\
+     bg-linear-to-r from-orange-600 to-amber-300"</span>
+))`,
     typed: `<span class="tb">container</span>(meter)
     .<span class="tb">tw</span>(<span class="tn">IssStyle</span>::<span class="tb">new</span>()
         .<span class="tb">h_px</span>(<span class="tn">7.0</span>).<span class="tb">rounded_full</span>()
         .<span class="tb">bg_linear_to_r</span>()
-        .<span class="tb">from_color</span>(<span class="tn">palette</span>::VIOLET_600)
-        .<span class="tb">to_color</span>(<span class="tn">palette</span>::FUCHSIA_200))`,
+        .<span class="tb">from_color</span>(<span class="tn">palette</span>::ORANGE_600)
+        .<span class="tb">to_color</span>(<span class="tn">palette</span>::AMBER_300))`,
   },
 };
 ---
 
 <section class="iss-hero not-content">
   <div class="iss-hero-head">
-    <h1 class="iss-h1">Tailwind for <span class="iss-h1-grad">Rust Iced.</span></h1>
+    <h1 class="iss-h1">Tailwind for <span class="iss-h1-accent">Rust Iced.</span></h1>
     <p class="iss-sub">Compile-time classes and typed builders. Zero runtime parsing.</p>
     <div class="iss-ctas">
       <a class="iss-btn-p" href={`${base}/guides/getting-started/`}>
@@ -266,11 +266,8 @@ const HERO_PRESETS = {
     color: var(--iss-ink);
   }
 
-  .iss-h1-grad {
-    background: linear-gradient(125deg, #ffffff 8%, #d8b4fe 52%, #f5d0fe 96%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+  .iss-h1-accent {
+    color: var(--iss-accent);
   }
 
   .iss-sub {
@@ -296,15 +293,15 @@ const HERO_PRESETS = {
     padding: 0 20px;
     border-radius: 9px;
     text-decoration: none;
-    background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%);
+    background: var(--iss-accent);
     color: #ffffff;
     font-weight: 600;
     font-size: 0.88rem;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 10px 26px -8px rgba(124, 58, 237, 0.62);
-    transition: filter 150ms ease, transform 150ms ease;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 8px 20px -8px rgba(234, 88, 12, 0.45);
+    transition: background 140ms ease, transform 140ms ease;
   }
   .iss-btn-p:hover {
-    filter: brightness(1.07);
+    background: var(--iss-accent-2);
     color: #ffffff;
   }
   .iss-btn-p:active {
@@ -320,14 +317,15 @@ const HERO_PRESETS = {
     border-radius: 9px;
     text-decoration: none;
     border: 1px solid var(--iss-line-hi);
-    background: var(--iss-glass);
+    background: var(--iss-surface);
     color: var(--iss-ink);
     font-weight: 500;
     font-size: 0.88rem;
-    transition: border-color 150ms ease;
+    transition: border-color 140ms ease, background 140ms ease;
   }
   .iss-btn-s:hover {
-    border-color: var(--sl-color-accent-high);
+    border-color: var(--iss-ink-2);
+    background: var(--iss-elev);
     color: var(--iss-ink);
   }
 
@@ -340,21 +338,21 @@ const HERO_PRESETS = {
     border-radius: 9px;
     border: 1px solid var(--iss-line);
     background: var(--iss-code-bg);
-    color: #dad5ea;
+    color: var(--iss-code-fg);
     font-family: var(--sl-font-mono);
     font-size: 0.78rem;
     cursor: pointer;
-    transition: border-color 150ms ease;
+    transition: border-color 140ms ease;
   }
   .iss-cmd-copy:hover {
     border-color: var(--iss-line-hi);
   }
   .iss-cmd-prompt {
-    color: #c4b5fd;
+    color: var(--iss-accent);
   }
   .iss-cmd-ico-check {
     display: none;
-    color: #a7f3d0;
+    color: var(--iss-accent);
   }
   .iss-cmd-copy.is-copied .iss-cmd-ico-copy {
     display: none;
@@ -366,18 +364,17 @@ const HERO_PRESETS = {
   /* Wide Split-Pane Native Iced Studio */
   .iss-studio {
     border-radius: 16px;
-    padding: 6px;
-    background: linear-gradient(180deg, rgba(196, 181, 253, 0.16) 0%, rgba(196, 181, 253, 0.03) 100%);
-    box-shadow: 0 36px 88px -28px rgba(4, 2, 14, 0.72), 0 0 0 1px rgba(196, 181, 253, 0.11);
+    padding: 5px;
+    background: var(--iss-surface);
+    border: 1px solid var(--iss-line);
+    box-shadow: var(--iss-shadow-float);
     margin-bottom: 4rem;
   }
 
   .iss-studio-in {
     border-radius: 11px;
     overflow: hidden;
-    background: var(--iss-glass-strong);
-    backdrop-filter: blur(24px) saturate(140%);
-    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    background: var(--iss-surface);
   }
 
   .iss-bar {
@@ -388,7 +385,7 @@ const HERO_PRESETS = {
     gap: 0.75rem;
     padding: 0.58rem 0.9rem;
     border-bottom: 1px solid var(--iss-line);
-    background: rgba(11, 10, 16, 0.45);
+    background: var(--iss-elev);
   }
 
   .iss-tabs {
@@ -401,23 +398,24 @@ const HERO_PRESETS = {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    border: none;
+    border: 1px solid transparent;
     background: transparent;
     color: var(--iss-muted);
     font-family: var(--sl-font);
     font-size: 0.8rem;
     font-weight: 500;
-    padding: 0.44rem 0.78rem;
+    padding: 0.42rem 0.78rem;
     border-radius: 7px;
     cursor: pointer;
-    transition: color 140ms ease, background 140ms ease;
+    transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
   }
   .iss-tab:hover {
     color: var(--iss-ink);
   }
   .iss-tab.is-on {
-    background: rgba(196, 181, 253, 0.14);
-    color: var(--sl-color-text-accent);
+    background: var(--iss-surface);
+    color: var(--iss-ink);
+    border-color: var(--iss-line-hi);
   }
 
   .iss-api-seg {
@@ -425,7 +423,7 @@ const HERO_PRESETS = {
     gap: 2px;
     padding: 2px;
     border-radius: 7px;
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--iss-surface);
     border: 1px solid var(--iss-line);
   }
   .iss-api-seg button {
@@ -437,10 +435,14 @@ const HERO_PRESETS = {
     padding: 0.34rem 0.65rem;
     border-radius: 5px;
     cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .iss-api-seg button:hover {
+    color: var(--iss-ink);
   }
   .iss-api-seg button.is-on {
-    background: rgba(196, 181, 253, 0.16);
-    color: var(--sl-color-text-accent);
+    background: var(--iss-accent-soft);
+    color: var(--iss-accent-ink);
   }
 
   .iss-split {
@@ -452,7 +454,7 @@ const HERO_PRESETS = {
   .iss-code-side {
     background: var(--iss-code-bg);
     padding: 1.75rem 1.85rem;
-    border-right: 1px solid var(--iss-line);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
     display: flex;
     align-items: center;
   }
@@ -462,7 +464,7 @@ const HERO_PRESETS = {
     font-family: var(--sl-font-mono);
     font-size: 0.82rem;
     line-height: 1.78;
-    color: #e2deee;
+    color: var(--iss-code-fg);
     overflow-x: auto;
     width: 100%;
     background: transparent !important;
@@ -470,14 +472,14 @@ const HERO_PRESETS = {
     padding: 0 !important;
   }
 
-  .iss-code-pre :global(.tk) { color: #c4b5fd; }
-  .iss-code-pre :global(.ts) { color: #dfd0aa; }
-  .iss-code-pre :global(.tn) { color: #f5b8e8; }
-  .iss-code-pre :global(.tb) { color: #cbd5e6; }
+  .iss-code-pre :global(.tk) { color: #fb923c; }
+  .iss-code-pre :global(.ts) { color: #ebd0a7; }
+  .iss-code-pre :global(.tn) { color: #f4f4f5; }
+  .iss-code-pre :global(.tb) { color: #d4d4d8; }
 
   .iss-stage-side {
     position: relative;
-    background: #0f0d18;
+    background: #111113;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -534,14 +536,15 @@ const HERO_PRESETS = {
     align-items: center;
     gap: 0.42rem;
     margin-top: 0.45rem;
-    font-family: var(--sl-font-mono);
-    font-size: 0.7rem;
-    color: rgba(226, 222, 238, 0.56);
+    font-family: var(--sl-font);
+    font-size: 0.73rem;
+    font-weight: 500;
+    color: rgba(244, 244, 245, 0.56);
     transition: color 180ms ease;
   }
 
   .iss-stage-side.is-live .iss-stage-cap {
-    color: rgba(226, 222, 238, 0.76);
+    color: rgba(244, 244, 245, 0.78);
   }
 
   @media (max-width: 960px) {
@@ -550,7 +553,7 @@ const HERO_PRESETS = {
     }
     .iss-code-side {
       border-right: none;
-      border-bottom: 1px solid var(--iss-line);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     }
   }
 

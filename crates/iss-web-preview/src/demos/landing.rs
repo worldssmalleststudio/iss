@@ -21,10 +21,10 @@ use iss::{
 
 use super::{Msg, UiElement};
 
-pub const LANDING_STATES_BG: IssColor = IssColor::from_hex_u32(0x15141e);
-pub const LANDING_GLASS_BG: IssColor = IssColor::from_hex_u32(0x100f18);
-pub const LANDING_THEME_DARK_BG: IssColor = IssColor::from_hex_u32(0x15141e);
-pub const LANDING_THEME_LIGHT_BG: IssColor = IssColor::from_hex_u32(0xf5f4f9);
+pub const LANDING_STATES_BG: IssColor = IssColor::from_hex_u32(0x151517);
+pub const LANDING_GLASS_BG: IssColor = IssColor::from_hex_u32(0x0e0e10);
+pub const LANDING_THEME_DARK_BG: IssColor = IssColor::from_hex_u32(0x151517);
+pub const LANDING_THEME_LIGHT_BG: IssColor = IssColor::from_hex_u32(0xf7f6f3);
 
 /// Bitmask flags reported by `PreviewApp::state_mask()` for Band 1 Live Variant Tracer.
 pub const STATE_BIT_HOVER: u32 = 1 << 0;
@@ -425,18 +425,18 @@ impl LandingStatesDemo {
         let layers_svg_cls = if group_hovered {
             tw!("w-[15px] h-[15px] fill-none stroke-white stroke-[1.7]")
         } else {
-            tw!("w-[15px] h-[15px] fill-none stroke-[#a78bfa] stroke-[1.7]")
+            tw!("w-[15px] h-[15px] fill-none stroke-[#fb923c] stroke-[1.7]")
         };
 
         let icon_badge = box_tw(
             svg_tw(icon_layers(), layers_svg_cls),
-            tw!("w-[36px] h-[36px] rounded-[9px] bg-violet-600/16 group-hover:bg-violet-600 flex items-center justify-center"),
+            tw!("w-[36px] h-[36px] rounded-[9px] bg-orange-600/16 group-hover:bg-orange-600 flex items-center justify-center"),
         );
 
         let chevron_svg_cls = if group_hovered {
-            tw!("w-[15px] h-[15px] fill-none stroke-[#f3f2f8] stroke-[1.7]")
+            tw!("w-[15px] h-[15px] fill-none stroke-[#f4f4f5] stroke-[1.7]")
         } else {
-            tw!("w-[15px] h-[15px] fill-none stroke-[#6f6b84] stroke-[1.7]")
+            tw!("w-[15px] h-[15px] fill-none stroke-[#71717a] stroke-[1.7]")
         };
 
         let chevron = box_tw(
@@ -452,9 +452,9 @@ impl LandingStatesDemo {
                         col_tw(
                             [
                                 text("Shader Pipeline")
-                                    .tw(tw!("text-[13.5px] font-medium text-[#f3f2f8]")),
+                                    .tw(tw!("text-[13.5px] font-medium text-[#f4f4f5]")),
                                 text("Hover or Tab-focus this row to trace group-hover")
-                                    .tw(tw!("text-[11.5px] text-[#6f6b84]")),
+                                    .tw(tw!("text-[11.5px] text-[#71717a]")),
                             ],
                             tw!("gap-0.5"),
                         ),
@@ -463,7 +463,7 @@ impl LandingStatesDemo {
                 ),
                 chevron,
             ],
-            tw!("group w-full px-[18px] py-[16px] rounded-[12px] bg-[#1c1a28] hover:bg-[#232033] focus-visible:ring-2 focus-visible:ring-[#a78bfa] items-center justify-between gap-3.5 cursor-pointer"),
+            tw!("group w-full px-[18px] py-[16px] rounded-[12px] bg-[#1c1c1f] hover:bg-[#242428] focus-visible:ring-2 focus-visible:ring-[#f97316] items-center justify-between gap-3.5 cursor-pointer"),
             row_state,
         );
 
@@ -479,7 +479,7 @@ impl LandingStatesDemo {
         ))
         .on_press(Msg::LandingStatesButtonClick)
         .tw_state(
-            tw!("px-[18px] py-2.5 rounded-[9px] bg-violet-600 hover:bg-violet-500 active:scale-95 focus-visible:ring-2 focus-visible:ring-[#a78bfa] flex items-center justify-center cursor-pointer"),
+            tw!("px-[18px] py-2.5 rounded-[9px] bg-orange-600 hover:bg-orange-500 active:scale-95 focus-visible:ring-2 focus-visible:ring-[#fb923c] flex items-center justify-center cursor-pointer"),
             btn_state,
         );
 
@@ -496,7 +496,7 @@ impl LandingStatesDemo {
 
         col_tw(
             [probed_row, probed_btn],
-            tw!("w-full h-full px-6 py-5 bg-[#15141e] justify-center gap-3.5"),
+            tw!("w-full h-full px-6 py-5 bg-[#151517] justify-center gap-3.5"),
         )
     }
 }
@@ -506,9 +506,9 @@ impl LandingStatesDemo {
 // ============================================================================
 
 const GLASS_TRACKS: [(&str, &str, u32); 3] = [
-    ("Nocturne in Violet", "Ambient Session · 24-bit FLAC", 252),
-    ("Velvet Horizon", "Modular Drift · 24-bit FLAC", 224),
-    ("Orchid Echoes", "Studio Tape · 24-bit FLAC", 268),
+    ("Carbon Drift", "Ambient Session · 24-bit FLAC", 252),
+    ("Warm Horizon", "Modular Drift · 24-bit FLAC", 224),
+    ("Studio Tape", "Analog Master · 24-bit FLAC", 268),
 ];
 
 const WAVE_HEIGHTS: [u8; 28] = [
@@ -584,15 +584,15 @@ impl LandingGlassDemo {
             .clamp(1, WAVE_HEIGHTS.len());
 
         let cover_cls = match self.track_idx {
-            0 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#7c3aed] via-[#c084fc] to-[#f5d0fe] flex items-center justify-center"),
-            1 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#0284c7] via-[#7c3aed] to-[#f5d0fe] flex items-center justify-center"),
-            _ => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#e11d48] via-[#a855f7] to-[#fde68a] flex items-center justify-center"),
+            0 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#ea580c] via-[#fb923c] to-[#fde68a] flex items-center justify-center"),
+            1 => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#0284c7] via-[#38bdf8] to-[#fde68a] flex items-center justify-center"),
+            _ => tw!("w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#d97706] via-[#f59e0b] to-[#f4f4f5] flex items-center justify-center"),
         };
 
         let cover = box_tw(
             svg_tw(
                 icon_music(),
-                tw!("w-[22px] h-[22px] fill-none stroke-[#161124] stroke-[1.8]"),
+                tw!("w-[22px] h-[22px] fill-none stroke-[#141416] stroke-[1.8]"),
             ),
             cover_cls,
         );
@@ -604,8 +604,8 @@ impl LandingGlassDemo {
                         cover,
                         col_tw(
                             [
-                                text(title).tw(tw!("text-[15.5px] font-semibold text-[#f3f2f8]")),
-                                text(subtitle).tw(tw!("text-[12.5px] text-[#f3f2f8]/68")),
+                                text(title).tw(tw!("text-[15.5px] font-semibold text-[#f4f4f5]")),
+                                text(subtitle).tw(tw!("text-[12.5px] text-[#f4f4f5]/68")),
                             ],
                             tw!("gap-0.5"),
                         ),
@@ -613,8 +613,8 @@ impl LandingGlassDemo {
                     tw!("items-center gap-3.5"),
                 ),
                 box_tw(
-                    text("wgpu blur").tw(tw!("font-mono text-[11px] text-[#f3f2f8]/85")),
-                    tw!("px-2.5 py-1 rounded-full bg-white/9"),
+                    text("frosted glass").tw(tw!("text-[11px] font-medium text-[#f4f4f5]/85")),
+                    tw!("px-2.5 py-1 rounded-full bg-white/10"),
                 ),
             ],
             tw!("w-full items-center justify-between"),
@@ -632,7 +632,7 @@ impl LandingGlassDemo {
                 box_tw(
                     svg_tw(
                         build_waveform_svg(past_bars, true),
-                        tw!("w-full h-full fill-[#c4b5fd]"),
+                        tw!("w-full h-full fill-[#fb923c]"),
                     ),
                     tw!("absolute inset-0"),
                 ),
@@ -643,18 +643,18 @@ impl LandingGlassDemo {
         let play_svg = if self.playing {
             svg_tw(
                 icon_pause_bars(),
-                tw!("w-[14px] h-[14px] fill-none stroke-[#12101a] stroke-[1.8]"),
+                tw!("w-[14px] h-[14px] fill-none stroke-[#141416] stroke-[1.8]"),
             )
         } else {
             svg_tw(
                 icon_play_outline(),
-                tw!("w-[14px] h-[14px] fill-none stroke-[#12101a] stroke-[1.8]"),
+                tw!("w-[14px] h-[14px] fill-none stroke-[#141416] stroke-[1.8]"),
             )
         };
 
         let foot_row = row_tw(
             [
-                text(time_str).tw(tw!("font-mono text-[11.5px] text-[#f3f2f8]/65")),
+                text(time_str).tw(tw!("text-[11.5px] font-medium text-[#f4f4f5]/65")),
                 row_tw(
                     [
                         button(svg_tw(
@@ -665,7 +665,7 @@ impl LandingGlassDemo {
                         .tw(tw!("p-[10px] rounded-[9px] bg-white/8 hover:bg-white/16 active:scale-95 flex items-center justify-center cursor-pointer")),
                         button(play_svg)
                             .on_press(Msg::LandingGlassTogglePlay)
-                            .tw(tw!("p-[12px] rounded-[9px] bg-white hover:bg-[#ede9fe] active:scale-95 flex items-center justify-center cursor-pointer")),
+                            .tw(tw!("p-[12px] rounded-[9px] bg-white hover:bg-[#e4e4e7] active:scale-95 flex items-center justify-center cursor-pointer")),
                         button(svg_tw(
                             icon_skip_forward(),
                             tw!("w-[14px] h-[14px] fill-none stroke-white stroke-[1.7]"),
@@ -686,9 +686,9 @@ impl LandingGlassDemo {
             .gap_px(16.0);
 
         if self.flags & FX_TINT != 0 {
-            deck_style = deck_style.bg(iss::palette::VIOLET_600.alpha(20));
+            deck_style = deck_style.bg(iss::palette::ORANGE_600.alpha(20));
         } else {
-            deck_style = deck_style.bg(IssColor::from_hex_u32(0x14131e).alpha(56));
+            deck_style = deck_style.bg(IssColor::from_hex_u32(0x141416).alpha(62));
         }
 
         if self.flags & FX_BLUR != 0 {
@@ -710,29 +710,29 @@ impl LandingGlassDemo {
 
         stack_tw(
             [
-                // Seamless analytical radial light orbs drawn natively in Iced (zero box seams, cached in FLUSH_CACHE)
+                // Seamless analytical radial light orbs drawn natively in Iced
                 box_tw(
                     Space::new(),
-                    tw!("absolute inset-0 bg-radial-[at_22%_32%] from-[#7c3aed]/72 to-transparent to-68%"),
+                    tw!("absolute inset-0 bg-radial-[at_22%_32%] from-[#ea580c]/68 to-transparent to-68%"),
                 ),
                 box_tw(
                     Space::new(),
-                    tw!("absolute inset-0 bg-radial-[at_76%_68%] from-[#ec4899]/52 to-transparent to-65%"),
+                    tw!("absolute inset-0 bg-radial-[at_76%_68%] from-[#f59e0b]/48 to-transparent to-65%"),
                 ),
                 box_tw(
                     Space::new(),
-                    tw!("absolute inset-0 bg-radial-[at_54%_18%] from-[#38bdf8]/44 to-transparent to-62%"),
+                    tw!("absolute inset-0 bg-radial-[at_54%_18%] from-[#38bdf8]/40 to-transparent to-62%"),
                 ),
                 box_tw(
                     Space::new(),
-                    tw!("absolute top-[30px] left-[168px] w-[140px] h-[140px] rounded-full bg-[#a78bfa]/24"),
+                    tw!("absolute top-[30px] left-[168px] w-[140px] h-[140px] rounded-full bg-[#fb923c]/22"),
                 ),
                 box_tw(
                     Space::new(),
-                    tw!("absolute bottom-[20px] right-[176px] w-[156px] h-[156px] rounded-full bg-[#f5d0fe]/18"),
+                    tw!("absolute bottom-[20px] right-[176px] w-[156px] h-[156px] rounded-full bg-[#fde68a]/16"),
                 ),
                 box_tw(
-                    svg_tw(glass_wave_horizon(), tw!("w-full h-full fill-[#171429]/60")),
+                    svg_tw(glass_wave_horizon(), tw!("w-full h-full fill-[#1c1a18]/65")),
                     tw!("absolute bottom-0 left-0 right-0 h-[124px]"),
                 ),
                 box_tw(
@@ -740,7 +740,7 @@ impl LandingGlassDemo {
                     tw!("absolute inset-0 flex items-center justify-center p-4"),
                 ),
             ],
-            tw!("w-full h-full isolate overflow-hidden bg-[#0d0c15]"),
+            tw!("w-full h-full isolate overflow-hidden bg-[#0e0e10]"),
         )
     }
 }
@@ -750,37 +750,61 @@ impl LandingGlassDemo {
 // ============================================================================
 
 struct ThemePalette {
-    accent: u32,
-    hover: u32,
+    accent_light: u32,
+    accent_dark: u32,
+    hover_light: u32,
+    hover_dark: u32,
     ink_light: u32,
     ink_dark: u32,
+    on_accent_light: u32,
+    on_accent_dark: u32,
 }
 
 const THEME_PALETTES: [ThemePalette; 4] = [
+    // Vermilion (default signature accent)
     ThemePalette {
-        accent: 0x7c3aed,
-        hover: 0x8b5cf6,
-        ink_light: 0x6d28d9,
-        ink_dark: 0xc4b5fd,
-    }, // Violet
+        accent_light: 0xea580c,
+        accent_dark: 0xf97316,
+        hover_light: 0xc2410c,
+        hover_dark: 0xfb923c,
+        ink_light: 0xc2410c,
+        ink_dark: 0xfdba74,
+        on_accent_light: 0xffffff,
+        on_accent_dark: 0xffffff,
+    },
+    // Sky
     ThemePalette {
-        accent: 0xe11d48,
-        hover: 0xf43f5e,
-        ink_light: 0xbe123c,
-        ink_dark: 0xfda4af,
-    }, // Rose
-    ThemePalette {
-        accent: 0x0284c7,
-        hover: 0x0ea5e9,
+        accent_light: 0x0284c7,
+        accent_dark: 0x0ea5e9,
+        hover_light: 0x0369a1,
+        hover_dark: 0x38bdf8,
         ink_light: 0x0369a1,
         ink_dark: 0x7dd3fc,
-    }, // Sky
+        on_accent_light: 0xffffff,
+        on_accent_dark: 0xffffff,
+    },
+    // Amber
     ThemePalette {
-        accent: 0x059669,
-        hover: 0x10b981,
-        ink_light: 0x047857,
-        ink_dark: 0x6ee7b7,
-    }, // Emerald
+        accent_light: 0xd97706,
+        accent_dark: 0xf59e0b,
+        hover_light: 0xb45309,
+        hover_dark: 0xfbbf24,
+        ink_light: 0xb45309,
+        ink_dark: 0xfde68a,
+        on_accent_light: 0xffffff,
+        on_accent_dark: 0x171614,
+    },
+    // Carbon (monochrome)
+    ThemePalette {
+        accent_light: 0x18181b,
+        accent_dark: 0xfafafa,
+        hover_light: 0x27272a,
+        hover_dark: 0xe4e4e7,
+        ink_light: 0x18181b,
+        ink_dark: 0xf4f4f5,
+        on_accent_light: 0xffffff,
+        on_accent_dark: 0x18181b,
+    },
 ];
 
 fn icon_moon() -> SvgScene {
@@ -817,35 +841,20 @@ fn icon_sun() -> SvgScene {
     s
 }
 
-fn icon_cpu() -> SvgScene {
+fn icon_sliders() -> SvgScene {
     let mut s = SvgScene::new(24.0, 24.0);
     s.line_cap = SvgLineCap::Round;
     s.line_join = SvgLineJoin::Round;
-    s.shapes.push(SvgShape::Rect {
-        x: 4.0,
-        y: 4.0,
-        w: 16.0,
-        h: 16.0,
-        rx: 2.0,
-        ry: 2.0,
-    });
-    s.shapes.push(SvgShape::Rect {
-        x: 9.0,
-        y: 9.0,
-        w: 6.0,
-        h: 6.0,
-        rx: 1.0,
-        ry: 1.0,
-    });
     for (x1, y1, x2, y2) in [
-        (9.0, 2.0, 9.0, 4.0),
-        (15.0, 2.0, 15.0, 4.0),
-        (9.0, 20.0, 9.0, 22.0),
-        (15.0, 20.0, 15.0, 22.0),
-        (2.0, 9.0, 4.0, 9.0),
-        (2.0, 15.0, 4.0, 15.0),
-        (20.0, 9.0, 22.0, 9.0),
-        (20.0, 15.0, 22.0, 15.0),
+        (4.0, 21.0, 4.0, 14.0),
+        (4.0, 10.0, 4.0, 3.0),
+        (12.0, 21.0, 12.0, 12.0),
+        (12.0, 8.0, 12.0, 3.0),
+        (20.0, 21.0, 20.0, 16.0),
+        (20.0, 12.0, 20.0, 3.0),
+        (2.0, 14.0, 6.0, 14.0),
+        (10.0, 8.0, 14.0, 8.0),
+        (18.0, 16.0, 22.0, 16.0),
     ] {
         s.shapes.push(SvgShape::Line { x1, y1, x2, y2 });
     }
@@ -879,15 +888,20 @@ impl LandingThemeDemo {
 
     pub fn view(&self) -> UiElement<'_> {
         let pal = &THEME_PALETTES[self.palette_idx % THEME_PALETTES.len()];
-        let accent = IssColor::from_hex_u32(pal.accent);
+        let accent_light = IssColor::from_hex_u32(pal.accent_light);
+        let accent_dark = IssColor::from_hex_u32(pal.accent_dark);
         let theme = Arc::new(
             IssTheme::new()
-                .color("accent", accent)
-                .color("accent-hover", IssColor::from_hex_u32(pal.hover))
-                .color("accent-soft-light", accent.alpha(12))
-                .color("accent-soft-dark", accent.alpha(20))
+                .color("accent-light", accent_light)
+                .color("accent-dark", accent_dark)
+                .color("accent-hover-light", IssColor::from_hex_u32(pal.hover_light))
+                .color("accent-hover-dark", IssColor::from_hex_u32(pal.hover_dark))
+                .color("accent-soft-light", accent_light.alpha(12))
+                .color("accent-soft-dark", accent_dark.alpha(18))
                 .color("accent-ink-light", IssColor::from_hex_u32(pal.ink_light))
-                .color("accent-ink-dark", IssColor::from_hex_u32(pal.ink_dark)),
+                .color("accent-ink-dark", IssColor::from_hex_u32(pal.ink_dark))
+                .color("on-accent-light", IssColor::from_hex_u32(pal.on_accent_light))
+                .color("on-accent-dark", IssColor::from_hex_u32(pal.on_accent_dark)),
         );
 
         let (mode_icon, mode_label) = if self.is_dark {
@@ -896,45 +910,49 @@ impl LandingThemeDemo {
             (icon_sun(), "Light")
         };
 
-        // Single shared style tree using `dark:` utilities + runtime palette tokens.
+        // Single shared style tree using `dark:` utilities + runtime @theme tokens.
         let toggle_btn = if self.enabled {
-            button(text("Enabled").tw(tw!("text-[12.5px] font-medium text-white")))
-                .on_press(Msg::LandingThemeToggleEnabled)
-                .tw(tw!("px-3.5 py-2 rounded-[8px] bg-(--color-accent) hover:bg-(--color-accent-hover) active:scale-95 flex items-center justify-center cursor-pointer"))
+            button(
+                text("Enabled").tw(tw!(
+                    "text-[12.5px] font-medium text-(--color-on-accent-light) dark:text-(--color-on-accent-dark)"
+                )),
+            )
+            .on_press(Msg::LandingThemeToggleEnabled)
+            .tw(tw!("px-3.5 py-2 rounded-[8px] bg-(--color-accent-light) dark:bg-(--color-accent-dark) hover:bg-(--color-accent-hover-light) dark:hover:bg-(--color-accent-hover-dark) active:scale-95 flex items-center justify-center cursor-pointer"))
         } else {
             button(
                 text("Disabled")
-                    .tw(tw!("text-[12.5px] font-medium text-[#161422]/75 dark:text-[#f3f2f8]/75")),
+                    .tw(tw!("text-[12.5px] font-medium text-[#171614]/75 dark:text-[#f4f4f5]/75")),
             )
             .on_press(Msg::LandingThemeToggleEnabled)
-            .tw(tw!("px-3.5 py-2 rounded-[8px] bg-[#e5e2ef] dark:bg-[#2a273b] hover:bg-[#dad6e8] dark:hover:bg-[#34304a] active:scale-95 flex items-center justify-center cursor-pointer"))
+            .tw(tw!("px-3.5 py-2 rounded-[8px] bg-[#eae7e0] dark:bg-[#27272a] hover:bg-[#dfdbd2] dark:hover:bg-[#323236] active:scale-95 flex items-center justify-center cursor-pointer"))
         };
 
         let status_pill_text = if self.enabled {
-            "wgpu · 60 fps"
+            "@theme · 2 scopes"
         } else {
-            "CPU fallback"
+            "default tokens"
         };
 
         let status_pill = if self.enabled {
             box_tw(
                 text(status_pill_text).tw(tw!(
-                    "font-mono text-[10.5px] font-medium text-(--color-accent-ink-light) dark:text-(--color-accent-ink-dark)"
+                    "text-[10.5px] font-medium text-(--color-accent-ink-light) dark:text-(--color-accent-ink-dark)"
                 )),
                 tw!("px-2.5 py-[3px] rounded-full bg-(--color-accent-soft-light) dark:bg-(--color-accent-soft-dark)"),
             )
         } else {
             box_tw(
                 text(status_pill_text).tw(tw!(
-                    "font-mono text-[10.5px] font-medium text-[#161422]/55 dark:text-[#f3f2f8]/55"
+                    "text-[10.5px] font-medium text-[#171614]/55 dark:text-[#f4f4f5]/55"
                 )),
-                tw!("px-2.5 py-[3px] rounded-full bg-[#e6e3f0] dark:bg-white/8"),
+                tw!("px-2.5 py-[3px] rounded-full bg-[#eae7e0] dark:bg-white/8"),
             )
         };
 
         let icon_tile = box_tw(
             svg_tw(
-                icon_cpu(),
+                icon_sliders(),
                 tw!("w-[16px] h-[16px] fill-none stroke-current stroke-[1.7]"),
             ),
             tw!("w-[38px] h-[38px] rounded-[10px] bg-(--color-accent-soft-light) dark:bg-(--color-accent-soft-dark) text-(--color-accent-ink-light) dark:text-(--color-accent-ink-dark) flex items-center justify-center"),
@@ -943,18 +961,18 @@ impl LandingThemeDemo {
         let meter_fill = if self.enabled {
             box_tw(
                 Space::new(),
-                tw!("w-[72%] h-full rounded-full bg-(--color-accent)"),
+                tw!("w-[72%] h-full rounded-full bg-(--color-accent-light) dark:bg-(--color-accent-dark)"),
             )
         } else {
             box_tw(
                 Space::new(),
-                tw!("w-[18%] h-full rounded-full bg-[#c5c0d6] dark:bg-white/20"),
+                tw!("w-[18%] h-full rounded-full bg-[#c9c5bc] dark:bg-white/20"),
             )
         };
 
         let meter_track = box_tw(
             meter_fill,
-            tw!("w-full h-[5px] rounded-full bg-[#ebe8f4] dark:bg-white/8 overflow-hidden"),
+            tw!("w-full h-[5px] rounded-full bg-[#eae7e0] dark:bg-white/8 overflow-hidden"),
         );
 
         let shared_view = col_tw(
@@ -969,7 +987,7 @@ impl LandingThemeDemo {
                                 ),
                                 text(mode_label).tw(tw!("text-[12px] font-medium")),
                             ],
-                            tw!("items-center gap-1.5 text-[#161422]/58 dark:text-[#f3f2f8]/58"),
+                            tw!("items-center gap-1.5 text-[#171614]/60 dark:text-[#f4f4f5]/60"),
                         ),
                         status_pill,
                     ],
@@ -982,11 +1000,11 @@ impl LandingThemeDemo {
                                 icon_tile,
                                 col_tw(
                                     [
-                                        text("Hardware acceleration").tw(tw!(
-                                            "text-[13.5px] font-semibold text-[#161422] dark:text-[#f3f2f8]"
+                                        text("Scoped @theme").tw(tw!(
+                                            "text-[13.5px] font-semibold text-[#171614] dark:text-[#f4f4f5]"
                                         )),
-                                        text("Vulkan · Metal · DX12").tw(tw!(
-                                            "text-[12px] text-[#161422]/60 dark:text-[#f3f2f8]/60"
+                                        text("dark_scope · light_scope · (--var)").tw(tw!(
+                                            "text-[11.5px] text-[#6e6a63] dark:text-[#a1a1aa]"
                                         )),
                                     ],
                                     tw!("flex-1 gap-0.5"),
@@ -997,10 +1015,10 @@ impl LandingThemeDemo {
                         ),
                         meter_track,
                     ],
-                    tw!("w-full px-4 py-3.5 rounded-[12px] bg-white dark:bg-[#1e1c2b] shadow-sm dark:shadow-none gap-3"),
+                    tw!("w-full px-4 py-3.5 rounded-[12px] bg-white dark:bg-[#1c1c1f] shadow-sm dark:shadow-none gap-3"),
                 ),
             ],
-            tw!("w-full h-full px-6 py-5 gap-3.5 bg-[#f5f4f9] dark:bg-[#15141e] justify-center"),
+            tw!("w-full h-full px-6 py-5 gap-3.5 bg-[#f7f6f3] dark:bg-[#151517] justify-center"),
         );
 
         let scoped = if self.is_dark {

@@ -19,7 +19,7 @@ use iced::widget::container;
 use iss::{tw, TwExt};
 
 let card = container(body).tw(tw!(
-    "w-full p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg dark:bg-zinc-950 hover:border-violet-500"
+    "w-full p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg dark:bg-zinc-950 hover:border-orange-500"
 ));
 ```
   </TabItem>
@@ -38,7 +38,7 @@ let card = container(body).tw(
         .rounded_2xl()
         .shadow_lg()
         .dark(|s| s.bg(palette::ZINC_950))
-        .hover(|s| s.border_color(palette::VIOLET_500)),
+        .hover(|s| s.border_color(palette::ORANGE_500)),
 );
 ```
   </TabItem>
@@ -55,8 +55,8 @@ let pill = text("Active").tw(
         .py(1)
         .text_xs()
         .font_semibold()
-        .text_color(hex(0xF5D0FE))
-        .bg(hex(0x7C3AED).alpha(0.24))
+        .text_color(hex(0xFDBA74))
+        .bg(hex(0xEA580C).alpha(0.24))
         .rounded_full(),
 );
 ```
@@ -76,10 +76,10 @@ use iss::typed::*;
 let base = tw!("px-4 py-2 rounded-lg border border-zinc-700 cursor-pointer");
 
 let interactive = IssStyle::new()
-    .bg(palette::VIOLET_600)
-    .hover(|s| s.bg(palette::VIOLET_500))
-    .focus(|s| s.border_color(palette::VIOLET_300))
-    .active(|s| s.bg(palette::VIOLET_700))
+    .bg(palette::ORANGE_600)
+    .hover(|s| s.bg(palette::ORANGE_500))
+    .focus(|s| s.border_color(palette::ORANGE_300))
+    .active(|s| s.bg(palette::ORANGE_700))
     .dark(|s| s.border_color(palette::ZINC_600));
 
 let save_btn = button(text("Save").tw(tw!("text-sm font-semibold text-white")))

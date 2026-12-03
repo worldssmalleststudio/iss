@@ -534,13 +534,12 @@ impl IssViewport {
     #[inline]
     pub fn resolve<'s>(&self, classes: impl IntoIss<'s>) -> StyleRef<'s> {
         let sref = classes.into_iss();
-        if let Some(theme) = &self.theme_tokens {
-            if sref.has_theme_tokens() {
+        if let Some(theme) = &self.theme_tokens
+            && sref.has_theme_tokens() {
                 return StyleRef::Owned(
                     sref.resolve_theme_and_viewport(&[theme.as_ref()], &self.to_resolve_ctx()),
                 );
             }
-        }
         sref.resolve_viewport(&self.to_resolve_ctx())
     }
 

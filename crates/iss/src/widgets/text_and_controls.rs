@@ -120,8 +120,8 @@ where
     let mut marker_color = style.resolved_text_color(None).map(to_iced_color);
     let mut marker_font = font;
     let mut marker_font_size = font_size;
-    if style.has_pseudo_element(PseudoElement::Marker) {
-        if let Some(ms) = style.resolve_pseudo_style(PseudoElement::Marker, &SelectorEvalContext::new()) {
+    if style.has_pseudo_element(PseudoElement::Marker)
+        && let Some(ms) = style.resolve_pseudo_style(PseudoElement::Marker, &SelectorEvalContext::new()) {
             let msr = ms.as_style_ref();
             if let Some(mc) = msr.resolved_text_color(None) {
                 marker_color = Some(to_iced_color(mc));
@@ -132,14 +132,12 @@ where
             if let Some(msz) = msr.font_size() {
                 marker_font_size = msz;
             }
-            if msr.content_value() == Some(ContentValue::Text) {
-                if let Some(cs) = msr.content_str() {
+            if msr.content_value() == Some(ContentValue::Text)
+                && let Some(cs) = msr.content_str() {
                     list_type = ListStyleType::Custom;
                     custom_marker = cs.to_owned();
                 }
-            }
         }
-    }
     let gap_y = style.gap_y().unwrap_or(0.0) + style.space_y().unwrap_or(0.0);
     let (box_w, box_h, _) = resolve_box_lengths(&style);
     let inner_w = if !matches!(box_w, Length::Shrink) {
@@ -455,8 +453,7 @@ impl InteractiveSnapshot {
         if state_has_ring
             && state_opt.and_then(|s| s.border_width).is_none()
             && state_opt.and_then(|s| s.border_color).is_none()
-        {
-            if let Some(rw) = state_opt
+            && let Some(rw) = state_opt
                 .and_then(|s| s.ring_width)
                 .or(self.ring_width)
                 .filter(|&w| w > 0.0)
@@ -464,7 +461,6 @@ impl InteractiveSnapshot {
                 bw = rw;
                 border_color = to_iced_color(self.resolved_ring_color(state_opt));
             }
-        }
 
         let base_r = self.border_radius.unwrap_or([0.0; 4]);
         let mut radius = state_opt.map_or(base_r, |s| s.resolve_border_radius(base_r));
@@ -597,8 +593,8 @@ where
     }
 
     let mut pad = effective_padding(style);
-    if let Some(IssLength::Px(target_h)) = style.height() {
-        if style.pad_top().is_none() && style.pad_bottom().is_none() {
+    if let Some(IssLength::Px(target_h)) = style.height()
+        && style.pad_top().is_none() && style.pad_bottom().is_none() {
             let font_sz = style.font_size().unwrap_or(16.0);
             let line_h = match style.resolved_line_height() {
                 Some(LineHeight::Absolute(px)) => px,
@@ -609,7 +605,6 @@ where
             pad.top = extra;
             pad.bottom = extra;
         }
-    }
 
     let mut styled = if style.has_selector_features()
         || style.has_unresolved_dark()

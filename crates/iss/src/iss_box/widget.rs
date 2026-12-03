@@ -175,8 +175,8 @@ where
         if self.cfg.visibility != Visibility::Visible {
             return;
         }
-        if let Some(surface_layout) = layout.children().next() {
-            if let Some(content_layout) = surface_layout.children().next() {
+        if let Some(surface_layout) = layout.children().next()
+            && let Some(content_layout) = surface_layout.children().next() {
                 self.content.as_widget_mut().operate(
                     &mut tree.children[0],
                     content_layout,
@@ -184,7 +184,6 @@ where
                     operation,
                 );
             }
-        }
     }
 
     fn update(
@@ -255,8 +254,8 @@ where
         if shell.is_event_captured() {
             return;
         }
-        if let Some(delta) = wheel_delta {
-            if eff_cursor.is_over(surface_layout.bounds()) {
+        if let Some(delta) = wheel_delta
+            && eff_cursor.is_over(surface_layout.bounds()) {
                 let (dx, dy) = match delta {
                     mouse::ScrollDelta::Lines { x, y } | mouse::ScrollDelta::Pixels { x, y } => {
                         (x, y)
@@ -268,7 +267,6 @@ where
                     shell.capture_event();
                 }
             }
-        }
     }
 
     fn draw(

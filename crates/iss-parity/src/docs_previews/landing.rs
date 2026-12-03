@@ -12,10 +12,10 @@ use crate::fixtures::ParityNode;
 
 use super::PreviewSpec;
 
-const STATES_BG: IssColor = IssColor::from_hex_u32(0x15141e);
-const GLASS_BG: IssColor = IssColor::from_hex_u32(0x100f18);
-const THEME_DARK_BG: IssColor = IssColor::from_hex_u32(0x15141e);
-const THEME_LIGHT_BG: IssColor = IssColor::from_hex_u32(0xf5f4f9);
+const STATES_BG: IssColor = IssColor::from_hex_u32(0x151517);
+const GLASS_BG: IssColor = IssColor::from_hex_u32(0x0e0e10);
+const THEME_DARK_BG: IssColor = IssColor::from_hex_u32(0x151517);
+const THEME_LIGHT_BG: IssColor = IssColor::from_hex_u32(0xf7f6f3);
 
 fn icon_layers() -> SvgScene {
     let mut s = SvgScene::new(24.0, 24.0);
@@ -138,15 +138,15 @@ fn build_waveform_svg(past_bars: usize, is_past: bool) -> SvgScene {
 
 fn landing_states() -> PreviewSpec {
     let icon_badge = ParityNode::box_with(
-        "w-[36px] h-[36px] rounded-[9px] bg-violet-600/16 flex items-center justify-center",
+        "w-[36px] h-[36px] rounded-[9px] bg-orange-600/16 flex items-center justify-center",
         ParityNode::svg(
             icon_layers(),
-            "w-[15px] h-[15px] fill-none stroke-[#a78bfa] stroke-[1.7]",
+            "w-[15px] h-[15px] fill-none stroke-[#fb923c] stroke-[1.7]",
         ),
     );
 
     let group_row = ParityNode::row(
-        "w-full px-[18px] py-[16px] rounded-[12px] bg-[#1c1a28] items-center justify-between gap-3.5",
+        "w-full px-[18px] py-[16px] rounded-[12px] bg-[#1c1c1f] items-center justify-between gap-3.5",
         vec![
             ParityNode::row(
                 "items-center gap-3",
@@ -157,11 +157,11 @@ fn landing_states() -> PreviewSpec {
                         vec![
                             ParityNode::text(
                                 "Shader Pipeline",
-                                "text-[13.5px] font-medium text-[#f3f2f8]",
+                                "text-[13.5px] font-medium text-[#f4f4f5]",
                             ),
                             ParityNode::text(
                                 "Hover or Tab-focus this row to trace group-hover",
-                                "text-[11.5px] text-[#6f6b84]",
+                                "text-[11.5px] text-[#71717a]",
                             ),
                         ],
                     ),
@@ -169,13 +169,13 @@ fn landing_states() -> PreviewSpec {
             ),
             ParityNode::svg(
                 icon_chevron_right(),
-                "w-[15px] h-[15px] fill-none stroke-[#6f6b84] stroke-[1.7]",
+                "w-[15px] h-[15px] fill-none stroke-[#71717a] stroke-[1.7]",
             ),
         ],
     );
 
     let primary_btn = ParityNode::box_with(
-        "px-[18px] py-2.5 rounded-[9px] bg-violet-600 flex items-center justify-center",
+        "px-[18px] py-2.5 rounded-[9px] bg-orange-600 flex items-center justify-center",
         ParityNode::row(
             "items-center gap-2",
             vec![
@@ -192,7 +192,7 @@ fn landing_states() -> PreviewSpec {
     );
 
     let root = ParityNode::col(
-        "w-full h-full px-6 py-5 bg-[#15141e] justify-center gap-3.5",
+        "w-full h-full px-6 py-5 bg-[#151517] justify-center gap-3.5",
         vec![group_row, primary_btn],
     );
 
@@ -201,10 +201,10 @@ fn landing_states() -> PreviewSpec {
 
 fn landing_glass() -> PreviewSpec {
     let cover = ParityNode::box_with(
-        "w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#7c3aed] via-[#c084fc] to-[#f5d0fe] flex items-center justify-center",
+        "w-[52px] h-[52px] rounded-[12px] bg-linear-to-br from-[#ea580c] via-[#fb923c] to-[#fde68a] flex items-center justify-center",
         ParityNode::svg(
             icon_music(),
-            "w-[22px] h-[22px] fill-none stroke-[#161124] stroke-[1.8]",
+            "w-[22px] h-[22px] fill-none stroke-[#141416] stroke-[1.8]",
         ),
     );
 
@@ -219,20 +219,20 @@ fn landing_glass() -> PreviewSpec {
                         "gap-0.5",
                         vec![
                             ParityNode::text(
-                                "Nocturne in Violet",
-                                "text-[15.5px] font-semibold text-[#f3f2f8]",
+                                "Carbon Drift",
+                                "text-[15.5px] font-semibold text-[#f4f4f5]",
                             ),
                             ParityNode::text(
                                 "Ambient Session · 24-bit FLAC",
-                                "text-[12.5px] text-[#f3f2f8]/68",
+                                "text-[12.5px] text-[#f4f4f5]/68",
                             ),
                         ],
                     ),
                 ],
             ),
             ParityNode::box_with(
-                "px-2.5 py-1 rounded-full bg-white/9",
-                ParityNode::text("wgpu blur", "font-mono text-[11px] text-[#f3f2f8]/85"),
+                "px-2.5 py-1 rounded-full bg-white/10",
+                ParityNode::text("frosted glass", "text-[11px] font-medium text-[#f4f4f5]/85"),
             ),
         ],
     );
@@ -246,7 +246,7 @@ fn landing_glass() -> PreviewSpec {
             ),
             ParityNode::box_with(
                 "absolute inset-0",
-                ParityNode::svg(build_waveform_svg(12, true), "w-full h-full fill-[#c4b5fd]"),
+                ParityNode::svg(build_waveform_svg(12, true), "w-full h-full fill-[#fb923c]"),
             ),
         ],
     );
@@ -254,7 +254,7 @@ fn landing_glass() -> PreviewSpec {
     let foot_row = ParityNode::row(
         "w-full items-center justify-between",
         vec![
-            ParityNode::text("01:48 / 04:12", "font-mono text-[11.5px] text-[#f3f2f8]/65"),
+            ParityNode::text("01:48 / 04:12", "text-[11.5px] font-medium text-[#f4f4f5]/65"),
             ParityNode::row(
                 "items-center gap-2",
                 vec![
@@ -269,7 +269,7 @@ fn landing_glass() -> PreviewSpec {
                         "p-[12px] rounded-[9px] bg-white flex items-center justify-center",
                         ParityNode::svg(
                             icon_play_outline(),
-                            "w-[14px] h-[14px] fill-none stroke-[#12101a] stroke-[1.8]",
+                            "w-[14px] h-[14px] fill-none stroke-[#141416] stroke-[1.8]",
                         ),
                     ),
                     ParityNode::box_with(
@@ -285,31 +285,31 @@ fn landing_glass() -> PreviewSpec {
     );
 
     let deck = ParityNode::col(
-        "w-[560px] px-[24px] py-[20px] gap-[16px] bg-[#14131e]/56 backdrop-blur-xl backdrop-saturate-150 rounded-2xl shadow-2xl",
+        "w-[560px] px-[24px] py-[20px] gap-[16px] bg-[#141416]/62 backdrop-blur-xl backdrop-saturate-150 rounded-2xl shadow-2xl",
         vec![top_row, wave_row, foot_row],
     );
 
     let root = ParityNode::stack(
-        "w-full h-full isolate overflow-hidden bg-[#0d0c15]",
+        "w-full h-full isolate overflow-hidden bg-[#0e0e10]",
         vec![
             ParityNode::empty_box(
-                "absolute inset-0 bg-radial-[at_22%_32%] from-[#7c3aed]/72 to-transparent to-68%",
+                "absolute inset-0 bg-radial-[at_22%_32%] from-[#ea580c]/68 to-transparent to-68%",
             ),
             ParityNode::empty_box(
-                "absolute inset-0 bg-radial-[at_76%_68%] from-[#ec4899]/52 to-transparent to-65%",
+                "absolute inset-0 bg-radial-[at_76%_68%] from-[#f59e0b]/48 to-transparent to-65%",
             ),
             ParityNode::empty_box(
-                "absolute inset-0 bg-radial-[at_54%_18%] from-[#38bdf8]/44 to-transparent to-62%",
+                "absolute inset-0 bg-radial-[at_54%_18%] from-[#38bdf8]/40 to-transparent to-62%",
             ),
             ParityNode::empty_box(
-                "absolute top-[30px] left-[168px] w-[140px] h-[140px] rounded-full bg-[#a78bfa]/24",
+                "absolute top-[30px] left-[168px] w-[140px] h-[140px] rounded-full bg-[#fb923c]/22",
             ),
             ParityNode::empty_box(
-                "absolute bottom-[20px] right-[176px] w-[156px] h-[156px] rounded-full bg-[#f5d0fe]/18",
+                "absolute bottom-[20px] right-[176px] w-[156px] h-[156px] rounded-full bg-[#fde68a]/16",
             ),
             ParityNode::box_with(
                 "absolute bottom-0 left-0 right-0 h-[124px]",
-                ParityNode::svg(glass_wave_horizon(), "w-full h-full fill-[#171429]/60"),
+                ParityNode::svg(glass_wave_horizon(), "w-full h-full fill-[#1c1a18]/65"),
             ),
             ParityNode::box_with(
                 "absolute inset-0 flex items-center justify-center p-4",
@@ -355,35 +355,20 @@ fn icon_sun() -> SvgScene {
     s
 }
 
-fn icon_cpu() -> SvgScene {
+fn icon_sliders() -> SvgScene {
     let mut s = SvgScene::new(24.0, 24.0);
     s.line_cap = SvgLineCap::Round;
     s.line_join = SvgLineJoin::Round;
-    s.shapes.push(SvgShape::Rect {
-        x: 4.0,
-        y: 4.0,
-        w: 16.0,
-        h: 16.0,
-        rx: 2.0,
-        ry: 2.0,
-    });
-    s.shapes.push(SvgShape::Rect {
-        x: 9.0,
-        y: 9.0,
-        w: 6.0,
-        h: 6.0,
-        rx: 1.0,
-        ry: 1.0,
-    });
     for (x1, y1, x2, y2) in [
-        (9.0, 2.0, 9.0, 4.0),
-        (15.0, 2.0, 15.0, 4.0),
-        (9.0, 20.0, 9.0, 22.0),
-        (15.0, 20.0, 15.0, 22.0),
-        (2.0, 9.0, 4.0, 9.0),
-        (2.0, 15.0, 4.0, 15.0),
-        (20.0, 9.0, 22.0, 9.0),
-        (20.0, 15.0, 22.0, 15.0),
+        (4.0, 21.0, 4.0, 14.0),
+        (4.0, 10.0, 4.0, 3.0),
+        (12.0, 21.0, 12.0, 12.0),
+        (12.0, 8.0, 12.0, 3.0),
+        (20.0, 21.0, 20.0, 16.0),
+        (20.0, 12.0, 20.0, 3.0),
+        (2.0, 14.0, 6.0, 14.0),
+        (10.0, 8.0, 14.0, 8.0),
+        (18.0, 16.0, 22.0, 16.0),
     ] {
         s.shapes.push(SvgShape::Line { x1, y1, x2, y2 });
     }
@@ -391,15 +376,16 @@ fn icon_cpu() -> SvgScene {
 }
 
 fn landing_theme_card(name: &'static str, is_dark: bool) -> PreviewSpec {
-    let accent = IssColor::from_hex_u32(0x7c3aed);
+    let accent_light = IssColor::from_hex_u32(0xea580c);
+    let accent_dark = IssColor::from_hex_u32(0xf97316);
     let theme = Arc::new(
         IssTheme::new()
-            .color("accent", accent)
-            .color("accent-hover", IssColor::from_hex_u32(0x8b5cf6))
-            .color("accent-soft-light", accent.alpha(12))
-            .color("accent-soft-dark", accent.alpha(20))
-            .color("accent-ink-light", IssColor::from_hex_u32(0x6d28d9))
-            .color("accent-ink-dark", IssColor::from_hex_u32(0xc4b5fd)),
+            .color("accent-light", accent_light)
+            .color("accent-dark", accent_dark)
+            .color("accent-soft-light", accent_light.alpha(12))
+            .color("accent-soft-dark", accent_dark.alpha(18))
+            .color("accent-ink-light", IssColor::from_hex_u32(0xc2410c))
+            .color("accent-ink-dark", IssColor::from_hex_u32(0xfdba74)),
     );
 
     let (mode_icon, mode_label) = if is_dark {
@@ -409,13 +395,13 @@ fn landing_theme_card(name: &'static str, is_dark: bool) -> PreviewSpec {
     };
 
     let shared_view = ParityNode::col(
-        "w-full h-full px-6 py-5 gap-3.5 bg-[#f5f4f9] dark:bg-[#15141e] justify-center",
+        "w-full h-full px-6 py-5 gap-3.5 bg-[#f7f6f3] dark:bg-[#151517] justify-center",
         vec![
             ParityNode::row(
                 "w-full items-center justify-between",
                 vec![
                     ParityNode::row(
-                        "items-center gap-1.5 text-[#161422]/58 dark:text-[#f3f2f8]/58",
+                        "items-center gap-1.5 text-[#171614]/60 dark:text-[#f4f4f5]/60",
                         vec![
                             ParityNode::svg(
                                 mode_icon,
@@ -427,14 +413,14 @@ fn landing_theme_card(name: &'static str, is_dark: bool) -> PreviewSpec {
                     ParityNode::box_with(
                         "px-2.5 py-[3px] rounded-full bg-(--color-accent-soft-light) dark:bg-(--color-accent-soft-dark)",
                         ParityNode::text(
-                            "wgpu · 60 fps",
-                            "font-mono text-[10.5px] font-medium text-(--color-accent-ink-light) dark:text-(--color-accent-ink-dark)",
+                            "@theme · 2 scopes",
+                            "text-[10.5px] font-medium text-(--color-accent-ink-light) dark:text-(--color-accent-ink-dark)",
                         ),
                     ),
                 ],
             ),
             ParityNode::col(
-                "w-full px-4 py-3.5 rounded-[12px] bg-white dark:bg-[#1e1c2b] shadow-sm dark:shadow-none gap-3",
+                "w-full px-4 py-3.5 rounded-[12px] bg-white dark:bg-[#1c1c1f] shadow-sm dark:shadow-none gap-3",
                 vec![
                     ParityNode::row(
                         "w-full items-center justify-between gap-3",
@@ -442,7 +428,7 @@ fn landing_theme_card(name: &'static str, is_dark: bool) -> PreviewSpec {
                             ParityNode::box_with(
                                 "w-[38px] h-[38px] rounded-[10px] bg-(--color-accent-soft-light) dark:bg-(--color-accent-soft-dark) text-(--color-accent-ink-light) dark:text-(--color-accent-ink-dark) flex items-center justify-center",
                                 ParityNode::svg(
-                                    icon_cpu(),
+                                    icon_sliders(),
                                     "w-[16px] h-[16px] fill-none stroke-current stroke-[1.7]",
                                 ),
                             ),
@@ -450,24 +436,24 @@ fn landing_theme_card(name: &'static str, is_dark: bool) -> PreviewSpec {
                                 "flex-1 gap-0.5",
                                 vec![
                                     ParityNode::text(
-                                        "Hardware acceleration",
-                                        "text-[13.5px] font-semibold text-[#161422] dark:text-[#f3f2f8]",
+                                        "Scoped @theme",
+                                        "text-[13.5px] font-semibold text-[#171614] dark:text-[#f4f4f5]",
                                     ),
                                     ParityNode::text(
-                                        "Vulkan · Metal · DX12",
-                                        "text-[12px] text-[#161422]/60 dark:text-[#f3f2f8]/60",
+                                        "dark_scope · light_scope · (--var)",
+                                        "text-[11.5px] text-[#6e6a63] dark:text-[#a1a1aa]",
                                     ),
                                 ],
                             ),
                             ParityNode::box_with(
-                                "px-3.5 py-2 rounded-[8px] bg-(--color-accent) flex items-center justify-center",
+                                "px-3.5 py-2 rounded-[8px] bg-(--color-accent-light) dark:bg-(--color-accent-dark) flex items-center justify-center",
                                 ParityNode::text("Enabled", "text-[12.5px] font-medium text-white"),
                             ),
                         ],
                     ),
                     ParityNode::box_with(
-                        "w-full h-[5px] rounded-full bg-[#ebe8f4] dark:bg-white/8 overflow-hidden",
-                        ParityNode::empty_box("w-[72%] h-full rounded-full bg-(--color-accent)"),
+                        "w-full h-[5px] rounded-full bg-[#eae7e0] dark:bg-white/8 overflow-hidden",
+                        ParityNode::empty_box("w-[72%] h-full rounded-full bg-(--color-accent-light) dark:bg-(--color-accent-dark)"),
                     ),
                 ],
             ),

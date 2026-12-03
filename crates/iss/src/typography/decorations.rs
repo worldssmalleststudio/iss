@@ -543,11 +543,10 @@ where
         if fast_wrapping != text::Wrapping::Word {
             t = t.wrapping(fast_wrapping);
         }
-        if let Some(w) = style.effective_width() {
-            if fast_wrapping != text::Wrapping::None {
+        if let Some(w) = style.effective_width()
+            && fast_wrapping != text::Wrapping::None {
                 t = t.width(length_for_text(w));
             }
-        }
         if let Some(h) = style.effective_height() {
             t = t.height(length_for_text(h));
         }

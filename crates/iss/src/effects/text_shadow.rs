@@ -108,8 +108,8 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
         use iced::advanced::text::Renderer as TextRenderer;
 
         let any_blurred = layers.iter().any(|&(_, _, blur, c)| c.a > 1e-4 && blur > 0.35);
-        if any_blurred {
-            if let (Some(skia), Some(skia_para)) = (
+        if any_blurred
+            && let (Some(skia), Some(skia_para)) = (
                 downcast_skia_mut(renderer),
                 (para as &dyn Any).downcast_ref::<iced_graphics::text::Paragraph>(),
             ) {
@@ -333,7 +333,6 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                     }
                 }
             }
-        }
     }
 
     let _ = text_hash;
