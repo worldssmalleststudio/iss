@@ -1,47 +1,16 @@
 ---
-// Defaults ISS docs to Matte Carbon dark mode while allowing instant toggle to Warm Stone light mode.
+// Locks ISS docs unconditionally to the Royal Orchid Dusk dark theme (ignoring prefers-color-scheme
+// and clearing/overriding any legacy localStorage['starlight-theme'] value before first paint).
 ---
 
 <script is:inline>
 	window.StarlightThemeProvider = (() => {
-		const stored = (() => {
-			try {
-				const v = localStorage.getItem('starlight-theme');
-				return v === 'light' || v === 'dark' ? v : 'dark';
-			} catch {
-				return 'dark';
-			}
-		})();
-
-		function applyTheme(theme) {
-			const next = theme === 'light' ? 'light' : 'dark';
-			document.documentElement.dataset.theme = next;
-			try {
-				localStorage.setItem('starlight-theme', next);
-			} catch {}
-			updatePickers(next);
-		}
-
-		function updatePickers(theme) {
-			const cur = theme || document.documentElement.dataset.theme || 'dark';
-			document.querySelectorAll('[data-iss-theme-toggle]').forEach((btn) => {
-				btn.setAttribute('aria-pressed', cur === 'light' ? 'true' : 'false');
-				btn.setAttribute(
-					'aria-label',
-					cur === 'light' ? 'Switch to dark mode' : 'Switch to light mode',
-				);
-				btn.setAttribute(
-					'title',
-					cur === 'light' ? 'Switch to dark mode' : 'Switch to light mode',
-				);
-			});
-		}
-
-		applyTheme(stored);
-		window.issSetTheme = applyTheme;
-
+		document.documentElement.dataset.theme = 'dark';
+		try {
+			localStorage.setItem('starlight-theme', 'dark');
+		} catch {}
 		return {
-			updatePickers,
+			updatePickers() {},
 		};
 	})();
 </script>

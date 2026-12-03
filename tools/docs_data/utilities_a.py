@@ -405,7 +405,7 @@ UTILITIES_A: list[dict] = [
             ("invisible", "visibility: hidden;", ".invisible()"),
             ("collapse", "visibility: collapse;", ".collapse()"),
         ],
-        'use iced::widget::text;\nuse iss::{tw, TwExt};\n\nlet hint = text("Saved").tw(tw!("invisible group-hover:visible text-xs text-orange-400"));',
+        'use iced::widget::text;\nuse iss::{tw, TwExt};\n\nlet hint = text("Saved").tw(tw!("invisible group-hover:visible text-xs text-emerald-400"));',
         'use iss::typed::*;\n\nlet style = IssStyle::new().invisible().group_hover(|s| s.visible());',
         [
             '<code>invisible</code> skips painting while preserving layout space; use <code>hidden</code> to collapse layout size to zero.',
@@ -1270,7 +1270,7 @@ UTILITIES_A: list[dict] = [
             ("lining-nums / oldstyle-nums", "font-variant-numeric: lining-nums / oldstyle-nums;", ".lining_nums() / .oldstyle_nums()"),
             ("proportional-nums / tabular-nums", "font-variant-numeric: proportional-nums / tabular-nums;", ".tabular_nums()"),
         ],
-        'use iced::widget::text;\nuse iss::{tw, TwExt};\n\nlet latency = text("25.89 us").tw(tw!("text-sm font-mono tabular-nums text-orange-400"));',
+        'use iced::widget::text;\nuse iss::{tw, TwExt};\n\nlet latency = text("25.89 us").tw(tw!("text-sm font-mono tabular-nums text-emerald-400"));',
         'use iss::typed::*;\n\nlet style = IssStyle::new().text_sm().font_mono().tabular_nums();',
         [
             'Use <code>tabular-nums</code> on counters, timers, and table columns so digits stay vertically aligned as values change.',
@@ -1620,7 +1620,7 @@ UTILITIES_A: list[dict] = [
             ("align-sub / align-super", "vertical-align: sub / super;", ".align_sub() / .align_super()"),
             ("align-[4px]", "vertical-align: 4px;", ".align_px(4)"),
         ],
-        'use iced::widget::text;\nuse iss::{tw, TwExt};\n\nlet cell = text("Active").tw(tw!("align-middle text-sm text-orange-400"));',
+        'use iced::widget::text;\nuse iss::{tw, TwExt};\n\nlet cell = text("Active").tw(tw!("align-middle text-sm text-emerald-400"));',
         'use iss::typed::*;\n\nlet style = IssStyle::new().align_middle().text_sm();',
         [
             'Applies inside inline boxes and <code>table_cell_tw</code> cells to align mixed-height rows.',

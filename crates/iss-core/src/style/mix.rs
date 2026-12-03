@@ -103,8 +103,8 @@ impl IssStyle {
         if oh.flags.display_flex() { self.hot.flags.set_display_flex(true); }
         if oh.flags.display_grid() { self.hot.flags.set_display_grid(true); }
 
-        if let Some(oc) = other.cold()
-            && !oc.is_empty() {
+        if let Some(oc) = other.cold() {
+            if !oc.is_empty() {
                 let c = self.cold.make_mut();
                 if oc.min_width.is_some() { c.min_width = oc.min_width; }
                 if oc.max_width.is_some() { c.max_width = oc.max_width; }
@@ -160,9 +160,10 @@ impl IssStyle {
                     c.set_container_type_override(ct_ov);
                 }
             }
+        }
 
-        if let Some(og) = other.cold_grid()
-            && !og.is_empty() {
+        if let Some(og) = other.cold_grid() {
+            if !og.is_empty() {
                 let g = self.cold.make_mut_grid();
                 if og.grid_template_columns.is_some() { g.grid_template_columns = og.grid_template_columns; }
                 if og.grid_template_rows.is_some() { g.grid_template_rows = og.grid_template_rows; }
@@ -178,9 +179,10 @@ impl IssStyle {
                     g.set_grid_auto_rows(Some(og.grid_auto_rows_raw));
                 }
             }
+        }
 
-        if let Some(ob) = other.cold_bg()
-            && !ob.is_empty() {
+        if let Some(ob) = other.cold_bg() {
+            if !ob.is_empty() {
                 let b = self.cold.make_mut_bg();
                 if ob.attachment.is_some() { b.attachment = ob.attachment; }
                 if ob.clip.is_some() { b.clip = ob.clip; }
@@ -226,9 +228,10 @@ impl IssStyle {
                 else if let Some(kw) = ob.to_color_keyword() { b.set_to_color_keyword(Some(kw)); }
                 if ob.to_pos.is_some() { b.to_pos = ob.to_pos; }
             }
+        }
 
-        if let Some(obo) = other.cold_border()
-            && !obo.is_empty() {
+        if let Some(obo) = other.cold_border() {
+            if !obo.is_empty() {
                 let bo = self.cold.make_mut_border();
                 for i in 0..4 {
                     if let Some(sc) = obo.side_color(i) {
@@ -251,9 +254,10 @@ impl IssStyle {
                 if obo.outline_style.is_some() { bo.outline_style = obo.outline_style; }
                 if obo.outline_offset.is_some() { bo.outline_offset = obo.outline_offset; }
             }
+        }
 
-        if let Some(oe) = other.cold_effects()
-            && !oe.is_empty() {
+        if let Some(oe) = other.cold_effects() {
+            if !oe.is_empty() {
                 let e = self.cold.make_mut_effects();
                 if let Some(c) = oe.shadow_color() { e.set_shadow_color(Some(c)); }
                 if oe.shadow_alpha_q != ColdEffects::ALPHA_UNSET { e.shadow_alpha_q = oe.shadow_alpha_q; }
@@ -330,9 +334,10 @@ impl IssStyle {
                     self.clear_text_str_slot(TextStrSlot::MaskImageCustom);
                 }
             }
+        }
 
-        if let Some(ofi) = other.cold_filters()
-            && !ofi.is_empty() {
+        if let Some(ofi) = other.cold_filters() {
+            if !ofi.is_empty() {
                 let fi = self.cold.make_mut_filters();
                 let mut clear_custom_filter = false;
                 if ofi.filter_none() {
@@ -390,9 +395,10 @@ impl IssStyle {
                     self.clear_text_str_slot(TextStrSlot::BackdropFilterCustom);
                 }
             }
+        }
 
-        if let Some(otr) = other.cold_transforms()
-            && !otr.is_empty() {
+        if let Some(otr) = other.cold_transforms() {
+            if !otr.is_empty() {
                 let tr = self.cold.make_mut_transforms();
                 // Section 10: Tables
                 if let Some(bc) = otr.border_collapse() { tr.set_border_collapse(Some(bc)); }
@@ -457,9 +463,10 @@ impl IssStyle {
                     self.clear_text_str_slot(TextStrSlot::TransformCustom);
                 }
             }
+        }
 
-        if let Some(om) = other.cold_motion()
-            && !om.is_empty() {
+        if let Some(om) = other.cold_motion() {
+            if !om.is_empty() {
                 let m = self.cold.make_mut_motion();
                 if let Some(tp) = om.transition_property() {
                     m.set_transition_property(Some(tp));
@@ -533,9 +540,10 @@ impl IssStyle {
                     self.cold.make_mut_motion().set_sr_only(Some(sr));
                 }
             }
+        }
 
-        if let Some(oia) = other.cold_interactivity()
-            && !oia.is_empty() {
+        if let Some(oia) = other.cold_interactivity() {
+            if !oia.is_empty() {
                 if let Some(ac) = oia.accent_color() {
                     self.cold.make_mut_interactivity().set_accent_color(Some(ac));
                     if ac != AccentColor::Custom {
@@ -637,6 +645,7 @@ impl IssStyle {
                     }
                 }
             }
+        }
 
         if let Some(ot) = other.typo() {
             let t = self.typo.make_mut();
@@ -679,8 +688,8 @@ impl IssStyle {
             if ot.content.is_some() { t.content = ot.content; }
         }
 
-        if let Some(os) = other.text_strings()
-            && !os.is_empty() {
+        if let Some(os) = other.text_strings() {
+            if !os.is_empty() {
                 let (_, s) = self.typo.make_mut_with_strings();
                 for slot in TextStrSlot::ALL {
                     if let Some(val) = os.get(slot) {
@@ -691,6 +700,7 @@ impl IssStyle {
                     }
                 }
             }
+        }
 
         if self.variants.has_theme_bindings() {
             clear_shadowed_base_bindings_for_mix(&mut self.variants, &other);

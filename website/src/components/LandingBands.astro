@@ -99,7 +99,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           <button type="button" class="iss-fx-pill is-on" aria-pressed="true" data-bit="2">backdrop-saturate-150</button>
           <button type="button" class="iss-fx-pill is-on" aria-pressed="true" data-bit="4">rounded-2xl</button>
           <button type="button" class="iss-fx-pill is-on" aria-pressed="true" data-bit="8">shadow-2xl</button>
-          <button type="button" class="iss-fx-pill" aria-pressed="false" data-bit="16">bg-orange-600/20</button>
+          <button type="button" class="iss-fx-pill" aria-pressed="false" data-bit="16">bg-violet-600/20</button>
         </div>
         <span class="iss-live-pill">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -125,10 +125,23 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           type="button"
           class="iss-swatch is-on"
           aria-pressed="true"
-          aria-label="Vermilion"
-          title="Vermilion"
+          aria-label="Violet"
+          title="Violet"
           data-pal="0"
-          style="--sw-main:#ea580c; --sw-soft:#fdba74; --sw-ring:rgba(249,115,22,0.85)"
+          style="--sw-main:#7c3aed; --sw-soft:#c4b5fd; --sw-ring:rgba(167,139,250,0.85)"
+        >
+          <svg class="iss-swatch-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="iss-swatch"
+          aria-pressed="false"
+          aria-label="Rose"
+          title="Rose"
+          data-pal="1"
+          style="--sw-main:#e11d48; --sw-soft:#fda4af; --sw-ring:rgba(251,113,133,0.85)"
         >
           <svg class="iss-swatch-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 6 9 17l-5-5" />
@@ -140,7 +153,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           aria-pressed="false"
           aria-label="Sky"
           title="Sky"
-          data-pal="1"
+          data-pal="2"
           style="--sw-main:#0284c7; --sw-soft:#7dd3fc; --sw-ring:rgba(56,189,248,0.85)"
         >
           <svg class="iss-swatch-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -151,23 +164,10 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           type="button"
           class="iss-swatch"
           aria-pressed="false"
-          aria-label="Amber"
-          title="Amber"
-          data-pal="2"
-          style="--sw-main:#d97706; --sw-soft:#fde68a; --sw-ring:rgba(245,158,11,0.85)"
-        >
-          <svg class="iss-swatch-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          class="iss-swatch"
-          aria-pressed="false"
-          aria-label="Carbon"
-          title="Carbon"
+          aria-label="Emerald"
+          title="Emerald"
           data-pal="3"
-          style="--sw-main:#18181b; --sw-soft:#e4e4e7; --sw-ring:rgba(161,161,170,0.85)"
+          style="--sw-main:#059669; --sw-soft:#6ee7b7; --sw-ring:rgba(52,211,153,0.85)"
         >
           <svg class="iss-swatch-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 6 9 17l-5-5" />
@@ -238,7 +238,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
             </span>
             <span class="iss-spec-title">Zero runtime CSS parser</span>
           </div>
-          <span class="iss-spec-meta">Validated in proc-macro</span>
+          <span class="iss-spec-meta">Parsed in proc-macro</span>
         </div>
 
         <div class="iss-spec-row">
@@ -250,9 +250,9 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
                 <path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" />
               </svg>
             </span>
-            <span class="iss-spec-title">tw!() + iss::typed</span>
+            <span class="iss-spec-title">wgpu + tiny-skia</span>
           </div>
-          <span class="iss-spec-meta">One shared IssStyle IR</span>
+          <span class="iss-spec-meta">GPU shaders + CPU fallback</span>
         </div>
 
         <div class="iss-spec-row">
@@ -265,7 +265,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
                 <path d="m7.5 4.27 9 5.15" />
               </svg>
             </span>
-            <span class="iss-spec-title">Zero unsafe code</span>
+            <span class="iss-spec-title">Single Rust dependency</span>
           </div>
           <span class="iss-spec-meta">MIT · tree-shakes unused APIs</span>
         </div>
@@ -367,8 +367,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 `<span class="c-fn">container</span>(row).<span class="c-fn">tw</span>(<span class="c-mac">tw!</span>(<span class="c-str">"group p-4 rounded-xl
   </span><span class="iss-vt ${litGroup}" data-vt="group">group-hover:translate-x-1</span> <span class="iss-vt ${litFocus}" data-vt="focus">focus-visible:ring-2</span><span class="c-str">"</span>))
 
-<span class="c-fn">button</span>(label).<span class="c-fn">tw</span>(<span class="c-mac">tw!</span>(<span class="c-str">"px-4 py-2 rounded-lg bg-orange-600
-  </span><span class="iss-vt ${litHover}" data-vt="hover">hover:bg-orange-500</span> <span class="iss-vt ${litActive}" data-vt="active">active:scale-95</span><span class="c-str">"</span>))`;
+<span class="c-fn">button</span>(label).<span class="c-fn">tw</span>(<span class="c-mac">tw!</span>(<span class="c-str">"px-4 py-2 rounded-lg bg-violet-600
+  </span><span class="iss-vt ${litHover}" data-vt="hover">hover:bg-violet-500</span> <span class="iss-vt ${litActive}" data-vt="active">active:scale-95</span><span class="c-str">"</span>))`;
         }
       } else if (trMode === 'typed') {
         if (trFile) trFile.textContent = 'src/controls.rs';
@@ -376,8 +376,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
         if (trCode) {
           trCode.innerHTML =
 `<span class="c-fn">button</span>(label).<span class="c-fn">tw</span>(<span class="c-mac">IssStyle::new</span>()
-  .px(4).py(2).rounded_lg().bg(ORANGE_600)
-  .<span class="iss-vt ${litHover}" data-vt="hover">hover(|s| s.bg(ORANGE_500))</span>
+  .px(4).py(2).rounded_lg().bg(VIOLET_600)
+  .<span class="iss-vt ${litHover}" data-vt="hover">hover(|s| s.bg(VIOLET_500))</span>
   .<span class="iss-vt ${litActive}" data-vt="active">active(|s| s.scale(0.95))</span>
   .<span class="iss-vt ${litFocus}" data-vt="focus">focus_visible(|s| s.ring_2())</span>)`;
         }
@@ -388,7 +388,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           trCode.innerHTML =
 `<span class="c-dim">let row = mouse_area(container(row_content).padding(16).style(move |_| {
   container::Style {
-    background: Some(if hovered { color!(0x242428) } else { color!(0x1c1c1f) }.into()),
+    background: Some(if hovered { color!(0x232033) } else { color!(0x1c1a28) }.into()),
     border: border::rounded(12),
     ..Default::default()
   }
@@ -398,9 +398,9 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 let btn = button(label).padding([8, 16]).style(|_theme, status| {
   let bg = match status {
-    button::Status::Hovered =&gt; color!(0xf97316),
-    button::Status::Pressed =&gt; color!(0xc2410c),
-    _ =&gt; color!(0xea580c),
+    button::Status::Hovered =&gt; color!(0x8b5cf6),
+    button::Status::Pressed =&gt; color!(0x6d28d9),
+    _ =&gt; color!(0x7c3aed),
   };
   button::Style {
     background: Some(bg.into()),
@@ -546,11 +546,20 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
 
 <style>
   .iss-bands {
+    --v-surface: #15141e;
+    --v-elev: #1c1a28;
+    --v-code: #0a090f;
+    --v-ink: #f3f2f8;
+    --v-ink-2: #a39fb7;
+    --v-muted: #6f6b84;
+    --v-accent: #7c3aed;
+    --v-accent-hi: #a78bfa;
+
     display: flex;
     flex-direction: column;
     gap: 3.75rem;
     padding: 0 0 4rem;
-    color: var(--iss-ink);
+    color: var(--v-ink);
     max-width: 1024px;
     width: 100%;
     margin-inline: auto;
@@ -584,14 +593,14 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     font-weight: 600;
     letter-spacing: -0.03em;
     line-height: 1.2;
-    color: var(--iss-ink);
+    color: var(--v-ink);
   }
 
   .iss-sh p {
     margin: 0;
     font-size: 0.9rem;
     line-height: 1.5;
-    color: var(--iss-ink-2);
+    color: var(--v-ink-2);
     max-width: 58ch;
   }
 
@@ -600,28 +609,27 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     display: inline-flex;
     padding: 3px;
     border-radius: 9px;
-    background: var(--iss-surface);
-    border: 1px solid var(--iss-line);
+    background: var(--v-surface);
   }
 
   .iss-seg button {
     border: none;
     background: transparent;
-    color: var(--iss-muted);
-    font: 500 0.78rem/1 var(--sl-font);
-    padding: 0.45rem 0.76rem;
-    border-radius: 6px;
+    color: var(--v-muted);
+    font: 500 0.75rem/1 var(--sl-font-mono);
+    padding: 0.45rem 0.72rem;
+    border-radius: 7px;
     cursor: pointer;
     transition: background 120ms ease, color 120ms ease;
   }
 
   .iss-seg button:hover {
-    color: var(--iss-ink);
+    color: var(--v-ink);
   }
 
   .iss-seg button.is-on {
-    background: var(--iss-elev);
-    color: var(--iss-ink);
+    background: var(--v-elev);
+    color: var(--v-ink);
   }
 
   /* Shared Poster + Live WASM Canvas Layering */
@@ -664,16 +672,15 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     display: inline-flex;
     align-items: center;
     gap: 0.42rem;
-    font-family: var(--sl-font);
-    font-size: 0.74rem;
-    font-weight: 500;
-    color: var(--iss-muted);
+    font-family: var(--sl-font-mono);
+    font-size: 0.7rem;
+    color: var(--v-muted);
     flex-shrink: 0;
     transition: color 180ms ease;
   }
 
   .is-live .iss-live-pill {
-    color: var(--iss-ink-2);
+    color: var(--v-ink2);
   }
 
   /* BAND 1: Live Variant Tracer */
@@ -686,9 +693,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
 
   .iss-code-panel {
     border-radius: 16px;
-    background: var(--iss-code-bg);
-    border: 1px solid var(--iss-line);
-    box-shadow: var(--iss-shadow-card);
+    background: var(--v-code);
     padding: 1.25rem 1.4rem;
     display: flex;
     flex-direction: column;
@@ -701,11 +706,9 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-family: var(--sl-font);
-    font-size: 0.74rem;
-    font-weight: 500;
-    font-variant-numeric: tabular-nums;
-    color: var(--iss-code-muted);
+    font-family: var(--sl-font-mono);
+    font-size: 0.72rem;
+    color: var(--v-muted);
   }
 
   .iss-cp-pre {
@@ -713,17 +716,17 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     font-family: var(--sl-font-mono);
     font-size: 0.78rem;
     line-height: 1.82;
-    color: #d4d4d8;
+    color: #c8c3dc;
     overflow-x: auto;
     background: transparent !important;
     border: none !important;
     padding: 0 !important;
   }
 
-  .iss-cp-pre :global(.c-fn) { color: #f4f4f5; }
-  .iss-cp-pre :global(.c-mac) { color: #fb923c; }
-  .iss-cp-pre :global(.c-str) { color: #ebd0a7; }
-  .iss-cp-pre :global(.c-dim) { color: #8a867e; }
+  .iss-cp-pre :global(.c-fn) { color: #eceaf6; }
+  .iss-cp-pre :global(.c-mac) { color: #a78bfa; }
+  .iss-cp-pre :global(.c-str) { color: #d8c8a2; }
+  .iss-cp-pre :global(.c-dim) { color: #79748e; }
 
   .iss-cp-pre :global(.iss-vt) {
     display: inline-block;
@@ -733,9 +736,9 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   }
 
   .iss-cp-pre :global(.iss-vt.is-lit) {
-    background: rgba(249, 115, 22, 0.34) !important;
+    background: rgba(124, 58, 237, 0.42) !important;
     color: #ffffff !important;
-    box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.65) !important;
+    box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.65) !important;
   }
 
   .iss-state-pills {
@@ -745,26 +748,23 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   }
 
   .iss-sp {
-    font-family: var(--sl-font);
-    font-size: 0.73rem;
-    font-weight: 500;
-    padding: 0.28rem 0.58rem;
+    font-family: var(--sl-font-mono);
+    font-size: 0.7rem;
+    padding: 0.28rem 0.55rem;
     border-radius: 6px;
-    background: rgba(255, 255, 255, 0.06);
-    color: #8a867e;
+    background: #14121e;
+    color: var(--v-muted);
     transition: background 110ms ease, color 110ms ease;
   }
 
   .iss-sp.is-lit {
-    background: rgba(249, 115, 22, 0.22);
-    color: #fdba74;
+    background: rgba(124, 58, 237, 0.28);
+    color: #ede9fe;
   }
 
   .iss-live-panel {
     border-radius: 16px;
-    background: var(--iss-surface);
-    border: 1px solid var(--iss-line);
-    box-shadow: var(--iss-shadow-card);
+    background: var(--v-surface);
     padding: 0.9rem 0.9rem 1rem;
     display: flex;
     flex-direction: column;
@@ -779,7 +779,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     aspect-ratio: 460 / 236;
     border-radius: 10px;
     overflow: hidden;
-    background: #151517;
+    background: #15141e;
     margin: auto 0;
   }
 
@@ -793,17 +793,15 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   }
 
   .iss-stage-hint {
-    font-size: 0.75rem;
-    color: var(--iss-muted);
+    font-size: 0.74rem;
+    color: var(--v-muted);
   }
 
   /* BAND 2: Frosted Glass, Blur & Rounded Clipping Stage */
   .iss-glass-stage {
     border-radius: 18px;
     overflow: hidden;
-    background: #0e0e10;
-    border: 1px solid var(--iss-line);
-    box-shadow: var(--iss-shadow-card);
+    background: #100f18;
     display: flex;
     flex-direction: column;
   }
@@ -812,7 +810,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     position: relative;
     width: 100%;
     aspect-ratio: 1024 / 320;
-    background: #0e0e10;
+    background: #0d0c15;
     overflow: hidden;
   }
 
@@ -823,8 +821,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     justify-content: space-between;
     gap: 0.75rem;
     padding: 0.9rem 1.25rem;
-    background: var(--iss-surface);
-    border-top: 1px solid var(--iss-line);
+    background: #15141e;
   }
 
   .iss-glass-bar {
@@ -836,27 +833,25 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
 
   .iss-fx-pill {
     height: 32px;
-    padding: 0 0.82rem;
+    padding: 0 0.78rem;
     border-radius: 8px;
-    border: 1px solid var(--iss-line);
-    background: var(--iss-elev);
-    color: var(--iss-ink-2);
-    font: 500 0.76rem/1 var(--sl-font);
+    border: none;
+    background: #1c1a28;
+    color: var(--v-ink-2);
+    font: 500 0.72rem/1 var(--sl-font-mono);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    transition: background 120ms ease, color 120ms ease;
   }
 
   .iss-fx-pill:hover {
-    color: var(--iss-ink);
-    background: var(--iss-elev-hover);
-    border-color: var(--iss-line-hi);
+    color: #ffffff;
+    background: #252236;
   }
 
   .iss-fx-pill.is-on {
-    background: var(--iss-accent);
-    border-color: transparent;
+    background: var(--v-accent);
     color: #ffffff;
   }
 
@@ -867,15 +862,14 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     gap: 0.5rem;
     padding: 4px;
     border-radius: 12px;
-    background: var(--iss-surface);
-    border: 1px solid var(--iss-line);
+    background: var(--v-surface);
   }
 
   .iss-swatch {
     width: 32px;
     height: 32px;
     padding: 0;
-    border: 1px solid var(--iss-line);
+    border: none;
     border-radius: 8px;
     cursor: pointer;
     display: inline-flex;
@@ -889,7 +883,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
       var(--sw-soft) 70%,
       var(--sw-soft) 100%
     );
-    opacity: 0.88;
+    opacity: 0.86;
     transition: transform 120ms ease, box-shadow 140ms ease, opacity 120ms ease;
   }
 
@@ -901,19 +895,19 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   .iss-swatch:focus-visible {
     outline: none;
     opacity: 1;
-    box-shadow: 0 0 0 2px var(--iss-surface), 0 0 0 4px var(--sw-ring);
+    box-shadow: 0 0 0 2px #15141e, 0 0 0 4px var(--sw-ring);
   }
 
   .iss-swatch.is-on {
     opacity: 1;
-    box-shadow: 0 0 0 2px var(--iss-surface), 0 0 0 3.5px var(--sw-ring);
+    box-shadow: 0 0 0 2px #15141e, 0 0 0 3.5px var(--sw-ring);
   }
 
   .iss-swatch-check {
     opacity: 0;
     transform: scale(0.72);
     transition: opacity 120ms ease, transform 120ms ease;
-    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.32));
   }
 
   .iss-swatch.is-on .iss-swatch-check {
@@ -931,16 +925,14 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     border-radius: 16px;
     overflow: hidden;
     min-width: 0;
-    border: 1px solid var(--iss-line);
-    box-shadow: var(--iss-shadow-card);
   }
 
   .iss-theme-card.is-dark {
-    background: #151517;
+    background: #15141e;
   }
 
   .iss-theme-card.is-light {
-    background: #f7f6f3;
+    background: #f5f4f9;
   }
 
   .iss-theme-frame {
@@ -958,9 +950,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
 
   .iss-info-card {
     border-radius: 16px;
-    background: var(--iss-surface);
-    border: 1px solid var(--iss-line);
-    box-shadow: var(--iss-shadow-card);
+    background: var(--v-surface);
     padding: 1.5rem;
     display: flex;
     flex-direction: column;
@@ -974,14 +964,14 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     font-size: 1.05rem;
     font-weight: 600;
     letter-spacing: -0.02em;
-    color: var(--iss-ink);
+    color: var(--v-ink);
   }
 
   .iss-info-card p {
     margin: 0;
     font-size: 0.86rem;
     line-height: 1.5;
-    color: var(--iss-ink-2);
+    color: var(--v-ink-2);
   }
 
   .iss-spec-rows {
@@ -992,8 +982,7 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   .iss-spec-row {
     padding: 0.78rem 0.92rem;
     border-radius: 10px;
-    background: var(--iss-elev);
-    border: 1px solid var(--iss-line);
+    background: var(--v-elev);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -1011,8 +1000,8 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     width: 28px;
     height: 28px;
     border-radius: 7px;
-    background: var(--iss-accent-soft);
-    color: var(--iss-accent-ink);
+    background: rgba(124, 58, 237, 0.16);
+    color: var(--v-accent-hi);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1022,13 +1011,13 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   .iss-spec-title {
     font-size: 0.84rem;
     font-weight: 500;
-    color: var(--iss-ink);
+    color: var(--v-ink);
   }
 
   .iss-spec-meta {
-    font-family: var(--sl-font);
-    font-size: 0.75rem;
-    color: var(--iss-muted);
+    font-family: var(--sl-font-mono);
+    font-size: 0.72rem;
+    color: var(--v-muted);
   }
 
   .iss-doc-links {
@@ -1039,9 +1028,8 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   .iss-doc-row {
     padding: 0.82rem 0.95rem;
     border-radius: 10px;
-    background: var(--iss-elev);
-    border: 1px solid var(--iss-line);
-    color: var(--iss-ink);
+    background: var(--v-elev);
+    color: var(--v-ink);
     text-decoration: none;
     display: flex;
     align-items: center;
@@ -1049,13 +1037,12 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
     gap: 0.75rem;
     font-size: 0.85rem;
     font-weight: 500;
-    transition: background 120ms ease, border-color 120ms ease;
+    transition: background 120ms ease;
   }
 
   .iss-doc-row:hover {
-    background: var(--iss-elev-hover);
-    border-color: var(--iss-line-hi);
-    color: var(--iss-ink);
+    background: #242134;
+    color: var(--v-ink);
   }
 
   .iss-doc-left {
@@ -1066,24 +1053,23 @@ let btn = button(label).padding([8, 16]).style(|_theme, status| {
   }
 
   .iss-doc-row small {
-    font-family: var(--sl-font);
-    font-variant-numeric: tabular-nums;
-    font-size: 0.74rem;
-    color: var(--iss-muted);
-    font-weight: 500;
+    font-family: var(--sl-font-mono);
+    font-size: 0.71rem;
+    color: var(--v-muted);
+    font-weight: 400;
   }
 
   .iss-ic-accent {
-    color: var(--iss-accent-ink);
+    color: var(--v-accent-hi);
   }
 
   .iss-ic-arrow {
-    color: var(--iss-muted);
+    color: var(--v-muted);
     transition: transform 140ms ease, color 140ms ease;
   }
 
   .iss-doc-row:hover .iss-ic-arrow {
-    color: var(--iss-ink);
+    color: var(--v-ink);
     transform: translateX(3px);
   }
 

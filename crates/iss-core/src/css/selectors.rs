@@ -104,10 +104,11 @@ pub fn format_selector_css_with_theme_mode(
     let mut child_suffixes: Vec<String> = Vec::new();
     let mut pseudo: Option<PseudoElement> = None;
 
-    if key.has_dark()
-        && let Some(dark_suffix) = theme_mode.to_css_selector_suffix() {
+    if key.has_dark() {
+        if let Some(dark_suffix) = theme_mode.to_css_selector_suffix() {
             self_suffixes.push(dark_suffix);
         }
+    }
     if key.contains(VariantKey::HOVER) {
         self_suffixes.push(SimpleState::Hover.to_css_matcher());
     }

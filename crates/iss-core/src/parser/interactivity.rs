@@ -446,8 +446,8 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
             } else {
                 // If two colors are specified (e.g. `[#0ea5e9_#18181b]`), parse both into thumb & track!
                 let parts: Vec<&str> = trimmed.split_whitespace().collect();
-                if parts.len() == 2
-                    && let (Some(th), Some(tr)) = (
+                if parts.len() == 2 {
+                    if let (Some(th), Some(tr)) = (
                         parse_scrollbar_color_part(parts[0]).or_else(|| {
                             parse_color_token(&format!("[{}]", parts[0])).map(ScrollbarColorPart::Color)
                         }),
@@ -459,6 +459,7 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
                         sink.push_op(StyleOp::ScrollbarTrack(tr));
                         return Ok(true);
                     }
+                }
                 sink.set_text_str(TextStrSlot::ScrollbarColorCustom, trimmed);
             }
             return Ok(true);
@@ -531,8 +532,8 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
     }
 
     // #174 scroll-padding (non-negative, logical `ps`/`pe`/`pbs`/`pbe`, arbitrary `[...]`)
-    if !neg
-        && let Some(after) = token.strip_prefix("scroll-p") {
+    if !neg {
+        if let Some(after) = token.strip_prefix("scroll-p") {
             let (mask, rest) = if let Some(r) = after.strip_prefix('-') {
                 (0b1111u8, r)
             } else if let Some(r) = after.strip_prefix("x-") {
@@ -562,6 +563,7 @@ pub(super) fn try_apply_interactivity_token<T: StyleSink + ?Sized>(
             sink.push_op(StyleOp::ScrollPadding { mask, px });
             return Ok(true);
         }
+    }
 
     Ok(false)
 }

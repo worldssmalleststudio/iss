@@ -253,25 +253,27 @@ pub(super) fn try_apply_spacing_sizing_offset_prefix<T: StyleSink>(
     {
         let (core, interp) = split_gradient_interp(rest)
             .ok_or_else(|| ParseError::unknown(raw_token))?;
-        if !neg_offset
-            && let Some(dir) = parse_bg_linear_dir(core) {
+        if !neg_offset {
+            if let Some(dir) = parse_bg_linear_dir(core) {
                 style.set_bg_linear_dir(dir);
                 if let Some(i) = interp {
                     style.set_bg_interp(i);
                 }
                 return Ok(true);
             }
+        }
         if let Some(inner) = core.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let decoded = decode_tailwind_arbitrary_str(inner);
             let trimmed = decoded.trim();
-            if !neg_offset
-                && let Some(dir) = parse_css_linear_dir_phrase(trimmed) {
+            if !neg_offset {
+                if let Some(dir) = parse_css_linear_dir_phrase(trimmed) {
                     style.set_bg_linear_dir(dir);
                     if let Some(i) = interp {
                         style.set_bg_interp(i);
                     }
                     return Ok(true);
                 }
+            }
             if let Some(deg) = parse_css_angle_deg(trimmed) {
                 style.set_bg_linear_angle(if neg_offset { -deg } else { deg });
                 if let Some(i) = interp {
@@ -344,14 +346,15 @@ pub(super) fn try_apply_spacing_sizing_offset_prefix<T: StyleSink>(
             }
             return Ok(true);
         }
-        if let Some(deg_str) = core.strip_prefix('-')
-            && let Some(deg) = parse_nonneg_decimal_token(deg_str) {
+        if let Some(deg_str) = core.strip_prefix('-') {
+            if let Some(deg) = parse_nonneg_decimal_token(deg_str) {
                 style.set_bg_conic(if neg_offset { -deg } else { deg });
                 if let Some(i) = interp {
                     style.set_bg_interp(i);
                 }
                 return Ok(true);
             }
+        }
         return Err(ParseError::unknown(raw_token));
     }
 

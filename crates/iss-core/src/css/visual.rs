@@ -334,8 +334,8 @@ impl<'a> StyleRef<'a> {
                 }
             }
         }
-        if let Some(irw) = self.inset_ring_width()
-            && irw > 0.0 {
+        if let Some(irw) = self.inset_ring_width() {
+            if irw > 0.0 {
                 let col = match self.inset_ring_color() {
                     Some(ShadowColor::Color(c)) => c.to_css(),
                     Some(ShadowColor::Inherit) => String::from("inherit"),
@@ -345,8 +345,9 @@ impl<'a> StyleRef<'a> {
                 };
                 shadows.push(format!("inset 0 0 0 {} {col}", fmt_px(irw)));
             }
-        if let Some(rw) = self.ring_width()
-            && rw > 0.0 {
+        }
+        if let Some(rw) = self.ring_width() {
+            if rw > 0.0 {
                 let inset_prefix = if self.ring_inset() { "inset " } else { "" };
                 let rc = if let Some(c) = self.ring_color() {
                     c.to_css()
@@ -360,6 +361,7 @@ impl<'a> StyleRef<'a> {
                 };
                 shadows.push(format!("{inset_prefix}0 0 0 {} {rc}", fmt_px(rw)));
             }
+        }
         if let Some(sh) = self.shadow() {
             match sh {
                 ShadowPreset::None => {
@@ -483,10 +485,11 @@ impl<'a> StyleRef<'a> {
                     emitted_composite = true;
                 }
             }
-            if !emitted_composite
-                && let Some(mc) = ef.mask_composite() {
+            if !emitted_composite {
+                if let Some(mc) = ef.mask_composite() {
                     decls.push(format!("mask-composite: {}", mc.to_css()));
                 }
+            }
             if let Some(mc) = ef.mask_clip() {
                 decls.push(format!("mask-clip: {}", mc.to_css()));
             }

@@ -1090,8 +1090,8 @@ fn render_children_with_dividers_ctx(
     stretch_y: bool,
     stylesheet_mode: bool,
 ) -> String {
-    if let Some((_, sep_css)) = style.divide_separator_css(vertical_stack)
-        && children.len() >= 2 {
+    if let Some((_, sep_css)) = style.divide_separator_css(vertical_stack) {
+        if children.len() >= 2 {
             let mut out = String::new();
             let last = children.len() - 1;
             for (idx, child) in children.iter().enumerate() {
@@ -1108,6 +1108,7 @@ fn render_children_with_dividers_ctx(
             }
             return out;
         }
+    }
     let sref = style.as_style_ref();
     let space_px = if vertical_stack {
         sref.space_y()

@@ -639,10 +639,11 @@ impl PreviewApp {
         for l in layers {
             for item in &l.text {
                 for t in item.as_slice() {
-                    if let iced_graphics::text::Text::Paragraph { paragraph, .. } = t
-                        && let Some(p) = paragraph.upgrade() {
+                    if let iced_graphics::text::Text::Paragraph { paragraph, .. } = t {
+                        if let Some(p) = paragraph.upgrade() {
                             out.push(p);
                         }
+                    }
                 }
             }
         }
@@ -788,7 +789,7 @@ mod tests {
         assert!(app.render_frame());
         assert_ne!(app.rgba_buf, base_rgba, "toggling backdrop-blur-xl must change pixels");
 
-        // Toggle bg-orange-600/20 on and rounded-2xl off
+        // Toggle bg-violet-600/20 on and rounded-2xl off
         let no_blur = app.rgba_buf.clone();
         app.set_params((FX_DEFAULT & !FX_RAD) | FX_TINT, 0);
         assert!(app.render_frame());

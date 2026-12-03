@@ -44,13 +44,13 @@ use iss::{tw, IssNodeState, TwExt};
 let input = text_input("Email", &state.email)
     .on_input(Message::EmailChanged)
     .tw_state(
-        tw!("px-3 py-2 bg-zinc-900 border border-zinc-700 focus:border-orange-400 invalid:border-rose-500 rounded-lg"),
+        tw!("px-3 py-2 bg-zinc-900 border border-zinc-700 focus:border-violet-400 invalid:border-rose-500 rounded-lg"),
         if state.email_valid { IssNodeState::EMPTY } else { IssNodeState::INVALID },
     );
 
 let save_btn = button(text("Save").tw(tw!("text-sm font-medium text-white")))
     .on_press(Message::Save)
-    .tw(tw!("px-4 py-2 bg-orange-600 hover:bg-orange-500 active:bg-orange-700 rounded-lg cursor-pointer"));
+    .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-lg cursor-pointer"));
 ```
   </TabItem>
   <TabItem label="iss::typed">
@@ -64,16 +64,16 @@ let input_style = IssStyle::new()
     .bg(palette::ZINC_900)
     .border()
     .border_color(palette::ZINC_700)
-    .focus(|s| s.border_color(palette::ORANGE_400))
+    .focus(|s| s.border_color(palette::VIOLET_400))
     .invalid(|s| s.border_color(palette::ROSE_500))
     .rounded_lg();
 
 let save_style = IssStyle::new()
     .px(4)
     .py(2)
-    .bg(palette::ORANGE_600)
-    .hover(|s| s.bg(palette::ORANGE_500))
-    .active(|s| s.bg(palette::ORANGE_700))
+    .bg(palette::VIOLET_600)
+    .hover(|s| s.bg(palette::VIOLET_500))
+    .active(|s| s.bg(palette::VIOLET_700))
     .rounded_lg()
     .cursor_pointer();
 
@@ -104,7 +104,7 @@ let toolbar = row_tw(
         text("Releases").tw(tw!("text-base font-semibold text-white")),
         button(text("New").tw(tw!("text-xs font-semibold text-white")))
             .on_press(Message::NewRelease)
-            .tw(tw!("px-3 py-1.5 bg-orange-600 hover:bg-orange-500 rounded-lg cursor-pointer")),
+            .tw(tw!("px-3 py-1.5 bg-violet-600 hover:bg-violet-500 rounded-lg cursor-pointer")),
     ],
     tw!("w-full items-center justify-between gap-4"),
 );
@@ -112,7 +112,7 @@ let toolbar = row_tw(
 // Wrapping tag bar
 let tags = flex_tw(
     [
-        container(text("v0.2.1").tw(tw!("text-xs text-orange-200"))).tw(tw!("px-2.5 py-1 bg-orange-500/20 rounded-full")),
+        container(text("v0.2.0").tw(tw!("text-xs text-violet-200"))).tw(tw!("px-2.5 py-1 bg-violet-500/20 rounded-full")),
         container(text("iced 0.14").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
         container(text("tailwind v4").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
     ],
@@ -139,15 +139,15 @@ let toolbar = row_tw(
         text("Releases").tw(IssStyle::new().text_base().font_semibold().text_color(palette::WHITE)),
         button(text("New").tw(IssStyle::new().text_xs().font_semibold().text_color(palette::WHITE)))
             .on_press(Message::NewRelease)
-            .tw(IssStyle::new().px(3).py(1.5).bg(palette::ORANGE_600).hover(|s| s.bg(palette::ORANGE_500)).rounded_lg().cursor_pointer()),
+            .tw(IssStyle::new().px(3).py(1.5).bg(palette::VIOLET_600).hover(|s| s.bg(palette::VIOLET_500)).rounded_lg().cursor_pointer()),
     ],
     IssStyle::new().w_full().items_center().justify_between().gap(4),
 );
 
 let tags = flex_tw(
     [
-        container(text("v0.2.1").tw(IssStyle::new().text_xs().text_color(palette::ORANGE_200)))
-            .tw(IssStyle::new().px(2.5).py(1).bg(palette::ORANGE_500.alpha(0.2)).rounded_full()),
+        container(text("v0.2.0").tw(IssStyle::new().text_xs().text_color(palette::VIOLET_200)))
+            .tw(IssStyle::new().px(2.5).py(1).bg(palette::VIOLET_500.alpha(0.2)).rounded_full()),
         container(text("iced 0.14").tw(IssStyle::new().text_xs().text_color(palette::ZINC_200)))
             .tw(IssStyle::new().px(2.5).py(1).bg(palette::ZINC_800).rounded_full()),
     ],

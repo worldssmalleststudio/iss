@@ -95,7 +95,7 @@ const posterSrc = `${base}/renders/${poster}`;
     overflow: hidden;
     background: var(--iss-surface);
     border: 1px solid var(--iss-line);
-    box-shadow: var(--iss-shadow-card);
+    box-shadow: 0 20px 48px -28px rgba(4, 2, 14, 0.55);
   }
 
   .iss-live-head {
@@ -106,7 +106,7 @@ const posterSrc = `${base}/renders/${poster}`;
     gap: 0.65rem;
     padding: 0.6rem 0.9rem;
     border-bottom: 1px solid var(--iss-line);
-    background: var(--iss-elev);
+    background: rgba(12, 11, 18, 0.35);
   }
 
   .iss-live-badge {
@@ -125,9 +125,8 @@ const posterSrc = `${base}/renders/${poster}`;
   }
 
   .iss-live-engine {
-    font-family: var(--sl-font);
-    font-size: 0.72rem;
-    font-weight: 500;
+    font-family: var(--sl-font-mono);
+    font-size: 0.68rem;
     color: var(--iss-muted);
   }
 

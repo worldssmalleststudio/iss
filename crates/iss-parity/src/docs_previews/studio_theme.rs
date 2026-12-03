@@ -1,38 +1,38 @@
-//! Matte Carbon + Vermilion studio design system for all ISS documentation previews.
+//! Singular Royal Orchid Dusk studio design system for all 258 ISS documentation previews.
 //!
-//! Every utility, guide, concept, and interactive preview shares the exact same matte carbon
-//! stage canvas (`#111113`), elevated surfaces (`#151517` / `#1c1c1f`), Vermilion
-//! primary accent (`#ea580c` -> `#f97316`), warm amber highlight (`#fdba74`),
-//! and precision dashed guides (`bg-orange-500/10 border-orange-400/35`).
+//! Every utility, guide, concept, and interactive preview shares the exact same deep-dusk
+//! canvas (`#111018`), smoked-dusk elevated surfaces (`#1a1826` / `#221f33`), Royal Orchid
+//! primary accent (`#7c3aed` -> `#a78bfa`), soft Orchid Pink secondary highlight (`#f5d0fe`),
+//! and precision dashed orchid guides (`bg-violet-500/10 border-violet-400/35`).
 
 use iss::{IssColor, SvgLineCap, SvgLineJoin, SvgScene};
 
 use crate::fixtures::ParityNode;
 
-/// Matte Carbon stage canvas (`#111113`).
-pub const STUDIO_BG: IssColor = IssColor::from_hex_u32(0x111113);
+/// Singular Deep Dusk stage canvas (`#111018`).
+pub const STUDIO_BG: IssColor = IssColor::from_hex_u32(0x111018);
 
-/// Wraps any preview layout on the exact `#111113` Matte Carbon canvas so every WebP edge
+/// Wraps any preview layout on the exact `#111018` Deep Dusk canvas so every WebP edge
 /// matches `.iss-preview-stage` with zero visible rectangular image seam.
 pub fn studio_backdrop(child: ParityNode) -> ParityNode {
-    ParityNode::box_with("w-full h-full overflow-hidden bg-[#111113]", child)
+    ParityNode::box_with("w-full h-full overflow-hidden bg-[#111018]", child)
 }
 
-/// Framed matte comparison tile on the flat `#111113` stage with quiet caption.
+/// Framed matte comparison tile on the flat `#111018` stage with quiet monospace caption.
 pub fn studio_labeled_tile(label: &'static str, body: ParityNode) -> ParityNode {
     ParityNode::col(
-        "flex-1 h-full p-2.5 gap-2 bg-[#151517] border border-white/8 rounded-2xl items-center justify-between",
+        "flex-1 h-full p-2.5 gap-2 bg-[#1a1924] border border-white/8 rounded-2xl items-center justify-between",
         vec![
             ParityNode::box_with(
                 "w-full flex-1 flex items-center justify-center overflow-hidden",
                 body,
             ),
-            ParityNode::text(label, "font-mono text-[10px] font-medium text-[#a1a1aa]"),
+            ParityNode::text(label, "font-mono text-[10px] font-medium text-[#a5a0b8]"),
         ],
     )
 }
 
-/// Horizontal row of framed matte comparison tiles over the seamless `#111113` backdrop.
+/// Horizontal row of framed matte comparison tiles over the seamless `#111018` backdrop.
 pub fn studio_compare_row(tiles: Vec<(&'static str, ParityNode)>) -> ParityNode {
     studio_backdrop(ParityNode::row(
         "w-full h-full p-3.5 gap-2.5 items-stretch",
@@ -49,15 +49,15 @@ pub fn studio_frame_shell(badge: &'static str, body: ParityNode) -> ParityNode {
         "w-full h-full p-3.5 gap-2.5 items-center justify-between",
         vec![
             ParityNode::box_with(
-                "w-full flex-1 bg-[#151517] border border-white/8 rounded-2xl flex items-center justify-center overflow-hidden p-3",
+                "w-full flex-1 bg-[#1a1924] border border-white/8 rounded-2xl flex items-center justify-center overflow-hidden p-3",
                 body,
             ),
-            ParityNode::text(badge, "font-mono text-[11px] font-medium text-[#fb923c]"),
+            ParityNode::text(badge, "font-mono text-[11px] font-medium text-[#c4b5fd]"),
         ],
     ))
 }
 
-/// Realistic matte-carbon miniature desktop UI card with title, muted subtitle, and optional badge.
+/// Realistic smoked-dusk miniature desktop UI card with title, muted subtitle, and optional badge.
 pub fn studio_card(
     width_cls: &'static str,
     title: &'static str,
@@ -67,17 +67,20 @@ pub fn studio_card(
     let mut header_children = vec![ParityNode::col(
         "flex-1 gap-0.5",
         vec![
-            ParityNode::text(title, "text-[11px] font-semibold text-[#f4f4f5]"),
-            ParityNode::text(subtitle, "text-[9px] text-[#a1a1aa]"),
+            ParityNode::text(title, "text-[11px] font-semibold text-[#f2f0f7]"),
+            ParityNode::text(subtitle, "text-[9px] text-[#a5a0b8]"),
         ],
     )];
     if let Some(pill) = badge {
         header_children.push(ParityNode::box_with(
-            "px-2 py-0.5 rounded-full bg-orange-500/18 border border-orange-400/35",
-            ParityNode::text(pill, "text-[9px] font-semibold text-[#fdba74]"),
+            "px-2 py-0.5 rounded-full bg-violet-500/20 border border-violet-400/35",
+            ParityNode::text(pill, "font-mono text-[9px] font-semibold text-[#c4b5fd]"),
         ));
     }
-    ParityNode::row(width_cls, header_children)
+    ParityNode::row(
+        width_cls,
+        header_children,
+    )
 }
 
 fn lucide_scene() -> SvgScene {
@@ -138,8 +141,8 @@ pub fn studio_aspect_frame(ratio: &'static str, outer_cls: &'static str) -> Pari
     ParityNode::box_with(
         outer_cls,
         ParityNode::box_with(
-            "w-full h-full rounded-lg bg-orange-500/10 border border-dashed border-orange-400/35 flex items-center justify-center",
-            ParityNode::text(ratio, "text-[11px] font-semibold text-[#fdba74]"),
+            "w-full h-full rounded-lg bg-violet-500/10 border border-dashed border-violet-400/35 flex items-center justify-center",
+            ParityNode::text(ratio, "font-mono text-[11px] font-semibold text-[#e9d5ff]"),
         ),
     )
 }
@@ -149,10 +152,10 @@ pub fn studio_media_tile(outer_cls: &'static str) -> ParityNode {
     ParityNode::box_with(
         outer_cls,
         ParityNode::box_with(
-            "w-full h-full bg-[#1c1c1f] flex items-center justify-center",
+            "w-full h-full bg-[#242038] flex items-center justify-center",
             ParityNode::svg(
                 studio_icon_image(),
-                "w-5 h-5 fill-none stroke-[#fb923c] stroke-[1.7]",
+                "w-5 h-5 fill-none stroke-[#c4b5fd] stroke-[1.7]",
             ),
         ),
     )
@@ -162,9 +165,9 @@ pub fn studio_media_tile(outer_cls: &'static str) -> ParityNode {
 /// perspective, and border-radius previews.
 pub fn studio_specimen_tile(seed: u8, size_cls: &'static str) -> ParityNode {
     let fill_cls = match seed % 3 {
-        0 => "w-full h-full bg-linear-to-br from-[#ea580c] via-[#c2410c] to-[#7c2d12] flex items-center justify-center",
-        1 => "w-full h-full bg-linear-to-br from-[#f97316] via-[#ea580c] to-[#9a3412] flex items-center justify-center",
-        _ => "w-full h-full bg-linear-to-br from-[#d97706] via-[#ea580c] to-[#7c2d12] flex items-center justify-center",
+        0 => "w-full h-full bg-linear-to-br from-[#7c3aed] via-[#6d28d9] to-[#4c1d95] flex items-center justify-center",
+        1 => "w-full h-full bg-linear-to-br from-[#6d28d9] via-[#5b21b6] to-[#3b1578] flex items-center justify-center",
+        _ => "w-full h-full bg-linear-to-br from-[#8b5cf6] via-[#6d28d9] to-[#4c1d95] flex items-center justify-center",
     };
     ParityNode::box_with(
         size_cls,
@@ -182,12 +185,12 @@ pub fn studio_specimen_tile(seed: u8, size_cls: &'static str) -> ParityNode {
 /// blur effects where high-contrast color gradients make the effect clearly legible.
 pub fn studio_color_art(seed: u8, size_cls: &'static str) -> ParityNode {
     let top_cls = match seed % 6 {
-        0 => "w-full h-full bg-radial-[at_28%_28%] from-[#fde68a] via-[#ea580c] to-[#1c1917] flex items-center justify-center",
-        1 => "w-full h-full bg-radial-[at_76%_24%] from-[#fdba74] via-[#c2410c] to-[#171614] flex items-center justify-center",
-        2 => "w-full h-full bg-linear-to-br from-[#431407] via-[#f97316] to-[#fde68a] flex items-center justify-center",
-        3 => "w-full h-full bg-radial-[at_32%_72%] from-[#7dd3fc] via-[#0284c7] to-[#14161a] flex items-center justify-center",
-        4 => "w-full h-full bg-conic from-[#9a3412] via-[#fde68a] to-[#9a3412] flex items-center justify-center",
-        _ => "w-full h-full bg-linear-to-tr from-[#0c4a6e] via-[#ea580c] to-[#fde68a] flex items-center justify-center",
+        0 => "w-full h-full bg-radial-[at_28%_28%] from-[#f5d0fe] via-[#7c3aed] to-[#1a1333] flex items-center justify-center",
+        1 => "w-full h-full bg-radial-[at_76%_24%] from-[#f0abfc] via-[#6d28d9] to-[#161229] flex items-center justify-center",
+        2 => "w-full h-full bg-linear-to-br from-[#311b63] via-[#8b5cf6] to-[#f5d0fe] flex items-center justify-center",
+        3 => "w-full h-full bg-radial-[at_32%_72%] from-[#c4b5fd] via-[#5b21b6] to-[#141124] flex items-center justify-center",
+        4 => "w-full h-full bg-conic from-[#4c1d95] via-[#f5d0fe] to-[#4c1d95] flex items-center justify-center",
+        _ => "w-full h-full bg-linear-to-tr from-[#1e1b4b] via-[#7c3aed] to-[#f5d0fe] flex items-center justify-center",
     };
 
     ParityNode::box_with(
@@ -202,30 +205,30 @@ pub fn studio_color_art(seed: u8, size_cls: &'static str) -> ParityNode {
     )
 }
 
-/// Sleek tactile numbered tile for Flexbox & Grid previews (`01` active Vermilion,
-/// `02`..`06` matte-carbon elevated siblings).
+/// Sleek tactile numbered tile for Flexbox & Grid previews (`01` active Royal Orchid,
+/// `02`..`06` smoked-dusk elevated siblings).
 pub fn studio_tile(label: &'static str, active: bool, size_cls: &'static str) -> ParityNode {
     let text_cls = if active {
-        "text-[10px] font-bold text-white"
+        "font-mono text-[10px] font-bold text-white"
     } else {
-        "text-[10px] font-semibold text-[#a1a1aa]"
+        "font-mono text-[10px] font-semibold text-[#c4b5fd]"
     };
     ParityNode::box_with(size_cls, ParityNode::text(label, text_cls))
 }
 
-/// Returns the standardized Vermilion / Matte Carbon surface classes for a numbered tile.
+/// Returns the standardized Royal Orchid / Smoked Dusk surface classes for a numbered tile.
 pub const fn studio_tile_surface(active: bool) -> &'static str {
     if active {
-        "rounded-lg bg-orange-600 border border-orange-400/35 shadow-md flex items-center justify-center"
+        "rounded-lg bg-violet-600 border border-violet-400/35 shadow-md flex items-center justify-center"
     } else {
-        "rounded-lg bg-[#1c1c1f] border border-white/8 flex items-center justify-center"
+        "rounded-lg bg-[#232034] border border-white/8 flex items-center justify-center"
     }
 }
 
-/// Precision dashed track container wrapping flex/grid tiles.
+/// Precision dashed orchid track container wrapping flex/grid tiles.
 pub fn studio_track(cls: &'static str, children: Vec<ParityNode>) -> ParityNode {
     ParityNode::box_with(
-        "w-full p-2 rounded-xl bg-orange-500/8 border border-dashed border-orange-400/30",
+        "w-full p-2 rounded-xl bg-violet-500/8 border border-dashed border-violet-400/30",
         ParityNode::row(cls, children),
     )
 }
@@ -239,12 +242,12 @@ pub fn studio_mini_deploy_card(extra_cls: &'static str) -> ParityNode {
             ParityNode::col(
                 "gap-0.5",
                 vec![
-                    ParityNode::text("Deploy Release", "text-[11px] font-semibold text-[#f4f4f5]"),
-                    ParityNode::text("main · 2m ago", "text-[9px] text-[#a1a1aa]"),
+                    ParityNode::text("Deploy Release", "text-[11px] font-semibold text-[#f2f0f7]"),
+                    ParityNode::text("main · 2m ago", "font-mono text-[9px] text-[#a5a0b8]"),
                 ],
             ),
             ParityNode::box_with(
-                "px-2.5 py-1 rounded-md bg-orange-600 shadow-sm",
+                "px-2.5 py-1 rounded-md bg-violet-600 shadow-sm",
                 ParityNode::text("Ship", "text-[10px] font-semibold text-white"),
             ),
         ],
@@ -256,13 +259,13 @@ pub fn studio_compact_card(title: &'static str, extra_cls: &'static str) -> Pari
     ParityNode::row(
         extra_cls,
         vec![
-            ParityNode::empty_box("w-2 h-2 rounded-full bg-orange-400"),
-            ParityNode::text(title, "text-[10px] font-semibold text-[#f4f4f5]"),
+            ParityNode::empty_box("w-2 h-2 rounded-full bg-violet-400"),
+            ParityNode::text(title, "text-[10px] font-semibold text-[#f2f0f7]"),
         ],
     )
 }
 
-/// Crisp matte-carbon mini data table (`Crate` / `Status`) with vermilion status pills.
+/// Crisp smoked-dusk mini data table (`Crate` / `Target` / `Status`) with orchid status pills.
 pub fn studio_data_table(
     table_cls: &'static str,
     caption: Option<(&'static str, &'static str)>,
@@ -270,7 +273,7 @@ pub fn studio_data_table(
     let cap = caption.map(|(cls, label)| {
         (
             cls,
-            ParityNode::text(label, "text-[9px] font-semibold text-[#fdba74]"),
+            ParityNode::text(label, "font-mono text-[9px] font-semibold text-[#f5d0fe]"),
         )
     });
     ParityNode::table(
@@ -278,46 +281,46 @@ pub fn studio_data_table(
         cap,
         vec![
             ParityNode::table_row(
-                "bg-[#1c1c1f]",
+                "bg-[#221f33]",
                 vec![
                     ParityNode::table_header(
                         "border border-white/10 px-2 py-1 text-left",
-                        ParityNode::text("Crate", "text-[9px] font-semibold text-[#fb923c]"),
+                        ParityNode::text("Crate", "font-mono text-[9px] font-semibold text-[#c4b5fd]"),
                     ),
                     ParityNode::table_header(
                         "border border-white/10 px-2 py-1 text-left",
-                        ParityNode::text("Status", "text-[9px] font-semibold text-[#fb923c]"),
+                        ParityNode::text("Status", "font-mono text-[9px] font-semibold text-[#c4b5fd]"),
                     ),
                 ],
             ),
             ParityNode::table_row(
-                "bg-[#141416]",
+                "bg-[#171522]",
                 vec![
                     ParityNode::table_cell(
                         "border border-white/8 px-2 py-1 text-left",
-                        ParityNode::text("iss", "font-mono text-[9px] font-medium text-[#f4f4f5]"),
+                        ParityNode::text("iss", "font-mono text-[9px] font-medium text-[#f2f0f7]"),
                     ),
                     ParityNode::table_cell(
                         "border border-white/8 px-2 py-1 text-left",
                         ParityNode::box_with(
-                            "px-1.5 py-0.5 rounded bg-orange-600/25 border border-orange-400/35",
-                            ParityNode::text("Ready", "text-[8px] font-semibold text-[#fdba74]"),
+                            "px-1.5 py-0.5 rounded bg-violet-600/30 border border-violet-400/35",
+                            ParityNode::text("Ready", "font-mono text-[8px] font-semibold text-[#f5d0fe]"),
                         ),
                     ),
                 ],
             ),
             ParityNode::table_row(
-                "bg-[#18181b]",
+                "bg-[#1d1a2b]",
                 vec![
                     ParityNode::table_cell(
                         "border border-white/8 px-2 py-1 text-left",
-                        ParityNode::text("iss-core", "font-mono text-[9px] font-medium text-[#f4f4f5]"),
+                        ParityNode::text("iss-core", "font-mono text-[9px] font-medium text-[#f2f0f7]"),
                     ),
                     ParityNode::table_cell(
                         "border border-white/8 px-2 py-1 text-left",
                         ParityNode::box_with(
-                            "px-1.5 py-0.5 rounded bg-white/8 border border-white/12",
-                            ParityNode::text("no_std", "text-[8px] font-semibold text-[#d4d4d8]"),
+                            "px-1.5 py-0.5 rounded bg-violet-600/20 border border-violet-400/25",
+                            ParityNode::text("no_std", "font-mono text-[8px] font-semibold text-[#c4b5fd]"),
                         ),
                     ),
                 ],
@@ -326,10 +329,10 @@ pub fn studio_data_table(
     )
 }
 
-/// Proportional ruler bar inside a matte-carbon track (for Sizing utilities).
+/// Proportional ruler bar inside a smoked-dusk track (for Sizing utilities).
 pub fn studio_ruler_row(bar_cls: &'static str, label: &'static str) -> ParityNode {
     ParityNode::box_with(
-        "w-full p-1 rounded-lg bg-[#141416] border border-white/6",
+        "w-full p-1 rounded-lg bg-[#14121f] border border-white/6",
         ParityNode::box_with(
             bar_cls,
             ParityNode::text(label, "font-mono text-[9px] font-semibold text-white"),
@@ -337,7 +340,7 @@ pub fn studio_ruler_row(bar_cls: &'static str, label: &'static str) -> ParityNod
     )
 }
 
-/// Transform preview card sitting inside a precision dashed ghost footprint showing
+/// Transform preview card sitting inside a precision dashed orchid ghost footprint showing
 /// the original un-transformed bounds.
 pub fn studio_transform_ghost(
     ghost_cls: &'static str,
@@ -348,7 +351,7 @@ pub fn studio_transform_ghost(
         ghost_cls,
         vec![
             ParityNode::empty_box(
-                "absolute inset-0 rounded-xl bg-orange-500/10 border border-dashed border-orange-400/40",
+                "absolute inset-0 rounded-xl bg-violet-500/10 border border-dashed border-violet-400/40",
             ),
             ParityNode::box_with(
                 "absolute inset-0 flex items-center justify-center",
@@ -358,13 +361,13 @@ pub fn studio_transform_ghost(
     )
 }
 
-/// Sleek frosted glass panel over a warm Vermilion + Amber + Sky art backdrop
+/// Sleek frosted glass panel over a rich layered Royal Orchid Dusk art backdrop
 /// (for Backdrop Filter utilities).
 pub fn studio_backdrop_art(size_cls: &'static str, glass_cls: &'static str, label: Option<&'static str>) -> ParityNode {
     let glass_node = match label {
         Some(txt) => ParityNode::box_with(
             glass_cls,
-            ParityNode::text(txt, "text-[10px] font-semibold text-[#f4f4f5]"),
+            ParityNode::text(txt, "text-[10px] font-semibold text-[#f2f0f7]"),
         ),
         None => ParityNode::empty_box(glass_cls),
     };
@@ -372,16 +375,16 @@ pub fn studio_backdrop_art(size_cls: &'static str, glass_cls: &'static str, labe
         size_cls,
         vec![
             ParityNode::empty_box(
-                "absolute inset-0 bg-linear-to-br from-[#431407] via-[#ea580c] to-[#fdba74]",
+                "absolute inset-0 bg-linear-to-br from-[#2e1065] via-[#7c3aed] to-[#f0abfc]",
             ),
             ParityNode::empty_box(
-                "absolute top-1.5 left-2 w-10 h-10 rounded-full bg-amber-200/85",
+                "absolute top-1.5 left-2 w-10 h-10 rounded-full bg-[#f5d0fe]/85",
             ),
             ParityNode::empty_box(
-                "absolute bottom-1.5 right-2 w-12 h-8 rounded-lg bg-sky-700/85",
+                "absolute bottom-1.5 right-2 w-12 h-8 rounded-lg bg-[#312e81]/90",
             ),
             ParityNode::empty_box(
-                "absolute top-2.5 right-6 w-7 h-7 rounded-full bg-orange-400/80",
+                "absolute top-2.5 right-6 w-7 h-7 rounded-full bg-violet-300/80",
             ),
             ParityNode::box_with(
                 "absolute inset-0 flex items-center justify-center p-2",

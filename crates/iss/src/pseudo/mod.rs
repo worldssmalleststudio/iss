@@ -281,7 +281,7 @@ where
         let before_layout = children.next();
         let after_layout = children.next();
 
-        if let (Some(b), Some(bl), Some(bt)) =
+        if let (Some(ref b), Some(bl), Some(bt)) =
             (&self.before, before_layout, tree.children.get(1))
         {
             <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
@@ -299,7 +299,7 @@ where
                 viewport,
             );
         }
-        if let (Some(a), Some(al), Some(at)) =
+        if let (Some(ref a), Some(al), Some(at)) =
             (&self.after, after_layout, tree.children.get(2))
         {
             <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
@@ -918,15 +918,15 @@ where
         };
 
         // Negative z-index absolute pseudos behind host.
-        if let (Some(ps), Some(al)) = (&before_abs, abs_before_layout)
-            && pseudo_z_index(ps) < 0
-        {
-            draw_abs(renderer, ps, al, &tree.children[1]);
+        if let (Some(ref ps), Some(al)) = (&before_abs, abs_before_layout) {
+            if pseudo_z_index(ps) < 0 {
+                draw_abs(renderer, ps, al, &tree.children[1]);
+            }
         }
-        if let (Some(ps), Some(al)) = (&after_abs, abs_after_layout)
-            && pseudo_z_index(ps) < 0
-        {
-            draw_abs(renderer, ps, al, &tree.children[2]);
+        if let (Some(ref ps), Some(al)) = (&after_abs, abs_after_layout) {
+            if pseudo_z_index(ps) < 0 {
+                draw_abs(renderer, ps, al, &tree.children[2]);
+            }
         }
 
         <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
@@ -973,7 +973,7 @@ where
                     })
                 });
                 renderer.with_layer(clip, |renderer| {
-                    if let (Some(ps), Some(al)) = (&before_abs, abs_before_layout) {
+                    if let (Some(ref ps), Some(al)) = (&before_abs, abs_before_layout) {
                         let p_bounds = al
                             .children()
                             .next()
@@ -991,7 +991,7 @@ where
                             draw_abs(renderer, ps, al, &tree.children[1]);
                         }
                     }
-                    if let (Some(ps), Some(al)) = (&after_abs, abs_after_layout) {
+                    if let (Some(ref ps), Some(al)) = (&after_abs, abs_after_layout) {
                         let p_bounds = al
                             .children()
                             .next()
@@ -1011,15 +1011,15 @@ where
                     }
                 });
             } else {
-                if let (Some(ps), Some(al)) = (&before_abs, abs_before_layout)
-                    && pseudo_z_index(ps) >= 0
-                {
-                    draw_abs(renderer, ps, al, &tree.children[1]);
+                if let (Some(ref ps), Some(al)) = (&before_abs, abs_before_layout) {
+                    if pseudo_z_index(ps) >= 0 {
+                        draw_abs(renderer, ps, al, &tree.children[1]);
+                    }
                 }
-                if let (Some(ps), Some(al)) = (&after_abs, abs_after_layout)
-                    && pseudo_z_index(ps) >= 0
-                {
-                    draw_abs(renderer, ps, al, &tree.children[2]);
+                if let (Some(ref ps), Some(al)) = (&after_abs, abs_after_layout) {
+                    if pseudo_z_index(ps) >= 0 {
+                        draw_abs(renderer, ps, al, &tree.children[2]);
+                    }
                 }
             }
         }

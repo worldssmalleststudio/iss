@@ -120,10 +120,11 @@ fn parse_stroke_width_rest(rest: &str) -> Option<(f32, bool)> {
             let v: f32 = rem_s.trim().parse().ok()?;
             return (v.is_finite() && v >= 0.0).then_some((v * 16.0, true));
         }
-        if let Ok(v) = t.parse::<f32>()
-            && v.is_finite() && v >= 0.0 {
+        if let Ok(v) = t.parse::<f32>() {
+            if v.is_finite() && v >= 0.0 {
                 return Some((v, false));
             }
+        }
         return None;
     }
     // Dynamic numeric stroke-<n> (e.g. stroke-0, stroke-1, stroke-2, stroke-3, stroke-1.5)

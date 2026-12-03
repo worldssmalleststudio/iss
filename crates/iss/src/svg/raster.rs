@@ -140,10 +140,11 @@ pub(super) fn rasterize_svg_scene(
         let Some(path) = build_shape_path(shape) else {
             continue;
         };
-        if let Some(fp) = &fill_paint
-            && !matches!(shape, SvgShape::Line { .. }) {
+        if let Some(fp) = &fill_paint {
+            if !matches!(shape, SvgShape::Line { .. }) {
                 pixmap.fill_path(&path, fp, fill_rule, ts, None);
             }
+        }
         if let Some(sp) = &stroke_paint {
             pixmap.stroke_path(&path, sp, &ts_stroke, ts, None);
         }

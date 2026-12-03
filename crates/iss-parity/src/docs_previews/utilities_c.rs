@@ -1,6 +1,6 @@
 //! Real `iced_tiny_skia` previews for Sections 8-9 (Effects, Filters: 34 utilities).
 //!
-//! Styled with the singular Royal Carbon Dusk studio system (`studio_theme.rs`).
+//! Styled with the singular Royal Orchid Dusk studio system (`studio_theme.rs`).
 
 use crate::fixtures::ParityNode;
 
@@ -22,14 +22,14 @@ fn filter_card(cls: &'static str) -> ParityNode {
 fn effects_specs() -> Vec<PreviewSpec> {
     vec![
         PreviewSpec::util("util-box-shadow", compare_row(vec![
-            ("shadow-sm", ParityNode::box_with("w-30 h-20 rounded-xl bg-[#111113] flex items-center justify-center", ParityNode::box_with("w-20 h-11 rounded-lg bg-[#252236] border border-white/8 shadow-sm flex items-center justify-center", ParityNode::text("sm", "font-mono text-[10px] text-[#a1a1aa]")))),
-            ("shadow-2xl", ParityNode::box_with("w-30 h-20 rounded-xl bg-[#111113] flex items-center justify-center", ParityNode::box_with("w-20 h-11 rounded-lg bg-[#252236] border border-white/10 shadow-2xl flex items-center justify-center", ParityNode::text("2xl", "font-mono text-[10px] text-[#f4f4f5]")))),
-            ("shadow-orange-500/50", ParityNode::box_with("w-30 h-20 rounded-xl bg-[#111113] flex items-center justify-center", ParityNode::box_with("w-20 h-11 rounded-lg bg-orange-600 border border-orange-400/35 shadow-xl shadow-orange-500/55 flex items-center justify-center", ParityNode::text("glow", "font-mono text-[10px] font-semibold text-white")))),
+            ("shadow-sm", ParityNode::box_with("w-30 h-20 rounded-xl bg-[#14121f] flex items-center justify-center", ParityNode::box_with("w-20 h-11 rounded-lg bg-[#252236] border border-white/8 shadow-sm flex items-center justify-center", ParityNode::text("sm", "font-mono text-[10px] text-[#a5a0b8]")))),
+            ("shadow-2xl", ParityNode::box_with("w-30 h-20 rounded-xl bg-[#14121f] flex items-center justify-center", ParityNode::box_with("w-20 h-11 rounded-lg bg-[#252236] border border-white/10 shadow-2xl flex items-center justify-center", ParityNode::text("2xl", "font-mono text-[10px] text-[#f2f0f7]")))),
+            ("shadow-violet-500/50", ParityNode::box_with("w-30 h-20 rounded-xl bg-[#14121f] flex items-center justify-center", ParityNode::box_with("w-20 h-11 rounded-lg bg-violet-600 border border-violet-400/35 shadow-xl shadow-violet-500/55 flex items-center justify-center", ParityNode::text("glow", "font-mono text-[10px] font-semibold text-white")))),
         ])),
         PreviewSpec::util("util-text-shadow", compare_row(vec![
-            ("text-shadow-sm", ParityNode::box_with("px-3 py-2 rounded-xl bg-[#1c1c1f] border border-white/8", ParityNode::text("Dusk", "text-base font-bold text-[#f4f4f5] text-shadow-sm"))),
-            ("text-shadow-md", ParityNode::box_with("px-3 py-2 rounded-xl bg-[#1c1c1f] border border-white/8", ParityNode::text("Carbon", "text-base font-bold text-white text-shadow-md text-shadow-orange-500/80"))),
-            ("text-shadow-lg", ParityNode::box_with("px-3 py-2 rounded-xl bg-[#1c1c1f] border border-white/8", ParityNode::text("Luminous", "text-base font-bold text-white text-shadow-lg text-shadow-amber-400/75"))),
+            ("text-shadow-sm", ParityNode::box_with("px-3 py-2 rounded-xl bg-[#221f33] border border-white/8", ParityNode::text("Dusk", "text-base font-bold text-[#f2f0f7] text-shadow-sm"))),
+            ("text-shadow-md", ParityNode::box_with("px-3 py-2 rounded-xl bg-[#221f33] border border-white/8", ParityNode::text("Orchid", "text-base font-bold text-white text-shadow-md text-shadow-violet-500/80"))),
+            ("text-shadow-lg", ParityNode::box_with("px-3 py-2 rounded-xl bg-[#221f33] border border-white/8", ParityNode::text("Luminous", "text-base font-bold text-white text-shadow-lg text-shadow-fuchsia-400/75"))),
         ])),
         PreviewSpec::util("util-opacity", compare_row(vec![
             ("opacity-25", studio_specimen_tile(0, "w-24 h-16 rounded-xl overflow-hidden border border-white/15 opacity-25 shadow-md")),
@@ -38,26 +38,26 @@ fn effects_specs() -> Vec<PreviewSpec> {
         ])),
         PreviewSpec::util("util-mix-blend-mode", compare_row(vec![
             ("mix-blend-multiply", ParityNode::stack("w-28 h-20 isolate bg-[#e6dff5] rounded-xl overflow-hidden", vec![
-                ParityNode::empty_box("absolute top-3 left-5 w-11 h-11 rounded-full bg-orange-600"),
-                ParityNode::empty_box("absolute top-5 left-11 w-11 h-11 rounded-full bg-amber-400 mix-blend-multiply"),
+                ParityNode::empty_box("absolute top-3 left-5 w-11 h-11 rounded-full bg-violet-600"),
+                ParityNode::empty_box("absolute top-5 left-11 w-11 h-11 rounded-full bg-fuchsia-400 mix-blend-multiply"),
             ])),
-            ("mix-blend-screen", ParityNode::stack("w-28 h-20 isolate bg-[#111113] rounded-xl overflow-hidden border border-white/8", vec![
-                ParityNode::empty_box("absolute top-3 left-5 w-11 h-11 rounded-full bg-orange-600"),
-                ParityNode::empty_box("absolute top-5 left-11 w-11 h-11 rounded-full bg-amber-300 mix-blend-screen"),
+            ("mix-blend-screen", ParityNode::stack("w-28 h-20 isolate bg-[#14121f] rounded-xl overflow-hidden border border-white/8", vec![
+                ParityNode::empty_box("absolute top-3 left-5 w-11 h-11 rounded-full bg-violet-600"),
+                ParityNode::empty_box("absolute top-5 left-11 w-11 h-11 rounded-full bg-fuchsia-300 mix-blend-screen"),
             ])),
-            ("mix-blend-difference", ParityNode::stack("w-28 h-20 isolate bg-[#1c1c1f] rounded-xl overflow-hidden border border-white/8", vec![
-                ParityNode::empty_box("absolute top-3 left-5 w-11 h-11 rounded-full bg-amber-200"),
-                ParityNode::empty_box("absolute top-5 left-11 w-11 h-11 rounded-full bg-orange-500 mix-blend-difference"),
+            ("mix-blend-difference", ParityNode::stack("w-28 h-20 isolate bg-[#1e1b2d] rounded-xl overflow-hidden border border-white/8", vec![
+                ParityNode::empty_box("absolute top-3 left-5 w-11 h-11 rounded-full bg-fuchsia-200"),
+                ParityNode::empty_box("absolute top-5 left-11 w-11 h-11 rounded-full bg-violet-500 mix-blend-difference"),
             ])),
         ])),
         PreviewSpec::util("util-background-blend-mode", compare_row(vec![
-            ("bg-blend-multiply", ParityNode::empty_box("w-28 h-20 rounded-xl border border-white/10 bg-orange-500 bg-linear-to-br from-amber-200 to-sky-600 bg-blend-multiply")),
-            ("bg-blend-screen", ParityNode::empty_box("w-28 h-20 rounded-xl border border-white/10 bg-orange-800 bg-linear-to-br from-amber-300 to-sky-400 bg-blend-screen")),
-            ("bg-blend-overlay", ParityNode::empty_box("w-28 h-20 rounded-xl border border-white/10 bg-amber-400 bg-linear-to-br from-orange-700 to-sky-900 bg-blend-overlay")),
+            ("bg-blend-multiply", ParityNode::empty_box("w-28 h-20 rounded-xl border border-white/10 bg-violet-500 bg-linear-to-br from-fuchsia-200 to-indigo-600 bg-blend-multiply")),
+            ("bg-blend-screen", ParityNode::empty_box("w-28 h-20 rounded-xl border border-white/10 bg-violet-800 bg-linear-to-br from-fuchsia-300 to-indigo-400 bg-blend-screen")),
+            ("bg-blend-overlay", ParityNode::empty_box("w-28 h-20 rounded-xl border border-white/10 bg-fuchsia-400 bg-linear-to-br from-violet-700 to-indigo-900 bg-blend-overlay")),
         ])),
         PreviewSpec::util("util-mask-clip", compare_row(vec![
-            ("mask-clip-border", studio_color_art(0, "w-26 h-16 p-2 border-4 border-amber-300/60 rounded-xl overflow-hidden mask-r-from-45% mask-clip-border")),
-            ("mask-clip-content", studio_color_art(0, "w-26 h-16 p-2 border-4 border-amber-300/60 rounded-xl overflow-hidden mask-r-from-45% mask-clip-content")),
+            ("mask-clip-border", studio_color_art(0, "w-26 h-16 p-2 border-4 border-fuchsia-300/60 rounded-xl overflow-hidden mask-r-from-45% mask-clip-border")),
+            ("mask-clip-content", studio_color_art(0, "w-26 h-16 p-2 border-4 border-fuchsia-300/60 rounded-xl overflow-hidden mask-r-from-45% mask-clip-content")),
         ])),
         PreviewSpec::util("util-mask-composite", compare_row(vec![
             ("mask-add", studio_color_art(1, "w-28 h-20 rounded-xl overflow-hidden mask-b-from-40% mask-add")),
@@ -119,9 +119,9 @@ fn filter_specs() -> Vec<PreviewSpec> {
             ("contrast-200", filter_card("w-28 h-20 rounded-xl overflow-hidden border border-white/10 contrast-200")),
         ])),
         PreviewSpec::util("util-filter-drop-shadow", compare_row(vec![
-            ("drop-shadow-sm", ParityNode::box_with("w-24 h-14 rounded-xl bg-[#1c1c1f] border border-white/10 drop-shadow-sm flex items-center justify-center", ParityNode::text("sm", "font-mono text-[10px] font-semibold text-[#fdba74]"))),
-            ("drop-shadow-lg", ParityNode::box_with("w-24 h-14 rounded-xl bg-orange-600 border border-orange-400/35 drop-shadow-lg drop-shadow-amber-400/60 flex items-center justify-center", ParityNode::text("lg", "font-mono text-[10px] font-semibold text-white"))),
-            ("drop-shadow-xl", ParityNode::box_with("w-24 h-14 rounded-xl bg-orange-600 border border-amber-300/40 drop-shadow-xl drop-shadow-orange-400/75 flex items-center justify-center", ParityNode::text("xl", "font-mono text-[10px] font-semibold text-white"))),
+            ("drop-shadow-sm", ParityNode::box_with("w-24 h-14 rounded-xl bg-[#221f33] border border-white/10 drop-shadow-sm flex items-center justify-center", ParityNode::text("sm", "font-mono text-[10px] font-semibold text-[#c4b5fd]"))),
+            ("drop-shadow-lg", ParityNode::box_with("w-24 h-14 rounded-xl bg-violet-600 border border-violet-400/35 drop-shadow-lg drop-shadow-fuchsia-400/60 flex items-center justify-center", ParityNode::text("lg", "font-mono text-[10px] font-semibold text-white"))),
+            ("drop-shadow-xl", ParityNode::box_with("w-24 h-14 rounded-xl bg-violet-600 border border-fuchsia-300/40 drop-shadow-xl drop-shadow-violet-400/75 flex items-center justify-center", ParityNode::text("xl", "font-mono text-[10px] font-semibold text-white"))),
         ])),
         PreviewSpec::util("util-filter-grayscale", compare_row(vec![
             ("grayscale-0", filter_card("w-28 h-20 rounded-xl overflow-hidden border border-white/10 grayscale-0")),
@@ -149,13 +149,13 @@ fn filter_specs() -> Vec<PreviewSpec> {
             ("sepia", filter_card("w-28 h-20 rounded-xl overflow-hidden border border-white/10 sepia")),
         ])),
         PreviewSpec::util("util-backdrop-filter", compare_row(vec![
-            ("backdrop-filter-none", backdrop_tile("w-full h-full rounded-lg bg-[#111113]/42 border border-white/20 backdrop-filter-none")),
-            ("blur + saturate", backdrop_tile("w-full h-full rounded-lg bg-[#111113]/42 border border-white/20 backdrop-blur-md backdrop-saturate-150")),
+            ("backdrop-filter-none", backdrop_tile("w-full h-full rounded-lg bg-[#111018]/42 border border-white/20 backdrop-filter-none")),
+            ("blur + saturate", backdrop_tile("w-full h-full rounded-lg bg-[#111018]/42 border border-white/20 backdrop-blur-md backdrop-saturate-150")),
         ])),
         PreviewSpec::util("util-backdrop-filter-blur", compare_row(vec![
-            ("backdrop-blur-none", backdrop_tile("w-full h-full rounded-lg bg-[#111113]/45 border border-white/20 backdrop-blur-none")),
-            ("backdrop-blur-sm", backdrop_tile("w-full h-full rounded-lg bg-[#111113]/45 border border-white/20 backdrop-blur-sm")),
-            ("backdrop-blur-xl", backdrop_tile("w-full h-full rounded-lg bg-[#111113]/45 border border-white/20 backdrop-blur-xl")),
+            ("backdrop-blur-none", backdrop_tile("w-full h-full rounded-lg bg-[#111018]/45 border border-white/20 backdrop-blur-none")),
+            ("backdrop-blur-sm", backdrop_tile("w-full h-full rounded-lg bg-[#111018]/45 border border-white/20 backdrop-blur-sm")),
+            ("backdrop-blur-xl", backdrop_tile("w-full h-full rounded-lg bg-[#111018]/45 border border-white/20 backdrop-blur-xl")),
         ])),
         PreviewSpec::util("util-backdrop-filter-brightness", compare_row(vec![
             ("backdrop-brightness-50", backdrop_tile("w-full h-full rounded-lg border border-white/20 backdrop-brightness-50")),

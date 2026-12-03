@@ -19,7 +19,7 @@ const CARD: TwStyle = tw!("p-5 bg-zinc-900 border border-zinc-800 rounded-2xl sh
 const HEADING: TwStyle = tw!("text-base font-semibold text-white");
 const MUTED: TwStyle = tw!("text-xs text-zinc-400");
 const BTN_PRIMARY: TwStyle = tw!(
-    "px-4 py-2 bg-orange-600 hover:bg-orange-500 active:bg-orange-700 rounded-lg cursor-pointer"
+    "px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-lg cursor-pointer"
 );
 
 fn panel<'a>(on_save: Message) -> iced::Element<'a, Message> {
@@ -48,7 +48,7 @@ use iced::widget::{button, text};
 use iss::{row_tw, tw, TwExt, TwStyle};
 
 const BTN_BASE: TwStyle = tw!("px-4 py-2 rounded-lg border border-transparent cursor-pointer");
-const BTN_PRIMARY: TwStyle = tw!("bg-orange-600 hover:bg-orange-500 active:bg-orange-700");
+const BTN_PRIMARY: TwStyle = tw!("bg-violet-600 hover:bg-violet-500 active:bg-violet-700");
 const BTN_DANGER: TwStyle = tw!("bg-rose-600 hover:bg-rose-500 active:bg-rose-700");
 const BTN_GHOST: TwStyle = tw!("bg-transparent border-zinc-700 hover:bg-zinc-800");
 
@@ -147,7 +147,7 @@ use iced::Element;
 use iss::{tw, TwExt, TwStyle};
 
 const BTN_BASE: TwStyle = tw!(
-    "px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-500 active:bg-orange-700 cursor-pointer"
+    "px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 active:bg-violet-700 cursor-pointer"
 );
 
 pub fn primary_button<'a, M: Clone + 'a>(label: &'a str, on_press: M) -> Element<'a, M> {

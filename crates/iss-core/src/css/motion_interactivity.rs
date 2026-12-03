@@ -256,10 +256,11 @@ impl<'a> StyleRef<'a> {
             }
             if let Some(ms) = m.delay_ms() {
                 decls.push(format!("transition-delay: {}ms", fmt_num(ms)));
-            } else if m.delay_is_custom()
-                && let Some(custom) = self.transition_delay_custom() {
+            } else if m.delay_is_custom() {
+                if let Some(custom) = self.transition_delay_custom() {
                     decls.push(format!("transition-delay: {custom}"));
                 }
+            }
             if let Some(anim) = m.animation() {
                 match anim {
                     AnimationPreset::None => decls.push(String::from("animation: none")),

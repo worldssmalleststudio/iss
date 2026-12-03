@@ -563,12 +563,14 @@ pub fn interpolate_styles<'a, 'b>(
     }
 
     // Shadow alpha interpolation (avoid touching ColdEffects unless both sides define shadow alpha)
-    if mask.shadow
-        && let (Some(fe), Some(te)) = (from_ref.cold_effects(), to_ref.cold_effects())
-            && let (Some(a), Some(b)) = (fe.shadow_alpha(), te.shadow_alpha()) {
+    if mask.shadow {
+        if let (Some(fe), Some(te)) = (from_ref.cold_effects(), to_ref.cold_effects()) {
+            if let (Some(a), Some(b)) = (fe.shadow_alpha(), te.shadow_alpha()) {
                 out.cold.make_mut_effects().shadow_alpha_q =
                     ColdEffects::encode_alpha(lerp_f32(a, b, e));
             }
+        }
+    }
 
     // Transforms: skip cold slab completely when neither `from` nor `to` has transforms,
     // and borrow `make_mut_transforms()` once instead of repeatedly per channel.
@@ -771,12 +773,13 @@ impl IssContext {
     #[inline]
     pub fn resolve<'s>(&self, classes: impl IntoIss<'s>) -> StyleRef<'s> {
         let resolved = self.viewport.resolve(classes);
-        if let Some(t) = self.animation_time_secs
-            && resolved.features().contains(iss_core::FeatureFlags::HAS_ANIMATION) {
+        if let Some(t) = self.animation_time_secs {
+            if resolved.features().contains(iss_core::FeatureFlags::HAS_ANIMATION) {
                 let mut owned = resolved.into_owned();
                 apply_animation_time_in_place(&mut owned, t);
                 return StyleRef::Owned(owned);
             }
+        }
         resolved
     }
 

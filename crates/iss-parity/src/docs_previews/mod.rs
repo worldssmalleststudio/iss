@@ -26,7 +26,7 @@ use iss::{to_iced_color, IssColor};
 use crate::fixtures::ParityNode;
 use crate::harness::{ensure_pinned_fonts_loaded, write_png_rgba, RgbaImage};
 
-/// Matte Carbon stage canvas color (`#111113`).
+/// Deep Royal Orchid dusk stage canvas color (`#111018`).
 pub const STAGE_BG: IssColor = studio_theme::STUDIO_BG;
 
 /// Specification for a single rendered documentation preview image.
@@ -186,7 +186,7 @@ pub fn rgb_variance(img: &RgbaImage) -> f64 {
     var / (n as f64 * 3.0)
 }
 
-/// Reusable helper: horizontal row of labeled comparison tiles over the Matte Carbon backdrop.
+/// Reusable helper: horizontal row of labeled comparison tiles over the Royal Orchid Dusk backdrop.
 pub(crate) fn compare_row(tiles: Vec<(&'static str, ParityNode)>) -> ParityNode {
     studio_theme::studio_compare_row(tiles)
 }

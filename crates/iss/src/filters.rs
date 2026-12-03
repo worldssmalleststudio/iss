@@ -987,10 +987,11 @@ where
             } else {
                 None
             };
-            if let Some(key) = pre_cache_key
-                && let Some(hit) = sc.lookup_cached_image(key) {
+            if let Some(key) = pre_cache_key {
+                if let Some(hit) = sc.lookup_cached_image(key) {
                     return Some(hit);
                 }
+            }
 
             let mut clip_mask = sc.take_clip_mask(cap_w, cap_h)?;
             let byte_len = (cap_w as usize).checked_mul(cap_h as usize)?.checked_mul(4)?;

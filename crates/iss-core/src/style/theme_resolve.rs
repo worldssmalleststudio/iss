@@ -349,10 +349,11 @@ impl<'a> StyleRef<'a> {
                 if !b.key.matches_width(vw) {
                     continue;
                 }
-                if let Some(d) = resolve_dark_opt
-                    && b.key.has_dark() && !d {
+                if let Some(d) = resolve_dark_opt {
+                    if b.key.has_dark() && !d {
                         continue;
                     }
+                }
                 let dark_ok = match resolve_dark_opt {
                     Some(d) => !b.key.has_dark() || d,
                     None => !b.key.has_dark(),
@@ -365,10 +366,11 @@ impl<'a> StyleRef<'a> {
                 if apply_now {
                     let ckey = query_cascade_key(b.key, &SelectorChain::EMPTY);
                     resolve_binding_ops(themes, b, |op| {
-                        if let Some(prev) = last_key
-                            && ckey < prev {
+                        if let Some(prev) = last_key {
+                            if ckey < prev {
                                 needs_sort = true;
                             }
+                        }
                         last_key = Some(ckey);
                         if single_cond.is_none() && extra_cond.is_empty() {
                             single_cond = Some((ckey, op));
@@ -461,10 +463,11 @@ impl<'a> StyleRef<'a> {
             let mut last_key: Option<QueryCascadeKey> = None;
 
             let mut push_matched = |k: QueryCascadeKey, op: StyleOp| {
-                if let Some(prev) = last_key
-                    && k < prev {
+                if let Some(prev) = last_key {
+                    if k < prev {
                         needs_sort = true;
                     }
+                }
                 last_key = Some(k);
                 if overflow.is_empty() && stack_len < STACK_CAP {
                     stack_buf[stack_len] = (k, op);
@@ -513,10 +516,11 @@ impl<'a> StyleRef<'a> {
                 if !entry.key.matches_width(vw) || !entry.chain.matches_viewport_width(vw) {
                     continue;
                 }
-                if let Some(d) = resolve_dark_opt
-                    && entry.key.has_dark() && !d {
+                if let Some(d) = resolve_dark_opt {
+                    if entry.key.has_dark() && !d {
                         continue;
                     }
+                }
                 let dark_ok = match resolve_dark_opt {
                     Some(d) => !entry.key.has_dark() || d,
                     None => !entry.key.has_dark(),
@@ -559,10 +563,11 @@ impl<'a> StyleRef<'a> {
                 if !b.key.matches_width(vw) || !b.chain.matches_viewport_width(vw) {
                     continue;
                 }
-                if let Some(d) = resolve_dark_opt
-                    && b.key.has_dark() && !d {
+                if let Some(d) = resolve_dark_opt {
+                    if b.key.has_dark() && !d {
                         continue;
                     }
+                }
                 let dark_ok = match resolve_dark_opt {
                     Some(d) => !b.key.has_dark() || d,
                     None => !b.key.has_dark(),

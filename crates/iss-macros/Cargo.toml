@@ -2,7 +2,6 @@
 name = "iss-macros"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -17,4 +16,4 @@ categories = ["gui", "development-tools::procedural-macro-helpers"]
 proc-macro = true
 
 [dependencies]
-iss-core = { version = "0.2.1", path = "../iss-core" }
+iss-core = { version = "0.2.0", path = "../iss-core" }

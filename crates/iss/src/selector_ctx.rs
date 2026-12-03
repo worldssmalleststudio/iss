@@ -76,8 +76,8 @@ impl IssNodeState {
         if other.theme_scope != 0 {
             self.theme_scope = other.theme_scope;
         }
-        if let Some(other_attrs) = other.attrs
-            && !other_attrs.is_empty() {
+        if let Some(other_attrs) = other.attrs {
+            if !other_attrs.is_empty() {
                 match self.attrs.take() {
                     Some(existing) if !existing.is_empty() => {
                         let mut merged = existing.into_vec();
@@ -89,18 +89,20 @@ impl IssNodeState {
                     }
                 }
             }
+        }
         self
     }
 
     fn push_attr(&mut self, attr: NodeAttr) {
-        if let Some(dst) = self.attrs.as_deref_mut()
-            && let Some(existing) = dst
+        if let Some(dst) = self.attrs.as_deref_mut() {
+            if let Some(existing) = dst
                 .iter_mut()
                 .find(|a| a.kind == attr.kind && a.key == attr.key)
             {
                 *existing = attr;
                 return;
             }
+        }
         let mut vec = self
             .attrs
             .take()

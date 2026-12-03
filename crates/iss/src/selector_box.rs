@@ -447,10 +447,11 @@ impl<'a, Message, Theme, Renderer> IssSelectorBox<'a, Message, Theme, Renderer> 
         // Propagate `**:text-<color>` down to native Iced `Text` children via `renderer::Style`.
         if resolved.hot.text_color_opt().is_none() {
             for e in self.base_style.as_style_ref().descendant_entries() {
-                if e.chain.is_empty() && e.key == iss_core::VariantKey::BASE
-                    && let StyleOp::TextColor(c) = e.op {
+                if e.chain.is_empty() && e.key == iss_core::VariantKey::BASE {
+                    if let StyleOp::TextColor(c) = e.op {
                         resolved.apply_op(StyleOp::TextColor(c));
                     }
+                }
             }
         }
         (resolved, ctx.direction.is_rtl())

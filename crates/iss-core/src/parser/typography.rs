@@ -148,13 +148,14 @@ pub(super) fn try_apply_typography_prefix<T: StyleSink>(
 
     // Typography: text-* (size+paired line-height, size/leading modifier, or color)
     if let Some(rest) = token.strip_prefix("text-") {
-        if let Some((lhs, rhs)) = split_top_level_slash(rest)
-            && let Some((sz, paired_lh)) = parse_font_size(lhs) {
+        if let Some((lhs, rhs)) = split_top_level_slash(rest) {
+            if let Some((sz, paired_lh)) = parse_font_size(lhs) {
                 let lh = parse_line_height(rhs).ok_or_else(|| ParseError::unknown(raw_token))?;
                 style.set_font_size(sz, paired_lh);
                 style.set_line_height(lh);
                 return Ok(true);
             }
+        }
         if let Some((sz, paired_lh)) = parse_font_size(rest) {
             style.set_font_size(sz, paired_lh);
             return Ok(true);
@@ -324,12 +325,13 @@ pub(super) fn decode_tailwind_arbitrary_str(inner: &str) -> String {
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\\'
-            && let Some(&'_') = chars.peek() {
+        if c == '\\' {
+            if let Some(&'_') = chars.peek() {
                 chars.next();
                 out.push('_');
                 continue;
             }
+        }
         if c == '_' {
             out.push(' ');
         } else {

@@ -1,4 +1,4 @@
-/* ISS v0.2.1: Matte Carbon (Dark) & Warm Stone (Light) + Vermilion Accent */
+/* ISS Docs v3: Royal Orchid Dusk Glass Theme */
 
 :root,
 :root[data-theme='dark'],
@@ -7,133 +7,59 @@
   --sl-font: 'Reddit Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Full-width edge-to-edge 3-column layout */
+  /* Full-width 1920x1080 edge-to-edge 3-column layout */
   --sl-nav-height: 3.75rem;
   --sl-sidebar-width: 17.5rem;
   --sl-content-width: 64rem;
   --sl-content-pad-x: 2.25rem;
 
-  /* Matte Carbon (default dark) */
-  --sl-color-white: #f4f4f5;
-  --sl-color-gray-1: #e4e4e7;
-  --sl-color-gray-2: #a1a1aa;
-  --sl-color-gray-3: #71717a;
-  --sl-color-gray-4: #3f3f46;
-  --sl-color-gray-5: #27272a;
-  --sl-color-gray-6: #151517;
-  --sl-color-black: #0e0e10;
+  /* Royal Orchid Dusk (default dark) */
+  --sl-color-white: #eceaf2;
+  --sl-color-gray-1: #ddd9eb;
+  --sl-color-gray-2: #b4aec9;
+  --sl-color-gray-3: #837d9a;
+  --sl-color-gray-4: #4d4763;
+  --sl-color-gray-5: #292538;
+  --sl-color-gray-6: #1a1824;
+  --sl-color-black: #131218;
 
-  --sl-color-accent-low: rgba(249, 115, 22, 0.14);
-  --sl-color-accent: #f97316;
-  --sl-color-accent-high: #fb923c;
+  --sl-color-accent-low: #271a47;
+  --sl-color-accent: #7c3aed;
+  --sl-color-accent-high: #c4b5fd;
 
-  /* Override Starlight built-in tip/success callout hues so zero purple/green ever renders */
-  --sl-color-purple-low: rgba(249, 115, 22, 0.12);
-  --sl-color-purple: #f97316;
-  --sl-color-purple-high: #fdba74;
-  --sl-color-green-low: rgba(244, 244, 245, 0.08);
-  --sl-color-green: #e4e4e7;
-  --sl-color-green-high: #f4f4f5;
+  --sl-color-text: #ccc7dc;
+  --sl-color-text-accent: #c4b5fd;
+  --sl-color-text-invert: #131218;
+  --sl-color-bg: #131218;
+  --sl-color-bg-nav: rgba(24, 22, 32, 0.72);
+  --sl-color-bg-sidebar: rgba(20, 18, 28, 0.68);
+  --sl-color-bg-inline-code: rgba(196, 181, 253, 0.11);
+  --sl-color-hairline-light: rgba(235, 230, 248, 0.09);
+  --sl-color-hairline: rgba(235, 230, 248, 0.08);
+  --sl-color-hairline-shade: rgba(10, 8, 18, 0.45);
 
-  --sl-color-text: #d4d4d8;
-  --sl-color-text-accent: #fb923c;
-  --sl-color-text-invert: #0e0e10;
-  --sl-color-bg: #0e0e10;
-  --sl-color-bg-nav: rgba(14, 14, 16, 0.84);
-  --sl-color-bg-sidebar: rgba(14, 14, 16, 0.92);
-  --sl-color-bg-inline-code: rgba(255, 255, 255, 0.07);
-  --sl-color-hairline-light: rgba(255, 255, 255, 0.08);
-  --sl-color-hairline: rgba(255, 255, 255, 0.08);
-  --sl-color-hairline-shade: rgba(0, 0, 0, 0.45);
-
-  /* ISS Matte Carbon surface tokens */
-  --iss-canvas: #0e0e10;
-  --iss-surface: #151517;
-  --iss-elev: #1c1c1f;
-  --iss-elev-hover: #252529;
-  --iss-stage-bg: #111113;
-  --iss-code-bg: #0b0b0d;
-  --iss-code-fg: #e4e4e7;
-  --iss-code-muted: #71717a;
-  --iss-line: rgba(255, 255, 255, 0.08);
-  --iss-line-hi: rgba(255, 255, 255, 0.16);
-  --iss-ink: #f4f4f5;
-  --iss-ink-2: #a1a1aa;
-  --iss-muted: #71717a;
-  --iss-accent: #f97316;
-  --iss-accent-2: #ea580c;
-  --iss-accent-ink: #fb923c;
-  --iss-accent-soft: rgba(249, 115, 22, 0.14);
-  --iss-accent-line: rgba(249, 115, 22, 0.32);
-  --iss-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 20px 44px -26px rgba(0, 0, 0, 0.72);
-  --iss-shadow-float: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 36px 80px -28px rgba(0, 0, 0, 0.82);
+  /* Custom Royal Orchid glass tokens */
+  --iss-glass: rgba(24, 22, 32, 0.72);
+  --iss-glass-strong: rgba(26, 23, 37, 0.86);
+  --iss-surface: rgba(26, 24, 36, 0.66);
+  --iss-stage-bg: #111018;
+  --iss-code-bg: #0c0b12;
+  --iss-line: rgba(235, 230, 248, 0.09);
+  --iss-line-hi: rgba(196, 181, 253, 0.22);
+  --iss-ink: #f2f0f7;
+  --iss-ink-2: #a5a0b8;
+  --iss-muted: #7b7592;
+  --iss-orchid: #f5d0fe;
 }
 
-:root[data-theme='light'],
-[data-theme='light'] ::backdrop {
-  color-scheme: light;
-
-  /* Warm Stone / Porcelain (light mode) */
-  --sl-color-white: #171614;
-  --sl-color-gray-1: #2a2825;
-  --sl-color-gray-2: #524f49;
-  --sl-color-gray-3: #6e6a63;
-  --sl-color-gray-4: #a8a298;
-  --sl-color-gray-5: #dcd8d0;
-  --sl-color-gray-6: #efede8;
-  --sl-color-gray-7: #f7f6f3;
-  --sl-color-black: #ffffff;
-
-  --sl-color-accent-low: rgba(234, 88, 12, 0.10);
-  --sl-color-accent: #ea580c;
-  --sl-color-accent-high: #c2410c;
-
-  /* Override Starlight built-in tip/success callout hues so zero purple/green ever renders */
-  --sl-color-purple-low: rgba(234, 88, 12, 0.08);
-  --sl-color-purple: #ea580c;
-  --sl-color-purple-high: #c2410c;
-  --sl-color-green-low: rgba(23, 22, 20, 0.06);
-  --sl-color-green: #171614;
-  --sl-color-green-high: #171614;
-
-  --sl-color-text: #2e2c28;
-  --sl-color-text-accent: #c2410c;
-  --sl-color-text-invert: #ffffff;
-  --sl-color-bg: #f7f6f3;
-  --sl-color-bg-nav: rgba(247, 246, 243, 0.86);
-  --sl-color-bg-sidebar: #f2f0eb;
-  --sl-color-bg-inline-code: rgba(23, 22, 20, 0.06);
-  --sl-color-hairline-light: rgba(23, 22, 20, 0.08);
-  --sl-color-hairline: rgba(23, 22, 20, 0.08);
-  --sl-color-hairline-shade: rgba(23, 22, 20, 0.12);
-
-  /* ISS Warm Stone surface tokens */
-  --iss-canvas: #f7f6f3;
-  --iss-surface: #ffffff;
-  --iss-elev: #f1efe9;
-  --iss-elev-hover: #e7e4dc;
-  --iss-stage-bg: #111113;
-  --iss-code-bg: #141416;
-  --iss-code-fg: #e7e5e0;
-  --iss-code-muted: #8a867e;
-  --iss-line: rgba(23, 22, 20, 0.08);
-  --iss-line-hi: rgba(23, 22, 20, 0.17);
-  --iss-ink: #171614;
-  --iss-ink-2: #6e6a63;
-  --iss-muted: #8a857c;
-  --iss-accent: #ea580c;
-  --iss-accent-2: #c2410c;
-  --iss-accent-ink: #c2410c;
-  --iss-accent-soft: rgba(234, 88, 12, 0.10);
-  --iss-accent-line: rgba(234, 88, 12, 0.28);
-  --iss-shadow-card: 0 1px 2px rgba(23, 22, 20, 0.04), 0 12px 32px -18px rgba(23, 22, 20, 0.14);
-  --iss-shadow-float: 0 1px 2px rgba(23, 22, 20, 0.05), 0 24px 56px -24px rgba(23, 22, 20, 0.18);
-}
-
-/* Crisp matte canvas with zero glow blobs */
+/* Whisper-soft Royal Orchid dusk sky wash behind frosted chrome */
 body {
   background-color: var(--sl-color-bg);
-  background-image: none;
+  background-image:
+    radial-gradient(56% 36% at 50% -4%, rgba(124, 58, 237, 0.22) 0%, rgba(124, 58, 237, 0.04) 52%, transparent 78%),
+    radial-gradient(36% 30% at 88% 12%, rgba(245, 208, 254, 0.10) 0%, transparent 68%),
+    radial-gradient(34% 28% at 10% 18%, rgba(167, 139, 250, 0.09) 0%, transparent 68%);
+  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -143,16 +69,18 @@ html:not([data-has-sidebar]) {
   --sl-content-width: 78rem;
 }
 
-/* Clean translucent header and sidebar */
+/* Frosted glass topbar & sidebars */
 header.header {
   background: var(--sl-color-bg-nav) !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
   border-bottom: 1px solid var(--iss-line);
 }
 
 .sidebar-pane {
   background: var(--sl-color-bg-sidebar) !important;
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
   border-inline-end: 1px solid var(--iss-line) !important;
 }
 
@@ -198,7 +126,7 @@ html:not([data-has-sidebar]) main > .content-panel:nth-of-type(2) {
   padding-top: 0.75rem;
 }
 
-/* Crisp typography and inline code */
+/* Crisp typography & inline code */
 .sl-markdown-content h1,
 .sl-markdown-content h2,
 .sl-markdown-content h3 {
@@ -223,15 +151,14 @@ html:not([data-has-sidebar]) main > .content-panel:nth-of-type(2) {
   overflow: hidden;
   border: 1px solid var(--iss-line);
   background: var(--iss-surface);
-  box-shadow: var(--iss-shadow-card);
 }
 
 .sl-markdown-content thead th {
-  background: var(--iss-elev);
-  font-size: 0.76rem;
+  background: rgba(124, 58, 237, 0.08);
+  font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--iss-ink-2);
+  color: var(--sl-color-gray-2);
   border-bottom: 1px solid var(--iss-line);
   padding: 0.7rem 0.9rem;
 }
@@ -255,7 +182,7 @@ html:not([data-has-sidebar]) main > .content-panel:nth-of-type(2) {
   }
 }
 
-/* Starlight Tabs polish (consistent tw!() | iss::typed across every page) */
+/* Starlight Tabs polish (100% consistent tw!() | iss::typed across every page) */
 starlight-tabs .tablist-wrapper {
   border-bottom: 1px solid var(--iss-line);
 }
@@ -272,10 +199,10 @@ starlight-tabs [role='tab'][aria-selected='true'] {
   border-bottom-color: var(--sl-color-accent);
 }
 
-/* Expressive Code frames: crisp matte carbon */
+/* Expressive Code frames: smoked glass, zero bright white 1px wireframes in dark mode */
 .expressive-code .frame {
   border-radius: 12px !important;
-  box-shadow: var(--iss-shadow-card) !important;
+  box-shadow: 0 14px 36px -18px rgba(4, 2, 14, 0.55) !important;
 }
 
 :root[data-theme='dark'] .expressive-code pre {
@@ -289,7 +216,8 @@ starlight-tabs [role='tab'][aria-selected='true'] {
   background: var(--iss-surface) !important;
   border: 1px solid var(--iss-line) !important;
   border-radius: 12px !important;
-  box-shadow: var(--iss-shadow-card);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   transition: border-color 150ms ease, transform 150ms ease;
 }
 
@@ -300,12 +228,12 @@ starlight-tabs [role='tab'][aria-selected='true'] {
 
 /* Sidebar active item */
 nav.sidebar a[aria-current='page'] {
-  background: var(--iss-accent-soft) !important;
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.24), rgba(196, 181, 253, 0.14)) !important;
   color: var(--iss-ink) !important;
-  border: 1px solid var(--iss-accent-line);
+  border: 1px solid rgba(196, 181, 253, 0.20);
 }
 
-/* Quiet utility metadata row (clean sans, no monospace outside code) */
+/* Quiet utility metadata row */
 .iss-meta-row {
   display: flex;
   flex-wrap: wrap;
@@ -320,10 +248,9 @@ nav.sidebar a[aria-current='page'] {
   gap: 0.35rem;
   padding: 0.28rem 0.68rem;
   border-radius: 999px;
-  font-family: var(--sl-font);
   font-size: 0.76rem;
   font-weight: 500;
-  color: var(--iss-ink-2);
+  color: var(--sl-color-gray-2);
   background: var(--iss-surface);
   border: 1px solid var(--iss-line);
   text-decoration: none;
@@ -335,9 +262,9 @@ nav.sidebar a[aria-current='page'] {
 }
 
 .iss-pill-accent {
-  color: var(--iss-accent-ink);
-  background: var(--iss-accent-soft);
-  border-color: var(--iss-accent-line);
+  color: var(--sl-color-text-accent);
+  background: rgba(124, 58, 237, 0.12);
+  border-color: rgba(196, 181, 253, 0.22);
 }
 
 /* Mobile overflow safety */

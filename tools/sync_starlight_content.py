@@ -132,7 +132,7 @@ INTERACTIVE_FRAMES: dict[str, list[dict[str, str]]] = {
         {"label": "shadow-sm", "src": "shadow-sm.webp", "twClass": "shadow-sm", "typedCall": ".shadow_sm()"},
         {"label": "shadow-lg", "src": "shadow-lg.webp", "twClass": "shadow-lg", "typedCall": ".shadow_lg()"},
         {"label": "shadow-2xl", "src": "shadow-2xl.webp", "twClass": "shadow-2xl", "typedCall": ".shadow_2xl()"},
-        {"label": "shadow-orange", "src": "shadow-orange.webp", "twClass": "shadow-xl shadow-orange-600/50", "typedCall": ".shadow_xl().shadow_color(...)"},
+        {"label": "shadow-violet", "src": "shadow-violet.webp", "twClass": "shadow-xl shadow-violet-600/50", "typedCall": ".shadow_xl().shadow_color(...)"},
     ],
     "backdrop-filter-blur": [
         {"label": "none", "src": "backdrop-blur-none.webp", "twClass": "backdrop-blur-none", "typedCall": ".backdrop_blur_none()"},
@@ -171,10 +171,10 @@ INTERACTIVE_FRAMES: dict[str, list[dict[str, str]]] = {
         {"label": "font-bold", "src": "font-bold.webp", "twClass": "font-bold", "typedCall": ".font_bold()"},
     ],
     "background-image": [
-        {"label": "linear-to-r", "src": "bg-grad-r.webp", "twClass": "bg-linear-to-r from-orange-600 to-amber-300", "typedCall": ".bg_linear_to_r(...)"},
-        {"label": "linear-to-br", "src": "bg-grad-br.webp", "twClass": "bg-linear-to-br from-sky-600 to-amber-300", "typedCall": ".bg_linear_to_br(...)"},
-        {"label": "radial", "src": "bg-grad-radial.webp", "twClass": "bg-radial from-orange-400 to-[#141416]", "typedCall": ".bg_radial()"},
-        {"label": "conic", "src": "bg-grad-conic.webp", "twClass": "bg-conic from-orange-600 via-amber-300", "typedCall": ".bg_conic()"},
+        {"label": "linear-to-r", "src": "bg-grad-r.webp", "twClass": "bg-linear-to-r from-violet-600 to-fuchsia-200", "typedCall": ".bg_linear_to_r(...)"},
+        {"label": "linear-to-br", "src": "bg-grad-br.webp", "twClass": "bg-linear-to-br from-indigo-600 to-pink-300", "typedCall": ".bg_linear_to_br(...)"},
+        {"label": "radial", "src": "bg-grad-radial.webp", "twClass": "bg-radial from-fuchsia-300 to-[#161124]", "typedCall": ".bg_radial()"},
+        {"label": "conic", "src": "bg-grad-conic.webp", "twClass": "bg-conic from-violet-600 via-fuchsia-300", "typedCall": ".bg_conic()"},
     ],
     "border-style": [
         {"label": "solid", "src": "border-solid.webp", "twClass": "border-solid", "typedCall": ".border_solid()"},
@@ -276,39 +276,14 @@ def write_astro_config(utilities_by_section: dict[str, list[dict]]) -> None:
     ]
 
     sidebar_json = json.dumps(sidebar, indent=2)
-    config_src = f"""import {{ createHash }} from 'node:crypto';
-import {{ readFileSync }} from 'node:fs';
-import {{ fileURLToPath }} from 'node:url';
-import {{ defineConfig }} from 'astro/config';
+    config_src = f"""import {{ defineConfig }} from 'astro/config';
 import starlight from '@astrojs/starlight';
-
-function computeWasmVersion() {{
-  const hash = createHash('sha256');
-  let hashedAny = false;
-  for (const rel of ['./public/wasm/iss_web_preview.js', './public/wasm/iss_web_preview_bg.wasm']) {{
-    try {{
-      const path = fileURLToPath(new URL(rel, import.meta.url));
-      hash.update(readFileSync(path));
-      hashedAny = true;
-    }} catch {{
-      // Fall back to build timestamp if WASM has not been generated yet.
-    }}
-  }}
-  return hashedAny ? hash.digest('hex').slice(0, 10) : Date.now().toString(36);
-}}
-
-const wasmVersion = computeWasmVersion();
 
 export default defineConfig({{
   site: 'https://iss.worldssmalleststudio.com',
   base: '/',
   outDir: '../docs',
   trailingSlash: 'ignore',
-  vite: {{
-    define: {{
-      __ISS_WASM_VERSION__: JSON.stringify(wasmVersion),
-    }},
-  }},
   integrations: [
     starlight({{
       title: 'ISS',
@@ -407,10 +382,8 @@ pagefind: false
 ---
 
 import HeroShowcase from '../../components/HeroShowcase.astro';
-import LandingBands from '../../components/LandingBands.astro';
 
 <HeroShowcase />
-<LandingBands />
 """
     write_text(os.path.join(DOCS_CONTENT_DIR, "index.mdx"), mdx)
 
@@ -439,8 +412,8 @@ Add `iced` and `iss` to your `Cargo.toml`, or run `cargo add iss`.
 
 ```toml
 [dependencies]
-iced = "0.14"
-iss = "0.2"
+iced = "0.13"
+iss = "0.1.0"
 ```
 
 ### Cargo Features
@@ -454,7 +427,7 @@ Default features enable both `wgpu` and `tiny-skia` so gradients, frosted glass 
 | `tiny-skia` | Yes | Software renderer (`default-features = false, features = ["tiny-skia"]`) for CPU-only, headless, or WebAssembly builds |
 
 :::tip[Frosted glass (`backdrop-blur-*`)]
-To render translucent frosted glass over background content, wrap the background and glass panel in an `isolate` container (`stack_tw` or `box_tw`) and give the glass card a translucent fill such as `bg-[#141416]/72 backdrop-blur-xl`.
+To render translucent frosted glass over background content, wrap the background and glass panel in an `isolate` container (`stack_tw` or `box_tw`) and give the glass card a translucent fill such as `bg-[#120f1d]/62 backdrop-blur-xl`.
 :::
 
 ## 2. Style Your First Widget
@@ -485,36 +458,36 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let status = if unlocked {
         row_tw(
             [
-                box_tw(Space::new(), tw!("w-2 h-2 rounded-full bg-orange-400")),
-                text("Keyring unlocked").tw(tw!("text-xs font-medium text-orange-300")),
+                box_tw(Space::new(0, 0), tw!("w-2 h-2 rounded-full bg-fuchsia-300")),
+                text("Keyring unlocked").tw(tw!("text-xs font-medium text-[#f5d0fe]")),
             ],
             tw!("items-center gap-1.5"),
         )
     } else {
-        text("Encrypted keyring locked").tw(tw!("text-xs text-[#a1a1aa]"))
+        text("Encrypted keyring locked").tw(tw!("text-xs text-[#a5a0b8]"))
     };
 
     let action = if unlocked {
-        button(text("Lock").tw(tw!("text-sm font-semibold text-[#f4f4f5]")))
+        button(text("Lock").tw(tw!("text-sm font-semibold text-[#f2f0f7]")))
             .on_press(Message::ToggleLock)
-            .tw(tw!("px-4 py-2 bg-[#232327] hover:bg-[#2c2c31] active:bg-[#1b1b1f] border border-orange-400/35 rounded-xl cursor-pointer"))
+            .tw(tw!("px-4 py-2 bg-[#2a2442] hover:bg-[#362e54] active:bg-[#221d36] border border-violet-400/35 rounded-xl cursor-pointer"))
     } else {
         button(text("Unlock").tw(tw!("text-sm font-semibold text-white")))
             .on_press(Message::ToggleLock)
-            .tw(tw!("px-4 py-2 bg-orange-600 hover:bg-orange-500 active:bg-orange-700 rounded-xl shadow-lg shadow-orange-600/30 cursor-pointer"))
+            .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-xl shadow-lg shadow-violet-600/35 cursor-pointer"))
     };
 
     container(row_tw(
         [
-            col_tw([text("Vault").tw(tw!("text-base font-bold text-[#f4f4f5]")), status], tw!("gap-0.5")),
+            col_tw([text("Vault").tw(tw!("text-base font-bold text-[#f2f0f7]")), status], tw!("gap-0.5")),
             action,
         ],
         tw!("w-full items-center justify-between gap-3.5"),
     ))
     .tw(if unlocked {
-        tw!("w-[412px] p-5 bg-[#151517] border border-orange-500/40 rounded-2xl shadow-2xl")
+        tw!("w-[412px] p-5 bg-[#1a1826] border border-violet-400/40 rounded-2xl shadow-2xl")
     } else {
-        tw!("w-[412px] p-5 bg-[#151517] border border-white/10 rounded-2xl shadow-2xl")
+        tw!("w-[412px] p-5 bg-[#1a1826] border border-white/10 rounded-2xl shadow-2xl")
     })
 }
 ```
@@ -533,9 +506,9 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
     let card = IssStyle::new()
         .w_px(412.0)
         .p(5)
-        .bg(IssColor::hex(0x151517))
+        .bg(IssColor::hex(0x1a1826))
         .border()
-        .border_color(if unlocked { palette::ORANGE_500.alpha(0.4) } else { palette::WHITE.alpha(0.1) })
+        .border_color(if unlocked { palette::VIOLET_400.alpha(0.4) } else { palette::WHITE.alpha(0.1) })
         .rounded_2xl()
         .shadow_2xl();
 
@@ -543,43 +516,43 @@ fn view<'a>(unlocked: bool) -> iced::Element<'a, Message> {
         IssStyle::new()
             .px(4)
             .py(2)
-            .bg(IssColor::hex(0x232327))
-            .hover(|s| s.bg(IssColor::hex(0x2c2c31)))
-            .active(|s| s.bg(IssColor::hex(0x1b1b1f)))
+            .bg(IssColor::hex(0x2a2442))
+            .hover(|s| s.bg(IssColor::hex(0x362e54)))
+            .active(|s| s.bg(IssColor::hex(0x221d36)))
             .border()
-            .border_color(palette::ORANGE_400.alpha(0.35))
+            .border_color(palette::VIOLET_400.alpha(0.35))
             .rounded_xl()
             .cursor_pointer()
     } else {
         IssStyle::new()
             .px(4)
             .py(2)
-            .bg(palette::ORANGE_600)
-            .hover(|s| s.bg(palette::ORANGE_500))
-            .active(|s| s.bg(palette::ORANGE_700))
+            .bg(palette::VIOLET_600)
+            .hover(|s| s.bg(palette::VIOLET_500))
+            .active(|s| s.bg(palette::VIOLET_700))
             .rounded_xl()
             .shadow_lg()
-            .shadow_color(palette::ORANGE_600.alpha(0.3))
+            .shadow_color(palette::VIOLET_600.alpha(0.35))
             .cursor_pointer()
     };
 
     let status = if unlocked {
         row_tw(
             [
-                box_tw(Space::new(), IssStyle::new().w(2).h(2).rounded_full().bg(palette::ORANGE_400)),
-                text("Keyring unlocked").tw(IssStyle::new().text_xs().font_medium().text_color(palette::ORANGE_300)),
+                box_tw(Space::new(0, 0), IssStyle::new().w(2).h(2).rounded_full().bg(palette::FUCHSIA_300)),
+                text("Keyring unlocked").tw(IssStyle::new().text_xs().font_medium().text_color(IssColor::hex(0xf5d0fe))),
             ],
             IssStyle::new().items_center().gap(1.5),
         )
     } else {
-        text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(IssColor::hex(0xa1a1aa)))
+        text("Encrypted keyring locked").tw(IssStyle::new().text_xs().text_color(IssColor::hex(0xa5a0b8)))
     };
 
     container(row_tw(
         [
             col_tw(
                 [
-                    text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(IssColor::hex(0xf4f4f5))),
+                    text("Vault").tw(IssStyle::new().text_base().font_bold().text_color(IssColor::hex(0xf2f0f7))),
                     status,
                 ],
                 IssStyle::new().gap(0.5),
@@ -683,13 +656,13 @@ use iss::{tw, IssNodeState, TwExt};
 let input = text_input("Email", &state.email)
     .on_input(Message::EmailChanged)
     .tw_state(
-        tw!("px-3 py-2 bg-zinc-900 border border-zinc-700 focus:border-orange-400 invalid:border-rose-500 rounded-lg"),
+        tw!("px-3 py-2 bg-zinc-900 border border-zinc-700 focus:border-violet-400 invalid:border-rose-500 rounded-lg"),
         if state.email_valid { IssNodeState::EMPTY } else { IssNodeState::INVALID },
     );
 
 let save_btn = button(text("Save").tw(tw!("text-sm font-medium text-white")))
     .on_press(Message::Save)
-    .tw(tw!("px-4 py-2 bg-orange-600 hover:bg-orange-500 active:bg-orange-700 rounded-lg cursor-pointer"));
+    .tw(tw!("px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-lg cursor-pointer"));
 ```
   </TabItem>
   <TabItem label="iss::typed">
@@ -703,16 +676,16 @@ let input_style = IssStyle::new()
     .bg(palette::ZINC_900)
     .border()
     .border_color(palette::ZINC_700)
-    .focus(|s| s.border_color(palette::ORANGE_400))
+    .focus(|s| s.border_color(palette::VIOLET_400))
     .invalid(|s| s.border_color(palette::ROSE_500))
     .rounded_lg();
 
 let save_style = IssStyle::new()
     .px(4)
     .py(2)
-    .bg(palette::ORANGE_600)
-    .hover(|s| s.bg(palette::ORANGE_500))
-    .active(|s| s.bg(palette::ORANGE_700))
+    .bg(palette::VIOLET_600)
+    .hover(|s| s.bg(palette::VIOLET_500))
+    .active(|s| s.bg(palette::VIOLET_700))
     .rounded_lg()
     .cursor_pointer();
 
@@ -743,7 +716,7 @@ let toolbar = row_tw(
         text("Releases").tw(tw!("text-base font-semibold text-white")),
         button(text("New").tw(tw!("text-xs font-semibold text-white")))
             .on_press(Message::NewRelease)
-            .tw(tw!("px-3 py-1.5 bg-orange-600 hover:bg-orange-500 rounded-lg cursor-pointer")),
+            .tw(tw!("px-3 py-1.5 bg-violet-600 hover:bg-violet-500 rounded-lg cursor-pointer")),
     ],
     tw!("w-full items-center justify-between gap-4"),
 );
@@ -751,8 +724,8 @@ let toolbar = row_tw(
 // Wrapping tag bar
 let tags = flex_tw(
     [
-        container(text("v0.2.1").tw(tw!("text-xs text-orange-200"))).tw(tw!("px-2.5 py-1 bg-orange-500/20 rounded-full")),
-        container(text("iced 0.14").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
+        container(text("v0.1.0").tw(tw!("text-xs text-violet-200"))).tw(tw!("px-2.5 py-1 bg-violet-500/20 rounded-full")),
+        container(text("iced 0.13").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
         container(text("tailwind v4").tw(tw!("text-xs text-zinc-200"))).tw(tw!("px-2.5 py-1 bg-zinc-800 rounded-full")),
     ],
     tw!("flex-row flex-wrap gap-2"),
@@ -778,16 +751,16 @@ let toolbar = row_tw(
         text("Releases").tw(IssStyle::new().text_base().font_semibold().text_color(palette::WHITE)),
         button(text("New").tw(IssStyle::new().text_xs().font_semibold().text_color(palette::WHITE)))
             .on_press(Message::NewRelease)
-            .tw(IssStyle::new().px(3).py(1.5).bg(palette::ORANGE_600).hover(|s| s.bg(palette::ORANGE_500)).rounded_lg().cursor_pointer()),
+            .tw(IssStyle::new().px(3).py(1.5).bg(palette::VIOLET_600).hover(|s| s.bg(palette::VIOLET_500)).rounded_lg().cursor_pointer()),
     ],
     IssStyle::new().w_full().items_center().justify_between().gap(4),
 );
 
 let tags = flex_tw(
     [
-        container(text("v0.2.1").tw(IssStyle::new().text_xs().text_color(palette::ORANGE_200)))
-            .tw(IssStyle::new().px(2.5).py(1).bg(palette::ORANGE_500.alpha(0.2)).rounded_full()),
-        container(text("iced 0.14").tw(IssStyle::new().text_xs().text_color(palette::ZINC_200)))
+        container(text("v0.1.0").tw(IssStyle::new().text_xs().text_color(palette::VIOLET_200)))
+            .tw(IssStyle::new().px(2.5).py(1).bg(palette::VIOLET_500.alpha(0.2)).rounded_full()),
+        container(text("iced 0.13").tw(IssStyle::new().text_xs().text_color(palette::ZINC_200)))
             .tw(IssStyle::new().px(2.5).py(1).bg(palette::ZINC_800).rounded_full()),
     ],
     IssStyle::new().flex_row().flex_wrap().gap(2),
@@ -831,7 +804,7 @@ const CARD: TwStyle = tw!("p-5 bg-zinc-900 border border-zinc-800 rounded-2xl sh
 const HEADING: TwStyle = tw!("text-base font-semibold text-white");
 const MUTED: TwStyle = tw!("text-xs text-zinc-400");
 const BTN_PRIMARY: TwStyle = tw!(
-    "px-4 py-2 bg-orange-600 hover:bg-orange-500 active:bg-orange-700 rounded-lg cursor-pointer"
+    "px-4 py-2 bg-violet-600 hover:bg-violet-500 active:bg-violet-700 rounded-lg cursor-pointer"
 );
 
 fn panel<'a>(on_save: Message) -> iced::Element<'a, Message> {
@@ -860,7 +833,7 @@ use iced::widget::{button, text};
 use iss::{row_tw, tw, TwExt, TwStyle};
 
 const BTN_BASE: TwStyle = tw!("px-4 py-2 rounded-lg border border-transparent cursor-pointer");
-const BTN_PRIMARY: TwStyle = tw!("bg-orange-600 hover:bg-orange-500 active:bg-orange-700");
+const BTN_PRIMARY: TwStyle = tw!("bg-violet-600 hover:bg-violet-500 active:bg-violet-700");
 const BTN_DANGER: TwStyle = tw!("bg-rose-600 hover:bg-rose-500 active:bg-rose-700");
 const BTN_GHOST: TwStyle = tw!("bg-transparent border-zinc-700 hover:bg-zinc-800");
 
@@ -959,7 +932,7 @@ use iced::Element;
 use iss::{tw, TwExt, TwStyle};
 
 const BTN_BASE: TwStyle = tw!(
-    "px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-500 active:bg-orange-700 cursor-pointer"
+    "px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 active:bg-violet-700 cursor-pointer"
 );
 
 pub fn primary_button<'a, M: Clone + 'a>(label: &'a str, on_press: M) -> Element<'a, M> {
@@ -995,7 +968,7 @@ Use `[...]` anywhere you need an exact pixel size, percentage, color, grid track
 | --- | --- | --- |
 | Exact sizing & padding | `w-[324px]`, `h-[52px]`, `p-[18px]`, `gap-[14px]` | Exact pixel (or `rem` / `%`) dimensions |
 | Custom corner radius | `rounded-[18px]`, `rounded-t-[20px]` | Exact corner radii outside the named scale |
-| Hex & RGB colors | `bg-[#141416]`, `text-[rgb(249,115,22)]` | Exact color values with optional `/alpha` |
+| Hex & RGB colors | `bg-[#120f1d]`, `text-[rgb(245,208,254)]` | Exact color values with optional `/alpha` |
 | Grid track lists | `grid-cols-[240px_1fr]`, `grid-rows-[auto_1fr_48px]` | Fixed sidebars + fluid columns or rows |
 | Custom shadows | `shadow-[0_12px_32px_rgba(0,0,0,0.45)]` | Arbitrary offset, blur, spread, and color |
 | Type hints | `bg-[length:200px_100px]`, `bg-[position:20%_40%]` | Disambiguates size/position from colors |
@@ -1007,7 +980,7 @@ use iss::{grid_tw, tw, TwExt};
 let layout = grid_tw(
     [
         container(text("Navigation").tw(tw!("text-sm text-zinc-300")))
-            .tw(tw!("p-[18px] rounded-[18px] bg-[#141416]/72 shadow-[0_12px_32px_rgba(0,0,0,0.45)]")),
+            .tw(tw!("p-[18px] rounded-[18px] bg-[#120f1d]/62 shadow-[0_12px_32px_rgba(0,0,0,0.45)]")),
         container(text("Workspace").tw(tw!("text-sm text-white")))
             .tw(tw!("w-[324px] p-[18px] rounded-[18px] bg-zinc-900 border border-white/10")),
     ],
@@ -1017,7 +990,7 @@ let layout = grid_tw(
 
 ## 2. Opacity Modifiers, Negatives, and `!important`
 
-- **Opacity modifiers:** Append `/60` (percentage) or `/[0.42]` (arbitrary alpha) to any palette color, arbitrary hex color, or theme variable: `bg-orange-500/60`, `bg-[#141416]/[0.42]`, `border-white/15`.
+- **Opacity modifiers:** Append `/60` (percentage) or `/[0.42]` (arbitrary alpha) to any palette color, arbitrary hex color, or theme variable: `bg-violet-500/60`, `bg-[#120f1d]/[0.42]`, `border-white/15`.
 - **Negative values:** Prefix margin, inset, translate, rotate, skew, or z-index utilities with `-`: `-mt-2`, `-mx-4`, `-translate-x-1/2`, `-rotate-3`, `-z-10`.
 - **Important overrides:** Both Tailwind v4 trailing `!` (`p-4!`, `hover:bg-rose-500!`) and v3 leading `!` (`!p-4`) override later non-important classes in the cascade or `.mix()` chain.
 
@@ -1075,7 +1048,7 @@ let custom_btn = button(text("Submit").tw(tw!("text-sm font-semibold text-white"
     .width(Length::FillPortion(2))
     .padding([10, 18])
     .on_press(Message::Submit)
-    .tw(tw!("bg-orange-600 hover:bg-orange-500 rounded-xl cursor-pointer"));
+    .tw(tw!("bg-violet-600 hover:bg-violet-500 rounded-xl cursor-pointer"));
 
 // Or use a raw Iced container::Style closure for one-off custom painting
 // and place it right inside an ISS row_tw / col_tw / grid_tw layout:
@@ -1109,7 +1082,7 @@ use iced::widget::container;
 use iss::{tw, TwExt};
 
 let card = container(body).tw(tw!(
-    "w-full p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg dark:bg-zinc-950 hover:border-orange-500"
+    "w-full p-5 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-lg dark:bg-zinc-950 hover:border-violet-500"
 ));
 ```
   </TabItem>
@@ -1128,7 +1101,7 @@ let card = container(body).tw(
         .rounded_2xl()
         .shadow_lg()
         .dark(|s| s.bg(palette::ZINC_950))
-        .hover(|s| s.border_color(palette::ORANGE_500)),
+        .hover(|s| s.border_color(palette::VIOLET_500)),
 );
 ```
   </TabItem>
@@ -1145,8 +1118,8 @@ let pill = text("Active").tw(
         .py(1)
         .text_xs()
         .font_semibold()
-        .text_color(hex(0xFDBA74))
-        .bg(hex(0xEA580C).alpha(0.24))
+        .text_color(hex(0xF5D0FE))
+        .bg(hex(0x7C3AED).alpha(0.24))
         .rounded_full(),
 );
 ```
@@ -1166,10 +1139,10 @@ use iss::typed::*;
 let base = tw!("px-4 py-2 rounded-lg border border-zinc-700 cursor-pointer");
 
 let interactive = IssStyle::new()
-    .bg(palette::ORANGE_600)
-    .hover(|s| s.bg(palette::ORANGE_500))
-    .focus(|s| s.border_color(palette::ORANGE_300))
-    .active(|s| s.bg(palette::ORANGE_700))
+    .bg(palette::VIOLET_600)
+    .hover(|s| s.bg(palette::VIOLET_500))
+    .focus(|s| s.border_color(palette::VIOLET_300))
+    .active(|s| s.bg(palette::VIOLET_700))
     .dark(|s| s.border_color(palette::ZINC_600));
 
 let save_btn = button(text("Save").tw(tw!("text-sm font-semibold text-white")))
@@ -1203,7 +1176,7 @@ Variant prefix typos and invalid shades produce targeted hints as well:
 
 ```text
 error: tw! error: unknown Tailwind class 'hovr:bg-zinc-800' (did you mean 'hover:bg-zinc-800'?)
-error: tw! error: unknown Tailwind class 'bg-orange-550' (hint: valid Tailwind color shades are 50, 100..900, 950)
+error: tw! error: unknown Tailwind class 'bg-violet-550' (hint: valid Tailwind color shades are 50, 100..900, 950)
 ```
 
 Note that `tw!()` expects a **single string literal** (`tw!("p-4 bg-zinc-900")`). If you want to split a long style across variables or compose conditional classes, use [`.mix()`](/guides/reusable-styles/).
@@ -1214,7 +1187,7 @@ ISS targets **Tailwind CSS v4**. Several v3 utility names were renamed or replac
 
 | Tailwind v3 | Tailwind v4 (Use in ISS) | What ISS Does |
 | --- | --- | --- |
-| `bg-opacity-50` / `text-opacity-75` | `bg-orange-500/50` / `text-white/75` | Compile error with `/alpha` migration hint |
+| `bg-opacity-50` / `text-opacity-75` | `bg-violet-500/50` / `text-white/75` | Compile error with `/alpha` migration hint |
 | `flex-shrink-0` / `flex-shrink` | `shrink-0` / `shrink` | Compile error suggesting `shrink-0` / `shrink` |
 | `flex-grow-0` / `flex-grow` | `grow-0` / `grow` | Compile error suggesting `grow-0` / `grow` |
 | `overflow-ellipsis` | `text-ellipsis` | Compile error suggesting `text-ellipsis` |
@@ -1247,8 +1220,8 @@ let card = container(col_tw(
 
 Check two things:
 
-1. **Cargo features:** Keep the default `tiny-skia` feature enabled in `Cargo.toml` (`iss = "0.2"`). If you set `default-features = false, features = ["wgpu"]`, software blur/mask effects fall back gracefully to solid fills.
-2. **Translucent background + `isolate`:** `backdrop-blur-xl` blurs content *behind* the card. Make sure the parent stage has `isolate` (e.g. `stack_tw(..., tw!("isolate ..."))`) and the glass card uses a translucent background like `bg-[#141416]/72` instead of an opaque `bg-zinc-900`.
+1. **Cargo features:** Keep the default `tiny-skia` feature enabled in `Cargo.toml` (`iss = "0.1.0"`). If you set `default-features = false, features = ["wgpu"]`, software blur/mask effects fall back gracefully to solid fills.
+2. **Translucent background + `isolate`:** `backdrop-blur-xl` blurs content *behind* the card. Make sure the parent stage has `isolate` (e.g. `stack_tw(..., tw!("isolate ..."))`) and the glass card uses a translucent background like `bg-[#120f1d]/65` instead of an opaque `bg-zinc-900`.
 
 ### `dark:*` or `(--token)` classes do not update at runtime
 
@@ -1306,7 +1279,7 @@ let card = IssStyle::new()
 | Arbitrary lengths | `w-[280px]`, `p-[1.25rem]`, `top-[12%]` | Exact pixel, rem (16px base), or percentage value |
 | CSS `calc()` | `w-[calc(100px+2rem)]`, `w-[calc(50%+25%)]`, `p-[calc(1rem+4px)]` | Folded at compile time for matching length or angle units |
 | Arbitrary colors | `bg-[#0f172a]`, `text-[rgb(56,189,248)]` | Exact hex or RGB color parsed at compile time |
-| Opacity modifier | `bg-orange-500/20`, `border-white/15`, `text-[#fdba74]/80` | Scales the color alpha channel |
+| Opacity modifier | `bg-violet-500/20`, `border-white/15`, `text-[#c4b5fd]/80` | Scales the color alpha channel |
 | Type disambiguation | `bg-[length:200px_100px]`, `bg-[position:20%_40%]` | Tailwind v4 hint syntax for ambiguous property types |
 | Important modifier | `p-6!`, `bg-rose-500!`, `hover:text-white!` | Trailing `!` (or leading `!`) overrides base cascade rules |
 
@@ -1368,7 +1341,7 @@ use iss::{col_tw, tw, TwExt};
 let card = col_tw(
     [
         text("Project Alpha").tw(tw!(
-            "text-sm font-semibold text-zinc-100 group-hover/card:text-orange-300"
+            "text-sm font-semibold text-zinc-100 group-hover/card:text-violet-300"
         )),
         text("Hover the card to highlight this label").tw(tw!(
             "text-xs text-zinc-400 group-hover/card:text-zinc-200"
@@ -1387,7 +1360,7 @@ let title_style = IssStyle::new()
     .text_sm()
     .font_semibold()
     .text_color(palette::ZINC_100)
-    .group_hover_named("card", |s| s.text_color(palette::ORANGE_300));
+    .group_hover_named("card", |s| s.text_color(palette::VIOLET_300));
 
 let card_style = IssStyle::new()
     .group_named("card")
@@ -1414,7 +1387,7 @@ use iss::{tw, TwExt};
 
 let callout = container(text("Verified build").tw(tw!("text-sm text-zinc-100")))
     .tw(tw!(
-        "relative pl-4 py-2 pr-3 bg-zinc-900 rounded-lg overflow-hidden before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-orange-500"
+        "relative pl-4 py-2 pr-3 bg-zinc-900 rounded-lg overflow-hidden before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-violet-500"
     ));
 ```
 
@@ -1478,8 +1451,8 @@ let panel = col_tw(
     [flex_tw(
         [
             text("Workspace").tw(tw!("text-sm @sm/panel:text-lg font-semibold text-white")),
-            container(text("Online").tw(tw!("text-xs text-orange-300")))
-                .tw(tw!("px-2 py-0.5 rounded-md bg-orange-500/15")),
+            container(text("Online").tw(tw!("text-xs text-emerald-300")))
+                .tw(tw!("px-2 py-0.5 rounded-md bg-emerald-500/15")),
         ],
         tw!("w-full flex-col @sm/panel:flex-row items-start @sm/panel:items-center justify-between gap-2"),
     )],
@@ -1637,8 +1610,8 @@ Define live design tokens with `IssTheme` or Tailwind CSS v4 `@theme` syntax via
   poster="concepts-theme-vars.webp"
   width={520}
   height={168}
-  alt="Live Rust Iced card mutating IssTheme @theme variables via Vermilion, Sky, and Amber swatches"
-  caption="Click Vermilion, Sky, or Amber to mutate live IssTheme @theme tokens at runtime"
+  alt="Live Rust Iced card mutating IssTheme @theme variables via Violet, Rose, and Emerald swatches"
+  caption="Click Violet, Rose, or Emerald to mutate live IssTheme @theme tokens at runtime"
 />
 
 ## Supported `@theme` Namespaces
@@ -1654,20 +1627,20 @@ use std::sync::Arc;
 use iced::widget::{button, text};
 use iss::{col_tw, theme, theme_provider, tw, TwExt};
 
-let carbon = Arc::new(theme!(
+let royal = Arc::new(theme!(
     r#"@theme {
-        --color-surface: #151517;
-        --color-brand: #ea580c;
-        --color-highlight: #fdba74;
+        --color-surface: #1b1729;
+        --color-brand: #7c3aed;
+        --color-orchid: #f5d0fe;
         --radius-card: 16px;
     }"#
 ));
 
 let view = theme_provider(
-    carbon,
+    royal,
     col_tw(
         [
-            text("Themed Card").tw(tw!("text-sm font-bold text-(--color-highlight)")),
+            text("Themed Card").tw(tw!("text-sm font-bold text-(--color-orchid)")),
             button(text("Action").tw(tw!("text-xs font-semibold text-white")))
                 .on_press(Message::Action)
                 .tw(tw!("px-3 py-1.5 rounded-lg bg-(--color-brand) hover:bg-(--color-brand)/85")),
@@ -1683,11 +1656,11 @@ use std::sync::Arc;
 use iced::widget::{button, text};
 use iss::typed::*;
 
-let carbon = Arc::new(
+let royal = Arc::new(
     IssTheme::new()
-        .color("surface", IssColor::hex(0x151517))
-        .color("brand", palette::ORANGE_600)
-        .color("highlight", palette::ORANGE_300)
+        .color("surface", IssColor::hex(0x1b1729))
+        .color("brand", palette::VIOLET_600)
+        .color("orchid", palette::FUCHSIA_200)
         .radius("card", 16.0),
 );
 
@@ -1705,10 +1678,10 @@ let btn_style = IssStyle::new()
     .hover(|s| s.bg_var_alpha("--color-brand", 0.85));
 
 let view = theme_provider(
-    carbon,
+    royal,
     col_tw(
         [
-            text("Themed Card").tw(IssStyle::new().text_sm().font_bold().text_color_var("--color-highlight")),
+            text("Themed Card").tw(IssStyle::new().text_sm().font_bold().text_color_var("--color-orchid")),
             button(text("Action").tw(IssStyle::new().text_xs().font_semibold().text_color(palette::WHITE)))
                 .on_press(Message::Action)
                 .tw(btn_style),
@@ -1726,7 +1699,7 @@ let view = theme_provider(
 | --- | --- | --- |
 | Shorthand `(--var)` | `bg-(--color-surface)`, `p-(--spacing-card)`, `rounded-(--radius-card)` | Resolves token live from nearest `theme_provider` |
 | Alpha modifier `(--var)/alpha` | `bg-(--color-brand)/20`, `hover:bg-(--color-brand)/85` | Applies opacity dynamically to resolved token color |
-| Fallback `[var(--a, fallback)]` | `bg-[var(--color-accent,#ea580c)]`, `p-[var(--pad,12px)]` | Uses fallback value when the custom property is absent |
+| Fallback `[var(--a, fallback)]` | `bg-[var(--color-accent,#7c3aed)]`, `p-[var(--pad,12px)]` | Uses fallback value when the custom property is absent |
 | Nested `var()` fallbacks | `text-[var(--fg-brand,var(--fg-default,#f8fafc))]` | Walks balanced nested fallbacks deterministically |
 | Typed builder methods | `.bg_var("--color-surface")`, `.bg_var_alpha("--color-brand", 0.2)` | Live theme variable binding on `IssStyle` |
 """
@@ -1868,50 +1841,45 @@ import {{ Tabs, TabItem }} from '@astrojs/starlight/components';
 
 
 def generate_og_card() -> None:
-    """Render a crisp 1200x630 Matte Carbon + Vermilion OG card (<= 80 KB) featuring real ISS art."""
+    """Render a crisp 1200x630 Royal Orchid Dusk OG card (<= 80 KB) featuring real ISS art."""
     from PIL import Image, ImageDraw, ImageFont
 
     out_path = os.path.join(WEBSITE_DIR, "public", "assets", "og-card.png")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
     W, H = 1200, 630
-    img = Image.new("RGBA", (W, H), (14, 14, 16, 255))
+    img = Image.new("RGBA", (W, H), (14, 13, 19, 255))
+
+    # Soft Royal Orchid twilight radial glows (drawn on low-res and smoothly upscaled)
+    glow = Image.new("RGBA", (240, 126), (14, 13, 19, 255))
+    gpx = glow.load()
+    for y in range(126):
+        ny = y / 126.0
+        for x in range(240):
+            nx = x / 240.0
+            # Top-center violet aurora
+            d1 = ((nx - 0.50) / 0.55) ** 2 + ((ny + 0.08) / 0.58) ** 2
+            a1 = max(0.0, 1.0 - d1) ** 2 * 0.42
+            # Right orchid rose glow
+            d2 = ((nx - 0.85) / 0.45) ** 2 + ((ny - 0.35) / 0.50) ** 2
+            a2 = max(0.0, 1.0 - d2) ** 2 * 0.24
+            r = min(255, int(14 + 124 * a1 + 245 * a2))
+            g = min(255, int(13 + 58 * a1 + 208 * a2))
+            b = min(255, int(19 + 237 * a1 + 254 * a2))
+            gpx[x, y] = (r, g, b, 255)
+    img = glow.resize((W, H), Image.Resampling.BICUBIC)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # Crisp matte carbon framed panel (zero purple glow blobs, zero bright white wireframes)
-    draw.rounded_rectangle(
-        [28, 28, W - 29, H - 29],
-        radius=24,
-        fill=(21, 21, 23, 255),
-        outline=(42, 42, 46, 255),
-        width=1,
-    )
+    # Subtle smoked outer glass frame (no bright white 1px wireframe!)
+    draw.rounded_rectangle([28, 28, W - 29, H - 29], radius=24, fill=(22, 20, 31, 130), outline=(56, 50, 76, 255), width=1)
 
-    # Subtle architectural vermilion top accent line
-    draw.rounded_rectangle([74, 52, 134, 56], radius=2, fill=(249, 115, 22, 255))
-
-    # Matte Carbon + White + Vermilion Offset Planes logo mark at top-left
-    ix, iy, isz = 74, 78, 52
+    # Royal Orchid (Variant B) SVG icon geometry at top-left
+    ix, iy, isz = 74, 74, 52
     s = isz / 512.0
-    draw.rounded_rectangle(
-        [ix, iy, ix + isz, iy + isz],
-        radius=12,
-        fill=(23, 22, 20, 255),
-        outline=(52, 50, 46, 255),
-        width=2,
-    )
-    draw.polygon(
-        [(ix + 154 * s, iy + 116 * s), (ix + 400 * s, iy + 116 * s), (ix + 346 * s, iy + 236 * s), (ix + 100 * s, iy + 236 * s)],
-        fill=(255, 255, 255, 255),
-    )
-    draw.polygon(
-        [(ix + 166 * s, iy + 276 * s), (ix + 412 * s, iy + 276 * s), (ix + 358 * s, iy + 396 * s), (ix + 112 * s, iy + 396 * s)],
-        fill=(249, 115, 22, 255),
-    )
-    draw.polygon(
-        [(ix + 222 * s, iy + 236 * s), (ix + 290 * s, iy + 236 * s), (ix + 274 * s, iy + 276 * s), (ix + 206 * s, iy + 276 * s)],
-        fill=(255, 255, 255, 255),
-    )
+    draw.rounded_rectangle([ix, iy, ix + isz, iy + isz], radius=12, fill=(124, 58, 237, 255))
+    draw.polygon([(ix + 154*s, iy + 116*s), (ix + 400*s, iy + 116*s), (ix + 346*s, iy + 236*s), (ix + 100*s, iy + 236*s)], fill=(255, 255, 255, 255))
+    draw.polygon([(ix + 166*s, iy + 276*s), (ix + 412*s, iy + 276*s), (ix + 358*s, iy + 396*s), (ix + 112*s, iy + 396*s)], fill=(245, 208, 254, 255))
+    draw.polygon([(ix + 222*s, iy + 236*s), (ix + 290*s, iy + 236*s), (ix + 274*s, iy + 276*s), (ix + 206*s, iy + 276*s)], fill=(255, 255, 255, 255))
 
     font_dir = os.path.join(REPO_ROOT, "crates", "iss-parity", "assets", "fonts")
     f_brand = ImageFont.truetype(os.path.join(font_dir, "Inter-Bold.otf"), 32)
@@ -1919,18 +1887,17 @@ def generate_og_card() -> None:
     f_sub = ImageFont.truetype(os.path.join(font_dir, "Inter-Regular.otf"), 25)
     f_mono = ImageFont.truetype(os.path.join(font_dir, "LiberationMono-Regular.ttf"), 20)
 
-    draw.text((ix + 68, iy + 8), "ISS", font=f_brand, fill=(244, 244, 245, 255))
-    draw.text((74, 186), "Tailwind for", font=f_h1, fill=(244, 244, 245, 255))
-    draw.text((74, 260), "Rust Iced.", font=f_h1, fill=(249, 115, 22, 255))
-    draw.text((74, 360), "Compile-time classes and typed builders.", font=f_sub, fill=(161, 161, 170, 255))
-    draw.text((74, 396), "Zero runtime parsing.", font=f_sub, fill=(161, 161, 170, 255))
+    draw.text((ix + 68, iy + 8), "ISS", font=f_brand, fill=(242, 240, 247, 255))
+    draw.text((74, 186), "Tailwind for", font=f_h1, fill=(242, 240, 247, 255))
+    draw.text((74, 260), "Rust Iced.", font=f_h1, fill=(224, 194, 254, 255))
+    draw.text((74, 360), "Compile-time classes and typed builders.", font=f_sub, fill=(168, 162, 188, 255))
+    draw.text((74, 396), "Zero runtime parsing.", font=f_sub, fill=(168, 162, 188, 255))
 
-    # Clean matte carbon cargo pill with vermilion prompt
-    draw.rounded_rectangle([74, 470, 326, 524], radius=12, fill=(11, 11, 13, 255), outline=(42, 42, 46, 255), width=1)
-    draw.text((96, 486), "$", font=f_mono, fill=(249, 115, 22, 255))
-    draw.text((118, 486), "cargo add iss", font=f_mono, fill=(244, 244, 245, 255))
+    # Clean cargo pill
+    draw.rounded_rectangle([74, 470, 320, 524], radius=12, fill=(11, 10, 16, 235), outline=(58, 52, 80, 255), width=1)
+    draw.text((96, 486), "$ cargo add iss", font=f_mono, fill=(218, 213, 234, 255))
 
-    # Composite the REAL iced_tiny_skia Now Playing render on the right side
+    # Composite the REAL iced_tiny_skia Now Playing render on the right side!
     hero_webp = os.path.join(WEBSITE_DIR, "public", "renders", "hero-now-playing.webp")
     if os.path.exists(hero_webp):
         with Image.open(hero_webp) as raw_hero:
@@ -1938,7 +1905,7 @@ def generate_og_card() -> None:
             mask = Image.new("L", card.size, 0)
             ImageDraw.Draw(mask).rounded_rectangle([0, 0, card.width - 1, card.height - 1], radius=18, fill=255)
             px, py = 612, 148
-            draw.rounded_rectangle([px - 6, py - 6, px + card.width + 6, py + card.height + 6], radius=22, fill=(28, 28, 31, 255), outline=(48, 48, 54, 255), width=1)
+            draw.rounded_rectangle([px - 6, py - 6, px + card.width + 6, py + card.height + 6], radius=22, fill=(36, 31, 52, 200), outline=(86, 70, 128, 255), width=1)
             img.paste(card, (px, py), mask)
 
     # Save quantized compact PNG <= 80 KB
@@ -1953,7 +1920,7 @@ def generate_og_card() -> None:
 
 
 def generate_favicon_ico() -> None:
-    """Render a crisp multi-size (16/32/48) Matte Carbon + Vermilion favicon.ico matching favicon.svg."""
+    """Render a crisp multi-size (16/32/48) Royal Orchid favicon.ico matching favicon.svg."""
     from PIL import Image, ImageDraw
 
     out_path = os.path.join(WEBSITE_DIR, "public", "favicon.ico")
@@ -1963,9 +1930,9 @@ def generate_favicon_ico() -> None:
     sz = 512
     img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
-    draw.rounded_rectangle([24, 24, 488, 488], radius=144, fill=(23, 22, 20, 255), outline=(52, 50, 46, 255), width=14)
+    draw.rounded_rectangle([24, 24, 488, 488], radius=144, fill=(124, 58, 237, 255))
     draw.polygon([(154, 116), (400, 116), (346, 236), (100, 236)], fill=(255, 255, 255, 255))
-    draw.polygon([(166, 276), (412, 276), (358, 396), (112, 396)], fill=(249, 115, 22, 255))
+    draw.polygon([(166, 276), (412, 276), (358, 396), (112, 396)], fill=(245, 208, 254, 255))
     draw.polygon([(222, 236), (290, 236), (274, 276), (206, 276)], fill=(255, 255, 255, 255))
 
     img.save(out_path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])

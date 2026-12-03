@@ -469,13 +469,14 @@ pub const fn compute_features_all(
         bits |= FeatureFlags::HAS_VISIBILITY_OR_HIDDEN.0;
     }
 
-    if let Some(t) = typo
-        && (t.list_style_type.is_some()
+    if let Some(t) = typo {
+        if t.list_style_type.is_some()
             || t.list_style_position.is_some()
-            || t.list_style_image.is_some())
+            || t.list_style_image.is_some()
         {
             bits |= FeatureFlags::HAS_LIST_STYLE.0;
         }
+    }
 
     let cold_breaks = match cold {
         Some(c) => {
@@ -583,15 +584,17 @@ pub const fn compute_features_all(
         bits |= FeatureFlags::HAS_EXTENDED_TYPOGRAPHY.0;
     }
 
-    if let Some(b) = bg
-        && b.needs_bg_effects() {
+    if let Some(b) = bg {
+        if b.needs_bg_effects() {
             bits |= FeatureFlags::HAS_BG_EFFECTS.0;
         }
+    }
 
-    if let Some(bo) = border
-        && bo.needs_border_outline() {
+    if let Some(bo) = border {
+        if bo.needs_border_outline() {
             bits |= FeatureFlags::HAS_BORDER_OUTLINE.0;
         }
+    }
 
     let hot_effects = (hot.opacity.is_some() && hot.opacity.unwrap_or(1.0) < 0.999)
         || matches!(
@@ -612,15 +615,17 @@ pub const fn compute_features_all(
         bits |= FeatureFlags::HAS_EFFECTS.0;
     }
 
-    if let Some(fi) = filters
-        && fi.needs_container_filters() {
+    if let Some(fi) = filters {
+        if fi.needs_container_filters() {
             bits |= FeatureFlags::HAS_FILTERS.0;
         }
+    }
 
-    if let Some(tr) = transforms
-        && tr.needs_container_transforms() {
+    if let Some(tr) = transforms {
+        if tr.needs_container_transforms() {
             bits |= FeatureFlags::HAS_TRANSFORMS.0;
         }
+    }
 
     if let Some(m) = motion {
         if m.has_active_animation() {
@@ -631,10 +636,11 @@ pub const fn compute_features_all(
         }
     }
 
-    if let Some(ia) = interactivity
-        && ia.needs_container_interactivity() {
+    if let Some(ia) = interactivity {
+        if ia.needs_container_interactivity() {
             bits |= FeatureFlags::HAS_INTERACTIVITY.0;
         }
+    }
 
     let has_logical_hot = matches!(
         hot.flags.text_align(),

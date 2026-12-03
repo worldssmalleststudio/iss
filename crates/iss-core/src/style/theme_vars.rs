@@ -211,8 +211,8 @@ fn resolve_var_token_bytes<'a>(
     // Fast path for the 99% single-theme case (avoids slice reverse iterator).
     if let [single] = themes {
         if let Some(val) = single.get_by_hash_bytes(hash, var_bytes) {
-            if let ThemeValue::Raw(raw_s) = val
-                && let Some((next_var, next_fb)) = split_balanced_var_expr(raw_s) {
+            if let ThemeValue::Raw(raw_s) = val {
+                if let Some((next_var, next_fb)) = split_balanced_var_expr(raw_s) {
                     let next_hash = fnv1a_32(next_var.as_bytes());
                     if let Some(resolved) =
                         resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1)
@@ -222,6 +222,7 @@ fn resolve_var_token_bytes<'a>(
                     // Fall through to caller fallback below.
                     return resolve_inline_fallback(themes, fallback, depth);
                 }
+            }
             return Some(ResolvedToken::Value(val));
         }
         if var_bytes == b"--spacing" {
@@ -232,8 +233,8 @@ fn resolve_var_token_bytes<'a>(
 
     for t in themes.iter().rev() {
         if let Some(val) = t.get_by_hash_bytes(hash, var_bytes) {
-            if let ThemeValue::Raw(raw_s) = val
-                && let Some((next_var, next_fb)) = split_balanced_var_expr(raw_s) {
+            if let ThemeValue::Raw(raw_s) = val {
+                if let Some((next_var, next_fb)) = split_balanced_var_expr(raw_s) {
                     let next_hash = fnv1a_32(next_var.as_bytes());
                     if let Some(resolved) =
                         resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1)
@@ -242,6 +243,7 @@ fn resolve_var_token_bytes<'a>(
                     }
                     break;
                 }
+            }
             return Some(ResolvedToken::Value(val));
         }
         if var_bytes == b"--spacing" {
@@ -261,11 +263,12 @@ fn resolve_inline_fallback<'a>(
         return None;
     }
     let fb = fallback.as_str();
-    if fb.starts_with("var(")
-        && let Some((next_var, next_fb)) = split_balanced_var_expr(fb) {
+    if fb.starts_with("var(") {
+        if let Some((next_var, next_fb)) = split_balanced_var_expr(fb) {
             let next_hash = fnv1a_32(next_var.as_bytes());
             return resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1);
         }
+    }
     Some(ResolvedToken::Literal(fb))
 }
 
@@ -282,8 +285,8 @@ fn resolve_var_token_str<'a>(
     let var_bytes = var_name.as_bytes();
     for t in themes.iter().rev() {
         if let Some(val) = t.get_by_hash_bytes(hash, var_bytes) {
-            if let ThemeValue::Raw(raw_s) = val
-                && let Some((next_var, next_fb)) = split_balanced_var_expr(raw_s) {
+            if let ThemeValue::Raw(raw_s) = val {
+                if let Some((next_var, next_fb)) = split_balanced_var_expr(raw_s) {
                     let next_hash = fnv1a_32(next_var.as_bytes());
                     if let Some(resolved) =
                         resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1)
@@ -292,6 +295,7 @@ fn resolve_var_token_str<'a>(
                     }
                     break;
                 }
+            }
             return Some(ResolvedToken::Value(val));
         }
         if var_bytes == b"--spacing" {
@@ -302,11 +306,12 @@ fn resolve_var_token_str<'a>(
     if fb.is_empty() {
         return None;
     }
-    if fb.starts_with("var(")
-        && let Some((next_var, next_fb)) = split_balanced_var_expr(fb) {
+    if fb.starts_with("var(") {
+        if let Some((next_var, next_fb)) = split_balanced_var_expr(fb) {
             let next_hash = fnv1a_32(next_var.as_bytes());
             return resolve_var_token_str(themes, next_hash, next_var, next_fb, depth + 1);
         }
+    }
     Some(ResolvedToken::Literal(fb))
 }
 
@@ -394,11 +399,12 @@ fn lookup_letter_spacing(themes: &[&IssTheme], binding: &ThemeVarBinding) -> Opt
 
 fn parse_letter_spacing_str(raw: &str, sign: f32) -> Option<LetterSpacing> {
     let t = raw.trim();
-    if let Some(em_s) = t.strip_suffix("em")
-        && !t.ends_with("rem") {
+    if let Some(em_s) = t.strip_suffix("em") {
+        if !t.ends_with("rem") {
             let v: f32 = em_s.trim().parse().ok()?;
             return v.is_finite().then_some(LetterSpacing::Em(v * sign));
         }
+    }
     parse_theme_length_px_strict(t).map(|px| LetterSpacing::Px(px * sign))
 }
 

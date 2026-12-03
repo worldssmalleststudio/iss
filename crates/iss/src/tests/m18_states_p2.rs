@@ -186,14 +186,14 @@ fn milestone18_opt_runtime_audit_default_content_bare_data_and_rtl_idempotency()
     //    while `before:content-none` explicitly suppresses generation.
     let auto_style = tw!("relative before:block before:w-2 before:h-2 before:bg-sky-400");
     let host_eff = auto_style.into_iss().into_owned();
-    let generated = crate::pseudo::resolve_generated_pseudo_style(
+    let gen = crate::pseudo::resolve_generated_pseudo_style(
         &auto_style.into_iss(),
         &host_eff,
         PseudoElement::Before,
         &SelectorEvalContext::new(),
     );
-    assert!(generated.is_some(), "Tailwind v4 before:* must render without explicit content-['']");
-    assert_eq!(generated.unwrap().as_style_ref().bg(), Some(palette::SKY_400));
+    assert!(gen.is_some(), "Tailwind v4 before:* must render without explicit content-['']");
+    assert_eq!(gen.unwrap().as_style_ref().bg(), Some(palette::SKY_400));
 
     let none_style = tw!("relative before:content-none before:w-2 before:bg-sky-400");
     let none_host = none_style.into_iss().into_owned();

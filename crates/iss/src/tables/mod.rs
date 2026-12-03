@@ -666,10 +666,11 @@ where
         outer.hot.margin = style.hot().margin;
         outer.hot.flags.set_margin_auto_mask(style.margin_auto_mask());
         outer.hot.opacity = style.hot().opacity;
-        if let Some(tr) = style.cold_transforms()
-            && tr.needs_container_transforms() {
+        if let Some(tr) = style.cold_transforms() {
+            if tr.needs_container_transforms() {
                 *outer.cold.make_mut_transforms() = *tr;
             }
+        }
         outer.recompute_features();
         crate::box_tw(table, outer)
     } else {

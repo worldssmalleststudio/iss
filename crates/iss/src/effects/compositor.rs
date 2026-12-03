@@ -97,10 +97,11 @@ impl BackdropFrame {
             buf.clear();
             buf.resize(byte_len, 0);
             let mut pm = tiny_skia::Pixmap::from_vec(buf, size)?;
-            if let Some(bgra) = self.cached_bgra.take()
-                && pm.data().len() == bgra.len() {
+            if let Some(bgra) = self.cached_bgra.take() {
+                if pm.data().len() == bgra.len() {
                     pm.data_mut().copy_from_slice(&bgra);
                 }
+            }
             self.pixmap = Some(pm);
         }
         self.pixmap.as_mut()
@@ -110,10 +111,11 @@ impl BackdropFrame {
         if self.pixmap.is_none() {
             let mut pm = EFFECTS_SCRATCH
                 .with(|sc| sc.borrow_mut().acquire_backdrop_pixmap(self.full_w, self.full_h))?;
-            if let Some(bgra) = self.cached_bgra.take()
-                && pm.data().len() == bgra.len() {
+            if let Some(bgra) = self.cached_bgra.take() {
+                if pm.data().len() == bgra.len() {
                     pm.data_mut().copy_from_slice(&bgra);
                 }
+            }
             self.pixmap = Some(pm);
         }
         self.pixmap.as_mut()
@@ -147,12 +149,13 @@ pub(crate) fn downcast_skia_mut<Renderer: 'static>(
         return (renderer as &mut dyn Any).downcast_mut::<iced_tiny_skia::Renderer>();
     }
     #[cfg(feature = "wgpu")]
-    if std::any::TypeId::of::<Renderer>() == std::any::TypeId::of::<iced::Renderer>()
-        && let Some(iced::Renderer::Secondary(skia)) =
+    if std::any::TypeId::of::<Renderer>() == std::any::TypeId::of::<iced::Renderer>() {
+        if let Some(iced::Renderer::Secondary(skia)) =
             (renderer as &mut dyn Any).downcast_mut::<iced::Renderer>()
         {
             return Some(skia);
         }
+    }
     None
 }
 
@@ -865,8 +868,9 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
             if let Some(byte_len) = (full_w as usize)
                 .checked_mul(full_h as usize)
                 .and_then(|n| n.checked_mul(4))
-                && let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h)
-                    && let Some(mut prior_pm) =
+            {
+                if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
+                    if let Some(mut prior_pm) =
                         tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
                     {
                         let vp = iced_graphics::Viewport::with_physical_size(
@@ -943,6 +947,8 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
                             });
                         }
                     }
+                }
+            }
             sc.recycle_clip_mask(clip_mask);
         }
     });
@@ -1316,13 +1322,14 @@ where
         let rgba_opt = EFFECTS_SCRATCH.with(|sc_cell| {
             let mut sc = sc_cell.borrow_mut();
 
-            if let Some((tx0, ty0, tx1, ty1)) = tail_bounds
-                && let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
+            if let Some((tx0, ty0, tx1, ty1)) = tail_bounds {
+                if let Some(mut clip_mask) = sc.take_clip_mask(full_w, full_h) {
                     if let Some(byte_len) = (full_w as usize)
                         .checked_mul(full_h as usize)
                         .and_then(|n| n.checked_mul(4))
-                        && let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h)
-                            && let Some(mut tail_pm) =
+                    {
+                        if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
+                            if let Some(mut tail_pm) =
                                 tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
                             {
                                 let vp = iced_graphics::Viewport::with_physical_size(
@@ -1359,8 +1366,11 @@ where
                                     );
                                 }
                             }
+                        }
+                    }
                     sc.recycle_clip_mask(clip_mask);
                 }
+            }
 
             let rgba = if out_w > 0 && out_h > 0 {
                 let mut out = if let Some(src) = frame.data() {
@@ -1660,8 +1670,9 @@ where
                 if let Some(byte_len) = (full_w as usize)
                     .checked_mul(full_h as usize)
                     .and_then(|n| n.checked_mul(4))
-                    && let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h)
-                        && let Some(mut prior_pm) =
+                {
+                    if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
+                        if let Some(mut prior_pm) =
                             tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
                         {
                             let vp = iced_graphics::Viewport::with_physical_size(
@@ -1708,6 +1719,8 @@ where
                                 top.flush_key = None;
                             });
                         }
+                    }
+                }
                 sc.recycle_clip_mask(clip_mask);
             }
         });
@@ -1729,8 +1742,9 @@ where
                 if let Some(byte_len) = (full_w as usize)
                     .checked_mul(full_h as usize)
                     .and_then(|n| n.checked_mul(4))
-                    && let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h)
-                        && let Some(mut elem_pm) =
+                {
+                    if let Some(pm_slice) = sc.borrow_pixmap_bytes(full_w, full_h) {
+                        if let Some(mut elem_pm) =
                             tiny_skia::PixmapMut::from_bytes(pm_slice, full_w, full_h)
                         {
                             let vp = iced_graphics::Viewport::with_physical_size(
@@ -1783,6 +1797,8 @@ where
                                 top.flush_key = None;
                             });
                         }
+                    }
+                }
                 sc.recycle_clip_mask(clip_mask);
             }
         });

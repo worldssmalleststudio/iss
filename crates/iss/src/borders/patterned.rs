@@ -511,8 +511,8 @@ fn draw_patterned_borders<Renderer>(
     let has_radius = tl > 0.0 || tr > 0.0 || br_r > 0.0 || bl_r > 0.0;
 
     // Continuous-perimeter SDF path for uniform rounded dashed/dotted borders (matches Chromium SkDashPathEffect)
-    if let (Some(bw), Some(col)) = (uniform_width(widths), uniform_color(colors))
-        && bw > 0.0 && col.a > 0.0 && (has_radius || col.a < 0.999) {
+    if let (Some(bw), Some(col)) = (uniform_width(widths), uniform_color(colors)) {
+        if bw > 0.0 && col.a > 0.0 && (has_radius || col.a < 0.999) {
             let w = bounds.width.round().max(1.0) as u32;
             let h = bounds.height.round().max(1.0) as u32;
             let handle =
@@ -526,6 +526,7 @@ fn draw_patterned_borders<Renderer>(
             );
             return;
         }
+    }
 
     // Top straight run
     if bt > 0.0 && ct.a > 0.0 {

@@ -42,10 +42,11 @@ impl<const N: usize> SmallCascadeBuf<N> {
 
     #[inline]
     fn push(&mut self, key: QueryCascadeKey, op: StyleOp) {
-        if let Some(prev) = self.last_key
-            && key < prev {
+        if let Some(prev) = self.last_key {
+            if key < prev {
                 self.needs_sort = true;
             }
+        }
         self.last_key = Some(key);
         if self.overflow.is_empty() && self.len < N {
             self.stack[self.len] = (key, op);

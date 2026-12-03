@@ -589,10 +589,11 @@ pub(crate) fn compose_screen_matrix(
     }
 
     // 2. Independent `rotate`
-    if let Some(deg) = tr.rotate()
-        && deg != 0.0 {
+    if let Some(deg) = tr.rotate() {
+        if deg != 0.0 {
             m = m.mul(Mat4::rotate_z(deg));
         }
+    }
 
     // 3. Independent `scale`
     let sx = tr.scale_x().unwrap_or(1.0);
@@ -607,26 +608,31 @@ pub(crate) fn compose_screen_matrix(
         if let Some(raw) = arbitrary_raw {
             m = m.mul(parse_arbitrary_transform_matrix(raw, bounds));
         } else {
-            if let Some(rx) = tr.rotate_x()
-                && rx != 0.0 {
+            if let Some(rx) = tr.rotate_x() {
+                if rx != 0.0 {
                     m = m.mul(Mat4::rotate_x(rx));
                 }
-            if let Some(ry) = tr.rotate_y()
-                && ry != 0.0 {
+            }
+            if let Some(ry) = tr.rotate_y() {
+                if ry != 0.0 {
                     m = m.mul(Mat4::rotate_y(ry));
                 }
-            if let Some(rz) = tr.rotate_z()
-                && rz != 0.0 {
+            }
+            if let Some(rz) = tr.rotate_z() {
+                if rz != 0.0 {
                     m = m.mul(Mat4::rotate_z(rz));
                 }
-            if let Some(kx) = tr.skew_x()
-                && kx != 0.0 {
+            }
+            if let Some(kx) = tr.skew_x() {
+                if kx != 0.0 {
                     m = m.mul(Mat4::skew_x(kx));
                 }
-            if let Some(ky) = tr.skew_y()
-                && ky != 0.0 {
+            }
+            if let Some(ky) = tr.skew_y() {
+                if ky != 0.0 {
                     m = m.mul(Mat4::skew_y(ky));
                 }
+            }
         }
     }
 

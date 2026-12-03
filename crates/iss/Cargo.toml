@@ -2,7 +2,6 @@
 name = "iss"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -19,8 +18,8 @@ wgpu = ["iced/wgpu"]
 tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:iced_graphics", "dep:tiny-skia"]
 
 [dependencies]
-iss-core = { version = "0.2.1", path = "../iss-core" }
-iss-macros = { version = "0.2.1", path = "../iss-macros" }
+iss-core = { version = "0.2.0", path = "../iss-core" }
+iss-macros = { version = "0.2.0", path = "../iss-macros" }
 iced = { version = "0.14", default-features = false, features = ["advanced", "image-without-codecs", "svg"] }
 iced_tiny_skia = { version = "0.14", default-features = false, features = ["image", "svg"], optional = true }
 iced_graphics = { version = "0.14", optional = true }

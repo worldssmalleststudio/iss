@@ -11,8 +11,8 @@ use iss::IssColor;
 
 pub type UiElement<'a> = Element<'a, Msg, Theme, iced_tiny_skia::Renderer>;
 
-pub const HERO_BG: IssColor = IssColor::from_hex_u32(0x111113);
-pub const STAGE_BG: IssColor = IssColor::from_hex_u32(0x111113);
+pub const HERO_BG: IssColor = IssColor::from_hex_u32(0x0f0d18);
+pub const STAGE_BG: IssColor = IssColor::from_hex_u32(0x111018);
 
 #[derive(Debug, Clone)]
 pub enum Msg {

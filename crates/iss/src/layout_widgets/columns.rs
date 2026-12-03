@@ -200,13 +200,14 @@ where
                 && (is_avoid_break(metas[i - 1].break_after)
                     || is_avoid_break(metas[i].break_before));
 
-            if avoid_between
-                && let Some(last) = groups.last_mut() {
+            if avoid_between {
+                if let Some(last) = groups.last_mut() {
                     last.indices.push(i);
                     last.total_height += h;
                     last.trailing_mb = mb;
                     continue;
                 }
+            }
             groups.push(ColGroup {
                 indices: vec![i],
                 forced_break_before: forced_before,

@@ -177,8 +177,8 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
     };
 
     // Signed spacing / margin / tracking utilities supporting leading `-`
-    if let Some((target, mask, rest)) = match_margin_or_tracking(pos)
-        && looks_like_var_rhs(rest) {
+    if let Some((target, mask, rest)) = match_margin_or_tracking(pos) {
+        if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, false).ok_or_else(|| ParseError::unknown(raw_token))?;
             sink.push_theme_binding(ThemeVarBinding::new(
                 target,
@@ -190,13 +190,14 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             ));
             return Ok(true);
         }
+    }
     if neg {
         return Ok(false);
     }
 
     // 1. Border width vs border color (uniform, physical sides, and logical sides)
-    if let Some((side_mask, is_logical, is_uniform, rest)) = match_border_prefix(token)
-        && looks_like_var_rhs(rest) {
+    if let Some((side_mask, is_logical, is_uniform, rest)) = match_border_prefix(token) {
+        if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if is_border_width_var(&v) {
                 if is_logical {
@@ -221,10 +222,11 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             ));
             return Ok(true);
         }
+    }
 
     // 2. Shadow color vs full box-shadow token
-    if let Some(rest) = token.strip_prefix("shadow-")
-        && looks_like_var_rhs(rest) {
+    if let Some(rest) = token.strip_prefix("shadow-") {
+        if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if is_box_shadow_var(&v) {
                 ThemeVarTarget::BoxShadow
@@ -241,10 +243,11 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             ));
             return Ok(true);
         }
+    }
 
     // 3. `text-` (text-shadow-* must be checked first!)
-    if let Some(rest) = token.strip_prefix("text-shadow-")
-        && looks_like_var_rhs(rest) {
+    if let Some(rest) = token.strip_prefix("text-shadow-") {
+        if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             sink.push_theme_binding(ThemeVarBinding::new(
                 ThemeVarTarget::TextShadowColor,
@@ -256,8 +259,9 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             ));
             return Ok(true);
         }
-    if let Some(rest) = token.strip_prefix("text-")
-        && looks_like_var_rhs(rest) {
+    }
+    if let Some(rest) = token.strip_prefix("text-") {
+        if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let target = if v.hint == VarTypeHint::Length {
                 ThemeVarTarget::FontSize
@@ -278,10 +282,11 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             ));
             return Ok(true);
         }
+    }
 
     // 4. All remaining color utilities (supporting `/<alpha>` modifiers)
-    if let Some((target, rest)) = match_color_prefix(token)
-        && looks_like_var_rhs(rest) {
+    if let Some((target, rest)) = match_color_prefix(token) {
+        if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, true).ok_or_else(|| ParseError::unknown(raw_token))?;
             let binding = ThemeVarBinding::new(
                 target,
@@ -303,10 +308,11 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             sink.push_theme_binding(binding);
             return Ok(true);
         }
+    }
 
     // 5. `size-` emits both Width and Height bindings
-    if let Some(rest) = token.strip_prefix("size-")
-        && looks_like_var_rhs(rest) {
+    if let Some(rest) = token.strip_prefix("size-") {
+        if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, false).ok_or_else(|| ParseError::unknown(raw_token))?;
             sink.push_theme_binding(ThemeVarBinding::new(
                 ThemeVarTarget::Width,
@@ -326,10 +332,11 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             ));
             return Ok(true);
         }
+    }
 
     // 6. Padding, gap, sizing, border-radius, typography, and easing utilities
-    if let Some((target, mask, rest)) = match_length_or_font_prefix(token)
-        && looks_like_var_rhs(rest) {
+    if let Some((target, mask, rest)) = match_length_or_font_prefix(token) {
+        if looks_like_var_rhs(rest) {
             let v = parse_var_ref(rest, false).ok_or_else(|| ParseError::unknown(raw_token))?;
             sink.push_theme_binding(ThemeVarBinding::new(
                 target,
@@ -341,6 +348,7 @@ pub(super) fn try_apply_theme_var_token<T: StyleSink + ?Sized>(
             ));
             return Ok(true);
         }
+    }
 
     Ok(false)
 }

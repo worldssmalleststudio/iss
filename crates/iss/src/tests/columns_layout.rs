@@ -23,14 +23,14 @@ mod layout_tests {
         let b = node.bounds();
         let abs_x = origin_x + b.x;
         let abs_y = origin_y + b.y;
-        if has_margin
-            && let Some(surface) = node.children().first()
-        {
-            let sb = surface.bounds();
-            return Rectangle::new(
-                iced::Point::new(abs_x + sb.x, abs_y + sb.y),
-                sb.size(),
-            );
+        if has_margin {
+            if let Some(surface) = node.children().first() {
+                let sb = surface.bounds();
+                return Rectangle::new(
+                    iced::Point::new(abs_x + sb.x, abs_y + sb.y),
+                    sb.size(),
+                );
+            }
         }
         Rectangle::new(iced::Point::new(abs_x, abs_y), b.size())
     }

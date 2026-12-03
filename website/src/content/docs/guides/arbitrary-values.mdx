@@ -15,7 +15,7 @@ Use `[...]` anywhere you need an exact pixel size, percentage, color, grid track
 | --- | --- | --- |
 | Exact sizing & padding | `w-[324px]`, `h-[52px]`, `p-[18px]`, `gap-[14px]` | Exact pixel (or `rem` / `%`) dimensions |
 | Custom corner radius | `rounded-[18px]`, `rounded-t-[20px]` | Exact corner radii outside the named scale |
-| Hex & RGB colors | `bg-[#141416]`, `text-[rgb(249,115,22)]` | Exact color values with optional `/alpha` |
+| Hex & RGB colors | `bg-[#120f1d]`, `text-[rgb(245,208,254)]` | Exact color values with optional `/alpha` |
 | Grid track lists | `grid-cols-[240px_1fr]`, `grid-rows-[auto_1fr_48px]` | Fixed sidebars + fluid columns or rows |
 | Custom shadows | `shadow-[0_12px_32px_rgba(0,0,0,0.45)]` | Arbitrary offset, blur, spread, and color |
 | Type hints | `bg-[length:200px_100px]`, `bg-[position:20%_40%]` | Disambiguates size/position from colors |
@@ -27,7 +27,7 @@ use iss::{grid_tw, tw, TwExt};
 let layout = grid_tw(
     [
         container(text("Navigation").tw(tw!("text-sm text-zinc-300")))
-            .tw(tw!("p-[18px] rounded-[18px] bg-[#141416]/72 shadow-[0_12px_32px_rgba(0,0,0,0.45)]")),
+            .tw(tw!("p-[18px] rounded-[18px] bg-[#120f1d]/62 shadow-[0_12px_32px_rgba(0,0,0,0.45)]")),
         container(text("Workspace").tw(tw!("text-sm text-white")))
             .tw(tw!("w-[324px] p-[18px] rounded-[18px] bg-zinc-900 border border-white/10")),
     ],
@@ -37,7 +37,7 @@ let layout = grid_tw(
 
 ## 2. Opacity Modifiers, Negatives, and `!important`
 
-- **Opacity modifiers:** Append `/60` (percentage) or `/[0.42]` (arbitrary alpha) to any palette color, arbitrary hex color, or theme variable: `bg-orange-500/60`, `bg-[#141416]/[0.42]`, `border-white/15`.
+- **Opacity modifiers:** Append `/60` (percentage) or `/[0.42]` (arbitrary alpha) to any palette color, arbitrary hex color, or theme variable: `bg-violet-500/60`, `bg-[#120f1d]/[0.42]`, `border-white/15`.
 - **Negative values:** Prefix margin, inset, translate, rotate, skew, or z-index utilities with `-`: `-mt-2`, `-mx-4`, `-translate-x-1/2`, `-rotate-3`, `-z-10`.
 - **Important overrides:** Both Tailwind v4 trailing `!` (`p-4!`, `hover:bg-rose-500!`) and v3 leading `!` (`!p-4`) override later non-important classes in the cascade or `.mix()` chain.
 
@@ -95,7 +95,7 @@ let custom_btn = button(text("Submit").tw(tw!("text-sm font-semibold text-white"
     .width(Length::FillPortion(2))
     .padding([10, 18])
     .on_press(Message::Submit)
-    .tw(tw!("bg-orange-600 hover:bg-orange-500 rounded-xl cursor-pointer"));
+    .tw(tw!("bg-violet-600 hover:bg-violet-500 rounded-xl cursor-pointer"));
 
 // Or use a raw Iced container::Style closure for one-off custom painting
 // and place it right inside an ISS row_tw / col_tw / grid_tw layout:

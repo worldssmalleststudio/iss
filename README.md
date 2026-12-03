@@ -87,8 +87,8 @@ let panel = dark_scope(col_tw(
                 "text-sm @sm:text-lg font-semibold text-zinc-900 dark:text-white \
                  group-hover:text-sky-400"
             )),
-            container(text("Live").tw(tw!("text-xs font-medium text-orange-300")))
-                .tw(tw!("px-2 py-0.5 rounded-md bg-orange-500/15")),
+            container(text("Live").tw(tw!("text-xs font-medium text-emerald-300")))
+                .tw(tw!("px-2 py-0.5 rounded-md bg-emerald-500/15")),
         ],
         tw!("w-full flex-col @sm:flex-row items-start @sm:items-center justify-between gap-2"),
     )],

@@ -148,10 +148,11 @@ fn suggest_class_fix(raw_token: &str) -> Option<String> {
         if !is_known_variant_prefix(p) {
             let mut best: Option<(&str, usize)> = None;
             for &v in VARIANTS {
-                if let Some(d) = levenshtein_bounded(p, v, 2)
-                    && best.is_none_or(|(_, bd)| d < bd) {
+                if let Some(d) = levenshtein_bounded(p, v, 2) {
+                    if best.is_none_or(|(_, bd)| d < bd) {
                         best = Some((v, d));
                     }
+                }
             }
             if let Some((v, _)) = best {
                 return Some(format!("did you mean '{prefix_acc}{v}:{next}'?"));
@@ -228,10 +229,11 @@ fn suggest_class_fix(raw_token: &str) -> Option<String> {
                     let max_d = if fam.len() <= 3 { 1 } else { 2 };
                     let mut best: Option<(&str, usize)> = None;
                     for &cf in COLOR_FAMILIES {
-                        if let Some(d) = levenshtein_bounded(fam, cf, max_d)
-                            && best.is_none_or(|(_, bd)| d < bd) {
+                        if let Some(d) = levenshtein_bounded(fam, cf, max_d) {
+                            if best.is_none_or(|(_, bd)| d < bd) {
                                 best = Some((cf, d));
                             }
+                        }
                     }
                     if let Some((cf, _)) = best {
                         let alpha_s = alpha_part.map_or(String::new(), |a| format!("/{a}"));
@@ -249,10 +251,11 @@ fn suggest_class_fix(raw_token: &str) -> Option<String> {
     let max_d = if core.len() <= 4 { 1 } else { 2 };
     let mut best: Option<(&str, usize)> = None;
     for &cand in COMMON_CLASSES {
-        if let Some(d) = levenshtein_bounded(core, cand, max_d)
-            && best.is_none_or(|(_, bd)| d < bd) {
+        if let Some(d) = levenshtein_bounded(core, cand, max_d) {
+            if best.is_none_or(|(_, bd)| d < bd) {
                 best = Some((cand, d));
             }
+        }
     }
     best.map(|(cand, _)| format!("did you mean '{prefix_acc}{imp_prefix}{cand}{imp_suffix}'?"))
 }
@@ -455,8 +458,8 @@ pub(super) fn parse_signed_offset(token: &str, negated: bool) -> Option<IssOffse
     if token == "full" {
         return Some(IssOffset::Fraction(if negated { -1 } else { 1 }, 1));
     }
-    if !token.starts_with('[')
-        && let Some((n_str, d_str)) = token.split_once('/') {
+    if !token.starts_with('[') {
+        if let Some((n_str, d_str)) = token.split_once('/') {
             let n: i16 = n_str.parse().ok()?;
             let d: u16 = d_str.parse().ok()?;
             if n > 0 && d > 0 {
@@ -464,6 +467,7 @@ pub(super) fn parse_signed_offset(token: &str, negated: bool) -> Option<IssOffse
             }
             return None;
         }
+    }
     if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let s = inner.trim();
         if let Some(pct_str) = s.strip_suffix('%') {
@@ -513,10 +517,11 @@ pub fn parse_spacing_value(token: &str) -> Option<f32> {
     if let Some(rem) = parse_arbitrary_rem(token) {
         return Some(rem * 16.0);
     }
-    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
-        && let Some(px) = eval_css_calc(inner, CalcUnit::Px) {
+    if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Some(px) = eval_css_calc(inner, CalcUnit::Px) {
             return (px.is_finite() && px >= 0.0).then_some(px);
         }
+    }
     let units = parse_nonneg_decimal_token(token)?;
     Some(units * 4.0)
 }
@@ -617,8 +622,8 @@ pub(super) fn parse_size_length(token: &str, allow_none: bool) -> Option<IssLeng
         _ => {}
     }
 
-    if !token.starts_with('[')
-        && let Some((n_str, d_str)) = token.split_once('/') {
+    if !token.starts_with('[') {
+        if let Some((n_str, d_str)) = token.split_once('/') {
             let n: u16 = n_str.parse().ok()?;
             let d: u16 = d_str.parse().ok()?;
             if n > 0 && d > 0 {
@@ -626,6 +631,7 @@ pub(super) fn parse_size_length(token: &str, allow_none: bool) -> Option<IssLeng
             }
             return None;
         }
+    }
 
     if let Some(inner) = token.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         if let Some(pct) = eval_css_calc(inner, CalcUnit::Percent) {
