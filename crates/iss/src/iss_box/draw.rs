@@ -1,12 +1,16 @@
-//! Layered surface, shadow, border, outline, blend, mask, filter, and transform drawing for [`IssBox`].
+//! Layered surface, shadow, border, outline, blend, mask, filter, transform, and pseudo-element
+//! drawing for unified [`IssBox`].
 
 use iced::advanced::image as adv_image;
 use iced::advanced::layout::Layout;
 use iced::advanced::renderer;
+use iced::advanced::text as adv_text;
 use iced::advanced::widget::tree::Tree;
+use iced::advanced::Widget;
 use iced::border::Border;
+use iced::font::Font;
 use iced::widget::image as widget_image;
-use iced::{mouse, Background, Color, Rectangle, Shadow};
+use iced::{mouse, Background, Color, Rectangle, Shadow, Size};
 
 use iss_core::{
     BorderStyle, ColdEffects, ColdFilters, ColdTransforms, MixBlendMode, OutlineColor,
@@ -17,19 +21,30 @@ use crate::decorators::{
     clamp_radii_to_clip_stack, corners_to_radius, has_active_rounded_clip, ChildClampRadiusGuard,
     RoundedClipGuard, RoundedClipRect,
 };
-use super::{scale_color_alpha, subtree_needs_backdrop, subtree_needs_mix_blend, IssBox};
+use crate::pseudo::{
+    build_pseudo_box, pseudo_z_index, try_draw_rounded_clipped_solid_pseudo,
+};
+
+use super::{
+    scale_color_alpha, subtree_needs_backdrop, subtree_needs_mix_blend, AbsPseudos, InflowPseudos,
+    IssBox, IssBoxConfig,
+};
 
 impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer>
 where
-    Renderer: iced::advanced::image::Renderer<Handle = widget_image::Handle> + 'static,
+    Message: 'a,
+    Theme: 'a,
+    Renderer: adv_text::Renderer<Font = Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'static,
 {
     #[inline]
     fn has_uniform_solid_border_eff(
-        &self,
+        cfg: &IssBoxConfig,
         border_widths: [f32; 4],
         border_colors: [Color; 4],
     ) -> Option<(f32, Color)> {
-        if self.cfg.border_style != BorderStyle::Solid {
+        if cfg.border_style != BorderStyle::Solid {
             return None;
         }
         let bw = border_widths[0];
@@ -62,33 +77,33 @@ where
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_surface_and_ring(
         &self,
-        child_tree: &Tree,
+        cfg: &IssBoxConfig,
+        tree: &Tree,
+        inflow: Option<&InflowPseudos>,
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
         surface_layout: Layout<'_>,
-        cursor: mouse::Cursor,
+        eff_cursor: mouse::Cursor,
+        hit_viewport: &Rectangle,
         viewport: &Rectangle,
-    ) where
-        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-    {
+    ) {
         let raw_bounds = surface_layout.bounds();
-        let hovered_state = self
-            .cfg
-            .hover_state()
-            .filter(|_| cursor.is_over(raw_bounds));
+        let hit_bounds = raw_bounds
+            .intersection(hit_viewport)
+            .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+        let hovered_state = cfg.hover_state().filter(|_| eff_cursor.is_over(hit_bounds));
         let eff_opacity = hovered_state
             .and_then(|hs| hs.opacity)
-            .map_or(self.cfg.opacity, |op| op.clamp(0.0, 1.0));
+            .map_or(cfg.opacity, |op| op.clamp(0.0, 1.0));
         if eff_opacity <= 0.001 {
             return;
         }
-        let snap_for_outline_or_styled_border = self.cfg.outline.is_some()
-            || hovered_state.is_some_and(|hs| {
-                hs.outline_width.is_some() || hs.outline_style.is_some()
-            })
+        let snap_for_outline_or_styled_border = cfg.outline.is_some()
+            || hovered_state
+                .is_some_and(|hs| hs.outline_width.is_some() || hs.outline_style.is_some())
             || matches!(
-                self.cfg.border_style,
+                cfg.border_style,
                 BorderStyle::Dashed | BorderStyle::Dotted | BorderStyle::Double
             );
         let bounds = if snap_for_outline_or_styled_border {
@@ -113,8 +128,8 @@ where
             return;
         }
 
-        let tr_opt = self.cfg.cold_transforms.as_ref();
-        let zoom_opt = self.active_zoom();
+        let tr_opt = cfg.cold_transforms.as_ref();
+        let zoom_opt = cfg.active_zoom();
         let has_transform = tr_opt.is_some_and(ColdTransforms::has_active_transform);
         let eff_bounds = match zoom_opt {
             Some(z) => Rectangle {
@@ -134,13 +149,16 @@ where
             if let Some(z) = zoom_opt {
                 if crate::transforms::draw_subtree_with_zoom(r, bounds, z, |zr, zvp| {
                     self.draw_surface_with_blend(
-                        child_tree,
+                        cfg,
+                        tree,
+                        inflow,
                         zr,
                         theme,
                         style,
                         surface_layout,
                         bounds,
-                        cursor,
+                        hovered_state,
+                        eff_cursor,
                         zvp,
                     );
                 }) {
@@ -149,13 +167,16 @@ where
             }
 
             self.draw_surface_with_blend(
-                child_tree,
+                cfg,
+                tree,
+                inflow,
                 r,
                 theme,
                 style,
                 surface_layout,
                 bounds,
-                cursor,
+                hovered_state,
+                eff_cursor,
                 vp,
             );
         };
@@ -166,7 +187,7 @@ where
                 renderer,
                 eff_bounds,
                 tr,
-                self.cfg.transform_arbitrary(),
+                cfg.transform_arbitrary(),
                 viewport,
                 draw_with_zoom_and_effects,
             ) {
@@ -180,19 +201,19 @@ where
     #[allow(clippy::too_many_arguments)]
     fn draw_surface_with_blend(
         &self,
-        child_tree: &Tree,
+        cfg: &IssBoxConfig,
+        tree: &Tree,
+        inflow: Option<&InflowPseudos>,
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
         surface_layout: Layout<'_>,
         bounds: Rectangle,
+        hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
-    ) where
-        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-    {
-        let mix_blend = self
-            .cfg
+    ) {
+        let mix_blend = cfg
             .cold_effects
             .as_ref()
             .and_then(ColdEffects::mix_blend_mode)
@@ -201,12 +222,15 @@ where
         if let Some(mode) = mix_blend {
             if crate::effects::draw_with_mix_blend(renderer, bounds, mode, viewport, |r, vp| {
                 self.draw_surface_layered(
-                    child_tree,
+                    cfg,
+                    tree,
+                    inflow,
                     r,
                     theme,
                     style,
                     surface_layout,
                     bounds,
+                    hovered_state,
                     cursor,
                     vp,
                 );
@@ -216,12 +240,15 @@ where
         }
 
         self.draw_surface_layered(
-            child_tree,
+            cfg,
+            tree,
+            inflow,
             renderer,
             theme,
             style,
             surface_layout,
             bounds,
+            hovered_state,
             cursor,
             viewport,
         );
@@ -230,40 +257,35 @@ where
     #[allow(clippy::too_many_arguments)]
     fn draw_surface_layered(
         &self,
-        child_tree: &Tree,
+        cfg: &IssBoxConfig,
+        tree: &Tree,
+        inflow: Option<&InflowPseudos>,
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
         surface_layout: Layout<'_>,
         bounds: Rectangle,
+        hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
-    ) where
-        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-    {
-        let hovered_state = self
-            .cfg
-            .hover_state()
-            .filter(|_| cursor.is_over(bounds));
+    ) {
         let eff_opacity = hovered_state
             .and_then(|hs| hs.opacity)
-            .map_or(self.cfg.opacity, |op| op.clamp(0.0, 1.0));
+            .map_or(cfg.opacity, |op| op.clamp(0.0, 1.0));
         // CSS `opacity: 0` hides the entire subtree on ALL backends (both `tiny-skia` and `wgpu`)
         // without allocating an offscreen surface.
         if eff_opacity <= 1e-4 {
             return;
         }
-        let eff_border_radius = hovered_state
-            .map_or(self.cfg.border_radius, |hs| hs.resolve_border_radius(self.cfg.border_radius));
-        let eff_border_widths = hovered_state
-            .map_or(self.cfg.border_widths, |hs| hs.resolve_border_widths(self.cfg.border_widths));
-        let has_mask = self
-            .cfg
+        let eff_border_radius =
+            hovered_state.map_or(cfg.border_radius, |hs| hs.resolve_border_radius(cfg.border_radius));
+        let eff_border_widths =
+            hovered_state.map_or(cfg.border_widths, |hs| hs.resolve_border_widths(cfg.border_widths));
+        let has_mask = cfg
             .cold_effects
             .as_ref()
             .is_some_and(ColdEffects::has_active_mask);
-        let has_element_filter = self
-            .cfg
+        let has_element_filter = cfg
             .cold_filters
             .as_ref()
             .is_some_and(ColdFilters::has_active_element_filter);
@@ -273,8 +295,7 @@ where
         // flush the active backdrop BEFORE swapping to the offscreen subtree renderer.
         #[cfg(feature = "tiny-skia")]
         let flushed_backdrop = {
-            let has_backdrop_filter = self
-                .cfg
+            let has_backdrop_filter = cfg
                 .cold_filters
                 .as_ref()
                 .is_some_and(ColdFilters::has_active_backdrop_filter);
@@ -288,31 +309,34 @@ where
         let flushed_backdrop = false;
 
         if has_element_filter {
-            let filters = self.cfg.cold_filters.as_ref().expect("checked");
+            let filters = cfg.cold_filters.as_ref().expect("checked");
             let current_color = hovered_state
                 .and_then(|hs| hs.text_color)
                 .map(crate::to_iced_color)
-                .or(self.cfg.text_color)
+                .or(cfg.text_color)
                 .unwrap_or(style.text_color);
             if crate::filters::draw_subtree_with_filters(
                 renderer,
                 bounds,
                 eff_border_widths,
                 eff_border_radius,
-                self.cfg.user_pad,
+                cfg.user_pad,
                 current_color,
                 eff_opacity,
-                self.cfg.cold_effects.as_ref(),
+                cfg.cold_effects.as_ref(),
                 filters,
                 viewport,
                 |r, vp| {
                     self.draw_surface_maybe_backdrop(
-                        child_tree,
+                        cfg,
+                        tree,
+                        inflow,
                         r,
                         theme,
                         style,
                         surface_layout,
                         bounds,
+                        hovered_state,
                         cursor,
                         vp,
                         1.0,
@@ -328,18 +352,21 @@ where
                 bounds,
                 eff_border_widths,
                 eff_border_radius,
-                self.cfg.user_pad,
+                cfg.user_pad,
                 eff_opacity,
-                self.cfg.cold_effects.as_ref(),
+                cfg.cold_effects.as_ref(),
                 viewport,
                 |r, vp| {
                     self.draw_surface_maybe_backdrop(
-                        child_tree,
+                        cfg,
+                        tree,
+                        inflow,
                         r,
                         theme,
                         style,
                         surface_layout,
                         bounds,
+                        hovered_state,
                         cursor,
                         vp,
                         1.0,
@@ -357,12 +384,15 @@ where
             1.0
         };
         self.draw_surface_maybe_backdrop(
-            child_tree,
+            cfg,
+            tree,
+            inflow,
             renderer,
             theme,
             style,
             surface_layout,
             bounds,
+            hovered_state,
             cursor,
             viewport,
             fallback_opacity,
@@ -373,26 +403,28 @@ where
     #[allow(clippy::too_many_arguments)]
     fn draw_surface_maybe_backdrop(
         &self,
-        child_tree: &Tree,
+        cfg: &IssBoxConfig,
+        tree: &Tree,
+        inflow: Option<&InflowPseudos>,
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
         surface_layout: Layout<'_>,
         bounds: Rectangle,
+        hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
         flushed_backdrop: bool,
-    ) where
-        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-    {
+    ) {
+        let child_tree = &tree.children[0];
         let starts_backdrop =
             (!crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree))
-                || (self.cfg.meta.isolated && subtree_needs_mix_blend(child_tree));
+                || (cfg.meta.isolated && subtree_needs_mix_blend(child_tree));
 
         if starts_backdrop {
-            let clip_radii = if self.cfg.clip_rounded {
-                Some(clamp_radii_to_clip_stack(bounds, self.cfg.border_radius))
+            let clip_radii = if cfg.clip_rounded {
+                Some(clamp_radii_to_clip_stack(bounds, cfg.border_radius))
             } else {
                 None
             };
@@ -403,12 +435,15 @@ where
                 viewport,
                 |r, vp| {
                     self.draw_surface_raw(
-                        child_tree,
+                        cfg,
+                        tree,
+                        inflow,
                         r,
                         theme,
                         style,
                         surface_layout,
                         bounds,
+                        hovered_state,
                         cursor,
                         vp,
                         fallback_opacity,
@@ -421,12 +456,15 @@ where
         }
 
         self.draw_surface_raw(
-            child_tree,
+            cfg,
+            tree,
+            inflow,
             renderer,
             theme,
             style,
             surface_layout,
             bounds,
+            hovered_state,
             cursor,
             viewport,
             fallback_opacity,
@@ -437,34 +475,29 @@ where
     #[allow(clippy::too_many_arguments)]
     fn draw_surface_raw(
         &self,
-        child_tree: &Tree,
+        cfg: &IssBoxConfig,
+        tree: &Tree,
+        inflow: Option<&InflowPseudos>,
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
         surface_layout: Layout<'_>,
         bounds: Rectangle,
+        hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
         flushed_backdrop: bool,
-    ) where
-        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-    {
-        let hovered_state = self
-            .cfg
-            .hover_state()
-            .filter(|_| cursor.is_over(bounds));
+    ) {
         let resolved_text_color = hovered_state
             .and_then(|hs| hs.text_color)
             .map(crate::to_iced_color)
-            .or(self.cfg.text_color)
+            .or(cfg.text_color)
             .unwrap_or(style.text_color);
         let child_style = renderer::Style {
             text_color: scale_color_alpha(resolved_text_color, fallback_opacity),
         };
-        let content_layout = surface_layout.children().next().unwrap();
-        let has_active_backdrop = self
-            .cfg
+        let has_active_backdrop = cfg
             .cold_filters
             .as_ref()
             .is_some_and(ColdFilters::has_active_backdrop_filter);
@@ -485,17 +518,11 @@ where
             bounds
         };
         let raw_radius = hovered_state
-            .map_or(self.cfg.border_radius, |hs| hs.resolve_border_radius(self.cfg.border_radius));
+            .map_or(cfg.border_radius, |hs| hs.resolve_border_radius(cfg.border_radius));
         let eff_radius = clamp_radii_to_clip_stack(bounds, raw_radius);
 
-        // Real frosted-glass `backdrop-filter` painted BEFORE the element's own surface & children.
-        // Emit the backdrop-filter image in the current layer and push a dedicated foreground layer
-        // for the element's own translucent background quad, shadows, borders, and children so:
-        // 1. Quads never paint under the backdrop image within the same tiny-skia layer.
-        // 2. The static backdrop pixmap stays immutable (100% STATIC_BACKDROP_CACHE hit + tight
-        //    per-card damage rects on interactive toggles!).
         if has_active_backdrop {
-            let filters = self.cfg.cold_filters.as_ref().expect("checked");
+            let filters = cfg.cold_filters.as_ref().expect("checked");
             crate::filters::draw_backdrop_filter(
                 renderer,
                 bounds,
@@ -505,13 +532,15 @@ where
             );
             renderer.with_layer(*viewport, |renderer| {
                 self.draw_surface_raw_body(
-                    child_tree,
+                    cfg,
+                    tree,
+                    inflow,
                     renderer,
                     theme,
                     &child_style,
                     resolved_text_color,
                     hovered_state,
-                    content_layout,
+                    surface_layout,
                     bounds,
                     raw_radius,
                     eff_radius,
@@ -522,13 +551,15 @@ where
             });
         } else {
             self.draw_surface_raw_body(
-                child_tree,
+                cfg,
+                tree,
+                inflow,
                 renderer,
                 theme,
                 &child_style,
                 resolved_text_color,
                 hovered_state,
-                content_layout,
+                surface_layout,
                 bounds,
                 raw_radius,
                 eff_radius,
@@ -542,25 +573,31 @@ where
     #[allow(clippy::too_many_arguments)]
     fn draw_surface_raw_body(
         &self,
-        child_tree: &Tree,
+        cfg: &IssBoxConfig,
+        tree: &Tree,
+        inflow: Option<&InflowPseudos>,
         renderer: &mut Renderer,
         theme: &Theme,
         child_style: &renderer::Style,
         resolved_text_color: Color,
         hovered_state: Option<&iss_core::StateStyle>,
-        content_layout: Layout<'_>,
+        surface_layout: Layout<'_>,
         bounds: Rectangle,
         raw_radius: [f32; 4],
         eff_radius: [f32; 4],
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
-    ) where
-        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
-    {
+    ) {
+        let child_tree = &tree.children[0];
+        let mut s_children = surface_layout.children();
+        let content_layout = s_children.next().unwrap();
+        let before_inflow_layout = s_children.next();
+        let after_inflow_layout = s_children.next();
+
         let child_style = *child_style;
         let eff_border_widths = hovered_state
-            .map_or(self.cfg.border_widths, |hs| hs.resolve_border_widths(self.cfg.border_widths));
+            .map_or(cfg.border_widths, |hs| hs.resolve_border_widths(cfg.border_widths));
         let [bt, br, bb, bl] = eff_border_widths;
         let inner_bounds = Rectangle {
             x: bounds.x + bl,
@@ -578,16 +615,14 @@ where
         // Custom / colored / multi-layer outer box shadows via `effects.rs`.
         let eff_shadow_preset = hovered_state
             .and_then(|hs| hs.shadow)
-            .or(self.cfg.shadow_preset);
-        let custom_outer = crate::effects::needs_custom_outer_shadow(
-            eff_shadow_preset,
-            self.cfg.cold_effects.as_ref(),
-        );
+            .or(cfg.shadow_preset);
+        let custom_outer =
+            crate::effects::needs_custom_outer_shadow(eff_shadow_preset, cfg.cold_effects.as_ref());
         if custom_outer {
             if let Some(preset) = eff_shadow_preset {
                 let layers = crate::effects::resolve_outer_shadow_layers(
                     preset,
-                    self.cfg.cold_effects.as_ref(),
+                    cfg.cold_effects.as_ref(),
                     resolved_text_color,
                     fallback_opacity,
                 );
@@ -600,81 +635,87 @@ where
             crate::to_iced_shadow(hs_sh, Some(fallback_opacity))
         } else {
             Shadow {
-                color: scale_color_alpha(self.cfg.shadow.color, fallback_opacity),
-                ..self.cfg.shadow
+                color: scale_color_alpha(cfg.shadow.color, fallback_opacity),
+                ..cfg.shadow
             }
         };
         let has_shadow = quad_shadow.color.a > 0.0;
         let bg_color = hovered_state
             .and_then(|hs| hs.bg)
             .map(crate::to_iced_color)
-            .or(self.cfg.background)
+            .or(cfg.background)
             .map(|c| scale_color_alpha(c, fallback_opacity));
         let border_colors = match hovered_state.and_then(|hs| hs.border_color) {
             Some(hc) => [scale_color_alpha(crate::to_iced_color(hc), fallback_opacity); 4],
             None => {
-                if self.cfg.border_widths.iter().any(|&w| w > 0.0) {
-                    self.cfg
-                        .border_colors
+                if cfg.border_widths.iter().any(|&w| w > 0.0) {
+                    cfg.border_colors
                         .map(|c| scale_color_alpha(c, fallback_opacity))
                 } else if eff_border_widths.iter().any(|&w| w > 0.0) {
-                    [scale_color_alpha(crate::to_iced_color(DEFAULT_BORDER_COLOR), fallback_opacity); 4]
+                    [scale_color_alpha(
+                        crate::to_iced_color(DEFAULT_BORDER_COLOR),
+                        fallback_opacity,
+                    ); 4]
                 } else {
                     [Color::TRANSPARENT; 4]
                 }
             }
         };
-        let bg_blend = self
-            .cfg
+        let bg_blend = cfg
             .cold_effects
             .as_ref()
             .and_then(ColdEffects::bg_blend_mode);
 
         let eff_ring_width = hovered_state
             .and_then(|hs| hs.ring_width)
-            .unwrap_or(self.cfg.ring_width);
+            .unwrap_or(cfg.ring_width);
         let eff_ring_color = hovered_state
             .and_then(|hs| hs.ring_color)
             .map(crate::to_iced_color)
             .unwrap_or_else(|| {
-                if self.cfg.ring_width > 0.0 {
-                    self.cfg.ring_color
+                if cfg.ring_width > 0.0 {
+                    cfg.ring_color
                 } else {
                     crate::to_iced_color(DEFAULT_RING_COLOR)
                 }
             });
 
-        let inset_layers = self
-            .cfg
+        let inset_layers = cfg
             .cold_effects
             .as_ref()
             .map(|ef| {
-                crate::effects::resolve_inset_shadow_layers(ef, resolved_text_color, fallback_opacity)
+                crate::effects::resolve_inset_shadow_layers(
+                    ef,
+                    resolved_text_color,
+                    fallback_opacity,
+                )
             })
             .unwrap_or_default();
-        let effective_inset_ring_color = self
-            .cfg
-            .inset_ring_color
-            .unwrap_or(resolved_text_color);
+        let effective_inset_ring_color = cfg.inset_ring_color.unwrap_or(resolved_text_color);
         let has_inset_ring_or_shadow = !inset_layers.is_empty()
-            || (self.cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0)
-            || (self.cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0);
+            || (cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0)
+            || (cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0);
 
         let draw_inset_effects = |renderer: &mut Renderer| {
             if !inset_layers.is_empty() {
-                crate::effects::draw_inset_shadows(renderer, inner_bounds, inner_radius, &inset_layers);
+                crate::effects::draw_inset_shadows(
+                    renderer,
+                    inner_bounds,
+                    inner_radius,
+                    &inset_layers,
+                );
             }
-            if self.cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0 {
+            if cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0 {
                 let col = scale_color_alpha(effective_inset_ring_color, fallback_opacity);
                 crate::effects::draw_inset_ring(
                     renderer,
                     inner_bounds,
                     inner_radius,
-                    self.cfg.inset_ring_width,
+                    cfg.inset_ring_width,
                     col,
                 );
             }
-            if self.cfg.ring_inset && eff_ring_width > 0.0 {
+            if cfg.ring_inset && eff_ring_width > 0.0 {
                 let col = scale_color_alpha(eff_ring_color, fallback_opacity);
                 crate::effects::draw_inset_ring(
                     renderer,
@@ -692,6 +733,16 @@ where
             } else {
                 None
             };
+            if let Some(inf) = inflow {
+                if let (Some(ref ps), Some(bl), Some(bt)) =
+                    (&inf.before, before_inflow_layout, tree.children.get(1))
+                {
+                    let b = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
+                    <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
+                        &b, bt, renderer, theme, &child_style, bl, cursor, vp,
+                    );
+                }
+            }
             self.content.as_widget().draw(
                 child_tree,
                 renderer,
@@ -701,14 +752,24 @@ where
                 cursor,
                 vp,
             );
+            if let Some(inf) = inflow {
+                if let (Some(ref ps), Some(al), Some(at)) =
+                    (&inf.after, after_inflow_layout, tree.children.get(2))
+                {
+                    let a = build_pseudo_box::<Message, Theme, Renderer>(ps, inf.rtl);
+                    <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
+                        &a, at, renderer, theme, &child_style, al, cursor, vp,
+                    );
+                }
+            }
         };
 
-        let has_custom_bg = self.cfg.cold_bg.is_some();
+        let has_custom_bg = cfg.cold_bg.is_some();
 
-        if !self.cfg.clip_rounded && !(self.cfg.clip_x || self.cfg.clip_y) {
+        if !cfg.clip_rounded && !(cfg.clip_x || cfg.clip_y) {
             if !has_custom_bg && !has_inset_ring_or_shadow {
                 if let Some((bw, _)) =
-                    self.has_uniform_solid_border_eff(eff_border_widths, border_colors)
+                    Self::has_uniform_solid_border_eff(cfg, eff_border_widths, border_colors)
                 {
                     let bcol = border_colors[0];
                     if bg_color.is_some() || (bw > 0.0 && bcol.a > 0.0) || has_shadow {
@@ -754,7 +815,7 @@ where
                         eff_border_widths,
                         border_colors,
                         eff_radius,
-                        self.cfg.border_style,
+                        cfg.border_style,
                         viewport,
                     );
                 }
@@ -764,11 +825,11 @@ where
                         renderer,
                         bounds,
                         eff_border_widths,
-                        self.cfg.user_pad,
+                        cfg.user_pad,
                         eff_radius,
                         bg_color,
                         quad_shadow,
-                        self.cfg.cold_bg.as_ref(),
+                        cfg.cold_bg.as_ref(),
                         bg_blend,
                         fallback_opacity,
                     );
@@ -796,10 +857,6 @@ where
                 if has_custom_bg && skip_layer_for_backdrop {
                     crate::effects::flush_active_backdrop(renderer);
                 }
-                // `iced_tiny_skia` paints all quads in a layer before images. Because custom
-                // backgrounds (gradients/images) and inset shadows/rings emit raster images,
-                // children must render in a new layer so child quads (backgrounds, outlines,
-                // text underlines) paint above the parent's background/inset-shadow image.
                 if (has_custom_bg || has_inset_ring_or_shadow) && !skip_layer_for_backdrop {
                     renderer.with_layer(*viewport, |renderer| {
                         draw_content(renderer, viewport);
@@ -813,7 +870,7 @@ where
                     eff_border_widths,
                     border_colors,
                     eff_radius,
-                    self.cfg.border_style,
+                    cfg.border_style,
                     viewport,
                 );
             }
@@ -824,11 +881,11 @@ where
                     renderer,
                     bounds,
                     eff_border_widths,
-                    self.cfg.user_pad,
+                    cfg.user_pad,
                     eff_radius,
                     bg_color,
                     quad_shadow,
-                    self.cfg.cold_bg.as_ref(),
+                    cfg.cold_bg.as_ref(),
                     bg_blend,
                     fallback_opacity,
                 );
@@ -854,13 +911,11 @@ where
 
             let skip_layer_for_backdrop =
                 crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree);
-            // Flush custom background images onto the active backdrop before drawing child quads so
-            // `iced_tiny_skia` does not paint child quads underneath the background image.
             #[cfg(feature = "tiny-skia")]
             if has_custom_bg && skip_layer_for_backdrop {
                 crate::effects::flush_active_backdrop(renderer);
             }
-            if self.cfg.clip_rounded {
+            if cfg.clip_rounded {
                 if let Some(clip_bounds) = inner_bounds.intersection(viewport) {
                     let _guard = RoundedClipGuard::push(RoundedClipRect {
                         bounds: inner_bounds,
@@ -880,8 +935,8 @@ where
                         });
                     }
                 }
-            } else if self.cfg.clip_x || self.cfg.clip_y {
-                if let Some(clip_bounds) = self.axis_clip_bounds(inner_bounds, viewport) {
+            } else if cfg.clip_x || cfg.clip_y {
+                if let Some(clip_bounds) = Self::axis_clip_bounds(cfg, inner_bounds, viewport) {
                     if skip_layer_for_backdrop {
                         draw_content(renderer, &clip_bounds);
                     } else {
@@ -904,7 +959,7 @@ where
                 eff_border_widths,
                 border_colors,
                 eff_radius,
-                self.cfg.border_style,
+                cfg.border_style,
                 viewport,
             );
         }
@@ -913,11 +968,9 @@ where
         let eff_outline = {
             let resolve_ocol = |oc: OutlineColor| match oc {
                 OutlineColor::Color(c) => crate::to_iced_color(c),
-                OutlineColor::Current | OutlineColor::Inherit => {
-                    resolved_text_color
-                }
+                OutlineColor::Current | OutlineColor::Inherit => resolved_text_color,
             };
-            match (self.cfg.outline, hovered_state) {
+            match (cfg.outline, hovered_state) {
                 (Some((bw, bs, bc, bo)), Some(hs)) => {
                     let ow = hs.outline_width.unwrap_or(bw);
                     let os = hs.outline_style.unwrap_or(bs);
@@ -956,7 +1009,7 @@ where
         }
 
         // Outer ring (`ring-*` when not `ring-inset`) drawn outside border box with zero layout shift
-        if !self.cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0 {
+        if !cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0 {
             let expanded = bounds.expand(eff_ring_width);
             let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
             let outer_r = raw_radius.map(|r| {
@@ -980,6 +1033,153 @@ where
                 },
                 Background::Color(Color::TRANSPARENT),
             );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_abs_pseudos_behind(
+        abs: &AbsPseudos,
+        tree: &Tree,
+        abs_before_layout: Option<Layout<'_>>,
+        abs_after_layout: Option<Layout<'_>>,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        if let (Some(ref ps), Some(al), Some(at)) =
+            (&abs.before, abs_before_layout, tree.children.get(1))
+        {
+            if pseudo_z_index(ps) < 0 {
+                let pbox = build_pseudo_box::<Message, Theme, Renderer>(ps, abs.rtl);
+                <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
+                    &pbox, at, renderer, theme, style, al, cursor, viewport,
+                );
+            }
+        }
+        if let (Some(ref ps), Some(al), Some(at)) =
+            (&abs.after, abs_after_layout, tree.children.get(2))
+        {
+            if pseudo_z_index(ps) < 0 {
+                let pbox = build_pseudo_box::<Message, Theme, Renderer>(ps, abs.rtl);
+                <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
+                    &pbox, at, renderer, theme, style, al, cursor, viewport,
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_abs_pseudos_above(
+        cfg: &IssBoxConfig,
+        abs: &AbsPseudos,
+        tree: &Tree,
+        surface_bounds: Rectangle,
+        abs_before_layout: Option<Layout<'_>>,
+        abs_after_layout: Option<Layout<'_>>,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let is_clipped = cfg.is_clipped || cfg.is_scrollable;
+        let [bt, br, bb, bl] = cfg.border_widths;
+        let inner_bounds = Rectangle {
+            x: surface_bounds.x + bl,
+            y: surface_bounds.y + bt,
+            width: (surface_bounds.width - bl - br).max(0.0),
+            height: (surface_bounds.height - bt - bb).max(0.0),
+        };
+        let clip_rect = if is_clipped {
+            inner_bounds.intersection(viewport)
+        } else {
+            Some(*viewport)
+        };
+        let Some(clip) = clip_rect else {
+            return;
+        };
+
+        let draw_abs = |renderer: &mut Renderer, ps: &iss_core::IssStyle, al: Layout<'_>, at: &Tree| {
+            let pbox = build_pseudo_box::<Message, Theme, Renderer>(ps, abs.rtl);
+            <IssBox<'a, Message, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
+                &pbox, at, renderer, theme, style, al, cursor, viewport,
+            );
+        };
+
+        if is_clipped {
+            let outer_r = cfg.border_radius;
+            let inner_r = [
+                (outer_r[0] - bt.max(bl)).max(0.0),
+                (outer_r[1] - bt.max(br)).max(0.0),
+                (outer_r[2] - bb.max(br)).max(0.0),
+                (outer_r[3] - bb.max(bl)).max(0.0),
+            ];
+            let has_inner_r = inner_r.iter().any(|&r| r > 0.0);
+            let _rclip = has_inner_r.then(|| {
+                RoundedClipGuard::push(RoundedClipRect {
+                    bounds: inner_bounds,
+                    radius: inner_r,
+                })
+            });
+            renderer.with_layer(clip, |renderer| {
+                if let (Some(ref ps), Some(al), Some(at)) =
+                    (&abs.before, abs_before_layout, tree.children.get(1))
+                {
+                    let p_bounds = al
+                        .children()
+                        .next()
+                        .map_or_else(|| al.bounds(), |l| l.bounds());
+                    if pseudo_z_index(ps) >= 0
+                        && (!has_inner_r
+                            || !try_draw_rounded_clipped_solid_pseudo(
+                                renderer,
+                                ps,
+                                p_bounds,
+                                inner_bounds,
+                                inner_r,
+                            ))
+                    {
+                        draw_abs(renderer, ps, al, at);
+                    }
+                }
+                if let (Some(ref ps), Some(al), Some(at)) =
+                    (&abs.after, abs_after_layout, tree.children.get(2))
+                {
+                    let p_bounds = al
+                        .children()
+                        .next()
+                        .map_or_else(|| al.bounds(), |l| l.bounds());
+                    if pseudo_z_index(ps) >= 0
+                        && (!has_inner_r
+                            || !try_draw_rounded_clipped_solid_pseudo(
+                                renderer,
+                                ps,
+                                p_bounds,
+                                inner_bounds,
+                                inner_r,
+                            ))
+                    {
+                        draw_abs(renderer, ps, al, at);
+                    }
+                }
+            });
+        } else {
+            if let (Some(ref ps), Some(al), Some(at)) =
+                (&abs.before, abs_before_layout, tree.children.get(1))
+            {
+                if pseudo_z_index(ps) >= 0 {
+                    draw_abs(renderer, ps, al, at);
+                }
+            }
+            if let (Some(ref ps), Some(al), Some(at)) =
+                (&abs.after, abs_after_layout, tree.children.get(2))
+            {
+                if pseudo_z_index(ps) >= 0 {
+                    draw_abs(renderer, ps, al, at);
+                }
+            }
         }
     }
 }

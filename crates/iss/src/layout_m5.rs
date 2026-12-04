@@ -423,7 +423,7 @@ where
 }
 
 use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
-use crate::iss_box::IssItemMeta;
+use crate::iss_box::read_iss_item_meta;
 
 /// Tree metadata state attaching `float-*` and `clear-*` info for [`IssFloatFlow`].
 #[derive(Debug, Clone, Copy)]
@@ -460,20 +460,19 @@ impl<'a, Message, Theme, Renderer> IssFloatFlow<'a, Message, Theme, Renderer> {
 }
 
 fn find_float_meta(tree: &Tree) -> FloatMetaState {
-    let item_tag = tree::Tag::of::<IssItemMeta>();
-    if tree.tag == item_tag {
-        let m = *tree.state.downcast_ref::<IssItemMeta>();
+    if let Some(m) = read_iss_item_meta(tree) {
         return FloatMetaState {
             float: m.float,
             clear: m.clear,
         };
     }
-    if tree.children.len() == 1 && tree.children[0].tag == item_tag {
-        let m = *tree.children[0].state.downcast_ref::<IssItemMeta>();
-        return FloatMetaState {
-            float: m.float,
-            clear: m.clear,
-        };
+    if tree.children.len() == 1 {
+        if let Some(m) = read_iss_item_meta(&tree.children[0]) {
+            return FloatMetaState {
+                float: m.float,
+                clear: m.clear,
+            };
+        }
     }
     FloatMetaState {
         float: None,

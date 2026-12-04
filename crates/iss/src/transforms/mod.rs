@@ -3,7 +3,7 @@
 mod matrix;
 mod raster;
 
-pub(crate) use matrix::{perspective_ctx_for_container, PerspectiveGuard};
+pub(crate) use matrix::{perspective_ctx_for_container, pure_2d_translation, PerspectiveGuard};
 pub(crate) use raster::{draw_subtree_with_transform, draw_subtree_with_zoom};
 
 #[cfg(test)]

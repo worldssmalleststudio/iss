@@ -358,26 +358,27 @@ where
         return true;
     }
 
+    // Pure 2D translation fast path (backend-agnostic: works on both `wgpu` and `tiny-skia`
+    // with zero offscreen bitmap overhead).
+    if let Some((dx, dy)) = h.pure_translation() {
+        if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
+            return false;
+        }
+        let shift = iced::Vector::new(dx, dy);
+        let shifted_vp = Rectangle {
+            x: viewport.x - dx,
+            y: viewport.y - dy,
+            width: viewport.width,
+            height: viewport.height,
+        };
+        renderer.with_translation(shift, |r| {
+            draw_fn(r, &shifted_vp);
+        });
+        return true;
+    }
+
     #[cfg(feature = "tiny-skia")]
     {
-        // Pure 2D translation fast path: render directly via `with_translation` with zero bitmap overhead!
-        if let Some((dx, dy)) = h.pure_translation() {
-            if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
-                return false;
-            }
-            let shift = iced::Vector::new(dx, dy);
-            let shifted_vp = Rectangle {
-                x: viewport.x - dx,
-                y: viewport.y - dy,
-                width: viewport.width,
-                height: viewport.height,
-            };
-            renderer.with_translation(shift, |r| {
-                draw_fn(r, &shifted_vp);
-            });
-            return true;
-        }
-
         let (default_font, default_size) = {
             use iced::advanced::text::Renderer as _;
             let Some(skia) = crate::effects::downcast_skia_mut(renderer) else {

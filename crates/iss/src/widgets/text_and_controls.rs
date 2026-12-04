@@ -9,8 +9,8 @@ use iss_core::*;
 
 use crate::decorators::{corners_to_radius, IssAlignSnap};
 use crate::layout_m5::{is_hidden_element, IssHidden};
-use crate::selector_box::IssSelectorBox;
-use crate::selector_ctx::{IssNodeState, IssSelectorTreeState};
+use crate::iss_box::{IssBox, IssDynamicBoxTag};
+use crate::selector_ctx::IssNodeState;
 use crate::typography::{resolve_iced_font, IssList, IssText};
 use crate::{
     to_iced_color, to_iced_line_height, to_iced_shadow, IntoIss,
@@ -96,9 +96,9 @@ where
             .filter(|c| !is_hidden_element(c))
             .map(|c| {
                 if c.as_widget().tag()
-                    != iced::advanced::widget::tree::Tag::of::<IssSelectorTreeState>()
+                    != iced::advanced::widget::tree::Tag::of::<IssDynamicBoxTag>()
                 {
-                    IssSelectorBox::direct_child_host(c).into()
+                    IssBox::direct_child_host(c).into()
                 } else {
                     c
                 }

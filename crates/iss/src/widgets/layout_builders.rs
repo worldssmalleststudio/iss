@@ -10,11 +10,10 @@ use iss_core::*;
 
 use crate::decorators::{IssClipRadiusHook, IssStack};
 use crate::flex_grid::{FlexGridItemMeta, IssFlex, IssGrid};
-use crate::iss_box::{IssBox, IssBoxConfig, IssBoxExtras, IssItemMeta, PosMode};
+use crate::iss_box::{IssBox, IssBoxConfig, IssBoxExtras, IssDynamicBoxTag, IssItemMeta, PosMode};
 use crate::layout_m5::{is_hidden_element, IssFloatFlow, IssHidden, IssImage};
 use crate::layout_widgets::{IssBoxDecoration, IssColumns};
-use crate::selector_box::IssSelectorBox;
-use crate::selector_ctx::{IssNodeState, IssSelectorTreeState};
+use crate::selector_ctx::IssNodeState;
 use crate::{to_iced_color, to_iced_shadow, IntoIss};
 use super::text_and_controls::text_tw;
 use super::container::{
@@ -47,9 +46,9 @@ where
         .filter(|c| !is_hidden_element(c))
         .map(|c| {
             if c.as_widget().tag()
-                != iced::advanced::widget::tree::Tag::of::<IssSelectorTreeState>()
+                != iced::advanced::widget::tree::Tag::of::<IssDynamicBoxTag>()
             {
-                IssSelectorBox::direct_child_host(c).into()
+                IssBox::direct_child_host(c).into()
             } else {
                 c
             }

@@ -31,6 +31,8 @@
 //! let _ = tw!("p-4 bg-banana-500");
 //! ```
 
+#![forbid(unsafe_code)]
+
 extern crate self as iss;
 
 mod animations;
@@ -75,7 +77,7 @@ pub use crate::interactivity::{
     checkbox_tw, cursor_to_iced_interaction, cursor_with_custom_to_iced_interaction,
     scroll_box_tw, scrollbar_gutter_insets, snap_offset_for_items, ScrollbarStyleSnapshot,
 };
-pub use crate::iss_box::IssBox;
+pub use crate::iss_box::{IssBox, IssNode};
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
 pub use crate::pseudo::IssPseudoBox;

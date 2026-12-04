@@ -270,7 +270,6 @@ impl Mat3 {
     }
 
     /// Returns `Some((dx, dy))` when this homography is a pure 2D translation (no rotation/scale/skew/perspective).
-    #[cfg(feature = "tiny-skia")]
     #[inline]
     pub fn pure_translation(self) -> Option<(f32, f32)> {
         let m = self.0;
@@ -650,4 +649,25 @@ pub(crate) fn compose_screen_matrix(
         m
     };
     (full, local_det3)
+}
+
+/// Returns `Some(Vector::new(dx, dy))` when `tr` (+ optional arbitrary transform string) resolves
+/// to a non-zero pure 2D translation (no rotation, scale, skew, or perspective).
+#[inline]
+pub(crate) fn pure_2d_translation(
+    tr: &ColdTransforms,
+    arbitrary_raw: Option<&str>,
+    bounds: Rectangle,
+) -> Option<iced::Vector> {
+    if !tr.has_active_transform() {
+        return None;
+    }
+    let parent_persp = current_perspective();
+    let (m, _) = compose_screen_matrix(tr, arbitrary_raw, bounds, parent_persp);
+    let (dx, dy) = m.planar_homography().pure_translation()?;
+    if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
+        None
+    } else {
+        Some(iced::Vector::new(dx, dy))
+    }
 }

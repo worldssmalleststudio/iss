@@ -241,14 +241,12 @@ impl IssGroupState {
     }
 }
 
-/// Tree-stored live selector metadata on [`crate::selector_box::IssSelectorBox`] and state-tagged nodes.
+/// Tree-stored dynamic selector metadata embedded inside unified [`crate::iss_box::IssBoxTreeState`].
 #[derive(Debug, Clone)]
 pub(crate) struct IssSelectorTreeState {
     pub(crate) markers: SelectorMarkers,
     pub(crate) forced_states: NodeStateFlags,
     pub(crate) forced_attrs: Option<Box<[NodeAttr]>>,
-    pub(crate) live_hover: bool,
-    pub(crate) live_pressed: bool,
     pub(crate) is_empty: bool,
     pub(crate) may_be_hidden: bool,
     pub(crate) last_hidden: bool,
@@ -266,27 +264,10 @@ impl IssSelectorTreeState {
             markers,
             forced_states,
             forced_attrs,
-            live_hover: false,
-            live_pressed: false,
             is_empty,
             may_be_hidden,
             last_hidden: false,
         }
-    }
-
-    #[inline]
-    pub(crate) fn effective_self_states(&self) -> NodeStateFlags {
-        let mut s = self.forced_states;
-        if self.live_hover {
-            s = s.union(NodeStateFlags::HOVER);
-        }
-        if self.live_pressed {
-            s = s.union(NodeStateFlags::ACTIVE);
-        }
-        if self.is_empty {
-            s = s.union(NodeStateFlags::EMPTY);
-        }
-        s
     }
 
     #[inline]
@@ -518,14 +499,18 @@ pub(crate) fn resolve_node_theme_override(
 
 #[inline]
 pub(crate) fn is_selector_tree_may_hide(tree: &Tree) -> bool {
-    tree.tag == tree::Tag::of::<IssSelectorTreeState>()
-        && tree.state.downcast_ref::<IssSelectorTreeState>().may_be_hidden
+    let inner = crate::iss_box::unwrap_transparent_scopes(tree);
+    crate::iss_box::downcast_box_tree_state(inner)
+        .and_then(|st| st.selector.as_deref())
+        .is_some_and(|sel| sel.may_be_hidden)
 }
 
 #[inline]
 pub(crate) fn is_selector_tree_hidden(tree: &Tree) -> bool {
-    tree.tag == tree::Tag::of::<IssSelectorTreeState>()
-        && tree.state.downcast_ref::<IssSelectorTreeState>().last_hidden
+    let inner = crate::iss_box::unwrap_transparent_scopes(tree);
+    crate::iss_box::downcast_box_tree_state(inner)
+        .and_then(|st| st.selector.as_deref())
+        .is_some_and(|sel| sel.last_hidden)
 }
 
 /// Fast O(1) check returning `true` when an enclosing `dir_rtl` / `with_direction(Rtl)` scope is active.
@@ -561,8 +546,7 @@ impl Drop for DirectionGuard {
 /// Walks a child widget [`Tree`] to collect the union of descendant [`NodeStateFlags`] (for `has-*` / `group-has-*`).
 pub(crate) fn subtree_node_states(tree: &Tree) -> NodeStateFlags {
     let mut flags = NodeStateFlags::NONE;
-    if tree.tag == tree::Tag::of::<IssSelectorTreeState>() {
-        let st = tree.state.downcast_ref::<IssSelectorTreeState>();
+    if let Some(st) = crate::iss_box::downcast_box_tree_state(tree) {
         flags = flags.union(st.effective_self_states());
     }
     for child in &tree.children {
@@ -574,8 +558,7 @@ pub(crate) fn subtree_node_states(tree: &Tree) -> NodeStateFlags {
 /// Walks a child widget [`Tree`] to collect descendant ARIA/data attributes (for `has-aria-*` / `has-data-*`).
 pub(crate) fn subtree_node_attrs(tree: &Tree) -> Vec<NodeAttr> {
     fn collect(tree: &Tree, out: &mut Vec<NodeAttr>) {
-        if tree.tag == tree::Tag::of::<IssSelectorTreeState>() {
-            let st = tree.state.downcast_ref::<IssSelectorTreeState>();
+        if let Some(st) = crate::iss_box::downcast_box_tree_state(tree) {
             let attrs = st.attrs_slice();
             if !attrs.is_empty() {
                 out.extend_from_slice(attrs);
@@ -592,15 +575,16 @@ pub(crate) fn subtree_node_attrs(tree: &Tree) -> Vec<NodeAttr> {
 
 /// Extracts peer metadata from a direct sibling's [`Tree`] if it carries `peer` or `peer/<name>`.
 pub(crate) fn sibling_peer_snapshot(tree: &Tree) -> Option<PeerSnapshot> {
-    if tree.tag == tree::Tag::of::<IssSelectorTreeState>() {
-        let st = tree.state.downcast_ref::<IssSelectorTreeState>();
-        if st.markers.has_any_peer() {
-            let desc_states = tree
+    let inner = crate::iss_box::unwrap_transparent_scopes(tree);
+    if let Some(st) = crate::iss_box::downcast_box_tree_state(inner) {
+        let markers = st.markers();
+        if markers.has_any_peer() {
+            let desc_states = inner
                 .children
                 .iter()
                 .fold(NodeStateFlags::NONE, |acc, c| acc.union(subtree_node_states(c)));
             return Some(PeerSnapshot {
-                markers: st.markers,
+                markers,
                 self_states: st.effective_self_states(),
                 desc_states,
                 self_attrs: st.attrs_slice().to_vec(),
@@ -640,17 +624,11 @@ pub(crate) fn collect_preceding_peers(child_trees: &[Tree]) -> Option<Vec<Vec<Pe
     Some(result)
 }
 
-/// Returns `true` if a child tree (unwrapping transparent theme/dir scopes) uses [`IssSelectorTreeState`].
+/// Returns `true` if a child tree (unwrapping transparent theme/dir scopes) is a dynamic [`crate::IssBox`].
 #[inline]
-pub(crate) fn is_selector_tree(mut tree: &Tree) -> bool {
-    while tree.tag == tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>() {
-        if let Some(inner) = tree.children.first() {
-            tree = inner;
-        } else {
-            return false;
-        }
-    }
-    tree.tag == tree::Tag::of::<IssSelectorTreeState>()
+pub(crate) fn is_selector_tree(tree: &Tree) -> bool {
+    crate::iss_box::unwrap_transparent_scopes(tree).tag
+        == tree::Tag::of::<crate::iss_box::IssDynamicBoxTag>()
 }
 
 /// Takes any pending `*:*` direct-child entries handed off by an enclosing container box.

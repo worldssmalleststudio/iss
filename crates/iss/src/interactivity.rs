@@ -10,7 +10,7 @@
 
 use std::cell::Cell;
 
-use iced::advanced::widget::tree::{self, Tree};
+use iced::advanced::widget::tree::Tree;
 use iced::border::{Border, Radius};
 use iced::font::Font;
 use iced::widget::{
@@ -26,7 +26,7 @@ use iss_core::{
 };
 
 use crate::decorators::corners_to_radius;
-use crate::iss_box::IssItemMeta;
+use crate::iss_box::downcast_box_tree_state;
 use crate::selector_ctx::IssNodeState;
 use crate::{resolve_iced_font, to_iced_color, to_iced_line_height, IntoIss};
 
@@ -179,9 +179,8 @@ impl Drop for PointerEventsGuard {
 
 /// Returns `true` if any descendant [`crate::IssBox`] explicitly sets `pointer-events-auto`.
 pub(crate) fn subtree_has_pointer_events_auto(tree: &Tree) -> bool {
-    if tree.tag == tree::Tag::of::<IssItemMeta>() {
-        let meta = tree.state.downcast_ref::<IssItemMeta>();
-        if meta.has_pointer_events_auto {
+    if let Some(st) = downcast_box_tree_state(tree) {
+        if st.meta.has_pointer_events_auto {
             return true;
         }
     }

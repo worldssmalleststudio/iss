@@ -81,10 +81,187 @@ pub fn with_theme_scope<R>(is_dark: bool, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Marker tag placed on transparent scope wrappers ([`IssThemeScope`] and [`IssDirScope`])
-/// so parent flex/grid layouts unwrap through them to read inner child `IssItemMeta` (`flex-1`,
-/// `order-*`, `col-span-*`, `self-*`) just like CSS `display: contents`.
+/// Marker tag placed on transparent scope wrappers ([`IssThemeScope`], [`IssDirScope`], and
+/// [`IssThemeProvider`]) so parent flex/grid/stack layouts unwrap through them to read inner child
+/// `IssItemMeta` (`absolute`, `flex-1`, `order-*`, `col-span-*`, `self-*`) just like CSS `display: contents`.
 pub(crate) struct IssTransparentScopeTag;
+
+/// Boxed ancestor selector + container-query payload for [`OverlayScope::Ancestor`], keeping
+/// common `ThemeDark` / `Direction` / `ThemeTokens` scopes compact (16 bytes).
+#[derive(Clone)]
+pub(crate) struct AncestorOverlayScope {
+    pub(crate) markers: iss_core::SelectorMarkers,
+    pub(crate) self_states: iss_core::NodeStateFlags,
+    pub(crate) desc_states: iss_core::NodeStateFlags,
+    pub(crate) self_attrs: Vec<iss_core::NodeAttr>,
+    pub(crate) desc_attrs: Vec<iss_core::NodeAttr>,
+    pub(crate) descendant_ops: Vec<iss_core::ExtendedVariantEntry>,
+    pub(crate) direct_ops: Vec<iss_core::ExtendedVariantEntry>,
+    pub(crate) content_is_layout_delegate: bool,
+    pub(crate) theme_scope_raw: u8,
+    pub(crate) container_query: Option<(f32, Option<iss_core::InlineStr<24>>)>,
+}
+
+/// Captured RAII scope re-entered around every `iced::advanced::overlay::Overlay` method
+/// (`layout`, `draw`, `update`, `mouse_interaction`, `operate`, and nested `overlay`) so
+/// `dark:*`, `@theme`, `rtl:*`, `group-*`, `peer-*`, and `@container` never drop inside Iced overlays.
+#[derive(Clone)]
+pub(crate) enum OverlayScope {
+    ThemeDark(bool),
+    Direction(iss_core::IssDirection),
+    ThemeTokens(Arc<IssTheme>),
+    Ancestor(Box<AncestorOverlayScope>),
+}
+
+#[allow(dead_code)]
+enum OverlayScopeGuard {
+    ThemeDark(ThemeScopeGuard),
+    Direction(crate::selector_ctx::DirectionGuard),
+    ThemeTokens(IssThemeTokenGuard),
+    Ancestor(
+        crate::selector_ctx::AncestorScopeGuard,
+        crate::container_query::ContainerQueryGuard,
+    ),
+}
+
+impl OverlayScope {
+    fn enter(&self) -> OverlayScopeGuard {
+        match self {
+            Self::ThemeDark(is_dark) => OverlayScopeGuard::ThemeDark(ThemeScopeGuard::enter(*is_dark)),
+            Self::Direction(dir) => {
+                OverlayScopeGuard::Direction(crate::selector_ctx::DirectionGuard::enter(*dir))
+            }
+            Self::ThemeTokens(theme) => {
+                OverlayScopeGuard::ThemeTokens(IssThemeTokenGuard::enter(Arc::clone(theme)))
+            }
+            Self::Ancestor(anc) => {
+                let ag = crate::selector_ctx::AncestorScopeGuard::enter(
+                    anc.markers,
+                    anc.self_states,
+                    anc.desc_states,
+                    anc.self_attrs.clone(),
+                    anc.desc_attrs.clone(),
+                    anc.descendant_ops.clone(),
+                    anc.direct_ops.clone(),
+                    anc.content_is_layout_delegate,
+                    anc.theme_scope_raw,
+                );
+                let cq = match &anc.container_query {
+                    Some((w, name)) => crate::container_query::ContainerQueryGuard::enter(
+                        *w,
+                        name.as_ref().map(iss_core::InlineStr::as_str),
+                    ),
+                    None => crate::container_query::ContainerQueryGuard::none(),
+                };
+                OverlayScopeGuard::Ancestor(ag, cq)
+            }
+        }
+    }
+}
+
+/// Shared lightweight adapter wrapping any Iced `overlay::Element` to re-enter an [`OverlayScope`]
+/// RAII guard across the entire overlay lifecycle (including nested overlays).
+pub(crate) struct ScopedOverlay<'b, Message, Theme, Renderer> {
+    inner: overlay::Element<'b, Message, Theme, Renderer>,
+    scope: OverlayScope,
+}
+
+impl<'b, Message, Theme, Renderer> ScopedOverlay<'b, Message, Theme, Renderer>
+where
+    Message: 'b,
+    Theme: 'b,
+    Renderer: iced::advanced::Renderer + 'b,
+{
+    #[inline]
+    pub(crate) fn wrap(
+        inner: overlay::Element<'b, Message, Theme, Renderer>,
+        scope: OverlayScope,
+    ) -> overlay::Element<'b, Message, Theme, Renderer> {
+        overlay::Element::new(Box::new(Self { inner, scope }))
+    }
+}
+
+impl<'b, Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer>
+    for ScopedOverlay<'b, Message, Theme, Renderer>
+where
+    Message: 'b,
+    Theme: 'b,
+    Renderer: iced::advanced::Renderer + 'b,
+{
+    fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
+        let _g = self.scope.enter();
+        self.inner.as_overlay_mut().layout(renderer, bounds)
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+    ) {
+        let _g = self.scope.enter();
+        self.inner
+            .as_overlay()
+            .draw(renderer, theme, style, layout, cursor);
+    }
+
+    fn operate(
+        &mut self,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let _g = self.scope.enter();
+        self.inner
+            .as_overlay_mut()
+            .operate(layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        let _g = self.scope.enter();
+        self.inner
+            .as_overlay_mut()
+            .update(event, layout, cursor, renderer, clipboard, shell);
+    }
+
+    fn mouse_interaction(
+        &self,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let _g = self.scope.enter();
+        self.inner
+            .as_overlay()
+            .mouse_interaction(layout, cursor, renderer)
+    }
+
+    fn overlay<'c>(
+        &'c mut self,
+        layout: Layout<'c>,
+        renderer: &Renderer,
+    ) -> Option<overlay::Element<'c, Message, Theme, Renderer>> {
+        let _g = self.scope.enter();
+        self.inner
+            .as_overlay_mut()
+            .overlay(layout, renderer)
+            .map(|nested| ScopedOverlay::wrap(nested, self.scope.clone()))
+    }
+
+    fn index(&self) -> f32 {
+        self.inner.as_overlay().index()
+    }
+}
 
 /// Zero-visual scoped theme wrapper widget (`.dark` / `data-theme="dark"` or light island)
 /// that propagates dark/light theme state to all descendant widgets during layout, draw,
@@ -114,7 +291,9 @@ impl<'a, Message, Theme, Renderer> IssThemeScope<'a, Message, Theme, Renderer> {
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssThemeScope<'a, Message, Theme, Renderer>
 where
-    Renderer: iced::advanced::Renderer,
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<IssTransparentScopeTag>()
@@ -233,9 +412,11 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let _g = ThemeScopeGuard::enter(self.is_dark);
         self.content
             .as_widget_mut()
             .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+            .map(|inner| ScopedOverlay::wrap(inner, OverlayScope::ThemeDark(self.is_dark)))
     }
 }
 
@@ -313,7 +494,9 @@ impl<'a, Message, Theme, Renderer> IssDirScope<'a, Message, Theme, Renderer> {
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssDirScope<'a, Message, Theme, Renderer>
 where
-    Renderer: iced::advanced::Renderer,
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<IssTransparentScopeTag>()
@@ -432,9 +615,11 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let _g = crate::selector_ctx::DirectionGuard::enter(self.direction);
         self.content
             .as_widget_mut()
             .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+            .map(|inner| ScopedOverlay::wrap(inner, OverlayScope::Direction(self.direction)))
     }
 }
 
@@ -569,7 +754,9 @@ impl<'a, Message, Theme, Renderer> IssThemeProvider<'a, Message, Theme, Renderer
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssThemeProvider<'a, Message, Theme, Renderer>
 where
-    Renderer: iced::advanced::Renderer,
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<IssTransparentScopeTag>()
@@ -688,9 +875,13 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
         self.content
             .as_widget_mut()
             .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+            .map(|inner| {
+                ScopedOverlay::wrap(inner, OverlayScope::ThemeTokens(Arc::clone(&self.theme)))
+            })
     }
 }
 

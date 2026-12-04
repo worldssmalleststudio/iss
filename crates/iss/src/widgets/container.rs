@@ -11,10 +11,8 @@ use crate::decorators::{
     corners_to_radius, current_child_clamp_radius, current_z_pass,
 };
 use crate::flex_grid::FlexGridItemMeta;
-use crate::iss_box::{IssBox, IssBoxConfig, IssBoxExtras, IssItemMeta, PosMode};
+use crate::iss_box::{IssBox, IssBoxConfig, IssBoxExtras, IssDynamicBoxTag, IssItemMeta, PosMode};
 use crate::layout_m5::IssHidden;
-use crate::pseudo::IssPseudoBox;
-use crate::selector_box::IssSelectorBox;
 use crate::selector_ctx::IssNodeState;
 use crate::{
     to_iced_color, to_iced_shadow, IntoIss,
@@ -309,10 +307,82 @@ where
     )
 }
 
+/// Single unified helper wrapping scrollable box content in `Scrollable(Container(content).padding(u_pad))`
+/// for BOTH static and dynamic/selector/pseudo [`IssBox`] nodes so `overflow-y-auto` + `p-*`
+/// never drops scrolling or padding under `dark:*`/`hover:*`/`group`/`before:`.
+#[allow(clippy::too_many_arguments)]
+fn wrap_scrollable_if_needed<'a, Message, Theme, Renderer>(
+    content: Element<'a, Message, Theme, Renderer>,
+    style: &StyleRef<'_>,
+    align_x_override: Option<alignment::Horizontal>,
+    align_y_override: Option<alignment::Vertical>,
+    skip_user_padding: bool,
+) -> (Element<'a, Message, Theme, Renderer>, bool)
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    if !style.is_scrollable() {
+        return (content, false);
+    }
+    let u_pad = if skip_user_padding {
+        Padding::ZERO
+    } else {
+        user_padding(style)
+    };
+    let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll));
+    let scroll_y = matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll));
+    let sb_snap = crate::interactivity::ScrollbarStyleSnapshot::from_style(style);
+    let bar = sb_snap.scrollbar();
+    let dir = match (scroll_x, scroll_y) {
+        (true, true) => scrollable::Direction::Both {
+            vertical: bar,
+            horizontal: bar,
+        },
+        (true, false) => scrollable::Direction::Horizontal(bar),
+        _ => scrollable::Direction::Vertical(bar),
+    };
+    let inner_w = if content.as_widget().size_hint().width.is_fill()
+        || align_x_override.is_some()
+        || !scroll_x
+    {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+    let inner_h = if align_y_override.is_some() {
+        Length::Fill
+    } else {
+        Length::Shrink
+    };
+    let mut padded_inner = Container::new(content)
+        .padding(u_pad)
+        .width(inner_w)
+        .height(inner_h);
+    if let Some(ax) = align_x_override {
+        padded_inner = padded_inner.align_x(ax);
+    }
+    if let Some(ay) = align_y_override {
+        padded_inner = padded_inner.align_y(ay);
+    }
+    let scroller = Scrollable::new(padded_inner)
+        .direction(dir)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_theme: &Theme, status| sb_snap.to_iced_style(status))
+        .into();
+    (scroller, true)
+}
+
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn wrap_in_selector_box<'a, Message, Theme, Renderer>(
+fn wrap_in_dynamic_iss_box<'a, Message, Theme, Renderer>(
     content: Element<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
     align_x_override: Option<alignment::Horizontal>,
@@ -320,6 +390,7 @@ fn wrap_in_selector_box<'a, Message, Theme, Renderer>(
     skip_user_padding: bool,
     forced_state: IssNodeState,
     content_is_layout_delegate: bool,
+    has_pseudo: bool,
 ) -> Element<'a, Message, Theme, Renderer>
 where
     Message: 'a,
@@ -333,15 +404,21 @@ where
     let is_empty = forced_state.flags().contains(NodeStateFlags::EMPTY);
     let inner = if !content_is_layout_delegate
         && style.has_direct_child_entries()
-        && content.as_widget().tag()
-            != iced::advanced::widget::tree::Tag::of::<crate::selector_ctx::IssSelectorTreeState>()
+        && content.as_widget().tag() != iced::advanced::widget::tree::Tag::of::<IssDynamicBoxTag>()
     {
-        IssSelectorBox::direct_child_host(content).into()
+        IssBox::direct_child_host(content).into()
     } else {
         content
     };
-    IssSelectorBox::new(
+    let (inner_elem, has_wrapped_scrollable) = wrap_scrollable_if_needed(
         inner,
+        style,
+        align_x_override,
+        align_y_override,
+        skip_user_padding,
+    );
+    IssBox::new_dynamic(
+        inner_elem,
         style.clone().into_owned(),
         align_x_override,
         align_y_override,
@@ -349,48 +426,8 @@ where
         forced_state,
         content_is_layout_delegate,
         is_empty,
-    )
-    .into()
-}
-
-#[cold]
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn wrap_in_pseudo_box<'a, Message, Theme, Renderer>(
-    content: Element<'a, Message, Theme, Renderer>,
-    style: &StyleRef<'_>,
-    align_x_override: Option<alignment::Horizontal>,
-    align_y_override: Option<alignment::Vertical>,
-    skip_user_padding: bool,
-    forced_state: IssNodeState,
-    content_is_layout_delegate: bool,
-) -> Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Theme: container::Catalog + scrollable::Catalog + 'a,
-    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
-    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
-    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
-        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
-        + 'static,
-{
-    let inner = if !content_is_layout_delegate
-        && style.has_direct_child_entries()
-        && content.as_widget().tag()
-            != iced::advanced::widget::tree::Tag::of::<crate::selector_ctx::IssSelectorTreeState>()
-    {
-        IssSelectorBox::direct_child_host(content).into()
-    } else {
-        content
-    };
-    IssPseudoBox::new(
-        inner,
-        style.clone().into_owned(),
-        align_x_override,
-        align_y_override,
-        skip_user_padding,
-        forced_state,
-        content_is_layout_delegate,
+        has_pseudo,
+        has_wrapped_scrollable,
     )
     .into()
 }
@@ -767,26 +804,16 @@ where
         );
     }
 
-    if style.has_before_or_after() {
-        return wrap_in_pseudo_box(
-            content,
-            style,
-            align_x_override,
-            align_y_override,
-            skip_user_padding,
-            forced_state,
-            content_is_layout_delegate,
-        );
-    }
-
-    if style.has_selector_features()
+    let has_pseudo = style.has_before_or_after();
+    if has_pseudo
+        || style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
         || !forced_state.is_empty()
         || has_dynamic_box_variants(style)
         || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
     {
-        return wrap_in_selector_box(
+        return wrap_in_dynamic_iss_box(
             content,
             style,
             align_x_override,
@@ -794,6 +821,7 @@ where
             skip_user_padding,
             forced_state,
             content_is_layout_delegate,
+            has_pseudo,
         );
     }
 
@@ -879,52 +907,14 @@ where
         hover_state,
         content_is_layout_delegate,
     );
-    let inner_elem = if cfg.is_scrollable {
-        let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll));
-        let scroll_y = matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll));
-        let sb_snap = crate::interactivity::ScrollbarStyleSnapshot::from_style(style);
-        let bar = sb_snap.scrollbar();
-        let dir = match (scroll_x, scroll_y) {
-            (true, true) => scrollable::Direction::Both {
-                vertical: bar,
-                horizontal: bar,
-            },
-            (true, false) => scrollable::Direction::Horizontal(bar),
-            _ => scrollable::Direction::Vertical(bar),
-        };
-        let inner_w = if content.as_widget().size_hint().width.is_fill()
-            || align_x_override.is_some()
-            || !scroll_x
-        {
-            Length::Fill
-        } else {
-            Length::Shrink
-        };
-        let inner_h = if align_y_override.is_some() {
-            Length::Fill
-        } else {
-            Length::Shrink
-        };
-        let mut padded_inner = Container::new(content)
-            .padding(cfg.user_pad)
-            .width(inner_w)
-            .height(inner_h);
-        if let Some(ax) = align_x_override {
-            padded_inner = padded_inner.align_x(ax);
-        }
-        if let Some(ay) = align_y_override {
-            padded_inner = padded_inner.align_y(ay);
-        }
-        Scrollable::new(padded_inner)
-            .direction(dir)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(move |_theme: &Theme, status| sb_snap.to_iced_style(status))
-            .into()
-    } else {
-        content
-    };
-    IssBox::new(inner_elem, cfg).into()
+    let (inner_elem, has_wrapped_scrollable) = wrap_scrollable_if_needed(
+        content,
+        style,
+        align_x_override,
+        align_y_override,
+        skip_user_padding,
+    );
+    IssBox::new_static(inner_elem, cfg, has_wrapped_scrollable).into()
 }
 
 pub(super) fn make_divider<'a, Message, Theme, Renderer>(

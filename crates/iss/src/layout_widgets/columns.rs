@@ -3,7 +3,7 @@
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer;
-use iced::advanced::widget::tree::{self, Tree};
+use iced::advanced::widget::tree::Tree;
 use iced::advanced::widget::Operation;
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::{mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
@@ -11,7 +11,7 @@ use iced::{mouse, Element, Event, Length, Point, Rectangle, Size, Vector};
 use iss_core::{BreakEdge, BreakInside, Columns};
 
 use crate::decorators::{has_active_rounded_clip, ChildClampRadiusGuard};
-use crate::iss_box::IssItemMeta;
+use crate::iss_box::read_iss_item_meta;
 
 /// Internal tree state carrying column-break and trailing margin metadata for [`IssColumns`].
 #[derive(Debug, Clone, Copy)]
@@ -158,13 +158,11 @@ where
         let col_w = ((inner_w - total_gap) / (col_count as f32)).max(0.0);
         let child_limits = layout::Limits::new(Size::ZERO, Size::new(col_w, f32::INFINITY));
 
-        let item_tag = tree::Tag::of::<IssItemMeta>();
         let mut nodes: Vec<layout::Node> = Vec::with_capacity(self.children.len());
         let mut metas: Vec<BreakMetaState> = Vec::with_capacity(self.children.len());
 
         for (i, child) in self.children.iter_mut().enumerate() {
-            let meta = if tree.children[i].tag == item_tag {
-                let m = *tree.children[i].state.downcast_ref::<IssItemMeta>();
+            let meta = if let Some(m) = read_iss_item_meta(&tree.children[i]) {
                 BreakMetaState {
                     break_before: m.break_before,
                     break_after: m.break_after,

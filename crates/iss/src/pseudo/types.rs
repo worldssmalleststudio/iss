@@ -9,7 +9,7 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::Widget;
 use iced::alignment;
 use iced::font::Font;
-use iced::widget::{container, image as widget_image, scrollable, Space};
+use iced::widget::{image as widget_image, Space};
 use iced::{mouse, Color, Element, Length, Pixels, Rectangle, Size};
 
 use iss_core::{
@@ -188,12 +188,12 @@ pub(crate) fn resolve_generated_pseudo_style(
 }
 
 #[inline]
-pub(super) fn resolve_offset_px(off: Option<IssOffset>, container_px: f32) -> Option<f32> {
+pub(crate) fn resolve_offset_px(off: Option<IssOffset>, container_px: f32) -> Option<f32> {
     off?.resolve(container_px)
 }
 
 #[inline]
-pub(super) fn is_pseudo_absolute(style: &IssStyle) -> bool {
+pub(crate) fn is_pseudo_absolute(style: &IssStyle) -> bool {
     matches!(
         style.as_style_ref().position(),
         Some(Position::Absolute | Position::Fixed)
@@ -201,12 +201,12 @@ pub(super) fn is_pseudo_absolute(style: &IssStyle) -> bool {
 }
 
 #[inline]
-pub(super) fn is_pseudo_block(style: &IssStyle) -> bool {
+pub(crate) fn is_pseudo_block(style: &IssStyle) -> bool {
     style.as_style_ref().display() == Some(Display::Block)
 }
 
 #[inline]
-pub(super) fn pseudo_z_index(style: &IssStyle) -> i16 {
+pub(crate) fn pseudo_z_index(style: &IssStyle) -> i16 {
     match style.as_style_ref().z_index() {
         Some(ZIndex::Value(v)) => v,
         _ => 0,
@@ -304,15 +304,13 @@ where
     }
 }
 
-pub(super) fn build_pseudo_box<'a, Message, Theme, Renderer>(
+pub(crate) fn build_pseudo_box<'a, Message, Theme, Renderer>(
     ps: &IssStyle,
     rtl: bool,
 ) -> IssBox<'a, Message, Theme, Renderer>
 where
     Message: 'a,
-    Theme: container::Catalog + scrollable::Catalog + 'a,
-    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
-    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Theme: 'a,
     Renderer: adv_text::Renderer<Font = Font>
         + adv_image::Renderer<Handle = widget_image::Handle>
         + 'static,
@@ -352,7 +350,7 @@ where
 /// Necessary because `iced::Renderer::fill_quad` clamps a narrow quad's corner radii to half its
 /// own width (e.g., a 4px `before:w-1` accent bar inside a `rounded-lg` 7px inner corner),
 /// whereas CSS `overflow: hidden` clips the strip strictly against the host's full 7px arc.
-pub(super) fn try_draw_rounded_clipped_solid_pseudo<Renderer>(
+pub(crate) fn try_draw_rounded_clipped_solid_pseudo<Renderer>(
     renderer: &mut Renderer,
     ps: &IssStyle,
     al_bounds: Rectangle,

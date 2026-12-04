@@ -13,7 +13,7 @@ use iced::advanced::{Clipboard, Shell, Widget};
 use iced::border::Radius;
 use iced::{mouse, Element, Event, Length, Padding, Point, Rectangle, Size, Vector};
 
-use crate::iss_box::IssItemMeta;
+use crate::iss_box::{downcast_box_tree_state, read_iss_item_meta};
 
 // Active z-index paint pass for CSS stacking contexts (`isolation: isolate` vs `isolation: auto`).
 thread_local! {
@@ -192,10 +192,9 @@ struct PositionedInfo {
 }
 
 pub(crate) fn collect_escaping_z_layers(tree: &Tree, out: &mut Vec<i16>) {
-    let item_tag = tree::Tag::of::<IssItemMeta>();
     let stack_tag = tree::Tag::of::<StackState>();
-    if tree.tag == item_tag {
-        let meta = *tree.state.downcast_ref::<IssItemMeta>();
+    if let Some(st) = downcast_box_tree_state(tree) {
+        let meta = st.meta;
         if meta.has_position && meta.z_explicit {
             out.push(meta.z_index);
             return;
@@ -215,10 +214,9 @@ pub(crate) fn collect_escaping_z_layers(tree: &Tree, out: &mut Vec<i16>) {
 }
 
 pub(crate) fn subtree_has_escaping_z(tree: &Tree, target_z: i16) -> bool {
-    let item_tag = tree::Tag::of::<IssItemMeta>();
     let stack_tag = tree::Tag::of::<StackState>();
-    if tree.tag == item_tag {
-        let meta = *tree.state.downcast_ref::<IssItemMeta>();
+    if let Some(st) = downcast_box_tree_state(tree) {
+        let meta = st.meta;
         if meta.has_position && meta.z_explicit {
             return meta.z_index == target_z;
         }
@@ -624,17 +622,16 @@ impl<'a, Message, Theme, Renderer> IssStack<'a, Message, Theme, Renderer> {
     }
 
     fn child_pos_info(child_tree: &Tree) -> Option<PositionedInfo> {
-        if child_tree.tag == tree::Tag::of::<IssItemMeta>() {
-            let meta = *child_tree.state.downcast_ref::<IssItemMeta>();
-            if meta.has_position {
-                return Some(PositionedInfo {
-                    z_index: meta.z_index,
-                    z_explicit: meta.z_explicit,
-                    is_relative: meta.is_relative,
-                });
-            }
+        let meta = read_iss_item_meta(child_tree)?;
+        if meta.has_position {
+            Some(PositionedInfo {
+                z_index: meta.z_index,
+                z_explicit: meta.z_explicit,
+                is_relative: meta.is_relative,
+            })
+        } else {
+            None
         }
-        None
     }
 
     fn z_sorted_indices(&self, tree: &Tree) -> Vec<usize> {
