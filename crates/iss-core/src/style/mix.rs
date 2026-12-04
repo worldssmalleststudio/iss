@@ -1,40 +1,56 @@
 //! Style composition (`IssStyle::mix` / `IssStyle::merge`).
 
+use crate::IssColor;
 use super::*;
 
 impl IssStyle {
     /// Overlays another style (`TwStyle`, `&IssStyle`, `IssStyle`, or `StyleRef`) on top of `self`.
+    #[inline]
     pub fn mix<'a>(mut self, other: impl Into<StyleRef<'a>>) -> Self {
+        self.mix_in_place(other);
+        self
+    }
+
+    /// Overlays an optional style (`TwStyle`, `&TwStyle`, `IssStyle`, `&IssStyle`, `StyleRef`,
+    /// `Option<...>`) on top of `self` with zero runtime class string parsing.
+    #[inline]
+    pub fn mix_opt<'a>(mut self, other: impl IntoOptionalStyle<'a>) -> Self {
+        if let Some(sr) = other.into_optional_style() {
+            self.mix_in_place(sr);
+        }
+        self
+    }
+
+    /// Overlays another style on top of `self` in place using deterministic `tailwind-merge`
+    /// conflict semantics via shared [`Sides`], [`Corners`], and [`Axes`] combinators.
+    pub fn mix_in_place<'a>(&mut self, other: impl Into<StyleRef<'a>>) {
         let other = other.into();
         let oh = other.hot();
 
-        for i in 0..4 {
-            if oh.pad[i].is_some() { self.hot.pad[i] = oh.pad[i]; }
-            if oh.margin[i].is_some() { self.hot.margin[i] = oh.margin[i]; }
-            if oh.border_width[i].is_some() { self.hot.border_width[i] = oh.border_width[i]; }
+        Sides::merge_opt_f32(&mut self.hot.pad, oh.pad);
+        let concrete_margin_mask = Sides::opt_f32_mask(oh.margin);
+        Sides::merge_opt_f32(&mut self.hot.margin, oh.margin);
+        if concrete_margin_mask != 0 {
+            let cleared = self.hot.flags.margin_auto_mask() & !concrete_margin_mask;
+            self.hot.flags.set_margin_auto_mask(cleared);
         }
+        Sides::merge_opt_f32(&mut self.hot.border_width, oh.border_width);
+
         if oh.flags.margin_auto_mask() != 0 {
             let am = oh.flags.margin_auto_mask();
             self.hot.flags.set_margin_auto_mask(self.hot.flags.margin_auto_mask() | am);
-            if (am & 1) != 0 { self.hot.margin[0] = OptF32::NONE; }
-            if (am & 2) != 0 { self.hot.margin[1] = OptF32::NONE; }
-            if (am & 4) != 0 { self.hot.margin[2] = OptF32::NONE; }
-            if (am & 8) != 0 { self.hot.margin[3] = OptF32::NONE; }
+            if (am & Sides::<OptF32>::TOP) != 0 { self.hot.margin[0] = OptF32::NONE; }
+            if (am & Sides::<OptF32>::RIGHT) != 0 { self.hot.margin[1] = OptF32::NONE; }
+            if (am & Sides::<OptF32>::BOTTOM) != 0 { self.hot.margin[2] = OptF32::NONE; }
+            if (am & Sides::<OptF32>::LEFT) != 0 { self.hot.margin[3] = OptF32::NONE; }
         }
-        if oh.gap[0].is_some() { self.hot.gap[0] = oh.gap[0]; }
-        if oh.gap[1].is_some() { self.hot.gap[1] = oh.gap[1]; }
-        if oh.width.is_some() { self.hot.width = oh.width; }
-        if oh.height.is_some() { self.hot.height = oh.height; }
-        if oh.has_any_border_radius_set() {
-            if !self.hot.has_any_border_radius_set() {
-                self.hot.border_radius = [OptF32::some(0.0); 4];
-            }
-            for i in 0..4 {
-                if oh.border_radius[i].is_some() {
-                    self.hot.border_radius[i] = oh.border_radius[i];
-                }
-            }
-        }
+        Axes::merge_opt_f32(&mut self.hot.gap, oh.gap);
+        let [merged_w, merged_h] = Axes::new(self.hot.width, self.hot.height)
+            .merge(Axes::new(oh.width, oh.height))
+            .into_array();
+        self.hot.width = merged_w;
+        self.hot.height = merged_h;
+        Corners::merge_opt_f32(&mut self.hot.border_radius, oh.border_radius);
         if oh.flags.has_bg() {
             self.hot.bg = oh.bg;
             self.hot.flags.set_has_bg(true);
@@ -76,8 +92,15 @@ impl IssStyle {
         if let Some(v) = oh.flags.justify_content() { self.hot.flags.set_justify_content(Some(v)); }
         if let Some(v) = oh.flags.justify_items() { self.hot.flags.set_justify_items(Some(v)); }
         if let Some(v) = oh.flags.justify_self() { self.hot.flags.set_justify_self(Some(v)); }
-        if let Some(v) = oh.flags.overflow_x() { self.hot.flags.set_overflow_x(Some(v)); }
-        if let Some(v) = oh.flags.overflow_y() { self.hot.flags.set_overflow_y(Some(v)); }
+        let [ox, oy] = Axes::new(self.hot.flags.overflow_x(), self.hot.flags.overflow_y())
+            .merge(Axes::new(oh.flags.overflow_x(), oh.flags.overflow_y()))
+            .into_array();
+        if ox != self.hot.flags.overflow_x() {
+            self.hot.flags.set_overflow_x(ox);
+        }
+        if oy != self.hot.flags.overflow_y() {
+            self.hot.flags.set_overflow_y(oy);
+        }
         if let Some(v) = oh.flags.position() { self.hot.flags.set_position(Some(v)); }
         if let Some(v) = oh.flags.font_family() {
             self.hot.flags.set_font_family(Some(v));
@@ -86,7 +109,17 @@ impl IssStyle {
         if let Some(v) = other.font_weight() { self.apply_op_raw(StyleOp::FontWeight(v)); }
         if let Some(v) = oh.flags.font_style() { self.hot.flags.set_font_style(Some(v)); }
         if let Some(v) = oh.flags.text_align() { self.hot.flags.set_text_align(Some(v)); }
-        if let Some(v) = oh.flags.shadow() { self.hot.flags.set_shadow(Some(v)); }
+        if let Some(v) = oh.flags.shadow() {
+            self.hot.flags.set_shadow(Some(v));
+            if v == ShadowPreset::None
+                && self
+                    .cold
+                    .effects_ref()
+                    .is_some_and(|e| e.shadow_alpha_q != ColdEffects::ALPHA_UNSET)
+            {
+                self.cold.make_mut_effects().shadow_alpha_q = ColdEffects::ALPHA_UNSET;
+            }
+        }
         if let Some(v) = oh.flags.content_value() {
             self.hot.flags.set_content_value(Some(v));
             if v != ContentValue::Text {
@@ -139,16 +172,35 @@ impl IssStyle {
                 if oc.flex_grow.is_some() { c.flex_grow = oc.flex_grow; }
                 if oc.flex_shrink.is_some() { c.flex_shrink = oc.flex_shrink; }
                 if let Some(v) = oc.order() { c.set_order(Some(v)); }
-                if oc.pos_top.is_some() { c.pos_top = oc.pos_top; }
-                if oc.pos_right.is_some() { c.pos_right = oc.pos_right; }
-                if oc.pos_bottom.is_some() { c.pos_bottom = oc.pos_bottom; }
-                if oc.pos_left.is_some() { c.pos_left = oc.pos_left; }
+                let [pt, pr, pb, pl] =
+                    Sides::new(c.pos_top, c.pos_right, c.pos_bottom, c.pos_left)
+                        .merge(Sides::new(oc.pos_top, oc.pos_right, oc.pos_bottom, oc.pos_left))
+                        .into_array();
+                c.pos_top = pt;
+                c.pos_right = pr;
+                c.pos_bottom = pb;
+                c.pos_left = pl;
                 if oc.z_index.is_some() { c.z_index = oc.z_index; }
                 if oc.ring_width.is_some() { c.ring_width = oc.ring_width; }
-                if let Some(v) = oc.ring_color() { c.set_ring_color(Some(v)); }
-                if oc.divide_x.is_some() { c.divide_x = oc.divide_x; }
-                if oc.divide_y.is_some() { c.divide_y = oc.divide_y; }
-                if let Some(v) = oc.divide_color() { c.set_divide_color(Some(v)); }
+                if let Some(v) = oc.ring_color() {
+                    c.set_ring_color(Some(v));
+                    if self.cold.effects_ref().is_some_and(|e| e.ring_color_keyword().is_some()) {
+                        self.cold.make_mut_effects().set_ring_color_keyword(None);
+                    }
+                }
+                let c = self.cold.make_mut();
+                let [dx, dy] = Axes::new(c.divide_x, c.divide_y)
+                    .merge(Axes::new(oc.divide_x, oc.divide_y))
+                    .into_array();
+                c.divide_x = dx;
+                c.divide_y = dy;
+                if let Some(v) = oc.divide_color() {
+                    c.set_divide_color(Some(v));
+                    if self.cold.border_ref().is_some_and(|b| b.divide_color_keyword.is_some()) {
+                        self.cold.make_mut_border().divide_color_keyword = None;
+                    }
+                }
+                let c = self.cold.make_mut();
                 if oc.has_logical_bits() {
                     c.set_logical_bits(oc.logical_bits());
                 }
@@ -233,20 +285,42 @@ impl IssStyle {
         if let Some(obo) = other.cold_border() {
             if !obo.is_empty() {
                 let bo = self.cold.make_mut_border();
+                if obo.border_color_keyword.is_some() {
+                    bo.clear_side_colors();
+                    bo.border_color_keyword = obo.border_color_keyword;
+                    self.hot.flags.set_has_border_color(false);
+                    self.hot.border_color = IssColor::TRANSPARENT;
+                }
+                let incoming_colors = Sides::new(
+                    obo.side_color(0),
+                    obo.side_color(1),
+                    obo.side_color(2),
+                    obo.side_color(3),
+                )
+                .into_array();
+                let incoming_kws = Sides::new(
+                    obo.side_color_keyword(0),
+                    obo.side_color_keyword(1),
+                    obo.side_color_keyword(2),
+                    obo.side_color_keyword(3),
+                )
+                .into_array();
                 for i in 0..4 {
-                    if let Some(sc) = obo.side_color(i) {
+                    if let Some(sc) = incoming_colors[i] {
                         bo.set_side_color(1u8 << i, sc);
-                    } else if let Some(kw) = obo.side_color_keyword(i) {
+                    } else if let Some(kw) = incoming_kws[i] {
                         bo.set_side_color_keyword(1u8 << i, kw);
                     }
                 }
-                if obo.border_color_keyword.is_some() {
-                    bo.border_color_keyword = obo.border_color_keyword;
-                    self.hot.flags.set_has_border_color(false);
-                }
                 if obo.border_style.is_some() { bo.border_style = obo.border_style; }
                 if obo.divide_style.is_some() { bo.divide_style = obo.divide_style; }
-                if obo.divide_color_keyword.is_some() { bo.divide_color_keyword = obo.divide_color_keyword; }
+                if obo.divide_color_keyword.is_some() {
+                    bo.divide_color_keyword = obo.divide_color_keyword;
+                    if self.cold.as_ref().is_some_and(|c| c.divide_color().is_some()) {
+                        self.cold.make_mut().set_divide_color(None);
+                    }
+                }
+                let bo = self.cold.make_mut_border();
                 if obo.divide_x_reverse { bo.divide_x_reverse = true; }
                 if obo.divide_y_reverse { bo.divide_y_reverse = true; }
                 if obo.outline_width.is_some() { bo.outline_width = obo.outline_width; }
@@ -270,7 +344,13 @@ impl IssStyle {
                 if let Some(c) = oe.inset_shadow_color() { e.set_inset_shadow_color(Some(c)); }
                 if oe.inset_shadow_alpha_q != ColdEffects::ALPHA_UNSET { e.inset_shadow_alpha_q = oe.inset_shadow_alpha_q; }
                 if oe.ring_inset() { e.set_ring_inset(true); }
-                if let Some(kw) = oe.ring_color_keyword() { e.set_ring_color_keyword(Some(kw)); }
+                if let Some(kw) = oe.ring_color_keyword() {
+                    e.set_ring_color_keyword(Some(kw));
+                    if self.cold.as_ref().is_some_and(|c| c.ring_color().is_some()) {
+                        self.cold.make_mut().set_ring_color(None);
+                    }
+                }
+                let e = self.cold.make_mut_effects();
                 if oe.inset_ring_width_q != ColdEffects::WIDTH_UNSET { e.inset_ring_width_q = oe.inset_ring_width_q; }
                 if let Some(c) = oe.inset_ring_color() { e.set_inset_ring_color(Some(c)); }
                 if let Some(p) = oe.text_shadow() {
@@ -705,8 +785,8 @@ impl IssStyle {
         if self.variants.has_theme_bindings() {
             clear_shadowed_base_bindings_for_mix(&mut self.variants, &other);
         }
-        self.variants.extend_from_slice(other.variants());
-        self.variants.extend_extended(other.extended_variants());
+        self.variants.merge_variants(other.variants());
+        self.variants.merge_extended(other.extended_variants());
         self.variants.extend_theme_bindings(other.theme_bindings());
         if other.selector_markers().container_type != ContainerType::None
             && other
@@ -723,7 +803,6 @@ impl IssStyle {
         }
         self.variants.merge_markers(other.selector_markers());
         self.recompute_features();
-        self
     }
 
     /// Alias for [`Self::mix`].

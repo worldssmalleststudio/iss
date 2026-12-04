@@ -178,7 +178,7 @@ macro_rules! impl_corner_radius_group {
         $mask:expr
     ) => {
         op_fns! {
-            $prefix => StyleOp::BorderRadius { mask: $mask, px: 6.0 };
+            $prefix => StyleOp::BorderRadius { mask: $mask, px: 4.0 };
             $none   => StyleOp::BorderRadius { mask: $mask, px: 0.0 };
             $xs     => StyleOp::BorderRadius { mask: $mask, px: 2.0 };
             $sm     => StyleOp::BorderRadius { mask: $mask, px: 4.0 };
@@ -223,7 +223,7 @@ macro_rules! impl_corner_radius_logical_group {
         $mask:expr
     ) => {
         op_fns! {
-            $prefix => StyleOp::BorderRadiusLogical { mask: $mask, px: 6.0 };
+            $prefix => StyleOp::BorderRadiusLogical { mask: $mask, px: 4.0 };
             $none   => StyleOp::BorderRadiusLogical { mask: $mask, px: 0.0 };
             $xs     => StyleOp::BorderRadiusLogical { mask: $mask, px: 2.0 };
             $sm     => StyleOp::BorderRadiusLogical { mask: $mask, px: 4.0 };

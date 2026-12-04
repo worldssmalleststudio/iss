@@ -670,7 +670,7 @@ where
                 } else {
                     scale_alpha(state_bg.unwrap_or(unchecked_bg))
                 };
-                let eff_bw = state_opt.and_then(|s| s.border_width).unwrap_or(bw);
+                let eff_bw = state_opt.map_or(bw, |s| s.resolve_uniform_border_width(bw));
                 let bcol = scale_alpha(
                     state_opt
                         .and_then(|s| s.border_color)

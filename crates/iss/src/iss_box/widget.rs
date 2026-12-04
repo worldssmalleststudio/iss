@@ -274,8 +274,7 @@ where
                         (None, None) => 0.0,
                     };
                     let pos = snode.bounds().position();
-                    let shifted =
-                        snode.move_to(Point::new(pos.x + dx.round(), pos.y + dy.round()));
+                    let shifted = snode.move_to(Point::new(pos.x + dx, pos.y + dy));
                     (shifted, outer_size)
                 }
                 PosMode::Absolute => {
@@ -324,8 +323,7 @@ where
                         (None, None) => 0.0,
                     };
                     let pos = snode.bounds().position();
-                    let shifted =
-                        snode.move_to(Point::new(pos.x + x.round(), pos.y + y.round()));
+                    let shifted = snode.move_to(Point::new(pos.x + x, pos.y + y));
                     (shifted, stack_size)
                 }
             }

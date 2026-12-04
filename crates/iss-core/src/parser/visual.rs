@@ -515,15 +515,15 @@ pub(super) fn parse_rounded_token_logical(token: &str) -> Option<([Option<f32>; 
 
 pub(super) fn parse_rounded_token(token: &str) -> Option<[Option<f32>; 4]> {
     match token {
-        "rounded" => return Some([Some(6.0), Some(6.0), Some(6.0), Some(6.0)]),
-        "rounded-t" => return Some([Some(6.0), Some(6.0), None, None]),
-        "rounded-r" | "rounded-e" => return Some([None, Some(6.0), Some(6.0), None]),
-        "rounded-b" => return Some([None, None, Some(6.0), Some(6.0)]),
-        "rounded-l" | "rounded-s" => return Some([Some(6.0), None, None, Some(6.0)]),
-        "rounded-tl" | "rounded-ss" => return Some([Some(6.0), None, None, None]),
-        "rounded-tr" | "rounded-se" => return Some([None, Some(6.0), None, None]),
-        "rounded-br" | "rounded-ee" => return Some([None, None, Some(6.0), None]),
-        "rounded-bl" | "rounded-es" => return Some([None, None, None, Some(6.0)]),
+        "rounded" => return Some([Some(4.0), Some(4.0), Some(4.0), Some(4.0)]),
+        "rounded-t" => return Some([Some(4.0), Some(4.0), None, None]),
+        "rounded-r" | "rounded-e" => return Some([None, Some(4.0), Some(4.0), None]),
+        "rounded-b" => return Some([None, None, Some(4.0), Some(4.0)]),
+        "rounded-l" | "rounded-s" => return Some([Some(4.0), None, None, Some(4.0)]),
+        "rounded-tl" | "rounded-ss" => return Some([Some(4.0), None, None, None]),
+        "rounded-tr" | "rounded-se" => return Some([None, Some(4.0), None, None]),
+        "rounded-br" | "rounded-ee" => return Some([None, None, Some(4.0), None]),
+        "rounded-bl" | "rounded-es" => return Some([None, None, None, Some(4.0)]),
         _ => {}
     }
 

@@ -16,11 +16,7 @@ impl IssStyle {
     pub(crate) fn apply_op_raw(&mut self, op: StyleOp) {
         match op {
             StyleOp::Pad { mask, px } => {
-                let v = OptF32::some(px);
-                if (mask & 1) != 0 { self.hot.pad[0] = v; }
-                if (mask & 2) != 0 { self.hot.pad[1] = v; }
-                if (mask & 4) != 0 { self.hot.pad[2] = v; }
-                if (mask & 8) != 0 { self.hot.pad[3] = v; }
+                Sides::apply_opt_f32_mask(&mut self.hot.pad, mask, px);
                 if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
                     let mut clr = 0u64;
                     if (mask & 8) != 0 { clr |= ColdLayout::LOGICAL_PAD_START_BIT; }
@@ -128,9 +124,7 @@ impl IssStyle {
             StyleOp::SpaceXReverse => self.cold.make_mut().set_space_x_reverse(true),
             StyleOp::SpaceYReverse => self.cold.make_mut().set_space_y_reverse(true),
             StyleOp::Gap { mask, px } => {
-                let v = OptF32::some(px);
-                if (mask & 1) != 0 { self.hot.gap[0] = v; }
-                if (mask & 2) != 0 { self.hot.gap[1] = v; }
+                Axes::apply_opt_f32_mask(&mut self.hot.gap, mask, px);
             }
 
             StyleOp::Width(l) => self.hot.width = Some(l),
@@ -432,11 +426,7 @@ impl IssStyle {
             StyleOp::Opacity(op) => self.hot.opacity = OptF32::some(op),
 
             StyleOp::BorderWidth { mask, px } => {
-                let v = OptF32::some(px);
-                if (mask & 1) != 0 { self.hot.border_width[0] = v; }
-                if (mask & 2) != 0 { self.hot.border_width[1] = v; }
-                if (mask & 4) != 0 { self.hot.border_width[2] = v; }
-                if (mask & 8) != 0 { self.hot.border_width[3] = v; }
+                Sides::apply_opt_f32_mask(&mut self.hot.border_width, mask, px);
                 if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
                     let mut clr = 0u64;
                     if (mask & 8) != 0 { clr |= ColdLayout::LOGICAL_BORDER_START_BIT; }
@@ -557,14 +547,7 @@ impl IssStyle {
             }
             StyleOp::BorderStyle(bs) => self.cold.make_mut_border().border_style = Some(bs),
             StyleOp::BorderRadius { mask, px } => {
-                if !self.hot.has_any_border_radius_set() {
-                    self.hot.border_radius = [OptF32::some(0.0); 4];
-                }
-                let v = OptF32::some(px);
-                if (mask & 1) != 0 { self.hot.border_radius[0] = v; }
-                if (mask & 2) != 0 { self.hot.border_radius[1] = v; }
-                if (mask & 4) != 0 { self.hot.border_radius[2] = v; }
-                if (mask & 8) != 0 { self.hot.border_radius[3] = v; }
+                Corners::apply_opt_f32_mask(&mut self.hot.border_radius, mask, px);
                 if self.cold.as_ref().is_some_and(ColdLayout::has_logical_bits) {
                     let mut clr = 0u64;
                     if (mask & 1) != 0 { clr |= ColdLayout::LOGICAL_RADIUS_SS_BIT; }
@@ -577,25 +560,18 @@ impl IssStyle {
                 }
             }
             StyleOp::BorderRadiusLogical { mask, px } => {
-                if !self.hot.has_any_border_radius_set() {
-                    self.hot.border_radius = [OptF32::some(0.0); 4];
-                }
-                let v = OptF32::some(px);
+                Corners::apply_opt_f32_mask(&mut self.hot.border_radius, mask, px);
                 let mut bits = 0u64;
                 if (mask & 1) != 0 {
-                    self.hot.border_radius[0] = v;
                     bits |= ColdLayout::LOGICAL_RADIUS_SS_BIT;
                 }
                 if (mask & 2) != 0 {
-                    self.hot.border_radius[1] = v;
                     bits |= ColdLayout::LOGICAL_RADIUS_SE_BIT;
                 }
                 if (mask & 4) != 0 {
-                    self.hot.border_radius[2] = v;
                     bits |= ColdLayout::LOGICAL_RADIUS_EE_BIT;
                 }
                 if (mask & 8) != 0 {
-                    self.hot.border_radius[3] = v;
                     bits |= ColdLayout::LOGICAL_RADIUS_ES_BIT;
                 }
                 if bits != 0 {

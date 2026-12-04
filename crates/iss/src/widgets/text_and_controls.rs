@@ -359,7 +359,8 @@ impl InteractiveSnapshot {
                 c
             });
 
-        let bw = state_opt.and_then(|s| s.border_width).unwrap_or(self.base_bw);
+        let bw = state_opt
+            .map_or(self.base_bw, |s| s.resolve_uniform_border_width(self.base_bw));
         let border_color = if bw > 0.0 {
             let c = self.resolved_border_color(state_opt).unwrap_or_else(|| {
                 match opacity {
@@ -437,7 +438,8 @@ impl InteractiveSnapshot {
             },
         };
 
-        let mut bw = state_opt.and_then(|s| s.border_width).unwrap_or(self.base_bw);
+        let mut bw = state_opt
+            .map_or(self.base_bw, |s| s.resolve_uniform_border_width(self.base_bw));
         let mut border_color = if bw > 0.0 {
             let c = self.resolved_border_color(state_opt).unwrap_or_else(|| {
                 match opacity {
@@ -453,7 +455,7 @@ impl InteractiveSnapshot {
         let state_has_ring = state_opt
             .is_some_and(|s| s.ring_width.is_some() || s.ring_color.is_some());
         if state_has_ring
-            && state_opt.and_then(|s| s.border_width).is_none()
+            && state_opt.is_none_or(|s| !s.has_border_width())
             && state_opt.and_then(|s| s.border_color).is_none()
         {
             if let Some(rw) = state_opt

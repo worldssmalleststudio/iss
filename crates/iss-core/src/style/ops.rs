@@ -730,6 +730,66 @@ impl VariantStorage {
         self.ensure_owned_ext().extended.extend_from_slice(entries);
     }
 
+    /// Merges `entries` into `self`, pruning or narrowing any earlier entries under the exact same
+    /// [`VariantKey`] that are shadowed by incoming ops (`tailwind-merge` variant conflict rules).
+    pub fn merge_variants(&mut self, entries: &[VariantEntry]) {
+        if entries.is_empty() {
+            return;
+        }
+        if self.as_slice().is_empty() {
+            self.extend_from_slice(entries);
+            return;
+        }
+        let target: &mut Vec<VariantEntry> = match self {
+            Self::None => unreachable!(),
+            Self::Static(s) => {
+                let mut v = Vec::with_capacity(s.len() + entries.len());
+                v.extend_from_slice(s);
+                *self = Self::Owned(v);
+                match self {
+                    Self::Owned(v) => v,
+                    _ => unreachable!(),
+                }
+            }
+            Self::Owned(v) => v,
+            Self::StaticExt(_)
+            | Self::StaticPseudoOnly(_)
+            | Self::StaticMarkersOnly(_)
+            | Self::OwnedExt(_) => &mut self.ensure_owned_ext().variants,
+        };
+        for &incoming in entries {
+            target.retain_mut(|existing| {
+                if existing.key != incoming.key {
+                    return true;
+                }
+                prune_shadowed_op(&mut existing.op, incoming.op)
+            });
+            target.push(incoming);
+        }
+    }
+
+    /// Merges `entries` into extended selector variants, pruning or narrowing shadowed entries
+    /// under the exact same [`SelectorChain`].
+    pub fn merge_extended(&mut self, entries: &[ExtendedVariantEntry]) {
+        if entries.is_empty() {
+            return;
+        }
+        let ext = &mut self.ensure_owned_ext().extended;
+        if ext.is_empty() {
+            ext.extend_from_slice(entries);
+            return;
+        }
+        for &incoming in entries {
+            ext.retain_mut(|existing| {
+                if existing.chain != incoming.chain {
+                    return true;
+                }
+                prune_shadowed_op(&mut existing.op, incoming.op)
+            });
+            ext.push(incoming);
+        }
+    }
+
     #[inline]
     pub fn markers_mut(&mut self) -> &mut SelectorMarkers {
         &mut self.ensure_owned_ext().markers
@@ -806,18 +866,200 @@ impl VariantStorage {
     }
 }
 
+/// Prunes or narrows `existing` when `incoming` overwrites some or all of its target property
+/// within the same variant scope. Returns `true` if `existing` retains unshadowed effect, or
+/// `false` if `existing` is completely shadowed and should be removed.
+pub(crate) fn prune_shadowed_op(existing: &mut StyleOp, incoming: StyleOp) -> bool {
+    use StyleOp::*;
+    match (&mut *existing, incoming) {
+        // Directional bitmask ops: narrow overlapping sides/corners/axes; drop if empty.
+        (Pad { mask: m1, .. }, Pad { mask: m2, .. }) => {
+            *m1 &= !m2;
+            *m1 != 0
+        }
+        (PadLogical { mask: m1, .. }, PadLogical { mask: m2, .. }) => {
+            *m1 &= !m2;
+            *m1 != 0
+        }
+        (Margin { mask: m1, .. }, Margin { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0xF);
+            (*m1 & 0xF) != 0
+        }
+        (MarginLogical { mask: m1, .. }, MarginLogical { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0x3);
+            (*m1 & 0x3) != 0
+        }
+        (MarginAuto(m1), Margin { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0xF);
+            if (m2 & 16) != 0 {
+                *m1 &= !0b1010;
+            }
+            *m1 != 0
+        }
+        (Margin { mask: m1, .. }, MarginAuto(m2)) => {
+            *m1 &= !(m2 & 0xF);
+            (*m1 & 0xF) != 0
+        }
+        (MarginAuto(m1), MarginAuto(m2)) => {
+            *m1 &= !(m2 & 0xF);
+            *m1 != 0
+        }
+        (MarginXAuto, Margin { mask: m2, .. }) => (m2 & 0b1010) != 0b1010 && (m2 & 16) == 0,
+        (Margin { mask: m1, .. }, MarginXAuto) => {
+            *m1 &= !0b1010;
+            (*m1 & 0xF) != 0
+        }
+        (MarginAuto(m1), MarginXAuto) => {
+            *m1 &= !0b1010;
+            *m1 != 0
+        }
+        (MarginXAuto, MarginAuto(m2)) => (m2 & 0b1010) != 0b1010,
+        (MarginAutoLogical(m1), MarginLogical { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0x3);
+            *m1 != 0
+        }
+        (MarginLogical { mask: m1, .. }, MarginAutoLogical(m2)) => {
+            *m1 &= !(m2 & 0x3);
+            (*m1 & 0x3) != 0
+        }
+        (MarginAutoLogical(m1), MarginAutoLogical(m2)) => {
+            *m1 &= !(m2 & 0x3);
+            *m1 != 0
+        }
+        (Gap { mask: m1, .. }, Gap { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0b11);
+            (*m1 & 0b11) != 0
+        }
+        (BorderWidth { mask: m1, .. }, BorderWidth { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0xF);
+            (*m1 & 0xF) != 0
+        }
+        (BorderWidthLogical { mask: m1, .. }, BorderWidthLogical { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0x3);
+            (*m1 & 0x3) != 0
+        }
+        (BorderRadius { mask: m1, .. }, BorderRadius { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0xF);
+            (*m1 & 0xF) != 0
+        }
+        (BorderRadiusLogical { mask: m1, .. }, BorderRadiusLogical { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0xF);
+            (*m1 & 0xF) != 0
+        }
+        (
+            BorderSideColor { mask: m1, .. } | BorderSideColorKeyword { mask: m1, .. },
+            BorderSideColor { mask: m2, .. } | BorderSideColorKeyword { mask: m2, .. },
+        ) => {
+            *m1 &= !(m2 & 0xF);
+            (*m1 & 0xF) != 0
+        }
+        (
+            BorderSideColor { .. } | BorderSideColorKeyword { .. },
+            BorderColor(_) | BorderColorKeyword(_),
+        ) => false,
+        (
+            BorderSideColorLogical { mask: m1, .. } | BorderSideColorKeywordLogical { mask: m1, .. },
+            BorderSideColorLogical { mask: m2, .. } | BorderSideColorKeywordLogical { mask: m2, .. },
+        ) => {
+            *m1 &= !(m2 & 0x3);
+            (*m1 & 0x3) != 0
+        }
+        (
+            BorderSideColorLogical { .. } | BorderSideColorKeywordLogical { .. },
+            BorderColor(_) | BorderColorKeyword(_),
+        ) => false,
+        (ScrollMargin { mask: m1, .. }, ScrollMargin { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0xF);
+            (*m1 & 0xF) != 0
+        }
+        (ScrollPadding { mask: m1, .. }, ScrollPadding { mask: m2, .. }) => {
+            *m1 &= !(m2 & 0xF);
+            (*m1 & 0xF) != 0
+        }
+
+        // Cross-variant conflict groups targeting the same logical CSS property.
+        (Bg(_) | BgColorKeyword(_), Bg(_) | BgColorKeyword(_))
+        | (TextColor(_) | TextColorKeyword(_), TextColor(_) | TextColorKeyword(_))
+        | (BorderColor(_) | BorderColorKeyword(_), BorderColor(_) | BorderColorKeyword(_))
+        | (RingColor(_) | RingColorKeyword(_), RingColor(_) | RingColorKeyword(_))
+        | (DivideColor(_) | DivideColorKeyword(_), DivideColor(_) | DivideColorKeyword(_))
+        | (Shadow(_) | ShadowCustom(_), Shadow(_) | ShadowCustom(_))
+        | (ShadowAlpha(_), Shadow(ShadowPreset::None))
+        | (InsetShadow(_) | InsetShadowCustom(_), InsetShadow(_) | InsetShadowCustom(_))
+        | (InsetShadowAlpha(_), InsetShadow(InsetShadowPreset::None))
+        | (TextShadow(_) | TextShadowCustom(_), TextShadow(_) | TextShadowCustom(_))
+        | (TextShadowAlpha(_), TextShadow(TextShadowPreset::None))
+        | (
+            FilterDropShadow(_) | FilterDropShadowCustom(_),
+            FilterDropShadow(_) | FilterDropShadowCustom(_),
+        )
+        | (FilterBlur(_) | FilterBlurNone, FilterBlur(_) | FilterBlurNone)
+        | (BackdropBlur(_) | BackdropBlurNone, BackdropBlur(_) | BackdropBlurNone)
+        | (Rotate(_) | RotateNone, Rotate(_) | RotateNone)
+        | (Scale(_) | ScaleNone, Scale(_) | ScaleNone)
+        | (Translate(_) | TranslateNone, Translate(_) | TranslateNone)
+        | (Zoom(_) | ZoomNormal, Zoom(_) | ZoomNormal)
+        | (Perspective(_) | PerspectiveNone, Perspective(_) | PerspectiveNone)
+        | (
+            TransitionDuration(_) | TransitionDurationInitial,
+            TransitionDuration(_) | TransitionDurationInitial,
+        )
+        | (BgFromColor(_) | BgFromColorKeyword(_), BgFromColor(_) | BgFromColorKeyword(_))
+        | (
+            BgViaColor(_) | BgViaColorKeyword(_) | BgViaNone,
+            BgViaColor(_) | BgViaColorKeyword(_) | BgViaNone,
+        )
+        | (BgToColor(_) | BgToColorKeyword(_), BgToColor(_) | BgToColorKeyword(_))
+        | (WhiteSpace(_) | WhitespaceNowrap, WhiteSpace(_) | WhitespaceNowrap)
+        | (
+            GridColsNone
+            | GridColsSubgrid
+            | GridColsRepeat(_)
+            | GridColsResetTracks
+            | GridColsPushTrack(_),
+            GridColsNone | GridColsSubgrid | GridColsRepeat(_) | GridColsResetTracks,
+        )
+        | (
+            GridRowsNone
+            | GridRowsSubgrid
+            | GridRowsRepeat(_)
+            | GridRowsResetTracks
+            | GridRowsPushTrack(_),
+            GridRowsNone | GridRowsSubgrid | GridRowsRepeat(_) | GridRowsResetTracks,
+        )
+        | (BgImageStrReset | BgImageStrChunk { .. }, BgImageStrReset | BgImageNone) => false,
+        (TextStrReset(s1) | TextStrChunk { slot: s1, .. }, TextStrReset(s2)) => *s1 != s2,
+
+        // Multi-entry / additive ops must not prune each other.
+        (
+            _,
+            TextStrChunk { .. }
+            | BgImageStrChunk { .. }
+            | GridColsPushTrack(_)
+            | GridRowsPushTrack(_)
+            | MaskStopColor { .. }
+            | MaskStopPos { .. }
+            | FontVariantNumeric(_),
+        ) => true,
+        (TextDecorationLine(_), TextDecorationLine(line)) => {
+            !line.contains(super::TextDecorationLine::NONE)
+        }
+
+        // All other single-slot ops conflict iff they have the same enum discriminant.
+        (lhs, rhs) => core::mem::discriminant(lhs) != core::mem::discriminant(&rhs),
+    }
+}
+
 /// Interactive state overrides extracted from `hover:*`, `active:*`, `focus:*`, `focus-visible:*`, `disabled:*` entries.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct StateStyle {
     pub bg: Option<IssColor>,
     pub text_color: Option<IssColor>,
     pub border_color: Option<IssColor>,
-    pub border_width: Option<f32>,
-    /// Bitmask of border sides overridden by `border_width` (`bit0=T, bit1=R, bit2=B, bit3=L`; `0` = all 4 when `border_width` is `Some`).
-    pub border_width_mask: u8,
-    pub border_radius: Option<[f32; 4]>,
-    /// Bitmask of corners overridden by `border_radius` (`bit0=TL, bit1=TR, bit2=BR, bit3=BL`; `0` = all 4 when `border_radius` is `Some`).
-    pub border_radius_mask: u8,
+    /// Per-side border width overrides (`[top, right, bottom, left]`) merged via [`Sides`].
+    pub border_widths: Sides<OptF32>,
+    /// Per-corner border radius overrides (`[top_left, top_right, bottom_right, bottom_left]`) merged via [`Corners`].
+    pub border_radii: Corners<OptF32>,
     pub ring_width: Option<f32>,
     pub ring_color: Option<IssColor>,
     pub outline_width: Option<f32>,
@@ -836,10 +1078,8 @@ impl StateStyle {
         bg: None,
         text_color: None,
         border_color: None,
-        border_width: None,
-        border_width_mask: 0,
-        border_radius: None,
-        border_radius_mask: 0,
+        border_widths: Sides::EMPTY,
+        border_radii: Corners::EMPTY,
         ring_width: None,
         ring_color: None,
         outline_width: None,
@@ -857,8 +1097,8 @@ impl StateStyle {
         self.bg.is_none()
             && self.text_color.is_none()
             && self.border_color.is_none()
-            && self.border_width.is_none()
-            && self.border_radius.is_none()
+            && !self.border_widths.any_set()
+            && !self.border_radii.any_set()
             && self.ring_width.is_none()
             && self.ring_color.is_none()
             && self.outline_width.is_none()
@@ -872,79 +1112,47 @@ impl StateStyle {
             && self.caret_color.is_none()
     }
 
+    #[inline]
+    pub const fn has_border_width(&self) -> bool {
+        self.border_widths.any_set()
+    }
+
+    #[inline]
+    pub const fn has_border_radius(&self) -> bool {
+        self.border_radii.any_set()
+    }
+
     /// Resolves effective corner radii by overlaying only the corners explicitly overridden by
     /// this state onto `base`, inheriting all unspecified corners cleanly.
     #[inline]
-    pub const fn resolve_border_radius(&self, mut base: [f32; 4]) -> [f32; 4] {
-        if let Some(ov) = self.border_radius {
-            let mask = if self.border_radius_mask == 0 {
-                0b1111
-            } else {
-                self.border_radius_mask
-            };
-            if (mask & 1) != 0 { base[0] = ov[0]; }
-            if (mask & 2) != 0 { base[1] = ov[1]; }
-            if (mask & 4) != 0 { base[2] = ov[2]; }
-            if (mask & 8) != 0 { base[3] = ov[3]; }
-        }
-        base
+    pub const fn resolve_border_radius(&self, base: [f32; 4]) -> [f32; 4] {
+        self.border_radii.resolve(base)
     }
 
     /// Resolves effective per-side border widths by overlaying only the sides explicitly overridden
     /// by this state onto `base`, inheriting all unspecified sides cleanly.
     #[inline]
-    pub const fn resolve_border_widths(&self, mut base: [f32; 4]) -> [f32; 4] {
-        if let Some(w) = self.border_width {
-            let mask = if self.border_width_mask == 0 {
-                0b1111
-            } else {
-                self.border_width_mask
-            };
-            if (mask & 1) != 0 { base[0] = w; }
-            if (mask & 2) != 0 { base[1] = w; }
-            if (mask & 4) != 0 { base[2] = w; }
-            if (mask & 8) != 0 { base[3] = w; }
-        }
-        base
+    pub const fn resolve_border_widths(&self, base: [f32; 4]) -> [f32; 4] {
+        self.border_widths.resolve(base)
+    }
+
+    /// Resolves a single uniform border width (taking the max side after overlaying onto `base`)
+    /// for native Iced controls (`button`, `text_input`) that only support a scalar border width.
+    #[inline]
+    pub const fn resolve_uniform_border_width(&self, base: f32) -> f32 {
+        let [t, r, b, l] = self.border_widths.resolve([base; 4]);
+        let m0 = if t >= r { t } else { r };
+        let m1 = if b >= l { b } else { l };
+        if m0 >= m1 { m0 } else { m1 }
     }
 
     pub fn merge(&self, overlay: &Self) -> Self {
-        let (border_radius, border_radius_mask) = match (self.border_radius, overlay.border_radius)
-        {
-            (None, None) => (None, 0),
-            (Some(a), None) => (Some(a), self.border_radius_mask),
-            (None, Some(b)) => (Some(b), overlay.border_radius_mask),
-            (Some(mut a), Some(b)) => {
-                let om = if overlay.border_radius_mask == 0 {
-                    0b1111
-                } else {
-                    overlay.border_radius_mask
-                };
-                if (om & 1) != 0 { a[0] = b[0]; }
-                if (om & 2) != 0 { a[1] = b[1]; }
-                if (om & 4) != 0 { a[2] = b[2]; }
-                if (om & 8) != 0 { a[3] = b[3]; }
-                let sm = if self.border_radius_mask == 0 {
-                    0b1111
-                } else {
-                    self.border_radius_mask
-                };
-                (Some(a), sm | om)
-            }
-        };
-        let (border_width, border_width_mask) = match (self.border_width, overlay.border_width) {
-            (None, None) => (None, 0),
-            (Some(w), None) => (Some(w), self.border_width_mask),
-            (_, Some(w)) => (Some(w), overlay.border_width_mask),
-        };
         Self {
             bg: overlay.bg.or(self.bg),
             text_color: overlay.text_color.or(self.text_color),
             border_color: overlay.border_color.or(self.border_color),
-            border_width,
-            border_width_mask,
-            border_radius,
-            border_radius_mask,
+            border_widths: self.border_widths.merge(overlay.border_widths),
+            border_radii: self.border_radii.merge(overlay.border_radii),
             ring_width: overlay.ring_width.or(self.ring_width),
             ring_color: overlay.ring_color.or(self.ring_color),
             outline_width: overlay.outline_width.or(self.outline_width),
@@ -966,25 +1174,17 @@ impl StateStyle {
             StyleOp::TextColor(c) => self.text_color = Some(c),
             StyleOp::BorderColor(c) => self.border_color = Some(c),
             StyleOp::BorderWidth { mask, px } => {
-                self.border_width = Some(px);
-                self.border_width_mask = mask & 0b1111;
+                self.border_widths.apply_mask(mask & 0b1111, px);
             }
             StyleOp::BorderWidthLogical { mask, px } => {
-                self.border_width = Some(px);
-                // Logical inline-start (bit0 -> left bit3), inline-end (bit1 -> right bit1) in LTR.
+                // Logical inline-start (bit0 -> left), inline-end (bit1 -> right) in LTR.
                 let mut phys = 0u8;
-                if (mask & 1) != 0 { phys |= 8; }
-                if (mask & 2) != 0 { phys |= 2; }
-                self.border_width_mask = phys;
+                if (mask & 1) != 0 { phys |= Sides::<OptF32>::LEFT; }
+                if (mask & 2) != 0 { phys |= Sides::<OptF32>::RIGHT; }
+                self.border_widths.apply_mask(phys, px);
             }
             StyleOp::BorderRadius { mask, px } | StyleOp::BorderRadiusLogical { mask, px } => {
-                let mut cur = self.border_radius.unwrap_or([0.0; 4]);
-                if (mask & 1) != 0 { cur[0] = px; }
-                if (mask & 2) != 0 { cur[1] = px; }
-                if (mask & 4) != 0 { cur[2] = px; }
-                if (mask & 8) != 0 { cur[3] = px; }
-                self.border_radius = Some(cur);
-                self.border_radius_mask |= mask & 0b1111;
+                self.border_radii.apply_mask(mask & 0b1111, px);
             }
             StyleOp::RingWidth(w) => self.ring_width = Some(w),
             StyleOp::RingColor(c) => self.ring_color = Some(c),

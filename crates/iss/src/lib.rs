@@ -123,26 +123,27 @@ pub mod ir {
 
 pub use iss_core::{
     palette, parse_classes, AccentColor, AlignContent, AlignItems, AlignSelf, AnPlusB,
-    AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget, BackfaceVisibility,
+    AnimationPreset, Appearance, AspectRatio, AttrKind, AttrTarget, Axes, BackfaceVisibility,
     BgAttachment, BgBlendMode, BgClip, BgColorKeyword, BgCoord, BgImageKind, BgOrigin,
     BgPositionPreset, BgRepeat, BgSize, BgSizeDim, BgSizePreset, BorderCollapse,
     BorderColorKeyword, BorderStyle, BoxDecorationBreak, BoxSizing, BreakEdge, BreakInside,
     Breakpoint, CaptionSide, CaretColor, ChildPosition, Clear, ColorScheme, Columns,
-    ContainerBreakpoint, ContainerType, ContentValue, Cursor, DecorationColor, Display,
+    ContainerBreakpoint, ContainerType, ContentValue, Corners, Cursor, DecorationColor, Display,
     DropShadowPreset, FeatureFlags, FieldSizing, FlexDirection, FlexWrap, Float, FontFamily,
     FontSmoothing, FontStretch, FontStyle, FontVariantNumeric, FontWeight, ForcedColorAdjust,
     GradientDirection, GradientInterp, GridAutoFlow, GridLine, GridTemplate, GridTrack,
-    GridTrackBound, Hyphens, InsetShadowPreset, IntoThemeEase, Isolation, IssColor, IssContrast,
-    IssDirection, IssLength, IssOffset, IssStyle, IssTheme, IssThemeMode, JustifyContent,
-    JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight, ListStyleImage,
-    ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode, MaskOrigin, MaskRepeat,
-    MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr, NodeStateFlags, ObjectFit,
-    ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap, OverscrollBehavior,
-    ParseError, PointerEvents, Position, PseudoElement, Px, RadialExtent, RadialShape, Resize,
-    ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness,
-    ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth, SelectorAtom,
-    SelectorChain, SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset, SimpleState,
-    StateStyle, StepPosition, StyleRef, SvgPaint, TableLayout, TextAlign, TextColorKeyword,
+    GridTrackBound, Hyphens, InsetShadowPreset, IntoOptionalStyle, IntoThemeEase, Isolation,
+    IssColor, IssContrast, IssDirection, IssLength, IssOffset, IssStyle, IssTheme, IssThemeMode,
+    JustifyContent, JustifyItems, JustifySelf, LetterSpacing, LineClamp, LineHeight,
+    ListStyleImage, ListStylePosition, ListStyleType, MaskClip, MaskComposite, MaskMode,
+    MaskOrigin, MaskRepeat, MaskStops, MaskType, MediaPref, MixBlendMode, NodeAttr, NodeStateFlags,
+    ObjectFit, ObjectPosition, OptF32, OutlineColor, OutlineStyle, Overflow, OverflowWrap,
+    OverscrollBehavior, ParseError, PointerEvents, Position, PseudoElement, Px, RadialExtent,
+    RadialShape, Resize, ResolvedStyle, ScrollBehavior, ScrollSnapAlign, ScrollSnapStop,
+    ScrollSnapStrictness, ScrollSnapType, ScrollbarColorPart, ScrollbarGutter, ScrollbarWidth,
+    SelectorAtom, SelectorChain, SelectorEvalContext, SelectorMarkers, ShadowColor, ShadowPreset,
+    Sides, SimpleState, StateStyle, StepPosition, StyleRef, SvgPaint, TableLayout, TextAlign,
+    TextColorKeyword,
     TextDecorationLine, TextDecorationStyle, TextDecorationThickness, TextOverflow,
     TextShadowPreset, TextTransform, TextUnderlineOffset, TextWrap, ThemeValue, ThemeVarBinding,
     ThemeVarTarget, TouchAction, TransformStyle, TransitionBehavior, TransitionProperty,
@@ -150,6 +151,42 @@ pub use iss_core::{
     ViewportResolveCtx, Visibility, WhiteSpace, WillChange, WordBreak, ZIndex,
 };
 pub use iss_macros::tw;
+
+/// Ergonomic `tailwind-merge` style composition macro (`cn![base, cond.then(|| ...), override_tw]`).
+///
+/// Merges any number of [`TwStyle`], `&TwStyle`, [`IssStyle`], `&IssStyle`, [`StyleRef`], or
+/// `Option<...>` items left-to-right using deterministic `tailwind-merge` conflict semantics
+/// with **zero runtime class string parsing**.
+///
+/// ```
+/// use iss::{cn, tw};
+///
+/// let active = true;
+/// let merged = cn![
+///     tw!("p-4 bg-white dark:bg-zinc-900 rounded-xl"),
+///     active.then(|| tw!("px-6 rounded-t-none")),
+///     None::<iss::TwStyle>,
+/// ];
+/// assert_eq!(merged.as_style_ref().resolved_padding(), [16.0, 24.0, 16.0, 24.0]);
+/// assert_eq!(merged.as_style_ref().resolved_border_radius(), [0.0, 0.0, 12.0, 12.0]);
+/// ```
+#[macro_export]
+macro_rules! cn {
+    () => {
+        $crate::IssStyle::new()
+    };
+    ($($item:expr),+ $(,)?) => {{
+        let mut __iss_cn = $crate::IssStyle::new();
+        $(
+            if let ::core::option::Option::Some(__iss_sr) =
+                $crate::IntoOptionalStyle::into_optional_style($item)
+            {
+                __iss_cn.mix_in_place(__iss_sr);
+            }
+        )+
+        __iss_cn
+    }};
+}
 
 /// Ergonomic macro for building a Tailwind CSS v4 `@theme` [`IssTheme`] token registry.
 ///

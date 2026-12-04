@@ -870,3 +870,309 @@ fn invariant_6_inverse_transformed_pointer_hit_testing() {
         "clicking visually shifted rect MUST trigger child button"
     );
 }
+
+// =============================================================================
+// Pillar 2 Orthogonal Invariants: Typed Merge Combinators, cn![], Parser & Subpixel Truth
+// =============================================================================
+
+/// Invariant 7: Shorthand / longhand / per-side `tailwind-merge` conflict semantics hold across
+/// ALL directional properties (`padding`, `margin`, `border_width` including `StateStyle::merge`,
+/// `border_color`, `border_radius`, `size`/`w`/`h`, `gap`, `overflow`, `inset`).
+#[test]
+fn invariant_7_tw_merge_shorthand_longhand_per_side() {
+    // Padding
+    let p_a = tw!("p-4").merge(tw!("px-6"));
+    assert_eq!(p_a.as_style_ref().resolved_padding(), [16.0, 24.0, 16.0, 24.0]);
+    let p_b = tw!("px-4").merge(tw!("p-6"));
+    assert_eq!(p_b.as_style_ref().resolved_padding(), [24.0, 24.0, 24.0, 24.0]);
+    let p_c = tw!("p-4").merge(tw!("pt-2"));
+    assert_eq!(p_c.as_style_ref().resolved_padding(), [8.0, 16.0, 16.0, 16.0]);
+
+    // Margin (including clearing auto bits when concrete margin overrides)
+    let m_a = tw!("m-4").merge(tw!("mx-6"));
+    assert_eq!(m_a.as_style_ref().resolved_margin(), [16.0, 24.0, 16.0, 24.0]);
+    let m_b = tw!("mx-4").merge(tw!("m-6"));
+    assert_eq!(m_b.as_style_ref().resolved_margin(), [24.0, 24.0, 24.0, 24.0]);
+    let m_c = tw!("m-4").merge(tw!("mt-2"));
+    assert_eq!(m_c.as_style_ref().resolved_margin(), [8.0, 16.0, 16.0, 16.0]);
+    let m_auto = tw!("mx-auto").merge(tw!("ml-4"));
+    assert_eq!(m_auto.as_style_ref().margin_left(), Some(16.0));
+    assert_eq!(m_auto.as_style_ref().margin_auto_mask() & Sides::<OptF32>::LEFT, 0);
+    assert_ne!(m_auto.as_style_ref().margin_auto_mask() & Sides::<OptF32>::RIGHT, 0);
+
+    // Border width (base merge + StateStyle::merge)
+    let bw_a = tw!("border").merge(tw!("border-t-2"));
+    assert_eq!(bw_a.as_style_ref().effective_border_widths(), [2.0, 1.0, 1.0, 1.0]);
+    let bw_b = tw!("border-t-2").merge(tw!("border-0"));
+    assert_eq!(bw_b.as_style_ref().effective_border_widths(), [0.0, 0.0, 0.0, 0.0]);
+    let st_base = tw!("hover:border").as_style_ref().hover_state();
+    let st_top = tw!("active:border-t-2").as_style_ref().active_state();
+    let st_zero = tw!("focus:border-0").as_style_ref().focus_state();
+    assert_eq!(
+        st_base.merge(&st_top).resolve_border_widths([0.0; 4]),
+        [2.0, 1.0, 1.0, 1.0]
+    );
+    assert_eq!(
+        st_top.merge(&st_zero).resolve_border_widths([4.0; 4]),
+        [0.0, 0.0, 0.0, 0.0]
+    );
+
+    // Border color (per-side preserves untouched 3 sides; uniform replaces all 4)
+    let bc_a = tw!("border-neutral-200").merge(tw!("border-t-neutral-900"));
+    assert_eq!(
+        bc_a.as_style_ref().resolved_border_side_colors(),
+        [
+            palette::NEUTRAL_900,
+            palette::NEUTRAL_200,
+            palette::NEUTRAL_200,
+            palette::NEUTRAL_200,
+        ]
+    );
+    let bc_b = tw!("border-t-neutral-900").merge(tw!("border-neutral-200"));
+    assert_eq!(
+        bc_b.as_style_ref().resolved_border_side_colors(),
+        [palette::NEUTRAL_200; 4]
+    );
+    let bc_kw = tw!("border-t-neutral-900").merge(tw!("border-current"));
+    assert_eq!(bc_kw.as_style_ref().border_color_keyword(), Some(BorderColorKeyword::Current));
+    assert_eq!(bc_kw.as_style_ref().border_side_colors(), [None; 4]);
+
+    // Border radius (partial override keeps untouched corners; shorthand replaces all 4)
+    let br_a = tw!("rounded-xl").merge(tw!("rounded-t-none"));
+    assert_eq!(br_a.as_style_ref().resolved_border_radius(), [0.0, 0.0, 12.0, 12.0]);
+    let br_b = tw!("rounded-t-xl").merge(tw!("rounded-full"));
+    assert_eq!(br_b.as_style_ref().resolved_border_radius(), [9999.0; 4]);
+
+    // Size / width / height
+    let sz_a = tw!("size-8").merge(tw!("w-12"));
+    assert_eq!(sz_a.as_style_ref().width(), Some(IssLength::Px(48.0)));
+    assert_eq!(sz_a.as_style_ref().height(), Some(IssLength::Px(32.0)));
+    let sz_b = tw!("w-12").merge(tw!("size-8"));
+    assert_eq!(sz_b.as_style_ref().width(), Some(IssLength::Px(32.0)));
+    assert_eq!(sz_b.as_style_ref().height(), Some(IssLength::Px(32.0)));
+
+    // Gap
+    let gap_a = tw!("gap-4").merge(tw!("gap-x-2"));
+    assert_eq!(gap_a.as_style_ref().gap_x(), Some(8.0));
+    assert_eq!(gap_a.as_style_ref().gap_y(), Some(16.0));
+
+    // Overflow
+    let ov_a = tw!("overflow-hidden").merge(tw!("overflow-y-auto"));
+    assert_eq!(ov_a.as_style_ref().overflow_x(), Some(Overflow::Hidden));
+    assert_eq!(ov_a.as_style_ref().overflow_y(), Some(Overflow::Auto));
+
+    // Inset
+    let ins_a = tw!("inset-0").merge(tw!("left-2"));
+    assert_eq!(ins_a.as_style_ref().pos_top(), Some(IssOffset::Px(0.0)));
+    assert_eq!(ins_a.as_style_ref().pos_right(), Some(IssOffset::Px(0.0)));
+    assert_eq!(ins_a.as_style_ref().pos_bottom(), Some(IssOffset::Px(0.0)));
+    assert_eq!(ins_a.as_style_ref().pos_left(), Some(IssOffset::Px(8.0)));
+}
+
+/// Invariant 8: Non-conflicting sibling pairs sharing a utility prefix NEVER clobber each other
+/// in either merge order.
+#[test]
+fn invariant_8_tw_merge_non_conflicting_siblings() {
+    // text-sm (font-size) + text-black (color)
+    for m in [
+        tw!("text-sm").merge(tw!("text-black")),
+        tw!("text-black").merge(tw!("text-sm")),
+    ] {
+        assert_eq!(m.as_style_ref().font_size(), Some(14.0));
+        assert_eq!(m.as_style_ref().text_color(), Some(palette::BLACK));
+    }
+
+    // border-2 (width) + border-neutral-300 (color)
+    for m in [
+        tw!("border-2").merge(tw!("border-neutral-300")),
+        tw!("border-neutral-300").merge(tw!("border-2")),
+    ] {
+        assert_eq!(m.as_style_ref().effective_border_widths(), [2.0; 4]);
+        assert_eq!(m.as_style_ref().border_color(), Some(palette::NEUTRAL_300));
+    }
+
+    // ring-2 (width) + ring-neutral-900/20 (color)
+    for m in [
+        tw!("ring-2").merge(tw!("ring-neutral-900/20")),
+        tw!("ring-neutral-900/20").merge(tw!("ring-2")),
+    ] {
+        assert_eq!(m.as_style_ref().ring_width(), Some(2.0));
+        assert_eq!(
+            m.as_style_ref().ring_color(),
+            Some(palette::NEUTRAL_900.with_opacity(0.2))
+        );
+    }
+
+    // bg-white (color) + bg-clip-padding (background-clip)
+    for m in [
+        tw!("bg-white").merge(tw!("bg-clip-padding")),
+        tw!("bg-clip-padding").merge(tw!("bg-white")),
+    ] {
+        assert_eq!(m.as_style_ref().bg(), Some(palette::WHITE));
+        assert_eq!(m.as_style_ref().bg_clip(), Some(BgClip::Padding));
+    }
+}
+
+/// Invariant 9: Explicit reset utilities ALWAYS clear/override base values cleanly.
+#[test]
+fn invariant_9_tw_merge_explicit_resets_clear_base() {
+    let sh = tw!("shadow-lg shadow-sky-500/50").merge(tw!("shadow-none"));
+    assert_eq!(sh.as_style_ref().shadow(), Some(ShadowPreset::None));
+    assert_eq!(sh.as_style_ref().shadow_alpha(), None);
+
+    let bd = tw!("border-4").merge(tw!("border-0"));
+    assert_eq!(bd.as_style_ref().effective_border_widths(), [0.0; 4]);
+    assert!(!bd.as_style_ref().has_border());
+
+    let rd = tw!("rounded-xl").merge(tw!("rounded-none"));
+    assert_eq!(rd.as_style_ref().resolved_border_radius(), [0.0; 4]);
+    assert!(!rd.as_style_ref().has_border_radius());
+
+    let rg = tw!("ring-2").merge(tw!("ring-0"));
+    assert_eq!(rg.as_style_ref().ring_width(), Some(0.0));
+
+    let bg = tw!("bg-white").merge(tw!("bg-transparent"));
+    assert_eq!(bg.as_style_ref().bg(), Some(IssColor::TRANSPARENT));
+
+    let op = tw!("opacity-50").merge(tw!("opacity-100"));
+    assert_eq!(op.as_style_ref().opacity(), Some(1.0));
+}
+
+/// Invariant 10: Variant-scoped merges (`dark:`, `hover:`, `focus:`, `disabled:`) prune shadowed
+/// entries without leaking stale ops, and `iss::cn![...]` composes heterogeneous compiled/typed
+/// and optional styles ergonomically with zero runtime string parsing.
+#[test]
+fn invariant_10_tw_merge_variant_scoped_overrides_and_cn_macro() {
+    let base = tw!(
+        "bg-white dark:bg-[#18181B] hover:bg-neutral-100 dark:p-4 dark:rounded-xl focus:ring-2 disabled:opacity-40"
+    );
+    let override_tw = tw!(
+        "dark:bg-[#27272A] hover:bg-transparent dark:px-6 dark:rounded-t-none disabled:opacity-60"
+    );
+    let typed_extra = IssStyle::new().focus(|s| s.ring_w(4));
+    let opt_extra: Option<TwStyle> = Some(tw!("text-sm"));
+    let none_tw: Option<TwStyle> = None;
+
+    let merged = cn![
+        base,
+        true.then_some(override_tw),
+        false.then(|| tw!("bg-black")),
+        none_tw,
+        &typed_extra,
+        &opt_extra,
+    ];
+
+    // Light resolution keeps `bg-white`, `hover:bg-transparent`, `focus:ring-4`, `disabled:opacity-60`.
+    let light = merged.as_style_ref().resolve_dark(false);
+    assert_eq!(light.bg(), Some(palette::WHITE));
+    assert_eq!(light.hover_state().bg, Some(IssColor::TRANSPARENT));
+    assert_eq!(light.focus_state().ring_width, Some(4.0));
+    assert_eq!(light.disabled_state().opacity, Some(0.6));
+    assert_eq!(light.font_size(), Some(14.0));
+
+    // Dark resolution gets `#27272A`, `px-6` + `py-4`, `rounded-t-none` + bottom `12px`, `hover:bg-transparent`.
+    let dark = merged.as_style_ref().resolve_dark(true);
+    assert_eq!(dark.bg(), Some(IssColor::hex(0x27272A)));
+    assert_eq!(dark.resolved_padding(), [16.0, 24.0, 16.0, 24.0]);
+    assert_eq!(dark.resolved_border_radius(), [0.0, 0.0, 12.0, 12.0]);
+    assert_eq!(dark.hover_state().bg, Some(IssColor::TRANSPARENT));
+
+    // ZERO stale shadowed entries leaked in `merged.variants()`!
+    let merged_ref = merged.as_style_ref();
+    let dark_bg_ops: Vec<_> = merged_ref
+        .variants()
+        .iter()
+        .filter(|e| e.key == VariantKey::DARK && matches!(e.op, iss::ir::StyleOp::Bg(_)))
+        .collect();
+    assert_eq!(
+        dark_bg_ops.len(),
+        1,
+        "stale dark:bg-[#18181B] must be pruned, got {dark_bg_ops:?}"
+    );
+    let hover_bg_ops: Vec<_> = merged_ref
+        .variants()
+        .iter()
+        .filter(|e| e.key == VariantKey::HOVER && matches!(e.op, iss::ir::StyleOp::Bg(_)))
+        .collect();
+    assert_eq!(
+        hover_bg_ops.len(),
+        1,
+        "stale hover:bg-neutral-100 must be pruned, got {hover_bg_ops:?}"
+    );
+
+    // Empty `cn![]` produces an empty `IssStyle`, and `StyleRef` inputs work seamlessly.
+    assert_eq!(cn![], IssStyle::new());
+    let via_ref = cn![base.as_style_ref(), override_tw];
+    assert_eq!(
+        via_ref.as_style_ref().resolve_dark(true).bg(),
+        Some(IssColor::hex(0x27272A))
+    );
+}
+
+/// Invariant 11: Bare `rounded` / directional bare `rounded-*` parse to Tailwind v4 `4.0px`
+/// (`0.25rem`), and `PosMode::Absolute` / `PosMode::Relative` preserve exact fractional `f32`
+/// coordinates (`top-1/2` of `h-[3px]` == `1.5px`, NOT rounded to `2.0px`).
+#[test]
+fn invariant_11_bare_rounded_4px_and_subpixel_pos_mode() {
+    // 11a. Bare `rounded` and directional variants == 4.0px (0.25rem) in parser & typed builder.
+    assert_eq!(tw!("rounded").as_style_ref().resolved_border_radius(), [4.0, 4.0, 4.0, 4.0]);
+    assert_eq!(tw!("rounded-t").as_style_ref().resolved_border_radius(), [4.0, 4.0, 0.0, 0.0]);
+    assert_eq!(tw!("rounded-r").as_style_ref().resolved_border_radius(), [0.0, 4.0, 4.0, 0.0]);
+    assert_eq!(tw!("rounded-b").as_style_ref().resolved_border_radius(), [0.0, 0.0, 4.0, 4.0]);
+    assert_eq!(tw!("rounded-l").as_style_ref().resolved_border_radius(), [4.0, 0.0, 0.0, 4.0]);
+    assert_eq!(tw!("rounded-tl").as_style_ref().resolved_border_radius(), [4.0, 0.0, 0.0, 0.0]);
+    assert_eq!(tw!("rounded-tr").as_style_ref().resolved_border_radius(), [0.0, 4.0, 0.0, 0.0]);
+    assert_eq!(tw!("rounded-br").as_style_ref().resolved_border_radius(), [0.0, 0.0, 4.0, 0.0]);
+    assert_eq!(tw!("rounded-bl").as_style_ref().resolved_border_radius(), [0.0, 0.0, 0.0, 4.0]);
+    assert_eq!(
+        IssStyle::new().rounded().as_style_ref().resolved_border_radius(),
+        [4.0, 4.0, 4.0, 4.0]
+    );
+    // Partial bare `rounded-t` merged onto `rounded-xl` keeps bottom 12px and sets top 4px.
+    assert_eq!(
+        tw!("rounded-xl").merge(tw!("rounded-t")).as_style_ref().resolved_border_radius(),
+        [4.0, 4.0, 12.0, 12.0]
+    );
+
+    // 11b. Exact fractional `f32` coordinate in `PosMode::Absolute`: `top-1/2` of `h-[3px]` == `1.5px`.
+    let renderer = new_renderer();
+    let abs_child: TestElem = box_tw(
+        Space::new().width(10).height(1),
+        tw!("absolute top-1/2 left-1/2 w-[10px] h-[1px]"),
+    );
+    let mut abs_root: TestElem = stack_tw(vec![abs_child], tw!("relative w-[5px] h-[3px]"));
+    let mut abs_tree = Tree::new(&abs_root);
+    let abs_node = abs_root.as_widget_mut().layout(
+        &mut abs_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(5.0, 3.0)),
+    );
+    let mut abs_leaves = Vec::new();
+    collect_leaf_bounds(Layout::new(&abs_node), &mut abs_leaves);
+    assert_eq!(abs_leaves.len(), 1);
+    assert!(
+        (abs_leaves[0].x - 2.5).abs() < 1e-4 && (abs_leaves[0].y - 1.5).abs() < 1e-4,
+        "PosMode::Absolute must preserve exact subpixel coordinates (2.5, 1.5); got {:?}",
+        abs_leaves[0]
+    );
+
+    // 11c. Exact fractional `f32` offset in `PosMode::Relative`: `top-1/2 left-1/2` of `(5, 3)` == `(2.5, 1.5)`.
+    let mut rel_root: TestElem = box_tw(
+        Space::new().width(2).height(1),
+        tw!("relative top-1/2 left-1/2 w-[2px] h-[1px]"),
+    );
+    let mut rel_tree = Tree::new(&rel_root);
+    let rel_node = rel_root.as_widget_mut().layout(
+        &mut rel_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(5.0, 3.0)),
+    );
+    let mut rel_leaves = Vec::new();
+    collect_leaf_bounds(Layout::new(&rel_node), &mut rel_leaves);
+    assert_eq!(rel_leaves.len(), 1);
+    assert!(
+        (rel_leaves[0].x - 2.5).abs() < 1e-4 && (rel_leaves[0].y - 1.5).abs() < 1e-4,
+        "PosMode::Relative must preserve exact subpixel offsets (2.5, 1.5); got {:?}",
+        rel_leaves[0]
+    );
+}
