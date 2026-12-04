@@ -5,8 +5,12 @@
 
 use crate::widgets::{strip_control_surface_for_outer, InteractiveSnapshot};
 use crate::*;
-use iced::widget::{button, checkbox, container, scrollable, text, text_input};
-use iced::{Color, Element};
+use iced::widget::{button, text_input};
+#[cfg(feature = "tiny-skia")]
+use iced::widget::{checkbox, container, scrollable, text};
+use iced::Color;
+#[cfg(feature = "tiny-skia")]
+use iced::Element;
 use iss_core::*;
 
 #[test]

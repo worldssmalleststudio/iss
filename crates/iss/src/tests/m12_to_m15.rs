@@ -1,7 +1,9 @@
 //! Tables, transforms, animations, SVG, a11y, interactivity, and Milestone 15 tests.
 
+#[cfg(feature = "tiny-skia")]
 use iced::font::Font;
 use iced::widget::{Space, TextInput};
+#[cfg(feature = "tiny-skia")]
 use iced::Pixels;
 use crate::*;
 

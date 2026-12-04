@@ -7,9 +7,11 @@ use std::sync::Arc;
 use iced::widget::{button, checkbox, container, text, text_input};
 use iced::Element;
 
+#[cfg(feature = "tiny-skia")]
+use crate::checkbox_tw;
 use crate::{
-    box_tw, checkbox_tw, col_tw, palette, text_tw, theme_provider, tw, with_iss_theme, IssColor,
-    IssTheme, IssViewport, TwExt, TwStyle,
+    box_tw, col_tw, palette, text_tw, theme_provider, tw, with_iss_theme, IssColor, IssTheme,
+    IssViewport, TwExt, TwStyle,
 };
 
 #[test]
