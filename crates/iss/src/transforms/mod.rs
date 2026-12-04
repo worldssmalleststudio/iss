@@ -11,8 +11,6 @@ mod tests {
     use iced::Rectangle;
     use iss_core::ColdTransforms;
     use super::matrix::{compose_screen_matrix, PerspectiveCtx};
-    #[cfg(feature = "tiny-skia")]
-    use super::raster::TransformsScratch;
 
     #[test]
     fn backface_visibility_handles_negative_scales_and_3d_flips() {
@@ -74,33 +72,53 @@ mod tests {
 
     #[cfg(feature = "tiny-skia")]
     #[test]
-    fn transforms_scratch_reuses_buffers_zero_alloc_after_warmup() {
-        let mut sc = TransformsScratch::default();
+    fn offscreen_buffer_reuses_shared_scratch_zero_alloc_after_warmup() {
+        let mut renderer = iced_tiny_skia::Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0));
+        let vp = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 64.0,
+            height: 64.0,
+        };
         // Warmup
-        {
-            let m = sc.take_clip_mask(64, 64).unwrap();
-            let _ = sc.borrow_pixmap_bytes(64, 64).unwrap();
-            let r = sc.take_renderer(iced::Font::DEFAULT, iced::Pixels(16.0));
-            sc.recycle_clip_mask(m);
-            sc.recycle_renderer(r);
-        }
-        let pm_cap = sc.pm_bytes.capacity();
-        let pm_ptr = sc.pm_bytes.as_ptr();
-        let mask_cap = sc.clip_mask_cache.capacity();
-        let rend_cap = sc.renderer_pool.capacity();
+        let mut buf = crate::effects::OffscreenBuffer::capture_with_scale(
+            &mut renderer,
+            0.0,
+            0.0,
+            64.0,
+            64.0,
+            1.0,
+            vp,
+            |_, _| {},
+        )
+        .expect("offscreen buffer");
+        let warm_ptr = buf
+            .rasterize_bgra(|src| {
+                assert_eq!(src.len(), 64 * 64 * 4);
+                src.as_ptr() as usize
+            })
+            .expect("rasterize");
 
-        // Repeated frames perform 0 reallocations
+        // Repeated frames reuse the exact same thread-local scratch buffer (0 reallocations).
         for _ in 0..8 {
-            let m = sc.take_clip_mask(64, 64).unwrap();
-            let slice = sc.borrow_pixmap_bytes(64, 64).unwrap();
-            assert_eq!(slice.len(), 64 * 64 * 4);
-            let r = sc.take_renderer(iced::Font::DEFAULT, iced::Pixels(16.0));
-            sc.recycle_clip_mask(m);
-            sc.recycle_renderer(r);
+            let mut b = crate::effects::OffscreenBuffer::capture_with_scale(
+                &mut renderer,
+                0.0,
+                0.0,
+                64.0,
+                64.0,
+                1.0,
+                vp,
+                |_, _| {},
+            )
+            .expect("offscreen buffer");
+            let ptr = b
+                .rasterize_bgra(|src| {
+                    assert_eq!(src.len(), 64 * 64 * 4);
+                    src.as_ptr() as usize
+                })
+                .expect("rasterize");
+            assert_eq!(ptr, warm_ptr);
         }
-        assert_eq!(sc.pm_bytes.capacity(), pm_cap);
-        assert_eq!(sc.pm_bytes.as_ptr(), pm_ptr);
-        assert_eq!(sc.clip_mask_cache.capacity(), mask_cap);
-        assert_eq!(sc.renderer_pool.capacity(), rend_cap);
     }
 }

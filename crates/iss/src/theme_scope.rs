@@ -110,6 +110,7 @@ pub(crate) enum OverlayScope {
     ThemeDark(bool),
     Direction(iss_core::IssDirection),
     ThemeTokens(Arc<IssTheme>),
+    RenderScale(f32),
     Ancestor(Box<AncestorOverlayScope>),
 }
 
@@ -118,6 +119,7 @@ enum OverlayScopeGuard {
     ThemeDark(ThemeScopeGuard),
     Direction(crate::selector_ctx::DirectionGuard),
     ThemeTokens(IssThemeTokenGuard),
+    RenderScale(crate::effects::RenderScaleGuard),
     Ancestor(
         crate::selector_ctx::AncestorScopeGuard,
         crate::container_query::ContainerQueryGuard,
@@ -133,6 +135,9 @@ impl OverlayScope {
             }
             Self::ThemeTokens(theme) => {
                 OverlayScopeGuard::ThemeTokens(IssThemeTokenGuard::enter(Arc::clone(theme)))
+            }
+            Self::RenderScale(scale) => {
+                OverlayScopeGuard::RenderScale(crate::effects::RenderScaleGuard::enter(*scale))
             }
             Self::Ancestor(anc) => {
                 let ag = crate::selector_ctx::AncestorScopeGuard::enter(
@@ -912,4 +917,192 @@ where
     Renderer: iced::advanced::Renderer + 'a,
 {
     IssThemeProvider::new(theme, content).into()
+}
+
+/// Zero-visual scoped HiDPI scale wrapper widget (`scale_scope(scale, child)`) that propagates
+/// the active display scale factor (e.g. `2.0` on Retina/HiDPI) to all descendant offscreen
+/// compositing passes, shadows, transforms, filters, SVGs, and overlays.
+pub struct IssScaleScope<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+    scale: f32,
+}
+
+impl<'a, Message, Theme, Renderer> IssScaleScope<'a, Message, Theme, Renderer> {
+    pub fn new(scale: f32, content: impl Into<Element<'a, Message, Theme, Renderer>>) -> Self {
+        let clamped = if scale.is_finite() && scale >= 0.5 {
+            scale.clamp(0.5, 4.0)
+        } else {
+            1.0
+        };
+        Self {
+            content: content.into(),
+            scale: clamped,
+        }
+    }
+
+    #[inline]
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssScaleScope<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<IssTransparentScopeTag>()
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let _g = crate::effects::RenderScaleGuard::enter(self.scale);
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let _g = crate::effects::RenderScaleGuard::enter(self.scale);
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let _g = crate::effects::RenderScaleGuard::enter(self.scale);
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let _g = crate::effects::RenderScaleGuard::enter(self.scale);
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let _g = crate::effects::RenderScaleGuard::enter(self.scale);
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let _g = crate::effects::RenderScaleGuard::enter(self.scale);
+        self.content
+            .as_widget_mut()
+            .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+            .map(|inner| ScopedOverlay::wrap(inner, OverlayScope::RenderScale(self.scale)))
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssScaleScope<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    fn from(scope: IssScaleScope<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(scope)
+    }
+}
+
+/// Wraps a subtree in a scoped HiDPI physical pixel scale factor (e.g. `scale_scope(2.0, content)`).
+///
+/// Sets the active render scale for all descendant offscreen passes (`opacity-*`, `mask-*`,
+/// `overflow-hidden rounded-*`, `rotate-*`/`scale-*`, filters, shadows, and SVGs) and
+/// automatically propagates it into Iced overlays (`Dialog`, `Popover`, `Select`, `Tooltip`).
+pub fn scale_scope<'a, Message, Theme, Renderer>(
+    scale: f32,
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: 'a,
+    Renderer: iced::advanced::Renderer + 'a,
+{
+    IssScaleScope::new(scale, content).into()
 }

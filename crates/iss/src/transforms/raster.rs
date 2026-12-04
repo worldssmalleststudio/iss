@@ -1,8 +1,5 @@
 //! Bilinear/projective offscreen pixmap warping for 2D/3D transforms and CSS `zoom`.
 
-#[cfg(feature = "tiny-skia")]
-use std::cell::RefCell;
-
 use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
 use iced::Rectangle;
@@ -14,75 +11,6 @@ use iss_core::TransformStyle;
 use super::matrix::{compose_screen_matrix, current_perspective};
 #[cfg(feature = "tiny-skia")]
 use super::matrix::{perspective_ctx_for_container, Mat3, PerspectiveGuard};
-
-
-#[cfg(feature = "tiny-skia")]
-#[derive(Default)]
-pub(super) struct TransformsScratch {
-    pub(super) pm_bytes: Vec<u8>,
-    pub(super) clip_mask_cache: Vec<tiny_skia::Mask>,
-    pub(super) renderer_pool: Vec<iced_tiny_skia::Renderer>,
-}
-
-#[cfg(feature = "tiny-skia")]
-impl TransformsScratch {
-    pub(super) fn borrow_pixmap_bytes(&mut self, w: u32, h: u32) -> Option<&mut [u8]> {
-        let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-        if self.pm_bytes.len() < len {
-            self.pm_bytes.resize(len, 0);
-        }
-        let slice = &mut self.pm_bytes[..len];
-        slice.fill(0);
-        Some(slice)
-    }
-
-    pub(super) fn take_clip_mask(&mut self, w: u32, h: u32) -> Option<tiny_skia::Mask> {
-        if let Some(pos) = self
-            .clip_mask_cache
-            .iter()
-            .position(|m| m.width() == w && m.height() == h)
-        {
-            let mut m = self.clip_mask_cache.remove(pos);
-            m.clear();
-            return Some(m);
-        }
-        tiny_skia::Mask::new(w, h)
-    }
-
-    pub(super) fn recycle_clip_mask(&mut self, mask: tiny_skia::Mask) {
-        if self.clip_mask_cache.len() >= 4 {
-            self.clip_mask_cache.remove(0);
-        }
-        self.clip_mask_cache.push(mask);
-    }
-
-    pub(super) fn take_renderer(
-        &mut self,
-        default_font: iced::Font,
-        default_size: iced::Pixels,
-    ) -> iced_tiny_skia::Renderer {
-        use iced::advanced::Renderer as CoreRenderer;
-        if let Some(mut r) = self.renderer_pool.pop() {
-            r.reset(Rectangle::INFINITE);
-            r
-        } else {
-            iced_tiny_skia::Renderer::new(default_font, default_size)
-        }
-    }
-
-    pub(super) fn recycle_renderer(&mut self, mut r: iced_tiny_skia::Renderer) {
-        use iced::advanced::Renderer as CoreRenderer;
-        r.reset(Rectangle::INFINITE);
-        if self.renderer_pool.len() < 4 {
-            self.renderer_pool.push(r);
-        }
-    }
-}
-
-#[cfg(feature = "tiny-skia")]
-thread_local! {
-    static TRANSFORMS_SCRATCH: RefCell<TransformsScratch> = RefCell::new(TransformsScratch::default());
-}
 
 /// Samples premultiplied BGRA8 source pixmap `(w, h)` at continuous pixel coordinate `(fx, fy)`
 /// with bilinear interpolation and zero-alpha outside boundary (for crisp anti-aliased rotated edges).
@@ -379,13 +307,9 @@ where
 
     #[cfg(feature = "tiny-skia")]
     {
-        let (default_font, default_size) = {
-            use iced::advanced::text::Renderer as _;
-            let Some(skia) = crate::effects::downcast_skia_mut(renderer) else {
-                return false;
-            };
-            (skia.default_font(), skia.default_size())
-        };
+        if crate::effects::downcast_skia_mut(renderer).is_none() {
+            return false;
+        }
 
         let Some(h_inv) = h.inverse() else {
             return true;
@@ -437,25 +361,30 @@ where
         let dst_y0 = (min_y.floor() - 1.0).max(vp_y0);
         let dst_x1 = (max_x.ceil() + 1.0).min(vp_x1);
         let dst_y1 = (max_y.ceil() + 1.0).min(vp_y1);
-        let dst_w = (dst_x1 - dst_x0).clamp(0.0, 2048.0) as u32;
-        let dst_h = (dst_y1 - dst_y0).clamp(0.0, 2048.0) as u32;
+        let dst_log_w = (dst_x1 - dst_x0).max(0.0);
+        let dst_log_h = (dst_y1 - dst_y0).max(0.0);
+        if dst_log_w < 1.0 || dst_log_h < 1.0 {
+            return true;
+        }
+
+        // Render & warp at true physical HiDPI scale via unified `OffscreenBuffer` so rotated/
+        // skewed/scaled elements (e.g. `rotate-45` Popover arrows) have zero 2x2 Nearest pixelation.
+        let render_scale = crate::effects::OffscreenBuffer::effective_scale();
+        let dst_w = (dst_log_w * render_scale).ceil().clamp(0.0, 2048.0) as u32;
+        let dst_h = (dst_log_h * render_scale).ceil().clamp(0.0, 2048.0) as u32;
         if dst_w == 0 || dst_h == 0 {
             return true;
         }
 
         // 2x supersampling for crisp anti-aliased edges and sharp rotated/3D text.
-        let ss: u32 = if src_w <= 512 && src_h <= 512 { 2 } else { 1 };
-        let cap_w = src_w * ss;
-        let cap_h = src_h * ss;
-
-        let mut offscreen = TRANSFORMS_SCRATCH
-            .with(|sc_cell| sc_cell.borrow_mut().take_renderer(default_font, default_size));
-        let local_vp = Rectangle {
-            x: 0.0,
-            y: 0.0,
-            width: src_w as f32,
-            height: src_h as f32,
+        let ss: u32 = if (src_w as f32 * render_scale) <= 512.0
+            && (src_h as f32 * render_scale) <= 512.0
+        {
+            2
+        } else {
+            1
         };
+        let src_scale = (render_scale * (ss as f32)).min(4.0);
         let child_vp = Rectangle {
             x: src_x0,
             y: src_y0,
@@ -474,67 +403,50 @@ where
         });
         let _p_guard = PerspectiveGuard::push(child_persp);
 
-        {
-            let skia = crate::effects::downcast_skia_mut(renderer).expect("checked");
-            std::mem::swap(skia, &mut offscreen);
-        }
-        renderer.with_translation(iced::Vector::new(-src_x0, -src_y0), |r| {
-            draw_fn(r, &child_vp);
-        });
-        {
-            let skia = crate::effects::downcast_skia_mut(renderer).expect("checked");
-            std::mem::swap(skia, &mut offscreen);
-        }
+        let Some(mut buf) = crate::effects::OffscreenBuffer::capture_with_scale(
+            renderer,
+            src_x0,
+            src_y0,
+            src_w as f32,
+            src_h as f32,
+            src_scale,
+            child_vp,
+            draw_fn,
+        ) else {
+            return false;
+        };
 
-        // Pre-fold `S(ss) * T(-src_x0, -src_y0)` directly into `h_inv` once before scanlines.
-        let ss_f = ss as f32;
+        // Pre-fold `S(buf.scale) * T(-src_x0, -src_y0) * h_inv * T(dst_x0, dst_y0) * S(1/render_scale)`
+        // into ONE homography so destination scanlines step directly in physical pixels.
+        let inv_rs = 1.0 / render_scale;
+        let dst_pix_to_log = Mat3([
+            inv_rs, 0.0, dst_x0, //
+            0.0, inv_rs, dst_y0, //
+            0.0, 0.0, 1.0,
+        ]);
+        let ss_f = buf.scale;
         let src_to_pix = Mat3([
             ss_f, 0.0, -src_x0 * ss_f, //
             0.0, ss_f, -src_y0 * ss_f, //
             0.0, 0.0, 1.0,
         ]);
-        let h_pix = src_to_pix.mul(h_inv);
+        let h_pix = src_to_pix.mul(h_inv).mul(dst_pix_to_log);
 
-        let rgba = TRANSFORMS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
-            let mut clip_mask = sc.take_clip_mask(cap_w, cap_h)?;
-            let byte_len = (cap_w as usize).checked_mul(cap_h as usize)?.checked_mul(4)?;
-            let pm_slice = sc.borrow_pixmap_bytes(cap_w, cap_h)?;
-            let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, cap_w, cap_h)?;
-            let vp = iced_graphics::Viewport::with_physical_size(
-                iced::Size::new(cap_w, cap_h),
-                ss as f32,
-            );
-            offscreen.draw(
-                &mut pixmap,
-                &mut clip_mask,
-                &vp,
-                &[local_vp],
-                iced::Color::TRANSPARENT,
-            );
-            sc.recycle_clip_mask(clip_mask);
-            sc.recycle_renderer(offscreen);
-
-            let src = &sc.pm_bytes[..byte_len];
-            Some(warp_pixmap_into_rgba(
-                src, cap_w, cap_h, dst_x0, dst_y0, dst_w, dst_h, ss, h_pix,
-            ))
+        let cap_w = buf.phys_w;
+        let cap_h = buf.phys_h;
+        let rgba = buf.rasterize_bgra(|src| {
+            warp_pixmap_into_rgba(src, cap_w, cap_h, 0.0, 0.0, dst_w, dst_h, ss, h_pix)
         });
 
         if let Some(rgba) = rgba {
-            let handle = widget_image::Handle::from_rgba(dst_w, dst_h, rgba);
-            let draw_rect = Rectangle {
-                x: dst_x0,
-                y: dst_y0,
-                width: dst_w as f32,
-                height: dst_h as f32,
-            };
-            renderer.draw_image(
-                adv_image::Image::new(handle)
-                    .filter_method(adv_image::FilterMethod::Nearest)
-                    .snap(true),
-                draw_rect,
-                draw_rect,
+            crate::effects::OffscreenBuffer::blit_rgba(
+                renderer,
+                dst_x0,
+                dst_y0,
+                dst_w,
+                dst_h,
+                render_scale,
+                rgba,
             );
         }
         true
@@ -563,70 +475,42 @@ where
     }
     #[cfg(feature = "tiny-skia")]
     {
-        let (default_font, default_size) = {
-            use iced::advanced::text::Renderer as _;
-            let Some(skia) = crate::effects::downcast_skia_mut(renderer) else {
-                return false;
-            };
-            (skia.default_font(), skia.default_size())
-        };
-        let phys_w = (unzoomed_bounds.width * zoom).round().clamp(0.0, 2048.0) as u32;
-        let phys_h = (unzoomed_bounds.height * zoom).round().clamp(0.0, 2048.0) as u32;
-        if phys_w == 0 || phys_h == 0 {
+        if crate::effects::downcast_skia_mut(renderer).is_none() {
+            return false;
+        }
+        let render_scale = crate::effects::OffscreenBuffer::effective_scale();
+        let draw_w = (unzoomed_bounds.width * zoom).round().clamp(0.0, 2048.0);
+        let draw_h = (unzoomed_bounds.height * zoom).round().clamp(0.0, 2048.0);
+        if draw_w < 1.0 || draw_h < 1.0 {
             return true;
         }
 
-        let mut offscreen = TRANSFORMS_SCRATCH
-            .with(|sc_cell| sc_cell.borrow_mut().take_renderer(default_font, default_size));
-        let local_vp = Rectangle {
-            x: 0.0,
-            y: 0.0,
-            width: unzoomed_bounds.width.ceil().max(1.0),
-            height: unzoomed_bounds.height.ceil().max(1.0),
-        };
+        let log_w = unzoomed_bounds.width.ceil().max(1.0);
+        let log_h = unzoomed_bounds.height.ceil().max(1.0);
         let child_vp = Rectangle {
             x: unzoomed_bounds.x,
             y: unzoomed_bounds.y,
-            width: local_vp.width,
-            height: local_vp.height,
+            width: log_w,
+            height: log_h,
+        };
+        let total_scale = (zoom * render_scale).clamp(0.05, 4.0);
+        let Some(mut buf) = crate::effects::OffscreenBuffer::capture_with_scale(
+            renderer,
+            unzoomed_bounds.x,
+            unzoomed_bounds.y,
+            unzoomed_bounds.width,
+            unzoomed_bounds.height,
+            total_scale,
+            child_vp,
+            draw_fn,
+        ) else {
+            return false;
         };
 
-        {
-            let skia = crate::effects::downcast_skia_mut(renderer).expect("checked");
-            std::mem::swap(skia, &mut offscreen);
-        }
-        renderer.with_translation(
-            iced::Vector::new(-unzoomed_bounds.x, -unzoomed_bounds.y),
-            |r| {
-                draw_fn(r, &child_vp);
-            },
-        );
-        {
-            let skia = crate::effects::downcast_skia_mut(renderer).expect("checked");
-            std::mem::swap(skia, &mut offscreen);
-        }
-
-        let rgba = TRANSFORMS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
-            let mut clip_mask = sc.take_clip_mask(phys_w, phys_h)?;
-            let byte_len = (phys_w as usize).checked_mul(phys_h as usize)?.checked_mul(4)?;
-            let pm_slice = sc.borrow_pixmap_bytes(phys_w, phys_h)?;
-            let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, phys_w, phys_h)?;
-            let vp = iced_graphics::Viewport::with_physical_size(
-                iced::Size::new(phys_w, phys_h),
-                zoom,
-            );
-            offscreen.draw(
-                &mut pixmap,
-                &mut clip_mask,
-                &vp,
-                &[local_vp],
-                iced::Color::TRANSPARENT,
-            );
-            sc.recycle_clip_mask(clip_mask);
-            sc.recycle_renderer(offscreen);
-
-            let src = &sc.pm_bytes[..byte_len];
+        let phys_w = buf.phys_w;
+        let phys_h = buf.phys_h;
+        let rgba = buf.rasterize_bgra(|src| {
+            let byte_len = src.len();
             let mut out = vec![0u8; byte_len];
             for i in (0..byte_len).step_by(4) {
                 let a = src[i + 3];
@@ -646,23 +530,19 @@ where
                     out[i + 3] = a;
                 }
             }
-            Some(out)
+            out
         });
 
         if let Some(rgba) = rgba {
             let handle = widget_image::Handle::from_rgba(phys_w, phys_h, rgba);
-            let draw_rect = Rectangle {
-                x: unzoomed_bounds.x.round(),
-                y: unzoomed_bounds.y.round(),
-                width: phys_w as f32,
-                height: phys_h as f32,
-            };
-            renderer.draw_image(
-                adv_image::Image::new(handle)
-                    .filter_method(adv_image::FilterMethod::Nearest)
-                    .snap(true),
-                draw_rect,
-                draw_rect,
+            crate::effects::OffscreenBuffer::blit_handle(
+                renderer,
+                unzoomed_bounds.x.round(),
+                unzoomed_bounds.y.round(),
+                draw_w,
+                draw_h,
+                render_scale,
+                handle,
             );
         }
         true

@@ -67,6 +67,25 @@ pub(crate) struct IssItemMeta {
 /// containers can distinguish dynamic boxes from static boxes at view-build time in O(1).
 pub(crate) struct IssDynamicBoxTag;
 
+/// Active in-flight CSS transition (`transition-*`, `duration-*`, `ease-*`, `delay-*`).
+#[derive(Debug, Clone)]
+pub(crate) struct ActiveTransition {
+    pub(crate) from_style: IssStyle,
+    /// Clock anchor set on the first `Event::Window(window::Event::RedrawRequested(now))`
+    /// after the transition starts so idle periods before an interaction never snap elapsed time.
+    pub(crate) started_at: Option<std::time::Instant>,
+    pub(crate) total_ms: f32,
+}
+
+/// Out-of-line CSS transition tracking state stored ONLY on [`IssBox`] nodes whose style
+/// configures `transition-*` / `duration-*` (zero allocation and zero overhead otherwise).
+#[derive(Debug, Clone)]
+pub(crate) struct TransitionState {
+    pub(crate) target_style: IssStyle,
+    pub(crate) active: Option<ActiveTransition>,
+    pub(crate) last_now: Option<std::time::Instant>,
+}
+
 /// Unified `Tree::state` stored by every [`IssBox`] (both static and dynamic).
 #[derive(Debug, Clone)]
 pub(crate) struct IssBoxTreeState {
@@ -75,6 +94,7 @@ pub(crate) struct IssBoxTreeState {
     pub(crate) live_pressed: bool,
     pub(crate) live_focused: bool,
     pub(crate) selector: Option<Box<IssSelectorTreeState>>,
+    pub(crate) transition: Option<Box<TransitionState>>,
 }
 
 impl IssBoxTreeState {
@@ -86,6 +106,7 @@ impl IssBoxTreeState {
             live_pressed: false,
             live_focused: false,
             selector: None,
+            transition: None,
         }
     }
 
@@ -97,7 +118,75 @@ impl IssBoxTreeState {
             live_pressed: false,
             live_focused: false,
             selector: Some(Box::new(selector)),
+            transition: None,
         }
+    }
+
+    /// Reconciles live CSS transition state against the newly resolved target `IssStyle` and
+    /// optional `RedrawRequested(now)` timestamp.
+    ///
+    /// Returns `true` when another frame must be requested (`RedrawRequest::NextFrame`);
+    /// returns `false` once settled so idle widgets consume `0%` CPU.
+    pub(crate) fn reconcile_transition(
+        &mut self,
+        next_target: IssStyle,
+        redraw_now: Option<std::time::Instant>,
+    ) -> bool {
+        let tr = match self.transition.as_deref_mut() {
+            Some(tr) => tr,
+            None => {
+                self.transition = Some(Box::new(TransitionState {
+                    target_style: next_target,
+                    active: None,
+                    last_now: redraw_now,
+                }));
+                return false;
+            }
+        };
+
+        let mut need_redraw = false;
+
+        if tr.target_style != next_target {
+            let from_style = if let Some(ref act) = tr.active {
+                let cur_elapsed = match (act.started_at, redraw_now.or(tr.last_now)) {
+                    (Some(s), Some(n)) => n.saturating_duration_since(s).as_secs_f32() * 1000.0,
+                    _ => 0.0,
+                };
+                crate::animations::interpolate_styles(&act.from_style, &tr.target_style, cur_elapsed)
+            } else {
+                tr.target_style.clone()
+            };
+            let total_ms = crate::animations::transition_total_ms(
+                &from_style.as_style_ref(),
+                &next_target.as_style_ref(),
+            );
+            tr.target_style = next_target;
+            if total_ms > 0.0 {
+                tr.active = Some(ActiveTransition {
+                    from_style,
+                    started_at: redraw_now,
+                    total_ms,
+                });
+                need_redraw = true;
+            } else {
+                tr.active = None;
+            }
+        }
+
+        if let Some(now) = redraw_now {
+            tr.last_now = Some(now);
+            if let Some(ref mut act) = tr.active {
+                let started = *act.started_at.get_or_insert(now);
+                let elapsed_ms = now.saturating_duration_since(started).as_secs_f32() * 1000.0;
+                if elapsed_ms < act.total_ms {
+                    need_redraw = true;
+                } else {
+                    tr.active = None;
+                }
+            }
+        }
+
+        need_redraw
     }
 
     /// Effective self states for passes without a live cursor (`layout`, `operate`, `overlay`,
@@ -397,6 +486,7 @@ pub(crate) struct DynamicBoxState {
     pub(crate) is_empty: bool,
     pub(crate) is_direct_child_host: bool,
     pub(crate) has_pseudo: bool,
+    pub(crate) has_transition: bool,
 }
 
 impl DynamicBoxState {
@@ -498,6 +588,8 @@ pub(super) struct ResolvedBox<'c> {
     pub(super) desc_states: NodeStateFlags,
     pub(super) desc_attrs: Vec<NodeAttr>,
     pub(super) suppress_native_child: bool,
+    /// Un-interpolated resolved target `IssStyle` (populated ONLY when `has_transition == true`).
+    pub(super) transition_target: Option<Box<IssStyle>>,
 }
 
 #[inline]
@@ -642,6 +734,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         has_pseudo: bool,
         has_wrapped_scrollable: bool,
     ) -> Self {
+        let has_transition = crate::widgets::style_has_transition(&base_style.as_style_ref());
         Self {
             content,
             mode: IssBoxMode::Dynamic(Box::new(DynamicBoxState {
@@ -654,6 +747,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 is_empty,
                 is_direct_child_host: false,
                 has_pseudo,
+                has_transition,
             })),
             has_wrapped_scrollable,
         }
@@ -673,6 +767,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 is_empty: false,
                 is_direct_child_host: true,
                 has_pseudo: false,
+                has_transition: false,
             })),
             has_wrapped_scrollable: false,
         }
@@ -686,6 +781,11 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     #[inline]
     pub(super) fn has_pseudo(&self) -> bool {
         matches!(self.mode, IssBoxMode::Dynamic(ref d) if d.has_pseudo)
+    }
+
+    #[inline]
+    pub(super) fn has_transition(&self) -> bool {
+        matches!(self.mode, IssBoxMode::Dynamic(ref d) if d.has_transition)
     }
 
     /// Single unified resolution pass for static and dynamic boxes.
@@ -717,6 +817,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 desc_states: NodeStateFlags::NONE,
                 desc_attrs: Vec::new(),
                 suppress_native_child: false,
+                transition_target: None,
             },
             IssBoxMode::Dynamic(dyn_state) => {
                 let child_tree = &tree.children[0];
@@ -773,6 +874,31 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         }
                     }
                 }
+                // Live CSS `transition-*` interpolation (zero overhead when `has_transition == false`).
+                let transition_target = if dyn_state.has_transition {
+                    let target_snapshot = effective.clone();
+                    if let Some(tr) = box_st.transition.as_deref() {
+                        if let Some(ref act) = tr.active {
+                            let elapsed_ms = match (act.started_at, tr.last_now) {
+                                (Some(start), Some(now)) => {
+                                    now.saturating_duration_since(start).as_secs_f32() * 1000.0
+                                }
+                                _ => 0.0,
+                            };
+                            if elapsed_ms < act.total_ms {
+                                effective = crate::animations::interpolate_styles(
+                                    &act.from_style,
+                                    &effective,
+                                    elapsed_ms,
+                                );
+                            }
+                        }
+                    }
+                    Some(Box::new(target_snapshot))
+                } else {
+                    None
+                };
+
                 let is_hidden = effective.is_hidden() || effective.is_sr_only();
                 let rtl = ctx.direction.is_rtl();
 
@@ -868,6 +994,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     desc_states,
                     desc_attrs,
                     suppress_native_child: child_hint.is_some(),
+                    transition_target,
                 }
             }
         }

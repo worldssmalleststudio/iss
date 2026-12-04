@@ -318,11 +318,23 @@ fn draw_text_config<Theme, Renderer>(
     Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
     let tstyle = theme.style(class);
-    let color = cfg.color.or(tstyle.color).unwrap_or(defaults.text_color);
+    let inh_op = crate::effects::current_inherited_fallback_opacity();
+    let scale_a = |mut c: Color| -> Color {
+        if inh_op < 0.999 {
+            c.a = (c.a * inh_op).clamp(0.0, 1.0);
+        }
+        c
+    };
+    let color = match cfg.color.or(tstyle.color) {
+        Some(c) => scale_a(c),
+        // Inherited `defaults.text_color` already carries ancestor `IssBox` fallback opacity.
+        None => defaults.text_color,
+    };
+    let eff_opacity = (cfg.opacity * inh_op).clamp(0.0, 1.0);
     let text_shadows = cfg
         .text_shadow_effects
         .as_deref()
-        .map(|ef| crate::effects::resolve_text_shadow_layers(ef, color, cfg.opacity))
+        .map(|ef| crate::effects::resolve_text_shadow_layers(ef, color, eff_opacity))
         .unwrap_or_default();
 
     let base_text_hash = if !text_shadows.is_empty() {
@@ -382,13 +394,13 @@ fn draw_text_config<Theme, Renderer>(
                         shadow: Shadow::default(),
                         snap: false,
                     },
-                    Background::Color(bg),
+                    Background::Color(scale_a(bg)),
                 );
             }
             renderer.fill_paragraph(
                 &dc.para,
                 Point::new(bounds.x + dc.x, bounds.y + dc.y),
-                dc.color.unwrap_or(color),
+                dc.color.map(scale_a).unwrap_or(color),
                 clip,
             );
         }
@@ -421,10 +433,10 @@ fn draw_text_config<Theme, Renderer>(
                             shadow: Shadow::default(),
                             snap: false,
                         },
-                        Background::Color(bg),
+                        Background::Color(scale_a(bg)),
                     );
                 }
-                let base_span_color = span.color_override.unwrap_or(color);
+                let base_span_color = span.color_override.map(scale_a).unwrap_or(color);
                 let span_color = if let Some(ref cb) = cfg.bg_clip_gradient {
                     if base_span_color.a < 0.999 {
                         let sx = lx + span.x_offset + span.para.min_width() * 0.5;
@@ -434,7 +446,7 @@ fn draw_text_config<Theme, Renderer>(
                             bounds,
                             sx,
                             sy,
-                            cfg.opacity,
+                            eff_opacity,
                         );
                         if base_span_color.a < 0.001 {
                             g

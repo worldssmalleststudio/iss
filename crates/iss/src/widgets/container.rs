@@ -573,15 +573,25 @@ where
                 ],
                 None => border_radius,
             };
+            let inh_op = crate::effects::current_inherited_fallback_opacity();
+            let scale_a = |mut c: Color| -> Color {
+                if inh_op < 0.999 {
+                    c.a = (c.a * inh_op).clamp(0.0, 1.0);
+                }
+                c
+            };
             container::Style {
-                text_color,
-                background: bg.map(Background::Color),
+                text_color: text_color.map(scale_a),
+                background: bg.map(|c| Background::Color(scale_a(c))),
                 border: Border {
-                    color: border_color,
+                    color: scale_a(border_color),
                     width: bw,
                     radius: corners_to_radius(eff_r),
                 },
-                shadow,
+                shadow: Shadow {
+                    color: scale_a(shadow.color),
+                    ..shadow
+                },
                 snap: false,
             }
         });
@@ -677,15 +687,25 @@ where
                 ],
                 None => border_radius,
             };
+            let inh_op = crate::effects::current_inherited_fallback_opacity();
+            let scale_a = |mut c: Color| -> Color {
+                if inh_op < 0.999 {
+                    c.a = (c.a * inh_op).clamp(0.0, 1.0);
+                }
+                c
+            };
             container::Style {
-                text_color,
-                background: bg.map(Background::Color),
+                text_color: text_color.map(scale_a),
+                background: bg.map(|c| Background::Color(scale_a(c))),
                 border: Border {
-                    color: border_color,
+                    color: scale_a(border_color),
                     width: bw,
                     radius: corners_to_radius(eff_r),
                 },
-                shadow,
+                shadow: Shadow {
+                    color: scale_a(shadow.color),
+                    ..shadow
+                },
                 snap: false,
             }
         });
@@ -707,6 +727,25 @@ where
         }
     }
     c.into()
+}
+
+/// Returns `true` if `style` configures an active CSS transition (`transition-*` other than
+/// `transition-none`, or `duration-* > 0`), either at the base level or in any variant.
+#[inline]
+pub(crate) fn style_has_transition(style: &StyleRef<'_>) -> bool {
+    if let Some(m) = style.cold_motion() {
+        if m.transition_property() != Some(iss_core::TransitionProperty::None)
+            && (m.transition_property().is_some() || m.duration_ms().is_some_and(|d| d > 0.0))
+        {
+            return true;
+        }
+    }
+    style.variants().iter().any(|v| {
+        matches!(
+            v.op,
+            StyleOp::TransitionProperty(tp) if tp != iss_core::TransitionProperty::None
+        ) || matches!(v.op, StyleOp::TransitionDuration(ms) if ms > 0.0)
+    })
 }
 
 /// Returns `true` if `style.variants()` contains interactive state overrides that require live
@@ -780,6 +819,7 @@ where
     // `SHADOW_CACHE` instead of `iced_tiny_skia`'s uncached per-frame `quad.shadow` blur.
     if style.features().is_none()
         && style.variants().is_empty()
+        && style.cold_motion().is_none()
         && forced_state.is_empty()
         && align_x_override.is_none()
         && align_y_override.is_none()
@@ -811,6 +851,7 @@ where
         || style.has_theme_tokens()
         || !forced_state.is_empty()
         || has_dynamic_box_variants(style)
+        || style_has_transition(style)
         || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
     {
         return wrap_in_dynamic_iss_box(
@@ -1205,7 +1246,11 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.features().is_none() && style.variants().is_empty() {
+    if style.features().is_none()
+        && style.variants().is_empty()
+        && style.cold_motion().is_none()
+        && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
+    {
         return build_hot_native_container(content.into(), &style, false);
     }
     box_tw_state(content, style, IssNodeState::NONE)
@@ -1229,7 +1274,12 @@ where
         + 'static,
 {
     let style = classes.into_iss();
-    if style.features().is_none() && style.variants().is_empty() && state.is_empty() {
+    if style.features().is_none()
+        && style.variants().is_empty()
+        && style.cold_motion().is_none()
+        && state.is_empty()
+        && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
+    {
         return build_hot_native_container(content.into(), &style, false);
     }
     let (align_x, align_y) = resolve_box_alignment(&style, false);

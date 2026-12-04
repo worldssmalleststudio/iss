@@ -66,9 +66,13 @@ where
             IssBoxMode::Static(cfg) => {
                 st.meta = cfg.meta;
                 st.selector = None;
+                st.transition = None;
             }
             IssBoxMode::Dynamic(dyn_state) => {
                 st.meta = dyn_state.initial_meta();
+                if !dyn_state.has_transition {
+                    st.transition = None;
+                }
                 let attrs = if dyn_state.forced_state.attrs().is_empty() {
                     None
                 } else {
@@ -146,6 +150,9 @@ where
             st.meta = meta;
             if let Some(sel) = st.selector.as_deref_mut() {
                 sel.last_hidden = resolved.is_hidden;
+            }
+            if let Some(target) = resolved.transition_target {
+                st.reconcile_transition(*target, None);
             }
             if resolved.is_hidden || resolved.cfg.as_ref().visibility == Visibility::Collapse {
                 return layout::Node::new(Size::ZERO);
@@ -466,6 +473,10 @@ where
         };
         let surface_bounds = surface_layout.bounds();
         let is_cursor_left = matches!(event, Event::Mouse(mouse::Event::CursorLeft));
+        let redraw_now = match event {
+            Event::Window(iced::window::Event::RedrawRequested(now)) => Some(*now),
+            _ => None,
+        };
 
         // Pre-compute pure 2D translation so hover/active hit-testing uses the visually shifted rect.
         let pre_tx_shift = match &self.mode {
@@ -515,6 +526,7 @@ where
             self_states,
             desc_states,
             desc_attrs,
+            mut pre_transition_target,
         ) = {
             let resolved = self.resolve(tree, None, false, false);
             let owned = match resolved.cfg {
@@ -529,6 +541,7 @@ where
                 resolved.self_states,
                 resolved.desc_states,
                 resolved.desc_attrs,
+                resolved.transition_target,
             )
         };
 
@@ -584,12 +597,38 @@ where
         }
 
         if is_hidden || cfg_ref.visibility != Visibility::Visible {
+            if self.has_transition() {
+                let target = if final_is_over != pre_is_over {
+                    self.resolve(tree, None, false, false).transition_target
+                } else {
+                    pre_transition_target.take()
+                };
+                if let Some(t) = target {
+                    let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                    if st.reconcile_transition(*t, redraw_now) {
+                        shell.request_redraw();
+                    }
+                }
+            }
             return;
         }
         if suppressed
             && matches!(event, Event::Mouse(_) | Event::Touch(_))
             && !subtree_has_pointer_events_auto(&tree.children[0])
         {
+            if self.has_transition() {
+                let target = if final_is_over != pre_is_over {
+                    self.resolve(tree, None, false, false).transition_target
+                } else {
+                    pre_transition_target.take()
+                };
+                if let Some(t) = target {
+                    let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                    if st.reconcile_transition(*t, redraw_now) {
+                        shell.request_redraw();
+                    }
+                }
+            }
             return;
         }
 
@@ -651,6 +690,23 @@ where
             shell,
             &child_viewport,
         );
+
+        // Reconcile live CSS `transition-*` AFTER child update so both self hover/active/focus
+        // AND child focus (e.g. `TextInput` inside `input_tw`) trigger smooth transitions and
+        // advance cleanly on `RedrawRequested(now)` until settled (`0%` idle CPU at rest).
+        if self.has_transition() {
+            let target = self
+                .resolve(tree, None, false, false)
+                .transition_target
+                .or(pre_transition_target);
+            if let Some(t) = target {
+                let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                if st.reconcile_transition(*t, redraw_now) {
+                    shell.request_redraw();
+                }
+            }
+        }
+
         if shell.is_event_captured() {
             return;
         }

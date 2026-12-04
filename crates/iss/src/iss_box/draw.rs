@@ -340,6 +340,7 @@ where
                         cursor,
                         vp,
                         1.0,
+                        1.0,
                         flushed_backdrop,
                     );
                 },
@@ -370,6 +371,7 @@ where
                         cursor,
                         vp,
                         1.0,
+                        1.0,
                         flushed_backdrop,
                     );
                 },
@@ -378,11 +380,17 @@ where
             return;
         }
 
-        let fallback_opacity = if needs_subtree_layer {
+        // Fallback path (`wgpu` or when offscreen compositing is unavailable / not needed):
+        // multiply thread-local `INHERITED_FALLBACK_OPACITY` via RAII guard so every nested
+        // `IssBox`, `Container`, `IssText`, `IssImage`, and `IssSvg`/`IssSvgHandle` dims cleanly
+        // without double-dimming when `tiny-skia` offscreen compositing handled opacity above.
+        let own_fallback = if needs_subtree_layer {
             eff_opacity
         } else {
             1.0
         };
+        let _fb_guard = crate::effects::FallbackOpacityGuard::multiply(own_fallback);
+        let fallback_opacity = crate::effects::current_inherited_fallback_opacity();
         self.draw_surface_maybe_backdrop(
             cfg,
             tree,
@@ -396,6 +404,7 @@ where
             cursor,
             viewport,
             fallback_opacity,
+            own_fallback,
             flushed_backdrop,
         );
     }
@@ -415,6 +424,7 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
+        own_fallback: f32,
         flushed_backdrop: bool,
     ) {
         let child_tree = &tree.children[0];
@@ -447,6 +457,7 @@ where
                         cursor,
                         vp,
                         fallback_opacity,
+                        own_fallback,
                         flushed_backdrop,
                     );
                 },
@@ -468,6 +479,7 @@ where
             cursor,
             viewport,
             fallback_opacity,
+            own_fallback,
             flushed_backdrop,
         );
     }
@@ -487,23 +499,28 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         fallback_opacity: f32,
+        own_fallback: f32,
         flushed_backdrop: bool,
     ) {
-        let resolved_text_color = hovered_state
+        let explicit_text_color = hovered_state
             .and_then(|hs| hs.text_color)
             .map(crate::to_iced_color)
-            .or(cfg.text_color)
-            .unwrap_or(style.text_color);
+            .or(cfg.text_color);
+        let resolved_text_color = explicit_text_color.unwrap_or(style.text_color);
         let child_style = renderer::Style {
-            text_color: scale_color_alpha(resolved_text_color, fallback_opacity),
+            text_color: match explicit_text_color {
+                Some(c) => scale_color_alpha(c, fallback_opacity),
+                None => scale_color_alpha(style.text_color, own_fallback),
+            },
         };
         let has_active_backdrop = cfg
             .cold_filters
             .as_ref()
             .is_some_and(ColdFilters::has_active_backdrop_filter);
         // Snap backdrop-filter surfaces to Blink integer pixel bounds (`ToPixelSnappedRect`)
-        // so the filtered backdrop image, translucent surface quad, and 1px borders align 1:1.
-        let bounds = if has_active_backdrop {
+        // only when an enclosing backdrop group is active so inactive `backdrop-blur-*` on
+        // overlays or `wgpu` never perturbs subpixel bounds.
+        let bounds = if has_active_backdrop && crate::effects::has_active_backdrop() {
             let sx = bounds.x.round();
             let sy = bounds.y.round();
             let sw = ((bounds.x + bounds.width).round() - sx).max(0.0);
@@ -521,7 +538,10 @@ where
             .map_or(cfg.border_radius, |hs| hs.resolve_border_radius(cfg.border_radius));
         let eff_radius = clamp_radii_to_clip_stack(bounds, raw_radius);
 
-        if has_active_backdrop {
+        // Only push a dedicated compositing layer when `draw_backdrop_filter` actually emitted a
+        // filtered backdrop image (`returns true`); otherwise an inactive `backdrop-blur-*` on an
+        // overlay or `wgpu` would push a stray layer that inverts sibling z-order!
+        let drew_backdrop = if has_active_backdrop {
             let filters = cfg.cold_filters.as_ref().expect("checked");
             crate::filters::draw_backdrop_filter(
                 renderer,
@@ -529,7 +549,11 @@ where
                 eff_radius,
                 filters,
                 !flushed_backdrop,
-            );
+            )
+        } else {
+            false
+        };
+        if drew_backdrop {
             renderer.with_layer(*viewport, |renderer| {
                 self.draw_surface_raw_body(
                     cfg,
@@ -765,194 +789,165 @@ where
         };
 
         let has_custom_bg = cfg.cold_bg.is_some();
+        let uniform_solid_border =
+            Self::has_uniform_solid_border_eff(cfg, eff_border_widths, border_colors);
 
-        if !cfg.clip_rounded && !(cfg.clip_x || cfg.clip_y) {
-            if !has_custom_bg && !has_inset_ring_or_shadow {
-                if let Some((bw, _)) =
-                    Self::has_uniform_solid_border_eff(cfg, eff_border_widths, border_colors)
-                {
-                    let bcol = border_colors[0];
-                    if bg_color.is_some() || (bw > 0.0 && bcol.a > 0.0) || has_shadow {
-                        renderer.fill_quad(
-                            renderer::Quad {
-                                bounds,
-                                border: Border {
-                                    color: bcol,
-                                    width: bw,
-                                    radius: corners_to_radius(eff_radius),
-                                },
-                                shadow: quad_shadow,
-                                snap: false,
-                            },
-                            bg_color
-                                .map(Background::Color)
-                                .unwrap_or(Background::Color(Color::TRANSPARENT)),
-                        );
-                    }
-                    draw_content(renderer, viewport);
+        // Strict CSS box paint order:
+        //   1. outer shadow (already emitted above)
+        //   2. outer ring (`ring-*` when not `ring-inset`, matching CSS `box-shadow` paint order)
+        //   3. background (+ inset shadows / inset rings)
+        //   4. clip -> 5. children
+        //   6. border
+        //   7. outline
+        if !cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0 {
+            let expanded = bounds.expand(eff_ring_width);
+            let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
+            let outer_r = raw_radius.map(|r| {
+                let eff = r.min(max_r);
+                if eff > 0.0 {
+                    eff + eff_ring_width
                 } else {
-                    if bg_color.is_some() || has_shadow {
-                        renderer.fill_quad(
-                            renderer::Quad {
-                                bounds,
-                                border: Border {
-                                    color: Color::TRANSPARENT,
-                                    width: 0.0,
-                                    radius: corners_to_radius(eff_radius),
-                                },
-                                shadow: quad_shadow,
-                                snap: false,
-                            },
-                            bg_color
-                                .map(Background::Color)
-                                .unwrap_or(Background::Color(Color::TRANSPARENT)),
-                        );
-                    }
-                    draw_content(renderer, viewport);
-                    crate::borders::draw_borders(
-                        renderer,
-                        bounds,
-                        eff_border_widths,
-                        border_colors,
-                        eff_radius,
-                        cfg.border_style,
-                        viewport,
-                    );
+                    0.0
                 }
-            } else {
-                if has_custom_bg {
-                    crate::backgrounds::draw_background(
-                        renderer,
-                        bounds,
-                        eff_border_widths,
-                        cfg.user_pad,
-                        eff_radius,
-                        bg_color,
-                        quad_shadow,
-                        cfg.cold_bg.as_ref(),
-                        bg_blend,
-                        fallback_opacity,
-                    );
-                } else if bg_color.is_some() || has_shadow {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds,
-                            border: Border {
-                                color: Color::TRANSPARENT,
-                                width: 0.0,
-                                radius: corners_to_radius(eff_radius),
-                            },
-                            shadow: quad_shadow,
-                            snap: false,
+            });
+            let ring_col = scale_color_alpha(eff_ring_color, fallback_opacity);
+            // When the element has an opaque solid fill (or uniform opaque border), extending the
+            // ring slightly underneath the opaque border-box eliminates inner-edge AA conflation
+            // seams on `rounded-full border ring-2` circles and inputs while preserving strict
+            // border-box punch-out for transparent/translucent elements.
+            let opaque_solid_fill = !has_custom_bg && bg_color.is_some_and(|c| c.a >= 0.999);
+            if opaque_solid_fill {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: expanded,
+                        border: Border {
+                            color: Color::TRANSPARENT,
+                            width: 0.0,
+                            radius: corners_to_radius(outer_r),
                         },
-                        bg_color
-                            .map(Background::Color)
-                            .unwrap_or(Background::Color(Color::TRANSPARENT)),
-                    );
-                }
-                draw_inset_effects(renderer);
-                let skip_layer_for_backdrop =
-                    crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree);
-                #[cfg(feature = "tiny-skia")]
-                if has_custom_bg && skip_layer_for_backdrop {
-                    crate::effects::flush_active_backdrop(renderer);
-                }
-                if (has_custom_bg || has_inset_ring_or_shadow) && !skip_layer_for_backdrop {
-                    renderer.with_layer(*viewport, |renderer| {
-                        draw_content(renderer, viewport);
-                    });
-                } else {
-                    draw_content(renderer, viewport);
-                }
-                crate::borders::draw_borders(
-                    renderer,
-                    bounds,
-                    eff_border_widths,
-                    border_colors,
-                    eff_radius,
-                    cfg.border_style,
-                    viewport,
+                        shadow: Shadow::default(),
+                        snap: false,
+                    },
+                    Background::Color(ring_col),
+                );
+            } else {
+                let stroke_w = match uniform_solid_border.filter(|&(bw, bc)| bw >= 0.75 && bc.a >= 0.999) {
+                    Some((bw, _)) => eff_ring_width + (bw * 0.5).min(0.75),
+                    None => eff_ring_width,
+                };
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: expanded,
+                        border: Border {
+                            color: ring_col,
+                            width: stroke_w,
+                            radius: corners_to_radius(outer_r),
+                        },
+                        shadow: Shadow::default(),
+                        snap: false,
+                    },
+                    Background::Color(Color::TRANSPARENT),
                 );
             }
-        } else {
-            // Clipped / rounded-clipped / scrollable path:
-            if has_custom_bg {
-                crate::backgrounds::draw_background(
-                    renderer,
+        }
+
+        // 3. Background
+        if has_custom_bg {
+            crate::backgrounds::draw_background(
+                renderer,
+                bounds,
+                eff_border_widths,
+                cfg.user_pad,
+                eff_radius,
+                bg_color,
+                quad_shadow,
+                cfg.cold_bg.as_ref(),
+                bg_blend,
+                fallback_opacity,
+            );
+        } else if bg_color.is_some() || has_shadow {
+            renderer.fill_quad(
+                renderer::Quad {
                     bounds,
-                    eff_border_widths,
-                    cfg.user_pad,
-                    eff_radius,
-                    bg_color,
-                    quad_shadow,
-                    cfg.cold_bg.as_ref(),
-                    bg_blend,
-                    fallback_opacity,
-                );
-            } else if bg_color.is_some() || has_shadow {
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: corners_to_radius(eff_radius),
+                    },
+                    shadow: quad_shadow,
+                    snap: false,
+                },
+                bg_color
+                    .map(Background::Color)
+                    .unwrap_or(Background::Color(Color::TRANSPARENT)),
+            );
+        }
+
+        draw_inset_effects(renderer);
+
+        // 4. Clip & 5. Children
+        let skip_layer_for_backdrop =
+            crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree);
+        #[cfg(feature = "tiny-skia")]
+        if has_custom_bg && skip_layer_for_backdrop {
+            crate::effects::flush_active_backdrop(renderer);
+        }
+        if cfg.clip_rounded {
+            if let Some(clip_bounds) = inner_bounds.intersection(viewport) {
+                let _guard = RoundedClipGuard::push(RoundedClipRect {
+                    bounds: inner_bounds,
+                    radius: inner_radius,
+                });
+                if skip_layer_for_backdrop {
+                    draw_content(renderer, &clip_bounds);
+                } else if !crate::effects::draw_subtree_rounded_clip(
+                    renderer,
+                    inner_bounds,
+                    inner_radius,
+                    clip_bounds,
+                    |r, vp| draw_content(r, vp),
+                ) {
+                    renderer.with_layer(clip_bounds, |renderer| {
+                        draw_content(renderer, &clip_bounds);
+                    });
+                }
+            }
+        } else if cfg.clip_x || cfg.clip_y {
+            if let Some(clip_bounds) = Self::axis_clip_bounds(cfg, inner_bounds, viewport) {
+                if skip_layer_for_backdrop {
+                    draw_content(renderer, &clip_bounds);
+                } else {
+                    renderer.with_layer(clip_bounds, |renderer| {
+                        draw_content(renderer, &clip_bounds);
+                    });
+                }
+            }
+        } else if (has_custom_bg || has_inset_ring_or_shadow) && !skip_layer_for_backdrop {
+            renderer.with_layer(*viewport, |renderer| {
+                draw_content(renderer, viewport);
+            });
+        } else {
+            draw_content(renderer, viewport);
+        }
+
+        // 6. Border
+        if let Some((bw, bcol)) = uniform_solid_border {
+            if bw > 0.0 && bcol.a > 0.0 {
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds,
                         border: Border {
-                            color: Color::TRANSPARENT,
-                            width: 0.0,
+                            color: bcol,
+                            width: bw,
                             radius: corners_to_radius(eff_radius),
                         },
-                        shadow: quad_shadow,
+                        shadow: Shadow::default(),
                         snap: false,
                     },
-                    bg_color
-                        .map(Background::Color)
-                        .unwrap_or(Background::Color(Color::TRANSPARENT)),
+                    Background::Color(Color::TRANSPARENT),
                 );
             }
-
-            draw_inset_effects(renderer);
-
-            let skip_layer_for_backdrop =
-                crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree);
-            #[cfg(feature = "tiny-skia")]
-            if has_custom_bg && skip_layer_for_backdrop {
-                crate::effects::flush_active_backdrop(renderer);
-            }
-            if cfg.clip_rounded {
-                if let Some(clip_bounds) = inner_bounds.intersection(viewport) {
-                    let _guard = RoundedClipGuard::push(RoundedClipRect {
-                        bounds: inner_bounds,
-                        radius: inner_radius,
-                    });
-                    if skip_layer_for_backdrop {
-                        draw_content(renderer, &clip_bounds);
-                    } else if !crate::effects::draw_subtree_rounded_clip(
-                        renderer,
-                        inner_bounds,
-                        inner_radius,
-                        clip_bounds,
-                        |r, vp| draw_content(r, vp),
-                    ) {
-                        renderer.with_layer(clip_bounds, |renderer| {
-                            draw_content(renderer, &clip_bounds);
-                        });
-                    }
-                }
-            } else if cfg.clip_x || cfg.clip_y {
-                if let Some(clip_bounds) = Self::axis_clip_bounds(cfg, inner_bounds, viewport) {
-                    if skip_layer_for_backdrop {
-                        draw_content(renderer, &clip_bounds);
-                    } else {
-                        renderer.with_layer(clip_bounds, |renderer| {
-                            draw_content(renderer, &clip_bounds);
-                        });
-                    }
-                }
-            } else if (has_custom_bg || has_inset_ring_or_shadow) && !skip_layer_for_backdrop {
-                renderer.with_layer(*viewport, |renderer| {
-                    draw_content(renderer, viewport);
-                });
-            } else {
-                draw_content(renderer, viewport);
-            }
-
+        } else {
             crate::borders::draw_borders(
                 renderer,
                 bounds,
@@ -964,7 +959,7 @@ where
             );
         }
 
-        // CSS outline (`outline-*` + `outline-offset-*`) drawn outside border box with zero layout shift
+        // 7. CSS outline (`outline-*` + `outline-offset-*`) drawn outside border box with zero layout shift
         let eff_outline = {
             let resolve_ocol = |oc: OutlineColor| match oc {
                 OutlineColor::Color(c) => crate::to_iced_color(c),
@@ -1005,33 +1000,6 @@ where
                 scale_color_alpha(ocol, fallback_opacity),
                 ooffset,
                 viewport,
-            );
-        }
-
-        // Outer ring (`ring-*` when not `ring-inset`) drawn outside border box with zero layout shift
-        if !cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0 {
-            let expanded = bounds.expand(eff_ring_width);
-            let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
-            let outer_r = raw_radius.map(|r| {
-                let eff = r.min(max_r);
-                if eff > 0.0 {
-                    eff + eff_ring_width
-                } else {
-                    0.0
-                }
-            });
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: expanded,
-                    border: Border {
-                        color: scale_color_alpha(eff_ring_color, fallback_opacity),
-                        width: eff_ring_width,
-                        radius: corners_to_radius(outer_r),
-                    },
-                    shadow: Shadow::default(),
-                    snap: false,
-                },
-                Background::Color(Color::TRANSPARENT),
             );
         }
     }

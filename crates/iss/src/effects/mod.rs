@@ -15,17 +15,18 @@ pub(crate) use blend::{bg_to_mix_blend, blend_rgba};
 #[cfg(feature = "tiny-skia")]
 pub(crate) use compositor::{
     active_backdrop_flush_key, current_render_scale, downcast_skia_mut, flush_active_backdrop,
-    hash_skia_layers, with_active_backdrop,
+    hash_skia_layers, with_active_backdrop, OffscreenBuffer,
 };
 pub(crate) use compositor::{
-    draw_subtree_rounded_clip, draw_subtree_with_opacity_and_mask, draw_with_mix_blend,
-    has_active_backdrop, run_backdrop_group_clipped,
+    current_inherited_fallback_opacity, draw_subtree_rounded_clip,
+    draw_subtree_with_opacity_and_mask, draw_with_mix_blend, has_active_backdrop,
+    run_backdrop_group_clipped, FallbackOpacityGuard, RenderScaleGuard,
 };
-pub use compositor::with_render_scale;
+pub use compositor::{with_fallback_opacity_mode, with_render_scale};
 #[cfg(feature = "tiny-skia")]
 pub(crate) use masks::eval_mask_field;
 #[cfg(feature = "tiny-skia")]
-pub(crate) use shadows::{gaussian_blur_alpha, PooledRenderer};
+pub(crate) use shadows::gaussian_blur_alpha;
 pub(crate) use shadows::{
     draw_inset_ring, draw_inset_shadows, draw_outer_shadows, f32_q, fnv1a_u64,
     needs_custom_outer_shadow, resolve_inset_shadow_layers, resolve_outer_shadow_layers,

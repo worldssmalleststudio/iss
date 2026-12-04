@@ -6,7 +6,8 @@ mod text_and_controls;
 mod tw_ext;
 
 pub(crate) use container::{
-    build_iss_box_config_and_inner, resolve_box_lengths_pub, wrap_in_styled_container,
+    build_iss_box_config_and_inner, resolve_box_lengths_pub, style_has_transition,
+    wrap_in_styled_container,
 };
 #[cfg(test)]
 pub(crate) use text_and_controls::InteractiveSnapshot;

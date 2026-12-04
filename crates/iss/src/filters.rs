@@ -41,8 +41,6 @@ struct FiltersScratch {
     alpha_buf: Vec<f32>,
     alpha_tmp: Vec<f32>,
     mask_field: Vec<f32>,
-    pm_bytes: Vec<u8>,
-    clip_mask_cache: Vec<tiny_skia::Mask>,
     image_cache: Vec<CachedFilterImage>,
 }
 
@@ -120,36 +118,6 @@ impl FiltersScratch {
             self.image_cache.remove(0);
         }
         self.image_cache.push(CachedFilterImage { key, handle });
-    }
-
-    fn borrow_pixmap_bytes(&mut self, w: u32, h: u32) -> Option<&mut [u8]> {
-        let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-        if self.pm_bytes.len() < len {
-            self.pm_bytes.resize(len, 0);
-        }
-        let slice = &mut self.pm_bytes[..len];
-        slice.fill(0);
-        Some(slice)
-    }
-
-    fn take_clip_mask(&mut self, w: u32, h: u32) -> Option<tiny_skia::Mask> {
-        if let Some(pos) = self
-            .clip_mask_cache
-            .iter()
-            .position(|m| m.width() == w && m.height() == h)
-        {
-            let mut m = self.clip_mask_cache.remove(pos);
-            m.clear();
-            return Some(m);
-        }
-        tiny_skia::Mask::new(w, h)
-    }
-
-    fn recycle_clip_mask(&mut self, mask: tiny_skia::Mask) {
-        if self.clip_mask_cache.len() >= 4 {
-            self.clip_mask_cache.remove(0);
-        }
-        self.clip_mask_cache.push(mask);
     }
 }
 
@@ -900,14 +868,9 @@ where
 {
     #[cfg(feature = "tiny-skia")]
     {
-        use iced::advanced::text::Renderer as TextRenderer;
-
-        let (default_font, default_size) = {
-            let Some(skia) = crate::effects::downcast_skia_mut(renderer) else {
-                return false;
-            };
-            (skia.default_font(), skia.default_size())
-        };
+        if crate::effects::downcast_skia_mut(renderer).is_none() {
+            return false;
+        }
 
         let blur_sigma = filters.blur().unwrap_or(0.0).max(0.0);
         let ds_opt = resolve_drop_shadow(filters, current_color);
@@ -925,244 +888,242 @@ where
         let y1 = (bounds.y + bounds.height + pad)
             .ceil()
             .min((viewport.y + viewport.height).ceil());
-        let cap_w = (x1 - x0).max(0.0) as u32;
-        let cap_h = (y1 - y0).max(0.0) as u32;
-        if cap_w == 0 || cap_h == 0 {
+        let log_w = (x1 - x0).max(0.0);
+        let log_h = (y1 - y0).max(0.0);
+        if log_w < 1.0 || log_h < 1.0 {
             return true;
         }
 
-        let mut offscreen = crate::effects::PooledRenderer::acquire(default_font, default_size);
-        {
-            let skia = crate::effects::downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut *offscreen);
-        }
-
-        let local_vp = Rectangle {
-            x: 0.0,
-            y: 0.0,
-            width: cap_w as f32,
-            height: cap_h as f32,
-        };
         let capture_vp = Rectangle {
             x: x0,
             y: y0,
-            width: cap_w as f32,
-            height: cap_h as f32,
+            width: log_w,
+            height: log_h,
         };
-        renderer.with_transformation(iced::Transformation::translate(-x0, -y0), |r| {
-            draw_fn(r, &capture_vp);
+        let Some(mut buf) = crate::effects::OffscreenBuffer::capture(
+            renderer, x0, y0, log_w, log_h, capture_vp, draw_fn,
+        ) else {
+            return false;
+        };
+
+        let cap_w = buf.phys_w;
+        let cap_h = buf.phys_h;
+        let scale = buf.scale;
+        let blur_sigma_phys = blur_sigma * scale;
+        let ds_phys = ds_opt.map(|d| ResolvedDropShadow {
+            dx: d.dx * scale,
+            dy: d.dy * scale,
+            blur: d.blur * scale,
+            color: d.color,
         });
 
-        {
-            let skia = crate::effects::downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut *offscreen);
-        }
+        let color_params = ColorFilterParams {
+            brightness: filters.brightness(),
+            contrast: filters.contrast(),
+            grayscale: filters.grayscale(),
+            hue_rotate_deg: filters.hue_rotate(),
+            invert: filters.invert(),
+            opacity: None,
+            saturate: filters.saturate(),
+            sepia: filters.sepia(),
+        };
+        let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
 
-        let handle_opt = FILTERS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
-            let color_params = ColorFilterParams {
-                brightness: filters.brightness(),
-                contrast: filters.contrast(),
-                grayscale: filters.grayscale(),
-                hue_rotate_deg: filters.hue_rotate(),
-                invert: filters.invert(),
-                opacity: None,
-                saturate: filters.saturate(),
-                sepia: filters.sepia(),
-            };
-            let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
-
-            // Fast pre-rasterization layer-hash cache for blurred elements (e.g. `blur-3xl` orbs):
-            // skips `offscreen.draw()`, pixmap zeroing, clip-mask clear, and blur completely in O(1)!
-            let pre_cache_key = if blur_sigma >= 0.15 && !has_mask && ds_opt.is_none() {
-                crate::effects::hash_skia_layers(offscreen.layers()).map(|lh| {
-                    let mut h = 0xd6e8_feb8_6659_fd93u64;
-                    h = fx_mix(h, lh);
-                    h = fx_mix(h, u64::from(cap_w));
-                    h = fx_mix(h, u64::from(cap_h));
-                    h = fx_mix(h, u64::from(blur_sigma.to_bits()));
-                    h = fx_mix(h, u64::from(opacity.to_bits()));
-                    color_params.hash_into(h)
-                })
-            } else {
-                None
-            };
-            if let Some(key) = pre_cache_key {
-                if let Some(hit) = sc.lookup_cached_image(key) {
-                    return Some(hit);
-                }
-            }
-
-            let mut clip_mask = sc.take_clip_mask(cap_w, cap_h)?;
-            let byte_len = (cap_w as usize).checked_mul(cap_h as usize)?.checked_mul(4)?;
-            let pm_slice = sc.borrow_pixmap_bytes(cap_w, cap_h)?;
-            let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, cap_w, cap_h)?;
-            let vp = iced_graphics::Viewport::with_physical_size(
-                iced::Size::new(cap_w, cap_h),
-                1.0,
-            );
-            offscreen.draw(
-                &mut pixmap,
-                &mut clip_mask,
-                &vp,
-                &[local_vp],
-                Color::TRANSPARENT,
-            );
-            sc.recycle_clip_mask(clip_mask);
-
-            // Fallback pixel-content LRU cache when layer contains text/gradients/custom primitives.
-            let cache_key = if pre_cache_key.is_some() {
-                pre_cache_key
-            } else if blur_sigma >= 0.15 && !has_mask && ds_opt.is_none() {
-                let mut h = 0x9e37_79b9_7f4a_7c15u64;
+        // Fast pre-rasterization layer-hash cache for blurred elements (e.g. `blur-3xl` orbs):
+        // skips `offscreen.draw()`, pixmap zeroing, clip-mask clear, and blur completely in O(1)!
+        let pre_cache_key = if blur_sigma_phys >= 0.15 && !has_mask && ds_phys.is_none() {
+            crate::effects::hash_skia_layers(buf.layers()).map(|lh| {
+                let mut h = 0xd6e8_feb8_6659_fd93u64;
+                h = fx_mix(h, lh);
                 h = fx_mix(h, u64::from(cap_w));
                 h = fx_mix(h, u64::from(cap_h));
-                h = fx_mix(h, u64::from(blur_sigma.to_bits()));
+                h = fx_mix(h, u64::from(scale.to_bits()));
+                h = fx_mix(h, u64::from(blur_sigma_phys.to_bits()));
                 h = fx_mix(h, u64::from(opacity.to_bits()));
-                h = color_params.hash_into(h);
-                let key = hash_bytes_u64(h, &sc.pm_bytes[..byte_len]);
-                if let Some(hit) = sc.lookup_cached_image(key) {
-                    return Some(hit);
-                }
-                Some(key)
-            } else {
-                None
-            };
-
-            let w = cap_w as usize;
-            let h = cap_h as usize;
-            let n = w * h;
-            let FiltersScratch {
-                ref pm_bytes,
-                ref mut rgba_f32,
-                ref mut tmp_f32,
-                ref mut ds_buf,
-                ref mut kernel,
-                ref mut alpha_buf,
-                ref mut alpha_tmp,
-                ref mut mask_field,
-                ..
-            } = *sc;
-
-            let color_pipe = ColorFilterPipeline::compile(color_params);
-
-            let mask_slice = if has_mask {
-                crate::effects::eval_mask_field(
-                    effects.expect("checked"),
-                    bounds,
-                    border_widths,
-                    border_radius,
-                    user_pad,
+                color_params.hash_into(h)
+            })
+        } else {
+            None
+        };
+        if let Some(key) = pre_cache_key {
+            if let Some(hit) = FILTERS_SCRATCH.with(|sc| sc.borrow_mut().lookup_cached_image(key)) {
+                crate::effects::OffscreenBuffer::blit_handle(
+                    renderer,
                     x0,
                     y0,
-                    w,
-                    h,
-                    mask_field,
+                    (cap_w as f32) / scale,
+                    (cap_h as f32) / scale,
+                    scale,
+                    hit,
                 );
-                Some(&mask_field[..n])
-            } else {
-                None
-            };
-
-            let src = &pm_bytes[..byte_len];
-            let mut out = vec![0u8; n * 4];
-
-            if blur_sigma < 0.15 && ds_opt.is_none() {
-                // Fused single-pass fast path: BGRA8 -> unpremul -> precompiled color matrix -> mask/opacity -> RGBA8
-                // (zero intermediate `[f32; 4]` buffer touch!).
-                for i in 0..n {
-                    let base = i * 4;
-                    let a_u8 = src[base + 3];
-                    if a_u8 == 0 {
-                        continue;
-                    }
-                    let [r0, g0, b0, a0] = unpremul_bgra8(src[base], src[base + 1], src[base + 2], a_u8);
-                    let px = color_pipe.apply_straight(r0, g0, b0, a0);
-                    let m = mask_slice.map_or(1.0, |f| f[i]) * opacity;
-                    let out_a = ((px[3] * m).clamp(0.0, 1.0) * 255.0).round() as u8;
-                    if out_a == 0 {
-                        continue;
-                    }
-                    out[base] = (px[0] * 255.0).round().clamp(0.0, 255.0) as u8;
-                    out[base + 1] = (px[1] * 255.0).round().clamp(0.0, 255.0) as u8;
-                    out[base + 2] = (px[2] * 255.0).round().clamp(0.0, 255.0) as u8;
-                    out[base + 3] = out_a;
-                }
-            } else {
-                rgba_f32.clear();
-                rgba_f32.resize(n, [0.0; 4]);
-
-                // Convert premultiplied BGRA -> premultiplied f32 RGBA.
-                for (i, dst_px) in rgba_f32.iter_mut().enumerate().take(n) {
-                    let base = i * 4;
-                    let a = src[base + 3];
-                    if a == 0 {
-                        continue;
-                    }
-                    *dst_px = [
-                        f32::from(src[base + 2]) * (1.0 / 255.0),
-                        f32::from(src[base + 1]) * (1.0 / 255.0),
-                        f32::from(src[base]) * (1.0 / 255.0),
-                        f32::from(a) * (1.0 / 255.0),
-                    ];
-                }
-
-                // Step 1: Element Gaussian blur (premultiplied RGBA, Zero boundary).
-                if blur_sigma >= 0.15 {
-                    gaussian_blur_rgba_premul(rgba_f32, tmp_f32, ds_buf, kernel, w, h, blur_sigma, false);
-                }
-
-                // Step 2: Fused un-premultiply + W3C Filter Effects 1 color pipeline in a single pass.
-                for px in rgba_f32.iter_mut() {
-                    let [r0, g0, b0, a0] = unpremul_rgba(*px);
-                    *px = if a0 <= 1e-6 {
-                        [0.0; 4]
-                    } else {
-                        color_pipe.apply_straight(r0, g0, b0, a0)
-                    };
-                }
-
-                // Step 3: Shape-following alpha-silhouette `drop-shadow(...)`.
-                if let Some(ds) = ds_opt {
-                    apply_drop_shadow_to_rgba(rgba_f32, alpha_buf, alpha_tmp, kernel, w, h, ds);
-                }
-
-                // Step 4: Optional CSS `mask-*`, subtree `opacity`, and RGBA8 pack.
-                for i in 0..n {
-                    let px = rgba_f32[i];
-                    let m = mask_slice.map_or(1.0, |f| f[i]) * opacity;
-                    let a = (px[3] * m).clamp(0.0, 1.0);
-                    let out_a = (a * 255.0).round() as u8;
-                    if out_a == 0 {
-                        continue;
-                    }
-                    let base = i * 4;
-                    out[base] = (px[0] * 255.0).round().clamp(0.0, 255.0) as u8;
-                    out[base + 1] = (px[1] * 255.0).round().clamp(0.0, 255.0) as u8;
-                    out[base + 2] = (px[2] * 255.0).round().clamp(0.0, 255.0) as u8;
-                    out[base + 3] = out_a;
-                }
+                return true;
             }
-            let handle = widget_image::Handle::from_rgba(cap_w, cap_h, out);
-            if let Some(key) = cache_key {
-                sc.store_cached_image(key, handle.clone());
-            }
-            Some(handle)
+        }
+
+        let handle_opt = buf.rasterize_bgra(|src| {
+            FILTERS_SCRATCH.with(|sc_cell| {
+                let mut sc = sc_cell.borrow_mut();
+
+                // Fallback pixel-content LRU cache when layer contains text/gradients/custom primitives.
+                let cache_key = if pre_cache_key.is_some() {
+                    pre_cache_key
+                } else if blur_sigma_phys >= 0.15 && !has_mask && ds_phys.is_none() {
+                    let mut h = 0x9e37_79b9_7f4a_7c15u64;
+                    h = fx_mix(h, u64::from(cap_w));
+                    h = fx_mix(h, u64::from(cap_h));
+                    h = fx_mix(h, u64::from(scale.to_bits()));
+                    h = fx_mix(h, u64::from(blur_sigma_phys.to_bits()));
+                    h = fx_mix(h, u64::from(opacity.to_bits()));
+                    h = color_params.hash_into(h);
+                    let key = hash_bytes_u64(h, src);
+                    if let Some(hit) = sc.lookup_cached_image(key) {
+                        return hit;
+                    }
+                    Some(key)
+                } else {
+                    None
+                };
+
+                let w = cap_w as usize;
+                let h = cap_h as usize;
+                let n = w * h;
+                let FiltersScratch {
+                    ref mut rgba_f32,
+                    ref mut tmp_f32,
+                    ref mut ds_buf,
+                    ref mut kernel,
+                    ref mut alpha_buf,
+                    ref mut alpha_tmp,
+                    ref mut mask_field,
+                    ..
+                } = *sc;
+
+                let color_pipe = ColorFilterPipeline::compile(color_params);
+
+                let mask_slice = if has_mask {
+                    crate::effects::eval_mask_field(
+                        effects.expect("checked"),
+                        bounds,
+                        border_widths,
+                        border_radius,
+                        user_pad,
+                        x0,
+                        y0,
+                        w,
+                        h,
+                        scale,
+                        mask_field,
+                    );
+                    Some(&mask_field[..n])
+                } else {
+                    None
+                };
+
+                let mut out = vec![0u8; n * 4];
+
+                if blur_sigma_phys < 0.15 && ds_phys.is_none() {
+                    // Fused single-pass fast path: BGRA8 -> unpremul -> precompiled color matrix -> mask/opacity -> RGBA8
+                    // (zero intermediate `[f32; 4]` buffer touch!).
+                    for i in 0..n {
+                        let base = i * 4;
+                        let a_u8 = src[base + 3];
+                        if a_u8 == 0 {
+                            continue;
+                        }
+                        let [r0, g0, b0, a0] =
+                            unpremul_bgra8(src[base], src[base + 1], src[base + 2], a_u8);
+                        let px = color_pipe.apply_straight(r0, g0, b0, a0);
+                        let m = mask_slice.map_or(1.0, |f| f[i]) * opacity;
+                        let out_a = ((px[3] * m).clamp(0.0, 1.0) * 255.0).round() as u8;
+                        if out_a == 0 {
+                            continue;
+                        }
+                        out[base] = (px[0] * 255.0).round().clamp(0.0, 255.0) as u8;
+                        out[base + 1] = (px[1] * 255.0).round().clamp(0.0, 255.0) as u8;
+                        out[base + 2] = (px[2] * 255.0).round().clamp(0.0, 255.0) as u8;
+                        out[base + 3] = out_a;
+                    }
+                } else {
+                    rgba_f32.clear();
+                    rgba_f32.resize(n, [0.0; 4]);
+
+                    // Convert premultiplied BGRA -> premultiplied f32 RGBA.
+                    for (i, dst_px) in rgba_f32.iter_mut().enumerate().take(n) {
+                        let base = i * 4;
+                        let a = src[base + 3];
+                        if a == 0 {
+                            continue;
+                        }
+                        *dst_px = [
+                            f32::from(src[base + 2]) * (1.0 / 255.0),
+                            f32::from(src[base + 1]) * (1.0 / 255.0),
+                            f32::from(src[base]) * (1.0 / 255.0),
+                            f32::from(a) * (1.0 / 255.0),
+                        ];
+                    }
+
+                    // Step 1: Element Gaussian blur (premultiplied RGBA, Zero boundary).
+                    if blur_sigma_phys >= 0.15 {
+                        gaussian_blur_rgba_premul(
+                            rgba_f32,
+                            tmp_f32,
+                            ds_buf,
+                            kernel,
+                            w,
+                            h,
+                            blur_sigma_phys,
+                            false,
+                        );
+                    }
+
+                    // Step 2: Fused un-premultiply + W3C Filter Effects 1 color pipeline in a single pass.
+                    for px in rgba_f32.iter_mut() {
+                        let [r0, g0, b0, a0] = unpremul_rgba(*px);
+                        *px = if a0 <= 1e-6 {
+                            [0.0; 4]
+                        } else {
+                            color_pipe.apply_straight(r0, g0, b0, a0)
+                        };
+                    }
+
+                    // Step 3: Shape-following alpha-silhouette `drop-shadow(...)`.
+                    if let Some(ds) = ds_phys {
+                        apply_drop_shadow_to_rgba(rgba_f32, alpha_buf, alpha_tmp, kernel, w, h, ds);
+                    }
+
+                    // Step 4: Optional CSS `mask-*`, subtree `opacity`, and RGBA8 pack.
+                    for i in 0..n {
+                        let px = rgba_f32[i];
+                        let m = mask_slice.map_or(1.0, |f| f[i]) * opacity;
+                        let a = (px[3] * m).clamp(0.0, 1.0);
+                        let out_a = (a * 255.0).round() as u8;
+                        if out_a == 0 {
+                            continue;
+                        }
+                        let base = i * 4;
+                        out[base] = (px[0] * 255.0).round().clamp(0.0, 255.0) as u8;
+                        out[base + 1] = (px[1] * 255.0).round().clamp(0.0, 255.0) as u8;
+                        out[base + 2] = (px[2] * 255.0).round().clamp(0.0, 255.0) as u8;
+                        out[base + 3] = out_a;
+                    }
+                }
+                let handle = widget_image::Handle::from_rgba(cap_w, cap_h, out);
+                if let Some(key) = cache_key {
+                    sc.store_cached_image(key, handle.clone());
+                }
+                handle
+            })
         });
 
         if let Some(handle) = handle_opt {
-            let draw_rect = Rectangle {
-                x: x0,
-                y: y0,
-                width: cap_w as f32,
-                height: cap_h as f32,
-            };
-            renderer.draw_image(
-                adv_image::Image::new(handle)
-                    .filter_method(adv_image::FilterMethod::Nearest)
-                    .snap(true),
-                draw_rect,
-                draw_rect,
+            crate::effects::OffscreenBuffer::blit_handle(
+                renderer,
+                x0,
+                y0,
+                (cap_w as f32) / scale,
+                (cap_h as f32) / scale,
+                scale,
+                handle,
             );
         }
         true
@@ -1686,23 +1647,15 @@ where
         .flatten();
 
         if let Some((x, y, w, h, handle)) = result {
-            let bf_filter = if crate::effects::current_render_scale() > 1.05 {
-                adv_image::FilterMethod::Linear
-            } else {
-                adv_image::FilterMethod::Nearest
-            };
-            let draw_rect = Rectangle {
+            let scale = crate::effects::current_render_scale().clamp(1.0, 3.0);
+            crate::effects::OffscreenBuffer::blit_handle(
+                renderer,
                 x,
                 y,
-                width: w as f32,
-                height: h as f32,
-            };
-            renderer.draw_image(
-                adv_image::Image::new(handle)
-                    .filter_method(bf_filter)
-                    .snap(true),
-                draw_rect,
-                draw_rect,
+                w as f32,
+                h as f32,
+                scale,
+                handle,
             );
         }
         true

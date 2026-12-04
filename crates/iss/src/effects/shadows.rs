@@ -24,6 +24,7 @@ struct ShadowCacheKey {
     pub(super) is_inset: bool,
     pub(super) w: u32,
     pub(super) h: u32,
+    pub(super) scale_q: u32,
     pub(super) radii_q: [u32; 4],
     pub(super) spec_hash: u64,
 }
@@ -76,7 +77,7 @@ pub(super) struct EffectsScratch {
     #[cfg(feature = "tiny-skia")]
     pub(super) mask_field: Vec<f32>,
     #[cfg(feature = "tiny-skia")]
-    pub(super) pm_bytes: Vec<u8>,
+    pub(crate) pm_bytes: Vec<u8>,
     #[cfg(feature = "tiny-skia")]
     pub(super) backdrop_pool: Vec<Vec<u8>>,
     #[cfg(feature = "tiny-skia")]
@@ -295,11 +296,13 @@ pub(crate) fn gaussian_blur_alpha(
         return;
     }
 
-    let factor = if sigma >= 20.0 && w >= 128 && h >= 128 {
+    // Only downsample when `(w, h)` divide cleanly by `factor` so decimation + bilinear
+    // upsampling preserves exact left/right and top/bottom mirror symmetry.
+    let factor = if sigma >= 20.0 && w >= 128 && h >= 128 && w.is_multiple_of(8) && h.is_multiple_of(8) {
         8usize
-    } else if sigma >= 14.0 && w >= 64 && h >= 64 {
+    } else if sigma >= 14.0 && w >= 64 && h >= 64 && w.is_multiple_of(4) && h.is_multiple_of(4) {
         4usize
-    } else if sigma >= 8.0 && w >= 32 && h >= 32 {
+    } else if sigma >= 8.0 && w >= 32 && h >= 32 && w.is_multiple_of(2) && h.is_multiple_of(2) {
         2usize
     } else {
         1usize
@@ -482,39 +485,19 @@ pub(super) fn resolve_shadow_layer_color(
     }
 }
 
-/// Returns `true` when outer box-shadow must be rendered via `effects.rs` (custom/colored/alpha/2xs/lg/xl/2xl)
-/// instead of native Iced `Quad.shadow`.
+/// Returns `true` when outer box-shadow must be rendered via our multi-layer Gaussian
+/// `draw_outer_shadows` + `SHADOW_CACHE` pipeline instead of native Iced `Quad.shadow`.
+///
+/// Routing every non-`None` outer shadow preset (`2xs`, `xs`, `sm`, `md`, `lg`, `xl`, `2xl`,
+/// `custom`, and colored/alpha shadows) through physical-scale Gaussian blur guarantees exact
+/// multi-layer spread, zero `0.5 * alpha` plateau, zero `-0.5px` X asymmetry, zero top halo on
+/// positive-Y `shadow-md`, and zero `@2x` punch-out seams across both `tiny-skia` and `wgpu`.
 #[inline]
 pub(crate) fn needs_custom_outer_shadow(
     preset: Option<ShadowPreset>,
-    effects: Option<&ColdEffects>,
+    _effects: Option<&ColdEffects>,
 ) -> bool {
-    let Some(sh) = preset else {
-        return false;
-    };
-    if sh == ShadowPreset::None {
-        return false;
-    }
-    if matches!(
-        sh,
-        ShadowPreset::TwoXs
-            | ShadowPreset::Lg
-            | ShadowPreset::Xl
-            | ShadowPreset::TwoXl
-            | ShadowPreset::Custom
-    ) {
-        return true;
-    }
-    if let Some(e) = effects {
-        let has_color = matches!(
-            e.shadow_color(),
-            Some(ShadowColor::Color(_) | ShadowColor::Current | ShadowColor::Inherit)
-        );
-        if has_color || e.shadow_alpha().is_some() {
-            return true;
-        }
-    }
-    false
+    matches!(preset, Some(sh) if sh != ShadowPreset::None)
 }
 
 /// Resolves outer drop-shadow layers in CSS order (index 0 = topmost).
@@ -640,7 +623,9 @@ fn hash_shadow_layers(layers: &[ResolvedShadowLayer]) -> u64 {
     h
 }
 
-/// Draws multi-layer Gaussian outer drop shadows behind `bounds` (with border-box punch-out).
+/// Draws multi-layer Gaussian outer drop shadows behind `bounds` at physical display scale
+/// (`current_render_scale()`), eliminating `@2x` 1-phys-px bilinear punch-out seams while keeping
+/// the element border-box interior strictly punched out for translucent backgrounds.
 pub(crate) fn draw_outer_shadows<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
@@ -652,17 +637,25 @@ pub(crate) fn draw_outer_shadows<Renderer>(
     if layers.is_empty() || bounds.width <= 0.0 || bounds.height <= 0.0 {
         return;
     }
-    let bw = bounds.width.round().max(1.0) as u32;
-    let bh = bounds.height.round().max(1.0) as u32;
+    let scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    let bw = (bounds.width * scale).round().max(1.0) as u32;
+    let bh = (bounds.height * scale).round().max(1.0) as u32;
+    let radii_phys = [
+        radii[0] * scale,
+        radii[1] * scale,
+        radii[2] * scale,
+        radii[3] * scale,
+    ];
     let key = ShadowCacheKey {
         is_inset: false,
         w: bw,
         h: bh,
+        scale_q: f32_q(scale),
         radii_q: [
-            f32_q(radii[0]),
-            f32_q(radii[1]),
-            f32_q(radii[2]),
-            f32_q(radii[3]),
+            f32_q(radii_phys[0]),
+            f32_q(radii_phys[1]),
+            f32_q(radii_phys[2]),
+            f32_q(radii_phys[3]),
         ],
         spec_hash: hash_shadow_layers(layers),
     };
@@ -678,23 +671,28 @@ pub(crate) fn draw_outer_shadows<Renderer>(
             return (e.handle.clone(), e.pad_left, e.pad_top, e.out_w, e.out_h);
         }
 
-        // Compute tight padding needed for all outer shadow layers.
+        // Compute tight physical-pixel padding needed for all outer shadow layers.
         let mut pad_l = 0.0f32;
         let mut pad_r = 0.0f32;
         let mut pad_t = 0.0f32;
         let mut pad_b = 0.0f32;
         for l in layers {
-            let blur_pad = (l.blur * 1.5).ceil() + 2.0;
-            let eff = (blur_pad + l.spread).max(0.0);
-            pad_l = pad_l.max(eff - l.dx);
-            pad_r = pad_r.max(eff + l.dx);
-            pad_t = pad_t.max(eff - l.dy);
-            pad_b = pad_b.max(eff + l.dy);
+            let blur_p = l.blur * scale;
+            let spread_p = l.spread * scale;
+            let dx_p = l.dx * scale;
+            let dy_p = l.dy * scale;
+            let blur_pad = (blur_p * 1.5).ceil() + (2.0 * scale).ceil();
+            let eff = (blur_pad + spread_p).max(0.0);
+            pad_l = pad_l.max(eff - dx_p);
+            pad_r = pad_r.max(eff + dx_p);
+            pad_t = pad_t.max(eff - dy_p);
+            pad_b = pad_b.max(eff + dy_p);
         }
-        let pl = pad_l.ceil().clamp(0.0, 160.0);
-        let pr = pad_r.ceil().clamp(0.0, 160.0);
-        let pt = pad_t.ceil().clamp(0.0, 160.0);
-        let pb = pad_b.ceil().clamp(0.0, 160.0);
+        let max_pad = (160.0 * scale).min(384.0);
+        let pl = pad_l.ceil().clamp(0.0, max_pad);
+        let pr = pad_r.ceil().clamp(0.0, max_pad);
+        let pt = pad_t.ceil().clamp(0.0, max_pad);
+        let pb = pad_b.ceil().clamp(0.0, max_pad);
 
         let cw = (bw as f32 + pl + pr).ceil().max(1.0) as usize;
         let ch = (bh as f32 + pt + pb).ceil().max(1.0) as usize;
@@ -709,19 +707,23 @@ pub(crate) fn draw_outer_shadows<Renderer>(
 
             // Composite layers back-to-front (CSS box-shadow lists front layer first).
             for l in layers.iter().rev() {
-                let sw = (bw as f32 + 2.0 * l.spread).max(0.0);
-                let sh = (bh as f32 + 2.0 * l.spread).max(0.0);
+                let spread_p = l.spread * scale;
+                let dx_p = l.dx * scale;
+                let dy_p = l.dy * scale;
+                let blur_p = l.blur * scale;
+                let sw = (bw as f32 + 2.0 * spread_p).max(0.0);
+                let sh = (bh as f32 + 2.0 * spread_p).max(0.0);
                 if sw <= 0.0 || sh <= 0.0 {
                     continue;
                 }
                 let sr = [
-                    adjust_radius_for_spread(radii[0], l.spread),
-                    adjust_radius_for_spread(radii[1], l.spread),
-                    adjust_radius_for_spread(radii[2], l.spread),
-                    adjust_radius_for_spread(radii[3], l.spread),
+                    adjust_radius_for_spread(radii_phys[0], spread_p),
+                    adjust_radius_for_spread(radii_phys[1], spread_p),
+                    adjust_radius_for_spread(radii_phys[2], spread_p),
+                    adjust_radius_for_spread(radii_phys[3], spread_p),
                 ];
-                let ox = pl + l.dx - l.spread;
-                let oy = pt + l.dy - l.spread;
+                let ox = pl + dx_p - spread_p;
+                let oy = pt + dy_p - spread_p;
                 let sr_top = sr[0].max(sr[1]) + 1.5;
                 let sr_bot = sr[2].max(sr[3]) + 1.5;
                 let sr_left = sr[0].max(sr[3]) + 1.5;
@@ -757,7 +759,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
                     ref mut accum,
                     ..
                 } = *sc;
-                gaussian_blur_alpha(&mut blur_buf[..n], blur_tmp, kernel, cw, ch, l.blur * 0.5, 0.0);
+                gaussian_blur_alpha(&mut blur_buf[..n], blur_tmp, kernel, cw, ch, blur_p * 0.5, 0.0);
 
                 for i in 0..n {
                     let sa = (blur_buf[i] * l.color.a).clamp(0.0, 1.0);
@@ -775,14 +777,15 @@ pub(crate) fn draw_outer_shadows<Renderer>(
                 }
             }
 
-            // Punch out element border-box interior so outer shadow never tints translucent backgrounds.
+            // Punch out element border-box interior at physical pixel resolution so outer shadow
+            // never tints translucent backgrounds AND never leaves a 1-phys-px bilinear gap at @2x.
             let mut rgba = vec![0u8; n * 4];
             let bwf = bw as f32;
             let bhf = bh as f32;
-            let r_top = radii[0].max(radii[1]) + 1.5;
-            let r_bot = radii[2].max(radii[3]) + 1.5;
-            let r_left = radii[0].max(radii[3]) + 1.5;
-            let r_right = radii[1].max(radii[2]) + 1.5;
+            let r_top = radii_phys[0].max(radii_phys[1]) + 1.5;
+            let r_bot = radii_phys[2].max(radii_phys[3]) + 1.5;
+            let r_left = radii_phys[0].max(radii_phys[3]) + 1.5;
+            let r_right = radii_phys[1].max(radii_phys[2]) + 1.5;
             for y in 0..ch {
                 let py = (y as f32 + 0.5) - pt;
                 let row = y * cw;
@@ -802,7 +805,7 @@ pub(crate) fn draw_outer_shadows<Renderer>(
                     {
                         continue;
                     } else {
-                        let box_d = rounded_rect_sdf(px, py, bwf, bhf, radii);
+                        let box_d = rounded_rect_sdf(px, py, bwf, bhf, radii_phys);
                         (box_d + 0.5).clamp(0.0, 1.0)
                     };
                     let out_a = (p[3] * outside).clamp(0.0, 1.0);
@@ -837,36 +840,37 @@ pub(crate) fn draw_outer_shadows<Renderer>(
         (handle, pl, pt, out_w, out_h)
     });
 
-    let shadow_filter = {
-        #[cfg(feature = "tiny-skia")]
-        {
-            if super::compositor::current_render_scale() > 1.05 {
-                adv_image::FilterMethod::Linear
-            } else {
-                adv_image::FilterMethod::Nearest
-            }
-        }
-        #[cfg(not(feature = "tiny-skia"))]
-        {
-            adv_image::FilterMethod::Nearest
-        }
+    let inv_scale = 1.0 / scale;
+    let draw_x = (bounds.x * scale).round() * inv_scale - pad_left * inv_scale;
+    let draw_y = (bounds.y * scale).round() * inv_scale - pad_top * inv_scale;
+    let draw_w = out_w * inv_scale;
+    let draw_h = out_h * inv_scale;
+    let aligned = (draw_x - draw_x.round()).abs() < 1e-4
+        && (draw_y - draw_y.round()).abs() < 1e-4
+        && (draw_w - draw_w.round()).abs() < 1e-4
+        && (draw_h - draw_h.round()).abs() < 1e-4;
+    let shadow_filter = if scale > 1.05 || !aligned {
+        adv_image::FilterMethod::Linear
+    } else {
+        adv_image::FilterMethod::Nearest
     };
     let draw_rect = Rectangle {
-        x: bounds.x.round() - pad_left,
-        y: bounds.y.round() - pad_top,
-        width: out_w,
-        height: out_h,
+        x: draw_x,
+        y: draw_y,
+        width: draw_w,
+        height: draw_h,
     };
     renderer.draw_image(
         adv_image::Image::new(handle)
             .filter_method(shadow_filter)
-            .snap(true),
+            .snap(scale <= 1.05 && aligned),
         draw_rect,
         draw_rect,
     );
 }
 
-/// Draws multi-layer Gaussian inset box shadows strictly clipped to `inner_bounds` (padding box).
+/// Draws multi-layer Gaussian inset box shadows strictly clipped to `inner_bounds` (padding box)
+/// at physical display scale (`current_render_scale()`).
 pub(crate) fn draw_inset_shadows<Renderer>(
     renderer: &mut Renderer,
     inner_bounds: Rectangle,
@@ -878,17 +882,25 @@ pub(crate) fn draw_inset_shadows<Renderer>(
     if layers.is_empty() || inner_bounds.width <= 0.0 || inner_bounds.height <= 0.0 {
         return;
     }
-    let bw = inner_bounds.width.round().max(1.0) as u32;
-    let bh = inner_bounds.height.round().max(1.0) as u32;
+    let scale = super::compositor::current_render_scale().clamp(1.0, 3.0);
+    let bw = (inner_bounds.width * scale).round().max(1.0) as u32;
+    let bh = (inner_bounds.height * scale).round().max(1.0) as u32;
+    let inner_radii_phys = [
+        inner_radii[0] * scale,
+        inner_radii[1] * scale,
+        inner_radii[2] * scale,
+        inner_radii[3] * scale,
+    ];
     let key = ShadowCacheKey {
         is_inset: true,
         w: bw,
         h: bh,
+        scale_q: f32_q(scale),
         radii_q: [
-            f32_q(inner_radii[0]),
-            f32_q(inner_radii[1]),
-            f32_q(inner_radii[2]),
-            f32_q(inner_radii[3]),
+            f32_q(inner_radii_phys[0]),
+            f32_q(inner_radii_phys[1]),
+            f32_q(inner_radii_phys[2]),
+            f32_q(inner_radii_phys[3]),
         ],
         spec_hash: hash_shadow_layers(layers),
     };
@@ -915,24 +927,30 @@ pub(crate) fn draw_inset_shadows<Renderer>(
             sc.accum.resize(n, [0.0f32; 4]);
 
             for l in layers.iter().rev() {
-                let hw = (bwf - 2.0 * l.spread).max(0.0);
-                let hh = (bhf - 2.0 * l.spread).max(0.0);
+                let spread_p = l.spread * scale;
+                let dx_p = l.dx * scale;
+                let dy_p = l.dy * scale;
+                let blur_p = l.blur * scale;
+                let hw = (bwf - 2.0 * spread_p).max(0.0);
+                let hh = (bhf - 2.0 * spread_p).max(0.0);
                 let hr = [
-                    adjust_radius_for_spread(inner_radii[0], -l.spread),
-                    adjust_radius_for_spread(inner_radii[1], -l.spread),
-                    adjust_radius_for_spread(inner_radii[2], -l.spread),
-                    adjust_radius_for_spread(inner_radii[3], -l.spread),
+                    adjust_radius_for_spread(inner_radii_phys[0], -spread_p),
+                    adjust_radius_for_spread(inner_radii_phys[1], -spread_p),
+                    adjust_radius_for_spread(inner_radii_phys[2], -spread_p),
+                    adjust_radius_for_spread(inner_radii_phys[3], -spread_p),
                 ];
-                // Pad blur buffer so shifted inset holes (`dx`/`dy`) extending past the opposite edge
-                // stay `0.0` (hole) instead of erroneously picking up `edge_fill = 1.0`.
-                let pad = ((l.blur * 1.5).ceil() + l.dx.abs().ceil() + l.dy.abs().ceil() + 2.0)
-                    .clamp(2.0, 96.0) as usize;
+                let max_pad = (96.0 * scale).min(256.0);
+                let pad = ((blur_p * 1.5).ceil()
+                    + dx_p.abs().ceil()
+                    + dy_p.abs().ceil()
+                    + (2.0 * scale).ceil())
+                .clamp(2.0, max_pad) as usize;
                 let pw = cw + pad * 2;
                 let ph = ch + pad * 2;
                 let pn = pw * ph;
                 let pad_f = pad as f32;
-                let ox = l.dx + l.spread;
-                let oy = l.dy + l.spread;
+                let ox = dx_p + spread_p;
+                let oy = dy_p + spread_p;
 
                 sc.blur_buf.clear();
                 sc.blur_buf.resize(pn, 0.0);
@@ -958,7 +976,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
                     ..
                 } = *sc;
                 // Boundary outside padded buffer is solid shadow (`1.0`).
-                gaussian_blur_alpha(&mut blur_buf[..pn], blur_tmp, kernel, pw, ph, l.blur * 0.5, 1.0);
+                gaussian_blur_alpha(&mut blur_buf[..pn], blur_tmp, kernel, pw, ph, blur_p * 0.5, 1.0);
 
                 for y in 0..ch {
                     let dst_row = y * cw;
@@ -990,7 +1008,7 @@ pub(crate) fn draw_inset_shadows<Renderer>(
                     if p[3] <= 1e-5 {
                         continue;
                     }
-                    let clip_d = rounded_rect_sdf(px, py, bwf, bhf, inner_radii);
+                    let clip_d = rounded_rect_sdf(px, py, bwf, bhf, inner_radii_phys);
                     let inside = (0.5 - clip_d).clamp(0.0, 1.0);
                     let out_a = (p[3] * inside).clamp(0.0, 1.0);
                     if out_a <= 1e-5 {
@@ -1021,16 +1039,30 @@ pub(crate) fn draw_inset_shadows<Renderer>(
         handle
     });
 
+    let inv_scale = 1.0 / scale;
+    let draw_x = (inner_bounds.x * scale).round() * inv_scale;
+    let draw_y = (inner_bounds.y * scale).round() * inv_scale;
+    let draw_w = (bw as f32) * inv_scale;
+    let draw_h = (bh as f32) * inv_scale;
+    let aligned = (draw_x - draw_x.round()).abs() < 1e-4
+        && (draw_y - draw_y.round()).abs() < 1e-4
+        && (draw_w - draw_w.round()).abs() < 1e-4
+        && (draw_h - draw_h.round()).abs() < 1e-4;
+    let shadow_filter = if scale > 1.05 || !aligned {
+        adv_image::FilterMethod::Linear
+    } else {
+        adv_image::FilterMethod::Nearest
+    };
     let draw_rect = Rectangle {
-        x: inner_bounds.x.round(),
-        y: inner_bounds.y.round(),
-        width: bw as f32,
-        height: bh as f32,
+        x: draw_x,
+        y: draw_y,
+        width: draw_w,
+        height: draw_h,
     };
     renderer.draw_image(
         adv_image::Image::new(handle)
-            .filter_method(adv_image::FilterMethod::Nearest)
-            .snap(true),
+            .filter_method(shadow_filter)
+            .snap(scale <= 1.05 && aligned),
         draw_rect,
         draw_rect,
     );

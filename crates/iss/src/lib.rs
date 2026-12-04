@@ -72,6 +72,8 @@ pub use crate::animations::{
 pub use crate::container_query::{with_container_width, ContainerQueryFrame, ContainerQueryStack};
 pub use crate::decorators::IssRoundedClip;
 pub use crate::effects::with_render_scale;
+#[doc(hidden)]
+pub use crate::effects::with_fallback_opacity_mode as __with_fallback_opacity_mode;
 pub use crate::flex_grid::{IssFlex, IssGrid};
 pub use crate::interactivity::{
     checkbox_tw, cursor_to_iced_interaction, cursor_with_custom_to_iced_interaction,
@@ -93,8 +95,8 @@ pub use crate::tables::{
     table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,
 };
 pub use crate::theme_scope::{
-    dark_scope, dir_ltr, dir_rtl, light_scope, theme_provider, theme_scope, with_iss_theme,
-    with_theme_scope, IssDirScope, IssThemeProvider, IssThemeScope,
+    dark_scope, dir_ltr, dir_rtl, light_scope, scale_scope, theme_provider, theme_scope,
+    with_iss_theme, with_theme_scope, IssDirScope, IssScaleScope, IssThemeProvider, IssThemeScope,
 };
 pub use crate::typography::{
     resolve_iced_font, resolve_iced_font_with_default, to_iced_family, to_iced_font_style,

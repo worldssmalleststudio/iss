@@ -1836,3 +1836,890 @@ fn invariant_15_iss_image_border_radius_and_svg_dark_scope() {
         "svg_tw dark_scope dark:text-[#38BDF8] fill-current",
     );
 }
+
+// =============================================================================
+// Pillar 4 Orthogonal Invariants: Unified HiDPI OffscreenBuffer, CSS Paint Order,
+// Physical-Scale Shadow Accuracy, wgpu Opacity Parity & Live CSS Transitions
+// =============================================================================
+
+#[allow(clippy::too_many_arguments)]
+fn render_scaled_bg<M: 'static>(
+    elem: &mut TestElem<'_, M>,
+    tree: &mut Tree,
+    node: &layout::Node,
+    log_w: u32,
+    log_h: u32,
+    scale: f32,
+    bg: Color,
+    cursor: mouse::Cursor,
+) -> (Vec<u8>, u32, u32) {
+    let mut renderer = new_renderer();
+    let viewport = Rectangle::with_size(Size::new(log_w as f32, log_h as f32));
+    elem.as_widget().draw(
+        tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(node),
+        cursor,
+        &viewport,
+    );
+    let phys_w = ((log_w as f32) * scale).round() as u32;
+    let phys_h = ((log_h as f32) * scale).round() as u32;
+    let mut pixmap = tiny_skia::Pixmap::new(phys_w, phys_h).expect("pixmap");
+    let mut clip_mask = tiny_skia::Mask::new(phys_w, phys_h).expect("mask");
+    let vp = iced_graphics::Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
+    let damage = [Rectangle::with_size(Size::new(log_w as f32, log_h as f32))];
+    renderer.draw(
+        &mut pixmap.as_mut(),
+        &mut clip_mask,
+        &vp,
+        &damage,
+        bg,
+    );
+    (pixmap.data().to_vec(), phys_w, phys_h)
+}
+
+/// Invariant 16: `scale_scope(2.0, ...)` + unified HiDPI `OffscreenBuffer` eliminates `2x2`
+/// Nearest-neighbor pixelation on `opacity-50` and `rotate-45`, prevents `+33%` height bloat on
+/// `h-[3px]` rails, and propagates render scale into Iced `Widget::overlay` via `ScopedOverlay`.
+#[test]
+fn invariant_16_hidpi_offscreen_zero_2x2_pixelation() {
+    let renderer = new_renderer();
+
+    // 16a. `opacity-50` on a `h-[3px]` rail centered at y=10.5 inside a 24px box (so y spans
+    // 10.5..13.5 logical == 21..27 physical = EXACTLY 6 physical rows, never 8 = +33% bloat!).
+    let rail: TestElem = box_tw(
+        Space::new().width(60).height(3),
+        tw!("absolute top-1/2 left-[10px] w-[60px] h-[3px] bg-white opacity-50"),
+    );
+    // Container height = 21px -> top-1/2 = 10.5px exact -> physical rows 21..27 (height = 6 phys px).
+    let mut rail_root: TestElem = scale_scope(
+        2.0,
+        stack_tw(vec![rail], tw!("relative w-[80px] h-[21px]")),
+    );
+    let mut rail_tree = Tree::new(&rail_root);
+    let rail_node = rail_root.as_widget_mut().layout(
+        &mut rail_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(80.0, 21.0)),
+    );
+    let (rail_buf, rail_pw, rail_ph) = render_scaled_bg(
+        &mut rail_root,
+        &mut rail_tree,
+        &rail_node,
+        80,
+        21,
+        2.0,
+        Color::BLACK,
+        mouse::Cursor::Unavailable,
+    );
+    let mut lit_rows = Vec::new();
+    for py in 0..rail_ph {
+        let (r, _, _) = pixel_rgb(&rail_buf, rail_pw, 60, py);
+        if r > 20 {
+            lit_rows.push((py, r));
+        }
+    }
+    assert_eq!(
+        lit_rows.len(),
+        6,
+        "h-[3px] rail at y=10.5 under scale_scope(2.0) + opacity-50 must be exactly 6 physical rows (0% bloat), got {lit_rows:?}"
+    );
+    for &(py, r) in &lit_rows {
+        assert!(
+            (r as i16 - 128).abs() <= 6,
+            "rail row {py} should be crisp ~50% white (~128), got {r}"
+        );
+    }
+
+    // 16b. `opacity-50` on a `rounded-full` circle at `@2x`: verify smooth 1-phys-px curve
+    // antialiasing (adjacent 2x2 physical pairs along the arc are NOT identical Nearest blocks).
+    let mut circle_root: TestElem = scale_scope(
+        2.0,
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-white rounded-full opacity-50"),
+        ),
+    );
+    let mut circle_tree = Tree::new(&circle_root);
+    let circle_node = circle_root.as_widget_mut().layout(
+        &mut circle_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(40.0, 40.0)),
+    );
+    let (cbuf, cpw, cph) = render_scaled_bg(
+        &mut circle_root,
+        &mut circle_tree,
+        &circle_node,
+        40,
+        40,
+        2.0,
+        Color::BLACK,
+        mouse::Cursor::Unavailable,
+    );
+    // Count 2x2 physical blocks along the circle boundary that have sub-block variation (proving
+    // true 2x physical resolution rather than 1x Nearest-upscaled 2x2 blocks).
+    let mut varied_2x2_blocks = 0usize;
+    for by in (0..cph).step_by(2) {
+        for bx in (0..cpw).step_by(2) {
+            let p00 = pixel_rgb(&cbuf, cpw, bx, by).0;
+            let p10 = pixel_rgb(&cbuf, cpw, bx + 1, by).0;
+            let p01 = pixel_rgb(&cbuf, cpw, bx, by + 1).0;
+            let p11 = pixel_rgb(&cbuf, cpw, bx + 1, by + 1).0;
+            let lo = p00.min(p10).min(p01).min(p11);
+            let hi = p00.max(p10).max(p01).max(p11);
+            if hi - lo >= 15 {
+                varied_2x2_blocks += 1;
+            }
+        }
+    }
+    assert!(
+        varied_2x2_blocks >= 24,
+        "opacity-50 rounded-full at @2x must have crisp 1-phys-px variation inside 2x2 blocks (zero 2x2 Nearest pixelation), got only {varied_2x2_blocks}"
+    );
+
+    // 16c. `rotate-45` diamond inside `scale_scope(2.0, ...)` AND inside an overlay (`ScopedOverlay`):
+    // verify zero 2x2 Nearest stair-step blocks along the 45-degree diagonal edges.
+    let make_diamond = || -> TestElem {
+        box_tw(
+            box_tw(
+                Space::new().width(24).height(24),
+                tw!("w-[24px] h-[24px] bg-white rotate-45"),
+            ),
+            tw!("w-[60px] h-[60px] items-center justify-center"),
+        )
+    };
+    let mut rot_root: TestElem = scale_scope(2.0, make_diamond());
+    let mut rot_tree = Tree::new(&rot_root);
+    let rot_node = rot_root.as_widget_mut().layout(
+        &mut rot_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(60.0, 60.0)),
+    );
+    let (rbuf, rpw, rph) = render_scaled_bg(
+        &mut rot_root,
+        &mut rot_tree,
+        &rot_node,
+        60,
+        60,
+        2.0,
+        Color::BLACK,
+        mouse::Cursor::Unavailable,
+    );
+    let count_2x2_variation = |buf: &[u8], pw: u32, ph: u32| -> usize {
+        let mut varied = 0usize;
+        for by in (0..ph).step_by(2) {
+            for bx in (0..pw).step_by(2) {
+                let p00 = pixel_rgb(buf, pw, bx, by).0;
+                let p10 = pixel_rgb(buf, pw, bx + 1, by).0;
+                let p01 = pixel_rgb(buf, pw, bx, by + 1).0;
+                let p11 = pixel_rgb(buf, pw, bx + 1, by + 1).0;
+                if p00.max(p10).max(p01).max(p11) - p00.min(p10).min(p01).min(p11) >= 20 {
+                    varied += 1;
+                }
+            }
+        }
+        varied
+    };
+    let rot_varied = count_2x2_variation(&rbuf, rpw, rph);
+    assert!(
+        rot_varied >= 30,
+        "rotate-45 diamond at @2x must have smooth 1-phys-px diagonal antialiasing (zero 2x2 blocks), got {rot_varied}"
+    );
+
+    // Overlay propagation: `scale_scope(2.0, TestOverlayHost(...))` must keep 2.0 scale in overlay!
+    let mut ov_root: TestElem = scale_scope(
+        2.0,
+        Element::new(TestOverlayHost::new(
+            Space::new().width(60).height(60).into(),
+            make_diamond(),
+        )),
+    );
+    let mut ov_tree = Tree::new(&ov_root);
+    let ov_node = ov_root.as_widget_mut().layout(
+        &mut ov_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(60.0, 60.0)),
+    );
+    let vp = Rectangle::with_size(Size::new(60.0, 60.0));
+    let mut ov_renderer = new_renderer();
+    {
+        let mut ov = ov_root
+            .as_widget_mut()
+            .overlay(&mut ov_tree, Layout::new(&ov_node), &ov_renderer, &vp, Vector::ZERO)
+            .expect("overlay present");
+        let ov_layout_node = ov.as_overlay_mut().layout(&ov_renderer, Size::new(60.0, 60.0));
+        ov.as_overlay().draw(
+            &mut ov_renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&ov_layout_node),
+            mouse::Cursor::Unavailable,
+        );
+    }
+    let mut pm = tiny_skia::Pixmap::new(120, 120).expect("pixmap");
+    let mut cm = tiny_skia::Mask::new(120, 120).expect("mask");
+    let hidpi_vp = iced_graphics::Viewport::with_physical_size(Size::new(120, 120), 2.0);
+    ov_renderer.draw(
+        &mut pm.as_mut(),
+        &mut cm,
+        &hidpi_vp,
+        &[vp],
+        Color::BLACK,
+    );
+    let ov_varied = count_2x2_variation(pm.data(), 120, 120);
+    assert!(
+        ov_varied >= 30,
+        "scale_scope(2.0) must propagate into overlays via ScopedOverlay (zero 2x2 pixelation), got {ov_varied}"
+    );
+}
+
+/// Invariant 17: Strict CSS box paint order (`outer shadow -> outer ring -> background -> clip ->
+/// children -> border -> outline`) eliminates ring/border double-AA corruption on `rounded-full
+/// border ring-2`, and inactive `backdrop-blur-sm` never pushes a stray layer that inverts z-order.
+#[test]
+fn invariant_17_css_paint_order_ring_before_border_and_backdrop_layer() {
+    let renderer = new_renderer();
+
+    // 17a. `rounded-full bg-white border border-[#9CA3AF] ring-2 ring-[#3B82F6]` on a white canvas:
+    // outer blue ring sits strictly outside border; interior white & border have zero blue inner
+    // double-AA corruption seam.
+    let mut ring_root: TestElem = box_tw(
+        box_tw(
+            Space::new().width(44).height(44),
+            tw!("w-[44px] h-[44px] rounded-full bg-white border border-[#9CA3AF] ring-2 ring-[#3B82F6]"),
+        ),
+        tw!("w-[80px] h-[80px] bg-white items-center justify-center"),
+    );
+    let mut ring_tree = Tree::new(&ring_root);
+    let ring_node = ring_root.as_widget_mut().layout(
+        &mut ring_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(80.0, 80.0)),
+    );
+    let (buf, pw, _) = render_scaled_bg(
+        &mut ring_root,
+        &mut ring_tree,
+        &ring_node,
+        80,
+        80,
+        1.0,
+        Color::WHITE,
+        mouse::Cursor::Unavailable,
+    );
+    // Circle is centered at (40, 40) with radius 22 (x in [18..62], ring in [16..18) and [62..64)).
+    // Outer ring at (40, 16) and (40, 63) must be pure blue `#3B82F6`.
+    assert_rgb_near(
+        pixel_rgb(&buf, pw, 40, 16),
+        (0x3B, 0x82, 0xF6),
+        4,
+        "outer ring top pixel must be crisp blue",
+    );
+    assert_rgb_near(
+        pixel_rgb(&buf, pw, 40, 63),
+        (0x3B, 0x82, 0xF6),
+        4,
+        "outer ring bottom pixel must be crisp blue",
+    );
+    // Border pixel at (40, 18) must match `#9CA3AF` (156, 163, 175) cleanly with zero blue
+    // double-AA conflation from the outer ring painting on top of the border!
+    assert_rgb_near(
+        pixel_rgb(&buf, pw, 40, 18),
+        (0x9C, 0xA3, 0xAF),
+        8,
+        "border pixel must not be corrupted by outer ring double-AA",
+    );
+    // Immediately inside border at (40, 20) must be pure white (255, 255, 255).
+    assert_rgb_near(
+        pixel_rgb(&buf, pw, 40, 20),
+        (255, 255, 255),
+        1,
+        "interior next to border must remain pure white",
+    );
+
+    // Also verify transparent box with `ring-2` does NOT fill the transparent interior!
+    let mut trans_root: TestElem = box_tw(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] rounded-full border border-black ring-2 ring-[#3B82F6]"),
+        ),
+        tw!("w-[80px] h-[80px] bg-white items-center justify-center"),
+    );
+    let mut trans_tree = Tree::new(&trans_root);
+    let trans_node = trans_root.as_widget_mut().layout(
+        &mut trans_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(80.0, 80.0)),
+    );
+    let (tbuf, tpw, _) = render_scaled_bg(
+        &mut trans_root,
+        &mut trans_tree,
+        &trans_node,
+        80,
+        80,
+        1.0,
+        Color::WHITE,
+        mouse::Cursor::Unavailable,
+    );
+    assert_rgb_near(
+        pixel_rgb(&tbuf, tpw, 40, 40),
+        (255, 255, 255),
+        1,
+        "transparent box interior must stay white (outer ring must never bleed inside)",
+    );
+
+    // 17b. Inactive `backdrop-blur-sm` (with no enclosing backdrop group, e.g. inside an overlay
+    // or plain Iced `Stack`) must NOT push a stray `with_layer` that inverts z-order over a later sibling!
+    let earlier_inactive_backdrop: TestElem = box_tw(
+        Space::new().width(60).height(60),
+        tw!("w-[60px] h-[60px] bg-[#EF4444] backdrop-blur-sm"),
+    );
+    let later_sibling: TestElem = box_tw(
+        Space::new().width(60).height(60),
+        tw!("w-[60px] h-[60px] bg-[#3B82F6]"),
+    );
+    let mut stack_root: TestElem = iced::widget::Stack::new()
+        .push(earlier_inactive_backdrop)
+        .push(later_sibling)
+        .width(Length::Fixed(60.0))
+        .height(Length::Fixed(60.0))
+        .into();
+    let mut st_tree = Tree::new(&stack_root);
+    let st_node = stack_root.as_widget_mut().layout(
+        &mut st_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(60.0, 60.0)),
+    );
+    let (sbuf, spw, _) = render_scaled_bg(
+        &mut stack_root,
+        &mut st_tree,
+        &st_node,
+        60,
+        60,
+        1.0,
+        Color::BLACK,
+        mouse::Cursor::Unavailable,
+    );
+    assert_rgb_near(
+        pixel_rgb(&sbuf, spw, 30, 30),
+        (0x3B, 0x82, 0xF6),
+        2,
+        "later blue sibling must paint ABOVE earlier inactive backdrop-blur-sm red box (no stray layer z-inversion)",
+    );
+}
+
+/// Invariant 18: Physical-scale multi-layer Gaussian shadows (`shadow-sm`, `shadow-md`, `shadow-lg`,
+/// `shadow-xl`) render accurately at both `@1x` and `@2x` with zero 1-phys-px punch-out seam,
+/// exact horizontal symmetry (`left == right` within 1 RGB), zero top halo on positive-Y `shadow-md`,
+/// no artificial 5% alpha clamp on `shadow-sm`, and smooth monotonic falloff (no flat plateau).
+#[test]
+fn invariant_18_shadows_sm_md_lg_xl_hidpi_accuracy() {
+    let renderer = new_renderer();
+    let presets = [
+        ("shadow-sm", tw!("w-[100px] h-[50px] bg-white rounded-lg shadow-sm")),
+        ("shadow-md", tw!("w-[100px] h-[50px] bg-white rounded-lg shadow-md")),
+        ("shadow-lg", tw!("w-[100px] h-[50px] bg-white rounded-lg shadow-lg")),
+        ("shadow-xl", tw!("w-[100px] h-[50px] bg-white rounded-lg shadow-xl")),
+    ];
+    let log_w = 200u32;
+    let log_h = 150u32;
+
+    for scale in [1.0f32, 2.0f32] {
+        let s = scale as u32;
+        // Card sits centered at logical (50..150, 50..100).
+        let cx_l = 50 * s;
+        let cx_r = 150 * s;
+        let cy_t = 50 * s;
+        let cy_b = 100 * s;
+        let mid_x = 100 * s;
+        let mid_y = 75 * s;
+
+        for (name, style) in presets {
+            let mut root: TestElem = scale_scope(
+                scale,
+                box_tw(
+                    box_tw(Space::new().width(100).height(50), style),
+                    tw!("w-[200px] h-[150px] bg-white items-center justify-center"),
+                ),
+            );
+            let mut tree = Tree::new(&root);
+            let node = root.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(log_w as f32, log_h as f32)),
+            );
+            let (buf, pw, _) = render_scaled_bg(
+                &mut root,
+                &mut tree,
+                &node,
+                log_w,
+                log_h,
+                scale,
+                Color::WHITE,
+                mouse::Cursor::Unavailable,
+            );
+
+            // 1. Horizontal symmetry: left vs right at equal distances from card edges (`<= 1 RGB`).
+            for d in [1u32, 2 * s, 4 * s, 8 * s] {
+                let left = pixel_rgb(&buf, pw, cx_l - d, mid_y + 4 * s);
+                let right = pixel_rgb(&buf, pw, cx_r + d - 1, mid_y + 4 * s);
+                assert!(
+                    left.0.abs_diff(right.0) <= 1
+                        && left.1.abs_diff(right.1) <= 1
+                        && left.2.abs_diff(right.2) <= 1,
+                    "{name} @{scale}x horizontal asymmetry at dist {d}: left={left:?}, right={right:?}"
+                );
+            }
+
+            // 2. Zero 1-phys-px punch-out seam adjacent to the bottom card edge:
+            // row 0 directly below card (`cy_b`) must be shadowed (darkened) and NOT brighter than
+            // row 1 (`cy_b + 1`) by >1 RGB!
+            let row0 = pixel_rgb(&buf, pw, mid_x, cy_b).0;
+            let row1 = pixel_rgb(&buf, pw, mid_x, cy_b + 1).0;
+            assert!(
+                row0 < 245,
+                "{name} @{scale}x must cast visible shadow directly below card (row0={row0})"
+            );
+            assert!(
+                row0 <= row1 + 1,
+                "{name} @{scale}x has 1-phys-px punch-out seam! row0={row0} is brighter than row1={row1}"
+            );
+
+            // 3. Monotonic gradient falloff below card (no 5-row flat plateau, and strictly fades to white).
+            let sample_rows: Vec<u8> = (0..(12 * s))
+                .map(|dy| pixel_rgb(&buf, pw, mid_x, cy_b + dy).0)
+                .collect();
+            for i in 1..sample_rows.len() {
+                assert!(
+                    sample_rows[i].saturating_add(1) >= sample_rows[i - 1],
+                    "{name} @{scale}x non-monotonic shadow falloff at dy={i}: {sample_rows:?}"
+                );
+            }
+            if name == "shadow-md" {
+                // Verify zero 5-row flat plateau: first 5 logical rows must visibly vary.
+                let span_5 = sample_rows[(4 * s) as usize].saturating_sub(sample_rows[0]);
+                assert!(
+                    span_5 >= 4,
+                    "shadow-md @{scale}x must have smooth gradient falloff without a 5-row flat plateau: {sample_rows:?}"
+                );
+                // Verify zero top halo above light card on positive-Y `shadow-md`.
+                let top1 = pixel_rgb(&buf, pw, mid_x, cy_t - 1).0;
+                let top2 = pixel_rgb(&buf, pw, mid_x, cy_t - 2).0;
+                assert!(
+                    top1 >= 252 && top2 >= 253,
+                    "shadow-md @{scale}x must not cast a dark top halo above light card: top1={top1}, top2={top2}"
+                );
+            }
+            if name == "shadow-sm" {
+                // Verify `shadow-sm` is NOT clamped to 5% (~13 RGB darkening); two stacked 10%
+                // Tailwind layers directly below the card darken by >= 18 RGB.
+                let darkening = 255u8.saturating_sub(row0);
+                assert!(
+                    darkening >= 18,
+                    "shadow-sm @{scale}x must stack both Tailwind v4 layers without 5% clamp (expected >=18 darkening, got {darkening}, row0={row0})"
+                );
+            }
+        }
+    }
+}
+
+/// Invariant 19:
+/// - (19a) `INHERITED_FALLBACK_OPACITY` propagates `opacity-50` across nested `IssBox`, `IssText`,
+///   `IssImage`, and `IssSvgHandle` on `wgpu` (and never double-dims on `tiny-skia`!).
+/// - (19b) Unified `IssBox` runs live CSS `transition-*` across `RedrawRequested` events, renders
+///   smooth intermediate colors mid-transition, hits exact target at `>= duration`, and returns to
+///   `RedrawRequest::Wait` (`0%` idle CPU) once settled.
+#[test]
+fn invariant_19_wgpu_opacity_propagation_and_live_css_transitions() {
+    use iced::advanced::image as adv_image;
+    use iced::advanced::svg as adv_svg;
+    use iced::widget::image as widget_image;
+    use iced::widget::svg as widget_svg;
+    use iced::{Background, Transformation};
+    use std::time::{Duration, Instant};
+
+    // --- 19a-1: Non-tiny-skia (`wgpu`-like) recording renderer verifies exact 0.50 alpha across
+    // nested `IssBox` quad, `IssText` paragraph, `IssImage`, and `IssSvgHandle`! ---
+    #[derive(Default)]
+    struct MockWgpuOpacityRenderer {
+        quad_bg_alphas: Vec<f32>,
+        text_alphas: Vec<f32>,
+        image_opacities: Vec<f32>,
+        svg_eff_opacities: Vec<f32>,
+    }
+
+    impl renderer::Renderer for MockWgpuOpacityRenderer {
+        fn start_layer(&mut self, _bounds: Rectangle) {}
+        fn end_layer(&mut self) {}
+        fn start_transformation(&mut self, _t: Transformation) {}
+        fn end_transformation(&mut self) {}
+        fn fill_quad(&mut self, _quad: renderer::Quad, background: impl Into<Background>) {
+            if let Background::Color(c) = background.into() {
+                if c.a > 0.0 {
+                    self.quad_bg_alphas.push(c.a);
+                }
+            }
+        }
+        fn reset(&mut self, _new_bounds: Rectangle) {}
+        fn allocate_image(
+            &mut self,
+            _handle: &adv_image::Handle,
+            cb: impl FnOnce(Result<adv_image::Allocation, adv_image::Error>) + Send + 'static,
+        ) {
+            cb(Err(adv_image::Error::Unsupported));
+        }
+    }
+
+    impl adv_image::Renderer for MockWgpuOpacityRenderer {
+        type Handle = widget_image::Handle;
+        fn load_image(&self, _h: &Self::Handle) -> Result<adv_image::Allocation, adv_image::Error> {
+            Err(adv_image::Error::Unsupported)
+        }
+        fn measure_image(&self, _h: &Self::Handle) -> Option<Size<u32>> {
+            Some(Size::new(16, 16))
+        }
+        fn draw_image(
+            &mut self,
+            image: adv_image::Image<Self::Handle>,
+            _bounds: Rectangle,
+            _clip: Rectangle,
+        ) {
+            self.image_opacities.push(image.opacity);
+        }
+    }
+
+    impl adv_svg::Renderer for MockWgpuOpacityRenderer {
+        fn measure_svg(&self, _handle: &widget_svg::Handle) -> Size<u32> {
+            Size::new(24, 24)
+        }
+        fn draw_svg(&mut self, svg: adv_svg::Svg, _bounds: Rectangle, _clip: Rectangle) {
+            let eff = svg.color.map_or(1.0, |c| c.a) * svg.opacity;
+            self.svg_eff_opacities.push(eff);
+        }
+    }
+
+    impl iced::advanced::text::Renderer for MockWgpuOpacityRenderer {
+        type Font = Font;
+        type Paragraph = ();
+        type Editor = ();
+        const ICON_FONT: Font = Font::DEFAULT;
+        const CHECKMARK_ICON: char = '\u{2713}';
+        const ARROW_DOWN_ICON: char = '\u{25BE}';
+        const SCROLL_UP_ICON: char = '\u{25B4}';
+        const SCROLL_DOWN_ICON: char = '\u{25BE}';
+        const SCROLL_LEFT_ICON: char = '\u{25C2}';
+        const SCROLL_RIGHT_ICON: char = '\u{25B8}';
+        const ICED_LOGO: char = '\u{2744}';
+        fn default_font(&self) -> Font {
+            Font::DEFAULT
+        }
+        fn default_size(&self) -> Pixels {
+            Pixels(16.0)
+        }
+        fn fill_paragraph(&mut self, _p: &(), _pos: Point, color: Color, _clip: Rectangle) {
+            self.text_alphas.push(color.a);
+        }
+        fn fill_editor(&mut self, _e: &(), _pos: Point, _color: Color, _clip: Rectangle) {}
+        fn fill_text(
+            &mut self,
+            _t: iced::advanced::Text<String, Font>,
+            _pos: Point,
+            color: Color,
+            _clip: Rectangle,
+        ) {
+            self.text_alphas.push(color.a);
+        }
+    }
+
+    let svg_bytes =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="white"/></svg>"#;
+    let svg_handle = widget_svg::Handle::from_memory(svg_bytes.to_vec());
+    let img_handle = widget_image::Handle::from_rgba(2, 2, vec![255u8; 16]);
+
+    let mut mock_tree_elem: Element<'static, (), Theme, MockWgpuOpacityRenderer> = box_tw(
+        flex_tw(
+            vec![
+                box_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px] bg-white")),
+                text_tw("Dim", tw!("text-white text-sm")).into(),
+                svg_handle_tw(svg_handle.clone(), tw!("w-[24px] h-[24px] fill-white")),
+                image_tw(img_handle.clone(), tw!("w-[16px] h-[16px]")),
+            ],
+            tw!("flex-row gap-2"),
+        ),
+        tw!("opacity-50 p-2"),
+    );
+    let mut mock_rec = MockWgpuOpacityRenderer::default();
+    let mut mock_tree = Tree::new(&mock_tree_elem);
+    let lim = layout::Limits::new(Size::ZERO, Size::new(200.0, 60.0));
+    let mock_node = mock_tree_elem
+        .as_widget_mut()
+        .layout(&mut mock_tree, &mock_rec, &lim);
+    mock_tree_elem.as_widget().draw(
+        &mock_tree,
+        &mut mock_rec,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&mock_node),
+        mouse::Cursor::Unavailable,
+        &Rectangle::with_size(Size::new(200.0, 60.0)),
+    );
+    assert!(
+        !mock_rec.quad_bg_alphas.is_empty()
+            && mock_rec
+                .quad_bg_alphas
+                .iter()
+                .all(|&a| (a - 0.5).abs() <= 0.02),
+        "wgpu fallback must propagate 0.5 opacity to nested child IssBox quads, got {:?}",
+        mock_rec.quad_bg_alphas
+    );
+    assert!(
+        !mock_rec.text_alphas.is_empty()
+            && mock_rec.text_alphas.iter().all(|&a| (a - 0.5).abs() <= 0.02),
+        "wgpu fallback must propagate 0.5 opacity to nested IssText, got {:?}",
+        mock_rec.text_alphas
+    );
+    assert!(
+        !mock_rec.svg_eff_opacities.is_empty()
+            && mock_rec
+                .svg_eff_opacities
+                .iter()
+                .all(|&a| (a - 0.5).abs() <= 0.02),
+        "wgpu fallback must propagate 0.5 opacity to nested IssSvgHandle, got {:?}",
+        mock_rec.svg_eff_opacities
+    );
+    assert!(
+        !mock_rec.image_opacities.is_empty()
+            && mock_rec
+                .image_opacities
+                .iter()
+                .all(|&a| (a - 0.5).abs() <= 0.02),
+        "wgpu fallback must propagate 0.5 opacity to nested IssImage, got {:?}",
+        mock_rec.image_opacities
+    );
+
+    // --- 19a-2: Pixel-level parity check on `tiny-skia`:
+    //   * Normal `tiny-skia` offscreen path dims to ~128 (NOT ~64 double-dimmed!).
+    //   * Fallback (`wgpu`-simulated) path ALSO dims nested IssBox + IssSvgHandle to ~128! ---
+    let renderer = new_renderer();
+    let build_pixel_tree = || -> TestElem {
+        box_tw(
+            row_tw(
+                vec![
+                    box_tw(Space::new().width(40).height(40), tw!("w-[40px] h-[40px] bg-white")),
+                    svg_handle_tw(svg_handle.clone(), tw!("w-[40px] h-[40px] fill-white")),
+                ],
+                tw!("w-[80px] h-[40px]"),
+            ),
+            tw!("w-[80px] h-[40px] opacity-50"),
+        )
+    };
+    let mut normal_elem = build_pixel_tree();
+    let mut normal_tree = Tree::new(&normal_elem);
+    let normal_node = normal_elem.as_widget_mut().layout(
+        &mut normal_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(80.0, 40.0)),
+    );
+    let (norm_buf, _, _) = render_scaled_bg(
+        &mut normal_elem,
+        &mut normal_tree,
+        &normal_node,
+        80,
+        40,
+        1.0,
+        Color::BLACK,
+        mouse::Cursor::Unavailable,
+    );
+    assert_rgb_near(
+        pixel_rgb(&norm_buf, 80, 20, 20),
+        (128, 128, 128),
+        4,
+        "tiny-skia offscreen opacity-50 child IssBox must NOT double-dim",
+    );
+    assert_rgb_near(
+        pixel_rgb(&norm_buf, 80, 60, 20),
+        (128, 128, 128),
+        4,
+        "tiny-skia offscreen opacity-50 child IssSvgHandle must NOT double-dim",
+    );
+
+    let mut fb_elem = build_pixel_tree();
+    let mut fb_tree = Tree::new(&fb_elem);
+    let fb_node = fb_elem.as_widget_mut().layout(
+        &mut fb_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(80.0, 40.0)),
+    );
+    let (fb_buf, _, _) = iss::__with_fallback_opacity_mode(|| {
+        render_scaled_bg(
+            &mut fb_elem,
+            &mut fb_tree,
+            &fb_node,
+            80,
+            40,
+            1.0,
+            Color::BLACK,
+            mouse::Cursor::Unavailable,
+        )
+    });
+    assert_rgb_near(
+        pixel_rgb(&fb_buf, 80, 20, 20),
+        (128, 128, 128),
+        4,
+        "wgpu fallback opacity-50 child IssBox must render at 50%",
+    );
+    assert_rgb_near(
+        pixel_rgb(&fb_buf, 80, 60, 20),
+        (128, 128, 128),
+        4,
+        "wgpu fallback opacity-50 child IssSvgHandle must render at 50%",
+    );
+
+    // --- 19b: Live CSS `transition-colors duration-150` in unified `IssBox` ---
+    let mut tr_elem: TestElem = box_tw(
+        Space::new().width(80).height(40),
+        tw!("w-[80px] h-[40px] bg-white hover:bg-black transition-colors duration-150"),
+    );
+    let mut tr_tree = Tree::new(&tr_elem);
+    let tr_vp = Rectangle::with_size(Size::new(80.0, 40.0));
+    let tr_node = tr_elem.as_widget_mut().layout(
+        &mut tr_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(80.0, 40.0)),
+    );
+    let mut clip = DummyClipboard;
+
+    // Initial unhovered frame is pure white `(255, 255, 255)`.
+    let init_rgba = render_to_rgba(
+        &mut tr_elem,
+        &mut tr_tree,
+        &tr_node,
+        80,
+        40,
+        mouse::Cursor::Unavailable,
+    );
+    assert_rgb_near(
+        pixel_rgb(&init_rgba, 80, 40, 20),
+        (255, 255, 255),
+        1,
+        "initial unhovered transition box must be white",
+    );
+
+    // Idle `RedrawRequested` at rest must keep `RedrawRequest::Wait` (0% idle CPU).
+    let t0 = Instant::now();
+    let mut msgs: Vec<()> = Vec::new();
+    let mut shell = Shell::new(&mut msgs);
+    tr_elem.as_widget_mut().update(
+        &mut tr_tree,
+        &Event::Window(window::Event::RedrawRequested(t0)),
+        Layout::new(&tr_node),
+        mouse::Cursor::Unavailable,
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &tr_vp,
+    );
+    assert_eq!(
+        shell.redraw_request(),
+        window::RedrawRequest::Wait,
+        "idle transition box at rest must NOT request redraws"
+    );
+
+    // Hover the box -> starts transition & requests redraw.
+    let over_cursor = mouse::Cursor::Available(Point::new(40.0, 20.0));
+    let mut shell = Shell::new(&mut msgs);
+    tr_elem.as_widget_mut().update(
+        &mut tr_tree,
+        &Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(40.0, 20.0),
+        }),
+        Layout::new(&tr_node),
+        over_cursor,
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &tr_vp,
+    );
+    assert_eq!(
+        shell.redraw_request(),
+        window::RedrawRequest::NextFrame,
+        "hovering a transition box must request NextFrame"
+    );
+
+    // First `RedrawRequested(t_start)` anchors clock & keeps animating.
+    let t_start = t0 + Duration::from_millis(10);
+    let mut shell = Shell::new(&mut msgs);
+    tr_elem.as_widget_mut().update(
+        &mut tr_tree,
+        &Event::Window(window::Event::RedrawRequested(t_start)),
+        Layout::new(&tr_node),
+        over_cursor,
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &tr_vp,
+    );
+    assert_eq!(
+        shell.redraw_request(),
+        window::RedrawRequest::NextFrame,
+        "transition anchor frame at elapsed=0ms must request NextFrame"
+    );
+
+    // Mid-transition at +75ms: requests NextFrame AND renders smooth intermediate gray!
+    let t_mid = t_start + Duration::from_millis(75);
+    let mut shell = Shell::new(&mut msgs);
+    tr_elem.as_widget_mut().update(
+        &mut tr_tree,
+        &Event::Window(window::Event::RedrawRequested(t_mid)),
+        Layout::new(&tr_node),
+        over_cursor,
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &tr_vp,
+    );
+    assert_eq!(
+        shell.redraw_request(),
+        window::RedrawRequest::NextFrame,
+        "mid-transition at 75ms/150ms must keep requesting NextFrame"
+    );
+    let mid_rgba = render_to_rgba(&mut tr_elem, &mut tr_tree, &tr_node, 80, 40, over_cursor);
+    let mid_px = pixel_rgb(&mid_rgba, 80, 40, 20);
+    assert!(
+        mid_px.0 > 30 && mid_px.0 < 225 && mid_px.0 == mid_px.1 && mid_px.1 == mid_px.2,
+        "mid-transition at 75ms must interpolate to intermediate gray, got {mid_px:?}"
+    );
+
+    // Settled at +160ms (>= 150ms): stops requesting redraws (`Wait`) AND renders exact black!
+    let t_end = t_start + Duration::from_millis(160);
+    let mut shell = Shell::new(&mut msgs);
+    tr_elem.as_widget_mut().update(
+        &mut tr_tree,
+        &Event::Window(window::Event::RedrawRequested(t_end)),
+        Layout::new(&tr_node),
+        over_cursor,
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &tr_vp,
+    );
+    assert_eq!(
+        shell.redraw_request(),
+        window::RedrawRequest::Wait,
+        "settled transition at >=150ms must return to RedrawRequest::Wait (0% idle CPU)"
+    );
+    let end_rgba = render_to_rgba(&mut tr_elem, &mut tr_tree, &tr_node, 80, 40, over_cursor);
+    assert_rgb_near(
+        pixel_rgb(&end_rgba, 80, 40, 20),
+        (0, 0, 0),
+        1,
+        "settled transition at >=150ms must reach exact target bg-black",
+    );
+}

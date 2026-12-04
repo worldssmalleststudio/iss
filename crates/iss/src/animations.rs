@@ -413,6 +413,47 @@ impl TransitionMask {
     }
 }
 
+/// Computes the total CSS transition duration (`delay_ms + duration_ms`) in milliseconds between
+/// `from` and `to` using the exact same resolution rules as [`interpolate_styles`].
+///
+/// Returns `0.0` when no transition is active or `transition-none` is set.
+#[inline]
+pub(crate) fn transition_total_ms(from_ref: &StyleRef<'_>, to_ref: &StyleRef<'_>) -> f32 {
+    let to_m = to_ref.cold_motion();
+    let from_m = from_ref.cold_motion();
+    if to_m.is_none() && from_m.is_none() {
+        return 0.0;
+    }
+    let prop_opt = to_m
+        .and_then(ColdMotionSvg::transition_property)
+        .or_else(|| from_m.and_then(ColdMotionSvg::transition_property));
+    if prop_opt == Some(TransitionProperty::None) {
+        return 0.0;
+    }
+    let duration_ms = if let Some(ms) = to_m.and_then(ColdMotionSvg::duration_ms) {
+        ms
+    } else if to_m.is_some_and(ColdMotionSvg::duration_initial) {
+        0.0
+    } else if let Some(ms) = from_m.and_then(ColdMotionSvg::duration_ms) {
+        ms
+    } else if from_m.is_some_and(ColdMotionSvg::duration_initial) {
+        0.0
+    } else if prop_opt.is_some() {
+        150.0
+    } else {
+        0.0
+    };
+    let delay_ms = to_m
+        .and_then(ColdMotionSvg::delay_ms)
+        .or_else(|| from_m.and_then(ColdMotionSvg::delay_ms))
+        .unwrap_or(0.0);
+    if duration_ms <= 0.0 {
+        delay_ms.max(0.0)
+    } else {
+        (delay_ms + duration_ms).max(0.0)
+    }
+}
+
 /// Interpolates between `from` and `to` styles at `elapsed_ms` milliseconds according to CSS
 /// Transitions (`transition-property`, `transition-behavior`, `transition-duration`,
 /// `transition-timing-function`, and `transition-delay`) and Tailwind CSS v4 defaults
@@ -524,7 +565,9 @@ pub fn interpolate_styles<'a, 'b>(
 
     // Colors: bg, text_color, border_color, svg fill/stroke
     if mask.colors {
-        if let (Some(a), Some(b)) = (from_ref.bg(), to_ref.bg()) {
+        if from_ref.bg().is_some() || to_ref.bg().is_some() {
+            let a = from_ref.bg().unwrap_or(IssColor::TRANSPARENT);
+            let b = to_ref.bg().unwrap_or(IssColor::TRANSPARENT);
             out.hot.bg = lerp_color(a, b, e);
             out.hot.flags.set_has_bg(true);
         }

@@ -968,8 +968,10 @@ where
             return;
         }
         let eff_r = self.effective_border_radius(bounds);
+        let eff_opacity =
+            (self.opacity * crate::effects::current_inherited_fallback_opacity()).clamp(0.0, 1.0);
         let mut img = iced_image::Image::new(self.handle.clone())
-            .opacity(self.opacity)
+            .opacity(eff_opacity)
             .filter_method(iced_image::FilterMethod::Linear);
         img.border_radius = crate::decorators::corners_to_radius(eff_r);
 

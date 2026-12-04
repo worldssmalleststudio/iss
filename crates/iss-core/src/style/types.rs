@@ -186,11 +186,7 @@ impl ShadowPreset {
             Self::TwoXs => (0.0, 1.0, 0.0, 0.05),
             Self::Xs => (0.0, 1.0, 2.0, 0.05),
             Self::Sm => (0.0, 1.0, 3.0, 0.10),
-            // Tailwind v4 `shadow-md` stacks two negative-spread layers whose combined peak alpha
-            // directly under the bottom border edge is ~0.12; `iced_tiny_skia`'s native `Quad.shadow`
-            // clamps SDF distance >= 0 (max alpha = `0.5 * a`) and evaluates at pixel corner (+0.5px X),
-            // so `(-0.5, 2.0, 5.5, 0.172)` matches all four edges while keeping `FeatureFlags::NONE`.
-            Self::Md => (-0.5, 2.0, 5.5, 0.172),
+            Self::Md => (0.0, 4.0, 6.0, 0.10),
             Self::Lg => (0.0, 10.0, 15.0, 0.10),
             Self::Xl => (0.0, 20.0, 25.0, 0.10),
             Self::TwoXl => (0.0, 25.0, 50.0, 0.25),

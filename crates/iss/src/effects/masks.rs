@@ -132,6 +132,7 @@ pub(crate) fn eval_mask_field(
     origin_y: f32,
     out_w: usize,
     out_h: usize,
+    scale: f32,
     field: &mut Vec<f32>,
 ) {
     let n = out_w * out_h;
@@ -356,8 +357,9 @@ pub(crate) fn eval_mask_field(
         })
         .collect();
 
+    let inv_scale = 1.0 / scale.max(1e-4);
     for py in 0..out_h {
-        let page_y = origin_y + (py as f32) + 0.5;
+        let page_y = origin_y + (py as f32 + 0.5) * inv_scale;
         let row = py * out_w;
 
         let ry = page_y - anchor_y;
@@ -379,7 +381,7 @@ pub(crate) fn eval_mask_field(
         };
 
         for px in 0..out_w {
-            let page_x = origin_x + (px as f32) + 0.5;
+            let page_x = origin_x + (px as f32 + 0.5) * inv_scale;
 
             let clip_cov = if let Some((cr, cr_radii)) = clip_box {
                 if page_x < cr.x
@@ -398,7 +400,7 @@ pub(crate) fn eval_mask_field(
                         cr.height,
                         cr_radii,
                     );
-                    let cov = (0.5 - d).clamp(0.0, 1.0);
+                    let cov = (0.5 - d * scale).clamp(0.0, 1.0);
                     if cov <= 1e-5 {
                         field[row + px] = 0.0;
                         continue;

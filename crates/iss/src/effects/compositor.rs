@@ -8,35 +8,122 @@ use std::cell::RefCell;
 
 thread_local! {
     static RENDER_SCALE: Cell<f32> = const { Cell::new(1.0) };
+    /// Inherited fallback opacity multiplier propagated to descendant widgets when an ancestor
+    /// opacity layer cannot use software offscreen compositing (e.g. `wgpu` backend).
+    static INHERITED_FALLBACK_OPACITY: Cell<f32> = const { Cell::new(1.0) };
+    /// Test-only hook allowing pixel tests on `tiny-skia` to exercise the exact `wgpu` fallback
+    /// opacity propagation path deterministically.
+    static FORCE_FALLBACK_OPACITY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// RAII guard setting the active physical pixel scale factor (`0.5..=4.0`, default `1.0`)
+/// on the current thread and restoring the previous value on drop.
+pub(crate) struct RenderScaleGuard {
+    prev: f32,
+}
+
+impl RenderScaleGuard {
+    #[inline]
+    pub(crate) fn enter(scale: f32) -> Self {
+        let clamped = if scale.is_finite() && scale >= 0.5 {
+            scale.clamp(0.5, 4.0)
+        } else {
+            1.0
+        };
+        let prev = RENDER_SCALE.with(|c| {
+            let p = c.get();
+            c.set(clamped);
+            p
+        });
+        Self { prev }
+    }
+}
+
+impl Drop for RenderScaleGuard {
+    #[inline]
+    fn drop(&mut self) {
+        RENDER_SCALE.with(|c| c.set(self.prev));
+    }
 }
 
 /// Runs `f` with the active physical pixel scale factor (`1.0` default, e.g. `2.0` on HiDPI/Retina)
-/// so offscreen rounded-clip layers match the parent surface's crisp pixel density.
+/// so offscreen compositing, shadows, transforms, filters, and SVG rasterization match the parent
+/// surface's crisp physical pixel density.
 pub fn with_render_scale<R>(scale: f32, f: impl FnOnce() -> R) -> R {
-    let clamped = if scale.is_finite() && scale >= 0.5 {
-        scale.clamp(0.5, 4.0)
-    } else {
-        1.0
-    };
-    struct Reset(f32);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            RENDER_SCALE.with(|c| c.set(self.0));
-        }
-    }
-    let prev = RENDER_SCALE.with(|c| {
-        let p = c.get();
-        c.set(clamped);
-        p
-    });
-    let _guard = Reset(prev);
+    let _guard = RenderScaleGuard::enter(scale);
     f()
 }
 
-#[cfg(feature = "tiny-skia")]
 #[inline]
 pub(crate) fn current_render_scale() -> f32 {
     RENDER_SCALE.with(Cell::get)
+}
+
+/// Returns the active inherited fallback opacity multiplier (`1.0` whenever offscreen compositing
+/// handled ancestor opacity, or `< 1.0` on `wgpu` / non-offscreen backends).
+#[inline]
+pub(crate) fn current_inherited_fallback_opacity() -> f32 {
+    INHERITED_FALLBACK_OPACITY.with(Cell::get)
+}
+
+/// RAII guard multiplying [`INHERITED_FALLBACK_OPACITY`] for descendant widgets when an ancestor
+/// `opacity-*` layer falls back to per-primitive alpha scaling (e.g. on `wgpu`).
+pub(crate) struct FallbackOpacityGuard {
+    prev: f32,
+    active: bool,
+}
+
+impl FallbackOpacityGuard {
+    #[inline]
+    pub(crate) fn multiply(factor: f32) -> Self {
+        if factor >= 0.999 {
+            return Self {
+                prev: 1.0,
+                active: false,
+            };
+        }
+        let f = factor.clamp(0.0, 1.0);
+        let prev = INHERITED_FALLBACK_OPACITY.with(|c| {
+            let p = c.get();
+            c.set((p * f).clamp(0.0, 1.0));
+            p
+        });
+        Self { prev, active: true }
+    }
+}
+
+impl Drop for FallbackOpacityGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.active {
+            INHERITED_FALLBACK_OPACITY.with(|c| c.set(self.prev));
+        }
+    }
+}
+
+#[inline]
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn is_fallback_opacity_forced() -> bool {
+    FORCE_FALLBACK_OPACITY.with(Cell::get)
+}
+
+/// Internal test helper forcing pure-opacity layers onto the `wgpu` fallback propagation path so
+/// pixel tests can verify identical 50%-opacity behavior on both `tiny-skia` and `wgpu`.
+#[doc(hidden)]
+pub fn with_fallback_opacity_mode<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FORCE_FALLBACK_OPACITY.with(|c| c.set(self.0));
+        }
+    }
+    let prev = FORCE_FALLBACK_OPACITY.with(|c| {
+        let p = c.get();
+        c.set(true);
+        p
+    });
+    let _g = Reset(prev);
+    f()
 }
 
 use iced::advanced::image as adv_image;
@@ -323,11 +410,258 @@ fn blend_pixmap_region(
     }
 }
 
-/// Renders an entire widget subtree into an offscreen surface, applies group `opacity` and/or CSS `mask-*`,
-/// and draws the composited RGBA layer back onto `renderer` in ONE `draw_image` call.
+/// Unified HiDPI offscreen capture and blit buffer shared by all offscreen compositor passes
+/// (`opacity`/`mask`, rounded-clip, 2D/3D transforms, `zoom`, element filters, and backdrop-filter
+/// blitting).
+///
+/// Allocates physical pixel buffers at `(logical_w * scale).ceil() x (logical_h * scale).ceil()`,
+/// renders children at physical `scale`, and blits back with `FilterMethod::Linear` when
+/// `scale > 1.05` (and `Nearest` only when `scale <= 1.05` and pixel-aligned).
+#[cfg(feature = "tiny-skia")]
+pub(crate) struct OffscreenBuffer {
+    pub(crate) origin_x: f32,
+    pub(crate) origin_y: f32,
+    pub(crate) phys_w: u32,
+    pub(crate) phys_h: u32,
+    pub(crate) scale: f32,
+    offscreen: PooledRenderer,
+}
+
+#[cfg(feature = "tiny-skia")]
+impl OffscreenBuffer {
+    /// Active HiDPI render scale (`1.0` inside a 1x backdrop capture group, else `current_render_scale().clamp(1.0, 3.0)`).
+    #[inline]
+    pub(crate) fn effective_scale() -> f32 {
+        if has_active_backdrop() {
+            1.0
+        } else {
+            current_render_scale().clamp(1.0, 3.0)
+        }
+    }
+
+    /// Selects `FilterMethod::Linear` whenever `scale > 1.05` or destination bounds are not
+    /// pixel-aligned, and `FilterMethod::Nearest` only for pixel-aligned `@1x` blits.
+    #[inline]
+    pub(crate) fn filter_method(scale: f32, aligned: bool) -> adv_image::FilterMethod {
+        if scale > 1.05 || !aligned {
+            adv_image::FilterMethod::Linear
+        } else {
+            adv_image::FilterMethod::Nearest
+        }
+    }
+
+    /// Captures a child draw closure into a pooled `iced_tiny_skia::Renderer` targeting a physical
+    /// pixel grid of `(log_w * scale).ceil() x (log_h * scale).ceil()` anchored at `(x0, y0)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn capture_with_scale<Renderer>(
+        renderer: &mut Renderer,
+        x0: f32,
+        y0: f32,
+        log_w: f32,
+        log_h: f32,
+        scale: f32,
+        capture_vp: Rectangle,
+        draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
+    ) -> Option<Self>
+    where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    {
+        use iced::advanced::text::Renderer as TextRenderer;
+
+        let (default_font, default_size) = {
+            let skia = downcast_skia_mut(renderer)?;
+            (skia.default_font(), skia.default_size())
+        };
+        let scale = if scale.is_finite() && scale > 0.05 {
+            scale.clamp(0.05, 4.0)
+        } else {
+            1.0
+        };
+        let phys_w = (log_w * scale).ceil().clamp(0.0, 4096.0) as u32;
+        let phys_h = (log_h * scale).ceil().clamp(0.0, 4096.0) as u32;
+        if phys_w == 0 || phys_h == 0 {
+            return None;
+        }
+
+        let mut offscreen = PooledRenderer::acquire(default_font, default_size);
+        {
+            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
+            std::mem::swap(skia, &mut *offscreen);
+        }
+        renderer.with_transformation(iced::Transformation::translate(-x0, -y0), |r| {
+            draw_fn(r, &capture_vp);
+        });
+        {
+            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
+            std::mem::swap(skia, &mut *offscreen);
+        }
+
+        Some(Self {
+            origin_x: x0,
+            origin_y: y0,
+            phys_w,
+            phys_h,
+            scale,
+            offscreen,
+        })
+    }
+
+    /// Captures a child draw closure at [`Self::effective_scale()`].
+    pub(crate) fn capture<Renderer>(
+        renderer: &mut Renderer,
+        x0: f32,
+        y0: f32,
+        log_w: f32,
+        log_h: f32,
+        capture_vp: Rectangle,
+        draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
+    ) -> Option<Self>
+    where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
+    {
+        Self::capture_with_scale(
+            renderer,
+            x0,
+            y0,
+            log_w,
+            log_h,
+            Self::effective_scale(),
+            capture_vp,
+            draw_fn,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn layers(&mut self) -> &[iced_tiny_skia::Layer] {
+        self.offscreen.layers()
+    }
+
+    /// Rasterizes captured primitives into reused thread-local BGRA8 premultiplied scratch and
+    /// passes `&[u8]` (`phys_w * phys_h * 4` bytes) to `f` with zero extra allocations.
+    pub(crate) fn rasterize_bgra<R>(&mut self, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+        self.rasterize_into_scratch(|byte_len, sc| f(&sc.pm_bytes[..byte_len]))
+    }
+
+    /// Rasterizes captured primitives into `EFFECTS_SCRATCH.pm_bytes[..byte_len]` and invokes `f`
+    /// with `(byte_len, &mut EffectsScratch)` so callers inside `effects` can read `sc.pm_bytes`
+    /// alongside mutable scratch fields (`mask_field`, etc.) with zero extra allocations.
+    pub(super) fn rasterize_into_scratch<R>(
+        &mut self,
+        f: impl FnOnce(usize, &mut EffectsScratch) -> R,
+    ) -> Option<R> {
+        let phys_w = self.phys_w;
+        let phys_h = self.phys_h;
+        let scale = self.scale;
+        let local_vp = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: (phys_w as f32) / scale,
+            height: (phys_h as f32) / scale,
+        };
+        EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            let mut clip_mask = sc.take_clip_mask(phys_w, phys_h)?;
+            let byte_len = (phys_w as usize).checked_mul(phys_h as usize)?.checked_mul(4)?;
+            let pm_slice = sc.borrow_pixmap_bytes(phys_w, phys_h)?;
+            let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, phys_w, phys_h)?;
+            let vp = iced_graphics::Viewport::with_physical_size(
+                iced::Size::new(phys_w, phys_h),
+                scale,
+            );
+            self.offscreen.draw(
+                &mut pixmap,
+                &mut clip_mask,
+                &vp,
+                &[local_vp],
+                Color::TRANSPARENT,
+            );
+            sc.recycle_clip_mask(clip_mask);
+            Some(f(byte_len, &mut sc))
+        })
+    }
+
+    /// Blits a pre-built image handle into logical `(x0, y0, draw_w, draw_h)` with HiDPI-aware
+    /// filtering (`Linear` when `scale > 1.05` or unaligned, `Nearest` when `@1x` aligned).
+    pub(crate) fn blit_handle<Renderer>(
+        renderer: &mut Renderer,
+        x0: f32,
+        y0: f32,
+        draw_w: f32,
+        draw_h: f32,
+        scale: f32,
+        handle: widget_image::Handle,
+    ) where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+    {
+        let aligned = (x0 - x0.round()).abs() < 1e-4
+            && (y0 - y0.round()).abs() < 1e-4
+            && (draw_w - draw_w.round()).abs() < 1e-4
+            && (draw_h - draw_h.round()).abs() < 1e-4;
+        let filter = Self::filter_method(scale, aligned);
+        let draw_rect = Rectangle {
+            x: x0,
+            y: y0,
+            width: draw_w,
+            height: draw_h,
+        };
+        renderer.draw_image(
+            adv_image::Image::new(handle)
+                .filter_method(filter)
+                .snap(scale <= 1.05 && aligned),
+            draw_rect,
+            draw_rect,
+        );
+    }
+
+    /// Packs straight RGBA8 pixels `(phys_w, phys_h)` into a handle and blits into logical bounds
+    /// `(x0, y0, phys_w / scale, phys_h / scale)`.
+    pub(crate) fn blit_rgba<Renderer>(
+        renderer: &mut Renderer,
+        x0: f32,
+        y0: f32,
+        phys_w: u32,
+        phys_h: u32,
+        scale: f32,
+        rgba: Vec<u8>,
+    ) where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+    {
+        let handle = widget_image::Handle::from_rgba(phys_w, phys_h, rgba);
+        Self::blit_handle(
+            renderer,
+            x0,
+            y0,
+            (phys_w as f32) / scale,
+            (phys_h as f32) / scale,
+            scale,
+            handle,
+        );
+    }
+
+    /// Blits straight RGBA8 pixels produced for this buffer back onto `renderer` at its exact
+    /// logical origin and extent.
+    pub(crate) fn blit_self_rgba<Renderer>(&self, renderer: &mut Renderer, rgba: Vec<u8>)
+    where
+        Renderer: adv_image::Renderer<Handle = widget_image::Handle>,
+    {
+        Self::blit_rgba(
+            renderer,
+            self.origin_x,
+            self.origin_y,
+            self.phys_w,
+            self.phys_h,
+            self.scale,
+            rgba,
+        );
+    }
+}
+
+/// Renders an entire widget subtree into an offscreen HiDPI surface, applies group `opacity`
+/// and/or CSS `mask-*`, and draws the composited RGBA layer back onto `renderer` in ONE
+/// `draw_image` call.
 ///
 /// Returns `true` if compositing succeeded via software offscreen rendering; `false` if the renderer
-/// is not `tiny-skia` (caller falls back gracefully).
+/// is not `tiny-skia` (caller falls back gracefully with [`FallbackOpacityGuard`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_subtree_with_opacity_and_mask<Renderer>(
     renderer: &mut Renderer,
@@ -345,14 +679,13 @@ where
 {
     #[cfg(feature = "tiny-skia")]
     {
-        use iced::advanced::text::Renderer as TextRenderer;
-
-        let (default_font, default_size) = {
-            let Some(skia) = downcast_skia_mut(renderer) else {
-                return false;
-            };
-            (skia.default_font(), skia.default_size())
-        };
+        let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+        if !has_mask && is_fallback_opacity_forced() {
+            return false;
+        }
+        if downcast_skia_mut(renderer).is_none() {
+            return false;
+        }
 
         // Expand capture rect slightly if outer shadows or outlines/rings exist around `bounds`,
         // clamped to the active viewport.
@@ -365,61 +698,28 @@ where
         let y1 = (bounds.y + bounds.height + pad)
             .ceil()
             .min((viewport.y + viewport.height).ceil());
-        let cap_w = (x1 - x0).max(0.0) as u32;
-        let cap_h = (y1 - y0).max(0.0) as u32;
-        if cap_w == 0 || cap_h == 0 {
+        let log_w = (x1 - x0).max(0.0);
+        let log_h = (y1 - y0).max(0.0);
+        if log_w < 1.0 || log_h < 1.0 {
             return true;
         }
 
-        // Swap in a pooled offscreen `iced_tiny_skia::Renderer` (warm glyph/raster caches).
-        let mut offscreen = PooledRenderer::acquire(default_font, default_size);
-        {
-            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut *offscreen);
-        }
-
-        let local_vp = Rectangle {
-            x: 0.0,
-            y: 0.0,
-            width: cap_w as f32,
-            height: cap_h as f32,
-        };
         let capture_vp = Rectangle {
             x: x0,
             y: y0,
-            width: cap_w as f32,
-            height: cap_h as f32,
+            width: log_w,
+            height: log_h,
         };
-        renderer.with_transformation(iced::Transformation::translate(-x0, -y0), |r| {
-            draw_fn(r, &capture_vp);
-        });
+        let Some(mut buf) =
+            OffscreenBuffer::capture(renderer, x0, y0, log_w, log_h, capture_vp, draw_fn)
+        else {
+            return false;
+        };
 
-        // Swap parent renderer back before rasterizing `offscreen` using reused thread-local scratch.
-        {
-            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut *offscreen);
-        }
-
-        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
-            let mut clip_mask = sc.take_clip_mask(cap_w, cap_h)?;
-            let byte_len = (cap_w as usize).checked_mul(cap_h as usize)?.checked_mul(4)?;
-            let pm_slice = sc.borrow_pixmap_bytes(cap_w, cap_h)?;
-            let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, cap_w, cap_h)?;
-            let vp = iced_graphics::Viewport::with_physical_size(
-                iced::Size::new(cap_w, cap_h),
-                1.0,
-            );
-            offscreen.draw(
-                &mut pixmap,
-                &mut clip_mask,
-                &vp,
-                &[local_vp],
-                Color::TRANSPARENT,
-            );
-            sc.recycle_clip_mask(clip_mask);
-
-            let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+        let phys_w = buf.phys_w as usize;
+        let phys_h = buf.phys_h as usize;
+        let scale = buf.scale;
+        let rgba = buf.rasterize_into_scratch(|byte_len, sc| {
             let EffectsScratch {
                 ref pm_bytes,
                 ref mut mask_field,
@@ -434,36 +734,20 @@ where
                     user_pad,
                     x0,
                     y0,
-                    cap_w as usize,
-                    cap_h as usize,
+                    phys_w,
+                    phys_h,
+                    scale,
                     mask_field,
                 );
-                Some(&mask_field[..(cap_w as usize) * (cap_h as usize)])
+                Some(&mask_field[..phys_w * phys_h])
             } else {
                 None
             };
-            Some(bgra_premul_to_rgba_straight(
-                &pm_bytes[..byte_len],
-                mask_slice,
-                opacity,
-            ))
+            bgra_premul_to_rgba_straight(&pm_bytes[..byte_len], mask_slice, opacity)
         });
 
         if let Some(rgba) = rgba {
-            let handle = widget_image::Handle::from_rgba(cap_w, cap_h, rgba);
-            let draw_rect = Rectangle {
-                x: x0,
-                y: y0,
-                width: cap_w as f32,
-                height: cap_h as f32,
-            };
-            renderer.draw_image(
-                adv_image::Image::new(handle)
-                    .filter_method(adv_image::FilterMethod::Nearest)
-                    .snap(true),
-                draw_rect,
-                draw_rect,
-            );
+            buf.blit_self_rgba(renderer, rgba);
         }
         true
     }
@@ -1459,17 +1743,12 @@ where
 {
     #[cfg(feature = "tiny-skia")]
     {
-        use iced::advanced::text::Renderer as TextRenderer;
-
         if inner_radius.iter().all(|&r| r <= 0.05) {
             return false;
         }
-        let (default_font, default_size) = {
-            let Some(skia) = downcast_skia_mut(renderer) else {
-                return false;
-            };
-            (skia.default_font(), skia.default_size())
-        };
+        if downcast_skia_mut(renderer).is_none() {
+            return false;
+        }
 
         let x0 = clip_bounds.x.floor();
         let y0 = clip_bounds.y.floor();
@@ -1481,59 +1760,17 @@ where
             return true;
         }
 
-        // Match the active backdrop group's 1x pixel grid when nested inside one, or use the
-        // parent's Retina/HiDPI scale factor outside backdrop groups so clipped text stays crisp.
-        let scale = if has_active_backdrop() {
-            1.0
-        } else {
-            current_render_scale()
+        let Some(mut buf) =
+            OffscreenBuffer::capture(renderer, x0, y0, log_w, log_h, clip_bounds, draw_fn)
+        else {
+            return false;
         };
-        let cap_w = (log_w * scale).round().max(1.0) as u32;
-        let cap_h = (log_h * scale).round().max(1.0) as u32;
 
-        let mut offscreen = PooledRenderer::acquire(default_font, default_size);
-        {
-            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut *offscreen);
-        }
-
-        let local_vp = Rectangle {
-            x: 0.0,
-            y: 0.0,
-            width: log_w,
-            height: log_h,
-        };
-        renderer.with_transformation(iced::Transformation::translate(-x0, -y0), |r| {
-            draw_fn(r, &clip_bounds);
-        });
-
-        {
-            let skia = downcast_skia_mut(renderer).expect("checked tiny-skia");
-            std::mem::swap(skia, &mut *offscreen);
-        }
-
-        let rgba = EFFECTS_SCRATCH.with(|sc_cell| {
-            let mut sc = sc_cell.borrow_mut();
-            let mut clip_mask = sc.take_clip_mask(cap_w, cap_h)?;
-            let byte_len = (cap_w as usize).checked_mul(cap_h as usize)?.checked_mul(4)?;
-            let pm_slice = sc.borrow_pixmap_bytes(cap_w, cap_h)?;
-            let mut pixmap = tiny_skia::PixmapMut::from_bytes(pm_slice, cap_w, cap_h)?;
-            let vp = iced_graphics::Viewport::with_physical_size(
-                iced::Size::new(cap_w, cap_h),
-                scale,
-            );
-            offscreen.draw(
-                &mut pixmap,
-                &mut clip_mask,
-                &vp,
-                &[local_vp],
-                Color::TRANSPARENT,
-            );
-            sc.recycle_clip_mask(clip_mask);
-
+        let scale = buf.scale;
+        let w_us = buf.phys_w as usize;
+        let h_us = buf.phys_h as usize;
+        let rgba = buf.rasterize_into_scratch(|byte_len, sc| {
             let src = &sc.pm_bytes[..byte_len];
-            let w_us = cap_w as usize;
-            let h_us = cap_h as usize;
             let mut out = vec![0u8; byte_len];
 
             let rel_x0 = (inner_bounds.x - x0) * scale;
@@ -1578,11 +1815,11 @@ where
                     let (r, g, b) = if a == 255 {
                         (src[base + 2], src[base + 1], src[base])
                     } else {
-                        let scale = UNPREMUL_LUT[a as usize];
+                        let inv = UNPREMUL_LUT[a as usize];
                         (
-                            ((u32::from(src[base + 2]) * scale + 128) >> 8).min(255) as u8,
-                            ((u32::from(src[base + 1]) * scale + 128) >> 8).min(255) as u8,
-                            ((u32::from(src[base]) * scale + 128) >> 8).min(255) as u8,
+                            ((u32::from(src[base + 2]) * inv + 128) >> 8).min(255) as u8,
+                            ((u32::from(src[base + 1]) * inv + 128) >> 8).min(255) as u8,
+                            ((u32::from(src[base]) * inv + 128) >> 8).min(255) as u8,
                         )
                     };
                     let out_a = if cov >= 0.999 {
@@ -1599,24 +1836,11 @@ where
                     out[base + 3] = out_a;
                 }
             }
-            Some(out)
+            out
         });
 
         if let Some(rgba) = rgba {
-            let handle = widget_image::Handle::from_rgba(cap_w, cap_h, rgba);
-            let draw_rect = Rectangle {
-                x: x0,
-                y: y0,
-                width: log_w,
-                height: log_h,
-            };
-            renderer.draw_image(
-                adv_image::Image::new(handle)
-                    .filter_method(adv_image::FilterMethod::Nearest)
-                    .snap(true),
-                draw_rect,
-                draw_rect,
-            );
+            buf.blit_self_rgba(renderer, rgba);
         }
         true
     }

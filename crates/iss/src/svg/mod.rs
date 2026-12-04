@@ -249,11 +249,16 @@ impl ResolvedPaint {
     }
 
     #[inline]
-    fn resolve(self, inherited_text: Color) -> Option<Color> {
+    fn resolve(self, inherited_text: Color, inh_op: f32) -> Option<Color> {
         match self {
             Self::None => None,
             Self::Current => (inherited_text.a > 0.0).then_some(inherited_text),
-            Self::Color(c) => (c.a > 0.0).then_some(c),
+            Self::Color(mut c) => {
+                if inh_op < 0.999 {
+                    c.a = (c.a * inh_op).clamp(0.0, 1.0);
+                }
+                (c.a > 0.0).then_some(c)
+            }
         }
     }
 }
@@ -466,6 +471,7 @@ where
         if bounds.width < 0.5 || bounds.height < 0.5 {
             return;
         }
+        let inh_op = crate::effects::current_inherited_fallback_opacity();
         let (fill, stroke, stroke_width) = if let Some(ref base) = self.dynamic_style {
             let (ctx, desc_ops, direct_ops) =
                 crate::selector_ctx::snapshot_current_selector_env_with_theme(
@@ -485,15 +491,15 @@ where
             let text_col = sref.resolved_text_color(None).map(to_iced_color);
             (
                 ResolvedPaint::from_style(sref.svg_fill(), true, text_col)
-                    .resolve(style.text_color),
+                    .resolve(style.text_color, inh_op),
                 ResolvedPaint::from_style(sref.svg_stroke(), false, text_col)
-                    .resolve(style.text_color),
+                    .resolve(style.text_color, inh_op),
                 sref.svg_stroke_width().unwrap_or(1.0),
             )
         } else {
             (
-                self.fill.resolve(style.text_color),
-                self.stroke.resolve(style.text_color),
+                self.fill.resolve(style.text_color, inh_op),
+                self.stroke.resolve(style.text_color, inh_op),
                 self.stroke_width,
             )
         };
@@ -720,6 +726,7 @@ where
         if bounds.width <= 0.0 || bounds.height <= 0.0 {
             return;
         }
+        let inh_op = crate::effects::current_inherited_fallback_opacity();
         let (color, opacity) = if let Some(ref base) = self.dynamic_style {
             let (ctx, desc_ops, direct_ops) =
                 crate::selector_ctx::snapshot_current_selector_env_with_theme(
@@ -736,20 +743,19 @@ where
             if sref.is_hidden() || sref.is_sr_only() {
                 return;
             }
+            let base_op = sref.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
             let tint = resolve_svg_handle_tint(&sref);
-            let col = match tint {
-                ResolvedPaint::None => None,
-                ResolvedPaint::Current => Some(style.text_color),
-                ResolvedPaint::Color(c) => Some(c),
-            };
-            (col, sref.opacity().unwrap_or(1.0).clamp(0.0, 1.0))
+            match tint {
+                ResolvedPaint::None => (None, (base_op * inh_op).clamp(0.0, 1.0)),
+                ResolvedPaint::Current => (Some(style.text_color), base_op),
+                ResolvedPaint::Color(c) => (Some(c), (base_op * inh_op).clamp(0.0, 1.0)),
+            }
         } else {
-            let col = match self.tint {
-                ResolvedPaint::None => None,
-                ResolvedPaint::Current => Some(style.text_color),
-                ResolvedPaint::Color(c) => Some(c),
-            };
-            (col, self.opacity)
+            match self.tint {
+                ResolvedPaint::None => (None, (self.opacity * inh_op).clamp(0.0, 1.0)),
+                ResolvedPaint::Current => (Some(style.text_color), self.opacity),
+                ResolvedPaint::Color(c) => (Some(c), (self.opacity * inh_op).clamp(0.0, 1.0)),
+            }
         };
 
         let natural = renderer.measure_svg(&self.handle);
