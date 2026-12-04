@@ -218,8 +218,6 @@ pub(crate) struct InteractiveSnapshot {
     border_color: Option<IssColor>,
     base_bw: f32,
     border_radius: Option<[f32; 4]>,
-    ring_width: Option<f32>,
-    ring_color: Option<IssColor>,
     shadow: Option<ShadowPreset>,
     opacity: Option<f32>,
     caret_selection: Color,
@@ -233,7 +231,12 @@ pub(crate) struct InteractiveSnapshot {
 }
 
 impl InteractiveSnapshot {
+    #[inline]
     pub(crate) fn from_style(style: &StyleRef<'_>) -> Self {
+        Self::from_style_with_ctx(style, &SelectorEvalContext::new())
+    }
+
+    pub(crate) fn from_style_with_ctx(style: &StyleRef<'_>, ctx: &SelectorEvalContext) -> Self {
         let base_bw = style.uniform_border_width().unwrap_or_else(|| {
             let [t, r, b, l] = style.resolved_border_widths();
             t.max(r).max(b).max(l)
@@ -256,7 +259,7 @@ impl InteractiveSnapshot {
         };
         let placeholder_color = if style.has_pseudo_element(PseudoElement::Placeholder) {
             style
-                .resolve_pseudo_style(PseudoElement::Placeholder, &SelectorEvalContext::new())
+                .resolve_pseudo_style(PseudoElement::Placeholder, ctx)
                 .and_then(|ps| {
                     let sr = ps.as_style_ref();
                     let col = sr.resolved_text_color(None)?;
@@ -270,7 +273,7 @@ impl InteractiveSnapshot {
         };
         let selection_bg = if style.has_pseudo_element(PseudoElement::Selection) {
             style
-                .resolve_pseudo_style(PseudoElement::Selection, &SelectorEvalContext::new())
+                .resolve_pseudo_style(PseudoElement::Selection, ctx)
                 .and_then(|ss| ss.as_style_ref().resolved_bg(None))
         } else {
             None
@@ -281,8 +284,6 @@ impl InteractiveSnapshot {
             border_color: style.border_color(),
             base_bw,
             border_radius: style.border_radius(),
-            ring_width: style.ring_width(),
-            ring_color: style.ring_color(),
             shadow: style.shadow(),
             opacity: style.opacity(),
             caret_selection: crate::interactivity::resolve_caret_selection_tint(style),
@@ -321,18 +322,6 @@ impl InteractiveSnapshot {
             Some(o) => base.with_opacity(o),
             None => base,
         })
-    }
-
-    fn resolved_ring_color(&self, st: Option<&StateStyle>) -> IssColor {
-        let base = st
-            .and_then(|s| s.ring_color)
-            .or(self.ring_color)
-            .unwrap_or(DEFAULT_RING_COLOR);
-        let op = st.and_then(|s| s.opacity).or(self.opacity);
-        match op {
-            Some(o) => base.with_opacity(o),
-            None => base,
-        }
     }
 
     pub(crate) fn button_style(&self, status: button::Status) -> button::Style {
@@ -438,7 +427,7 @@ impl InteractiveSnapshot {
             },
         };
 
-        let mut bw = state_opt
+        let bw = state_opt
             .map_or(self.base_bw, |s| s.resolve_uniform_border_width(self.base_bw));
         let mut border_color = if bw > 0.0 {
             let c = self.resolved_border_color(state_opt).unwrap_or_else(|| {
@@ -451,22 +440,6 @@ impl InteractiveSnapshot {
         } else {
             Color::TRANSPARENT
         };
-
-        let state_has_ring = state_opt
-            .is_some_and(|s| s.ring_width.is_some() || s.ring_color.is_some());
-        if state_has_ring
-            && state_opt.is_none_or(|s| !s.has_border_width())
-            && state_opt.and_then(|s| s.border_color).is_none()
-        {
-            if let Some(rw) = state_opt
-                .and_then(|s| s.ring_width)
-                .or(self.ring_width)
-                .filter(|&w| w > 0.0)
-            {
-                bw = rw;
-                border_color = to_iced_color(self.resolved_ring_color(state_opt));
-            }
-        }
 
         let base_r = self.border_radius.unwrap_or([0.0; 4]);
         let mut radius = state_opt.map_or(base_r, |s| s.resolve_border_radius(base_r));
@@ -568,7 +541,8 @@ where
                     &desc_ops,
                     &direct_ops,
                 );
-                InteractiveSnapshot::from_style(&eff.as_style_ref()).button_style(status)
+                InteractiveSnapshot::from_style_with_ctx(&eff.as_style_ref(), &ctx)
+                    .button_style(status)
             })
     } else {
         let snap = InteractiveSnapshot::from_style(&style);
@@ -599,17 +573,33 @@ where
     }
 
     let mut pad = effective_padding(style);
-    if let Some(IssLength::Px(target_h)) = style.height() {
+    if let Some(IssLength::Px(target_h)) = style.effective_height() {
+        let font_sz = style.font_size().unwrap_or(16.0);
+        let line_h = match style.resolved_line_height() {
+            Some(LineHeight::Absolute(px)) => px,
+            Some(LineHeight::Relative(r)) => font_sz * r,
+            None => font_sz * 1.3,
+        };
+        let target_v = (target_h - line_h).max(0.0);
         if style.pad_top().is_none() && style.pad_bottom().is_none() {
-            let font_sz = style.font_size().unwrap_or(16.0);
-            let line_h = match style.resolved_line_height() {
-                Some(LineHeight::Absolute(px)) => px,
-                Some(LineHeight::Relative(r)) => font_sz * r,
-                None => font_sz * 1.3,
-            };
-            let extra = ((target_h - line_h) / 2.0).max(0.0);
-            pad.top = extra;
-            pad.bottom = extra;
+            pad.top = target_v * 0.5;
+            pad.bottom = target_v * 0.5;
+        } else {
+            let cur_v = pad.top + pad.bottom;
+            if (cur_v - target_v).abs() > 1e-3 {
+                if (pad.top - pad.bottom).abs() < 1e-3 {
+                    pad.top = target_v * 0.5;
+                    pad.bottom = target_v * 0.5;
+                } else if cur_v > target_v && cur_v > 0.0 {
+                    let scale = target_v / cur_v;
+                    pad.top *= scale;
+                    pad.bottom *= scale;
+                } else {
+                    let rem = (target_v - cur_v) * 0.5;
+                    pad.top += rem;
+                    pad.bottom += rem;
+                }
+            }
         }
     }
 
@@ -654,7 +644,7 @@ where
                 );
             let eff =
                 crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
-            InteractiveSnapshot::from_style(&eff.as_style_ref()).input_style(status)
+            InteractiveSnapshot::from_style_with_ctx(&eff.as_style_ref(), &ctx).input_style(status)
         })
     } else {
         let snap = InteractiveSnapshot::from_style(style);
@@ -671,9 +661,9 @@ where
         styled = styled.line_height(to_iced_line_height(lh));
     }
     if use_placeholder_font && style.has_pseudo_element(PseudoElement::Placeholder) {
-        if let Some(ps) =
-            style.resolve_pseudo_style(PseudoElement::Placeholder, &SelectorEvalContext::new())
-        {
+        let mut pctx = SelectorEvalContext::new();
+        pctx.is_dark = crate::theme_scope::current_theme_scope();
+        if let Some(ps) = style.resolve_pseudo_style(PseudoElement::Placeholder, &pctx) {
             if let Some(pfont) = resolve_iced_font(&ps.as_style_ref()) {
                 styled = styled.font(pfont);
             } else if let Some(font) = resolve_iced_font(style) {

@@ -19,7 +19,7 @@ use crate::selector_ctx::{
 use iss_core::ChildPosition;
 use super::{
     align_content_to_distribution, compute_distribution, effective_align_items,
-    justify_to_distribution, read_child_meta, resolve_iss_length, FlexGridItemMeta,
+    justify_to_distribution, read_flex_child_meta, resolve_iss_length, FlexGridItemMeta,
 };
 
 /// `gap-x/y`, all 8 `justify-*`, all 9 `content-*`, all 5 `items-*`, and all 6 `self-*`.
@@ -213,7 +213,7 @@ where
             .children
             .iter()
             .enumerate()
-            .map(|(i, c)| read_child_meta(c, &tree.children[i]))
+            .map(|(i, c)| read_flex_child_meta(c, &tree.children[i], is_row))
             .collect();
 
         let mut ordered: Vec<usize> = (0..n).filter(|&i| !hidden_mask[i]).collect();

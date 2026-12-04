@@ -259,7 +259,8 @@ impl ResolvedPaint {
 }
 
 /// Custom vector SVG widget rendering [`SvgScene`] with full simultaneous `fill`, `stroke`,
-/// and `stroke-width` support.
+/// and `stroke-width` support, including dynamic `dark:*`/selector/`@theme` resolution and
+/// inherited `renderer::Style::text_color` (`currentColor`).
 pub struct IssSvg {
     pub(super) scene: SvgScene,
     #[cfg(feature = "tiny-skia")]
@@ -269,6 +270,7 @@ pub struct IssSvg {
     pub(super) fill: ResolvedPaint,
     pub(super) stroke: ResolvedPaint,
     pub(super) stroke_width: f32,
+    pub(super) dynamic_style: Option<Box<iss_core::IssStyle>>,
 }
 
 impl IssSvg {
@@ -279,6 +281,7 @@ impl IssSvg {
         fill: ResolvedPaint,
         stroke: ResolvedPaint,
         stroke_width: f32,
+        dynamic_style: Option<Box<iss_core::IssStyle>>,
     ) -> Self {
         #[cfg(feature = "tiny-skia")]
         let scene_hash = hash_svg_scene(&scene);
@@ -291,6 +294,7 @@ impl IssSvg {
             fill,
             stroke,
             stroke_width,
+            dynamic_style,
         }
     }
 }
@@ -462,8 +466,37 @@ where
         if bounds.width < 0.5 || bounds.height < 0.5 {
             return;
         }
-        let fill = self.fill.resolve(style.text_color);
-        let stroke = self.stroke.resolve(style.text_color);
+        let (fill, stroke, stroke_width) = if let Some(ref base) = self.dynamic_style {
+            let (ctx, desc_ops, direct_ops) =
+                crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                    iss_core::NodeStateFlags::NONE,
+                    &[],
+                    iss_core::NodeStateFlags::NONE,
+                    &[],
+                    false,
+                    0,
+                );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(base, &ctx, &desc_ops, &direct_ops);
+            let sref = eff.as_style_ref();
+            if sref.is_hidden() || sref.is_sr_only() {
+                return;
+            }
+            let text_col = sref.resolved_text_color(None).map(to_iced_color);
+            (
+                ResolvedPaint::from_style(sref.svg_fill(), true, text_col)
+                    .resolve(style.text_color),
+                ResolvedPaint::from_style(sref.svg_stroke(), false, text_col)
+                    .resolve(style.text_color),
+                sref.svg_stroke_width().unwrap_or(1.0),
+            )
+        } else {
+            (
+                self.fill.resolve(style.text_color),
+                self.stroke.resolve(style.text_color),
+                self.stroke_width,
+            )
+        };
 
         #[cfg(feature = "tiny-skia")]
         {
@@ -477,7 +510,7 @@ where
                 h_px,
                 fill,
                 stroke,
-                self.stroke_width,
+                stroke_width,
             ) {
                 let draw_bounds = Rectangle {
                     x: (bounds.x * dpr).round() / dpr,
@@ -507,12 +540,12 @@ where
         #[cfg(not(feature = "tiny-skia"))]
         {
             // Graceful zero-warning wgpu-only vector fallback: draw bounding silhouette quad.
-            if fill.is_some() || (stroke.is_some() && self.stroke_width > 0.0) {
+            if fill.is_some() || (stroke.is_some() && stroke_width > 0.0) {
                 let (vx, vy, vw, vh) = self.scene.view_box;
                 let scale = (bounds.width / vw.max(1e-3)).min(bounds.height / vh.max(1e-3));
                 let _ = (vx, vy);
                 let bw = if stroke.is_some() {
-                    (self.stroke_width * scale).max(0.0)
+                    (stroke_width * scale).max(0.0)
                 } else {
                     0.0
                 };
@@ -567,10 +600,13 @@ where
         return IssHidden::new().into();
     }
 
+    let is_dynamic =
+        style.has_unresolved_dark() || style.has_selector_features() || style.has_theme_tokens();
     let text_col = style.resolved_text_color(None).map(to_iced_color);
     let fill = ResolvedPaint::from_style(style.svg_fill(), true, text_col);
     let stroke = ResolvedPaint::from_style(style.svg_stroke(), false, text_col);
     let stroke_width = style.svg_stroke_width().unwrap_or(1.0);
+    let dynamic_style = is_dynamic.then(|| Box::new(style.clone().into_owned()));
 
     let needs_box = style.has_padding()
         || style.has_margin()
@@ -605,7 +641,7 @@ where
     };
 
     let svg_elem: Element<'a, Message, Theme, Renderer> =
-        IssSvg::new(scene, w, h, fill, stroke, stroke_width).into();
+        IssSvg::new(scene, w, h, fill, stroke, stroke_width, dynamic_style).into();
 
     if needs_box {
         wrap_in_styled_container(svg_elem, &style, None, None, false, false)
@@ -614,8 +650,135 @@ where
     }
 }
 
-/// Wraps an Iced [`iced::widget::svg::Handle`] with Tailwind CSS v4 sizing, `fill-*` color
-/// tinting, opacity, and container utilities.
+/// Resolves the SVG handle tint mode (`fill-*` / `stroke-*` / `text-*` / `currentColor`).
+#[inline]
+fn resolve_svg_handle_tint(style: &iss_core::StyleRef<'_>) -> ResolvedPaint {
+    let text_col = style.resolved_text_color(None).map(to_iced_color);
+    match style.svg_fill() {
+        Some(SvgPaint::Color(c)) => ResolvedPaint::Color(to_iced_color(c)),
+        Some(SvgPaint::Current | SvgPaint::Inherit) => match text_col {
+            Some(c) => ResolvedPaint::Color(c),
+            None => ResolvedPaint::Current,
+        },
+        Some(SvgPaint::None) => ResolvedPaint::Color(Color::TRANSPARENT),
+        None => match style.svg_stroke() {
+            Some(SvgPaint::Color(c)) => ResolvedPaint::Color(to_iced_color(c)),
+            Some(SvgPaint::Current | SvgPaint::Inherit) => match text_col {
+                Some(c) => ResolvedPaint::Color(c),
+                None => ResolvedPaint::Current,
+            },
+            _ => match text_col {
+                Some(c) => ResolvedPaint::Color(c),
+                None => ResolvedPaint::None,
+            },
+        },
+    }
+}
+
+/// Lightweight SVG handle widget resolving `dark:*`/selector/`@theme` styles dynamically and
+/// inheriting `renderer::Style::text_color` cleanly for `fill-current` / `stroke-current`.
+struct IssSvgHandle {
+    handle: widget_svg::Handle,
+    width: Length,
+    height: Length,
+    opacity: f32,
+    tint: ResolvedPaint,
+    dynamic_style: Option<Box<iss_core::IssStyle>>,
+}
+
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for IssSvgHandle
+where
+    Renderer: adv_svg::Renderer + 'static,
+{
+    fn size(&self) -> Size<Length> {
+        Size::new(self.width, self.height)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let natural = renderer.measure_svg(&self.handle);
+        let intrinsic = Size::new(natural.width as f32, natural.height as f32);
+        let resolved = limits.resolve(self.width, self.height, intrinsic);
+        layout::Node::new(resolved)
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: iced::mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        if bounds.width <= 0.0 || bounds.height <= 0.0 {
+            return;
+        }
+        let (color, opacity) = if let Some(ref base) = self.dynamic_style {
+            let (ctx, desc_ops, direct_ops) =
+                crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                    iss_core::NodeStateFlags::NONE,
+                    &[],
+                    iss_core::NodeStateFlags::NONE,
+                    &[],
+                    false,
+                    0,
+                );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(base, &ctx, &desc_ops, &direct_ops);
+            let sref = eff.as_style_ref();
+            if sref.is_hidden() || sref.is_sr_only() {
+                return;
+            }
+            let tint = resolve_svg_handle_tint(&sref);
+            let col = match tint {
+                ResolvedPaint::None => None,
+                ResolvedPaint::Current => Some(style.text_color),
+                ResolvedPaint::Color(c) => Some(c),
+            };
+            (col, sref.opacity().unwrap_or(1.0).clamp(0.0, 1.0))
+        } else {
+            let col = match self.tint {
+                ResolvedPaint::None => None,
+                ResolvedPaint::Current => Some(style.text_color),
+                ResolvedPaint::Color(c) => Some(c),
+            };
+            (col, self.opacity)
+        };
+
+        let natural = renderer.measure_svg(&self.handle);
+        let image_size = Size::new(natural.width as f32, natural.height as f32);
+        let adjusted = ContentFit::Contain.fit(image_size, bounds.size());
+        let draw_bounds = Rectangle {
+            x: bounds.x + (bounds.width - adjusted.width) * 0.5,
+            y: bounds.y + (bounds.height - adjusted.height) * 0.5,
+            width: adjusted.width,
+            height: adjusted.height,
+        };
+        if let Some(clip) = bounds.intersection(viewport) {
+            renderer.draw_svg(
+                adv_svg::Svg {
+                    handle: self.handle.clone(),
+                    color,
+                    rotation: iced::Radians(0.0),
+                    opacity,
+                },
+                draw_bounds,
+                clip,
+            );
+        }
+    }
+}
+
+/// Wraps an Iced [`iced::widget::svg::Handle`] with Tailwind CSS v4 sizing, `fill-*` / `stroke-*`
+/// / `text-*` color tinting (including `dark:*` scopes and inherited `currentColor`), opacity,
+/// and container utilities.
 pub fn svg_handle_tw<'a, 's, Message, Theme, Renderer>(
     handle: widget_svg::Handle,
     classes: impl IntoIss<'s>,
@@ -636,13 +799,10 @@ where
         return IssHidden::new().into();
     }
 
-    let text_col = style.resolved_text_color(None).map(to_iced_color);
-    let fill_tint = match style.svg_fill() {
-        Some(SvgPaint::Color(c)) => Some(to_iced_color(c)),
-        Some(SvgPaint::Current | SvgPaint::Inherit) => text_col,
-        Some(SvgPaint::None) => Some(Color::TRANSPARENT),
-        None => None,
-    };
+    let is_dynamic =
+        style.has_unresolved_dark() || style.has_selector_features() || style.has_theme_tokens();
+    let tint = resolve_svg_handle_tint(&style);
+    let dynamic_style = is_dynamic.then(|| Box::new(style.clone().into_owned()));
 
     let w = match style.effective_width() {
         Some(IssLength::Px(px)) => Length::Fixed(px),
@@ -654,20 +814,16 @@ where
         Some(IssLength::Full) => Length::Fill,
         _ => Length::Shrink,
     };
-    let opacity = style.opacity().unwrap_or(1.0);
+    let opacity = style.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
 
-    let mut widget = widget_svg::Svg::new(handle)
-        .width(w)
-        .height(h)
-        .content_fit(ContentFit::Contain)
-        .opacity(opacity);
-    if let Some(color) = fill_tint {
-        widget = widget.style(move |_theme: &Theme, _status| widget_svg::Style {
-            color: Some(color),
-        });
-    }
-
-    let svg_elem: Element<'a, Message, Theme, Renderer> = widget.into();
+    let svg_elem: Element<'a, Message, Theme, Renderer> = Element::new(IssSvgHandle {
+        handle,
+        width: w,
+        height: h,
+        opacity,
+        tint,
+        dynamic_style,
+    });
     let needs_box = style.has_padding()
         || style.has_margin()
         || style.bg().is_some()

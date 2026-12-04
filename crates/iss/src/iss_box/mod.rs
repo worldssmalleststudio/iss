@@ -700,7 +700,10 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         cursor_hover_override: Option<bool>,
         want_layout_override: bool,
         want_pseudos: bool,
-    ) -> ResolvedBox<'_> {
+    ) -> ResolvedBox<'_>
+    where
+        Renderer: iced::advanced::text::Renderer<Font = iced::font::Font> + 'static,
+    {
         match &self.mode {
             IssBoxMode::Static(cfg) => ResolvedBox {
                 cfg: ResolvedCfg::Borrowed(cfg),
@@ -721,10 +724,24 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 let desc_attrs = subtree_node_attrs(child_tree);
                 let child_hint = dyn_state.direct_child_hint(child_tree);
                 let box_st = tree.state.downcast_ref::<IssBoxTreeState>();
-                let self_states = match cursor_hover_override {
+                let mut self_states = match cursor_hover_override {
                     Some(over) => box_st.effective_self_states_for_draw(over),
                     None => box_st.effective_self_states(),
                 };
+                // Propagate live native `TextInput` focus state into the wrapping `IssBox` so
+                // `focus:ring-*`, `focus:outline-*`, and `dark:focus:ring-*` render around the
+                // input bounds without mutating its inner border width.
+                if child_tree.tag
+                    == tree::Tag::of::<iced::widget::text_input::State<Renderer::Paragraph>>()
+                    && child_tree
+                        .state
+                        .downcast_ref::<iced::widget::text_input::State<Renderer::Paragraph>>()
+                        .is_focused()
+                {
+                    self_states = self_states
+                        .union(NodeStateFlags::FOCUS)
+                        .union(NodeStateFlags::FOCUS_VISIBLE);
+                }
                 let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
                     self_states,
                     dyn_state.forced_state.attrs(),

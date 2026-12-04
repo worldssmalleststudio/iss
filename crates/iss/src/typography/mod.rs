@@ -5,7 +5,9 @@ mod extended;
 mod list;
 mod wrap;
 
-pub use decorations::IssText;
+pub use decorations::{
+    iss_text_digit_measure_count, iss_text_resolved_font, iss_text_shape_count, IssText,
+};
 pub use list::IssList;
 
 use std::borrow::Cow;
@@ -168,55 +170,91 @@ pub fn to_iced_font_style(s: FontStyle) -> FontIcedStyle {
     }
 }
 
-/// Resolves the complete Iced [`Font`] (`family`, `weight`, `stretch`, `style`) for a style, if any font property is set.
-pub fn resolve_iced_font(style: &StyleRef<'_>) -> Option<Font> {
-    let has_any = style.font_weight().is_some()
-        || style.font_family().is_some()
-        || style.font_family_custom().is_some()
-        || style.font_style().is_some()
-        || style.font_stretch().is_some();
-    if !has_any {
-        return None;
-    }
-    let family = if let Some(custom) = style.font_family_custom() {
-        let primary = custom.split(',').next().unwrap_or(custom).trim();
-        let unquoted = primary
-            .strip_prefix('\'')
-            .and_then(|s| s.strip_suffix('\''))
-            .or_else(|| primary.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
-            .unwrap_or(primary);
-        match unquoted {
-            "sans-serif" => Family::SansSerif,
-            "serif" => Family::Serif,
-            "monospace" => Family::Monospace,
-            "cursive" => Family::Cursive,
-            "fantasy" => Family::Fantasy,
-            other => Family::Name(intern_font_name(other)),
+/// Partial font overrides extracted from `font-*`, `italic`/`not-italic`, and font-stretch
+/// utilities. Unspecified fields (`None`) inherit from `renderer.default_font()` at layout/draw
+/// time so e.g. `font-medium` never silently overwrites a custom application font family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) struct FontOverride {
+    pub(crate) family: Option<Family>,
+    pub(crate) weight: Option<Weight>,
+    pub(crate) stretch: Option<Stretch>,
+    pub(crate) style: Option<FontIcedStyle>,
+}
+
+impl FontOverride {
+    pub(crate) fn from_style(style: &StyleRef<'_>) -> Self {
+        let family = if let Some(custom) = style.font_family_custom() {
+            let primary = custom.split(',').next().unwrap_or(custom).trim();
+            let unquoted = primary
+                .strip_prefix('\'')
+                .and_then(|s| s.strip_suffix('\''))
+                .or_else(|| primary.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+                .unwrap_or(primary);
+            Some(match unquoted {
+                "sans-serif" => Family::SansSerif,
+                "serif" => Family::Serif,
+                "monospace" => Family::Monospace,
+                "cursive" => Family::Cursive,
+                "fantasy" => Family::Fantasy,
+                other => Family::Name(intern_font_name(other)),
+            })
+        } else {
+            style.font_family().map(to_iced_family)
+        };
+        Self {
+            family,
+            weight: style.font_weight().map(to_iced_weight),
+            stretch: style.font_stretch().map(to_iced_stretch),
+            style: style.font_style().map(to_iced_font_style),
         }
+    }
+
+    #[inline]
+    pub(crate) const fn is_empty(self) -> bool {
+        self.family.is_none()
+            && self.weight.is_none()
+            && self.stretch.is_none()
+            && self.style.is_none()
+    }
+
+    #[inline]
+    pub(crate) const fn resolve(self, base: Font) -> Font {
+        Font {
+            family: match self.family {
+                Some(f) => f,
+                None => base.family,
+            },
+            weight: match self.weight {
+                Some(w) => w,
+                None => base.weight,
+            },
+            stretch: match self.stretch {
+                Some(s) => s,
+                None => base.stretch,
+            },
+            style: match self.style {
+                Some(st) => st,
+                None => base.style,
+            },
+        }
+    }
+}
+
+/// Resolves the complete Iced [`Font`] (`family`, `weight`, `stretch`, `style`) for a style
+/// against `default_font`, inheriting `default_font.family` whenever no `font-*` family is set.
+pub fn resolve_iced_font_with_default(style: &StyleRef<'_>, default_font: Font) -> Option<Font> {
+    let ov = FontOverride::from_style(style);
+    if ov.is_empty() {
+        None
     } else {
-        style
-            .font_family()
-            .map(to_iced_family)
-            .unwrap_or(Family::SansSerif)
-    };
-    let weight = style
-        .font_weight()
-        .map(to_iced_weight)
-        .unwrap_or(Weight::Normal);
-    let stretch = style
-        .font_stretch()
-        .map(to_iced_stretch)
-        .unwrap_or(Stretch::Normal);
-    let font_style = style
-        .font_style()
-        .map(to_iced_font_style)
-        .unwrap_or(FontIcedStyle::Normal);
-    Some(Font {
-        family,
-        weight,
-        stretch,
-        style: font_style,
-    })
+        Some(ov.resolve(default_font))
+    }
+}
+
+/// Resolves the complete Iced [`Font`] (`family`, `weight`, `stretch`, `style`) for a style
+/// against `Font::DEFAULT`, if any font property is set.
+pub fn resolve_iced_font(style: &StyleRef<'_>) -> Option<Font> {
+    resolve_iced_font_with_default(style, Font::DEFAULT)
 }
 
 /// Resolves the [`text::Wrapping`] strategy for native fast-path `Text`.

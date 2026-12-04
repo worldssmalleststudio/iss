@@ -646,7 +646,8 @@ where
     } else {
         style.opacity().unwrap_or(1.0)
     };
-    let img = IssImage::new(handle.into(), fit, pos, img_opacity, inner_w, inner_h);
+    let img = IssImage::new(handle.into(), fit, pos, img_opacity, inner_w, inner_h)
+        .with_border_radius(style.resolved_border_radius());
     wrap_in_styled_container_with_state(
         img.into(),
         &style,

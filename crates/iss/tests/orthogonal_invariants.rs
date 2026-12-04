@@ -828,6 +828,9 @@ fn invariant_6_inverse_transformed_pointer_hit_testing() {
     for ev in [
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        Event::Window(iced::window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        )),
     ] {
         let mut old_shell = Shell::new(&mut old_msgs);
         root.as_widget_mut().update(
@@ -851,6 +854,9 @@ fn invariant_6_inverse_transformed_pointer_hit_testing() {
     for ev in [
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        Event::Window(iced::window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        )),
     ] {
         let mut vis_shell = Shell::new(&mut vis_msgs);
         root.as_widget_mut().update(
@@ -1174,5 +1180,659 @@ fn invariant_11_bare_rounded_4px_and_subpixel_pos_mode() {
         (rel_leaves[0].x - 2.5).abs() < 1e-4 && (rel_leaves[0].y - 1.5).abs() < 1e-4,
         "PosMode::Relative must preserve exact subpixel offsets (2.5, 1.5); got {:?}",
         rel_leaves[0]
+    );
+}
+
+// =============================================================================
+// Pillar 3 Orthogonal Invariants: Unified IssText, Derived Cache Key, Control Contract
+// =============================================================================
+
+/// Invariant 12: `font-medium` / `font-semibold` / `italic` without an explicit `font-*` family
+/// inherit `renderer.default_font().family` instead of silently switching to `Family::SansSerif`.
+#[test]
+fn invariant_12_font_weight_inherits_default_font_family() {
+    use iced::font::{Family, Style as FontStyle, Weight};
+
+    let custom_default = Font::with_name("Adwaita Sans");
+    let custom_renderer = iced_tiny_skia::Renderer::new(custom_default, Pixels(16.0));
+    let limits = layout::Limits::new(Size::ZERO, Size::new(300.0, 100.0));
+
+    // Helper API check
+    let resolved_helper =
+        resolve_iced_font_with_default(&tw!("font-medium").as_style_ref(), custom_default)
+            .expect("font-medium resolves font");
+    assert_eq!(resolved_helper.family, Family::Name("Adwaita Sans"));
+    assert_eq!(resolved_helper.weight, Weight::Medium);
+
+    // 12a. Fast-path static `IssText` with `font-medium` preserves custom default family!
+    let mut t_med: TestElem = text_tw("Heading", tw!("font-medium text-sm")).into();
+    let mut tree_med = Tree::new(&t_med);
+    let _ = t_med
+        .as_widget_mut()
+        .layout(&mut tree_med, &custom_renderer, &limits);
+    let f_med = iss::__testing::iss_text_resolved_font::<iced_graphics::text::Paragraph>(&tree_med)
+        .expect("IssText state present");
+    assert_eq!(
+        f_med.family,
+        Family::Name("Adwaita Sans"),
+        "font-medium must inherit renderer.default_font().family"
+    );
+    assert_eq!(f_med.weight, Weight::Medium);
+
+    // 12b. `font-semibold italic` preserves custom default family while applying weight + italic!
+    let mut t_semi: TestElem = text_tw("Subhead", tw!("font-semibold italic text-base")).into();
+    let mut tree_semi = Tree::new(&t_semi);
+    let _ = t_semi
+        .as_widget_mut()
+        .layout(&mut tree_semi, &custom_renderer, &limits);
+    let f_semi =
+        iss::__testing::iss_text_resolved_font::<iced_graphics::text::Paragraph>(&tree_semi)
+            .expect("IssText state present");
+    assert_eq!(f_semi.family, Family::Name("Adwaita Sans"));
+    assert_eq!(f_semi.weight, Weight::Semibold);
+    assert_eq!(f_semi.style, FontStyle::Italic);
+
+    // 12c. Dynamic `dark:*` `IssText` with `font-bold` ALSO preserves custom default family!
+    let mut t_dark: TestElem = dark_scope(text_tw(
+        "Dark Heading",
+        tw!("font-bold text-black dark:text-white"),
+    ));
+    let mut tree_dark = Tree::new(&t_dark);
+    let _ = t_dark
+        .as_widget_mut()
+        .layout(&mut tree_dark, &custom_renderer, &limits);
+    let f_dark = iss::__testing::iss_text_resolved_font::<iced_graphics::text::Paragraph>(
+        &tree_dark.children[0],
+    )
+    .expect("dynamic IssText state present");
+    assert_eq!(f_dark.family, Family::Name("Adwaita Sans"));
+    assert_eq!(f_dark.weight, Weight::Bold);
+
+    // 12d. Explicit `font-mono` DOES override family to `Family::Monospace`.
+    let mut t_mono: TestElem = text_tw("Code", tw!("font-mono font-medium")).into();
+    let mut tree_mono = Tree::new(&t_mono);
+    let _ = t_mono
+        .as_widget_mut()
+        .layout(&mut tree_mono, &custom_renderer, &limits);
+    let f_mono =
+        iss::__testing::iss_text_resolved_font::<iced_graphics::text::Paragraph>(&tree_mono)
+            .expect("IssText state present");
+    assert_eq!(f_mono.family, Family::Monospace);
+    assert_eq!(f_mono.weight, Weight::Medium);
+}
+
+/// Invariant 13: Complete derived `TextStyleKey` immediately invalidates cache on dynamic
+/// `tracking-*` / `font-*` changes, caches native fast-path paragraphs across repeated layouts,
+/// and caches `tabular-nums` digit widths across content changes.
+#[test]
+fn invariant_13_text_derived_key_updates_tracking_and_caches_paragraphs() {
+    type P = iced_graphics::text::Paragraph;
+    let renderer = new_renderer();
+    let limits = layout::Limits::new(Size::ZERO, Size::new(500.0, 100.0));
+
+    // 13a. Diffing `tracking-wider` -> `tracking-widest` on a reused Tree updates width immediately.
+    let mut w1: TestElem = text_tw("TRACKING CACHE CHECK", tw!("text-sm tracking-wider")).into();
+    let mut tree = Tree::new(&w1);
+    let n1 = w1.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let w_wider = n1.size().width;
+    assert_eq!(iss::__testing::iss_text_shape_count::<P>(&tree), 1);
+
+    // Second identical layout hits cache (0 additional shapes).
+    let n1_again = w1.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    assert!((n1_again.size().width - w_wider).abs() < 1e-3);
+    assert_eq!(
+        iss::__testing::iss_text_shape_count::<P>(&tree),
+        1,
+        "identical extended layout must reuse cached spans"
+    );
+
+    let mut w2: TestElem = text_tw("TRACKING CACHE CHECK", tw!("text-sm tracking-widest")).into();
+    tree.diff(&w2);
+    let n2 = w2.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let w_widest = n2.size().width;
+    assert!(
+        w_widest > w_wider + 1.0,
+        "tracking-widest ({w_widest}) must be strictly wider than tracking-wider ({w_wider})"
+    );
+    assert_eq!(iss::__testing::iss_text_shape_count::<P>(&tree), 2);
+
+    // 13b. Native single-paragraph fast path caches shaped paragraph across repeated layouts.
+    let fast_widget = text_tw("Cached native paragraph", tw!("text-sm font-medium"));
+    assert!(fast_widget.is_fast_path());
+    let mut f1: TestElem = fast_widget.into();
+    let mut ftree = Tree::new(&f1);
+    let _ = f1.as_widget_mut().layout(&mut ftree, &renderer, &limits);
+    let _ = f1.as_widget_mut().layout(&mut ftree, &renderer, &limits);
+    let _ = f1.as_widget_mut().layout(&mut ftree, &renderer, &limits);
+    assert_eq!(
+        iss::__testing::iss_text_shape_count::<P>(&ftree),
+        1,
+        "repeated native-paragraph layout must hit derived TextStyleKey cache"
+    );
+    let mut f2: TestElem = text_tw("Cached native paragraph", tw!("text-sm font-bold")).into();
+    ftree.diff(&f2);
+    let _ = f2.as_widget_mut().layout(&mut ftree, &renderer, &limits);
+    assert_eq!(
+        iss::__testing::iss_text_shape_count::<P>(&ftree),
+        2,
+        "font-bold change must invalidate cached native paragraph"
+    );
+
+    // 13c. `tabular-nums` caches `compute_max_digit_width` even when numeric content changes!
+    let mut d1: TestElem = text_tw("1234.56", tw!("text-sm tabular-nums")).into();
+    let mut dtree = Tree::new(&d1);
+    let _ = d1.as_widget_mut().layout(&mut dtree, &renderer, &limits);
+    let _ = d1.as_widget_mut().layout(&mut dtree, &renderer, &limits);
+    assert_eq!(iss::__testing::iss_text_shape_count::<P>(&dtree), 1);
+    assert_eq!(iss::__testing::iss_text_digit_measure_count::<P>(&dtree), 1);
+
+    let mut d2: TestElem = text_tw("9876.54", tw!("text-sm tabular-nums")).into();
+    dtree.diff(&d2);
+    let _ = d2.as_widget_mut().layout(&mut dtree, &renderer, &limits);
+    assert_eq!(iss::__testing::iss_text_shape_count::<P>(&dtree), 2);
+    assert_eq!(
+        iss::__testing::iss_text_digit_measure_count::<P>(&dtree),
+        1,
+        "tabular-nums must reuse cached max_digit_w across dynamic content updates"
+    );
+}
+
+/// Invariant 14: `input_tw` / `TextInput::tw` evaluate `dark:placeholder:*` accurately in Dark
+/// mode, honor `h-8 py-1` (`32.0px`), render outer `focus:ring-2` alongside untouched `1px`
+/// `focus:border-*`, and honor `flex-1` inside `row_tw(..., tw!("gap-5"))` with `0.0px` overflow.
+#[test]
+fn invariant_14_input_tw_dark_placeholder_height_py_focus_ring_and_flex1() {
+    use iced::widget::text_input;
+
+    let renderer = new_renderer();
+
+    // 14a. `dark:placeholder:text-[#38BDF8]` vs Light `placeholder:text-[#EF4444]` renders
+    // exact dark placeholder pixels inside `dark_scope` (NOT Light placeholder color!).
+    let make_ph_scene = |dark: bool| -> Vec<u8> {
+        let inp: TestElem = text_input("MMMMMM", "")
+            .on_input(|_| ())
+            .tw(tw!(
+                "w-[140px] h-8 py-1 px-2 bg-[#18181B] text-white text-sm \
+                 placeholder:text-[#EF4444] dark:placeholder:text-[#38BDF8]"
+            ));
+        let mut root: TestElem = if dark {
+            dark_scope(inp)
+        } else {
+            light_scope(inp)
+        };
+        let mut tree = Tree::new(&root);
+        let mut r = new_renderer();
+        let size = Size::new(140.0, 32.0);
+        let node = root
+            .as_widget_mut()
+            .layout(&mut tree, &r, &layout::Limits::new(Size::ZERO, size));
+        root.as_widget().draw(
+            &tree,
+            &mut r,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &Rectangle::with_size(size),
+        );
+        rasterize_renderer(&mut r, 140, 32)
+    };
+    let light_rgba = make_ph_scene(false);
+    let dark_rgba = make_ph_scene(true);
+    let count_near = |bgra: &[u8], target: (u8, u8, u8)| -> usize {
+        bgra.chunks_exact(4)
+            .filter(|px| {
+                // `iced_tiny_skia` outputs BGRA8: R = px[2], G = px[1], B = px[0].
+                (px[2] as i32 - target.0 as i32).abs() <= 24
+                    && (px[1] as i32 - target.1 as i32).abs() <= 24
+                    && (px[0] as i32 - target.2 as i32).abs() <= 24
+            })
+            .count()
+    };
+    assert!(
+        count_near(&light_rgba, (0xEF, 0x44, 0x44)) > 10,
+        "Light mode placeholder must paint #EF4444 glyphs"
+    );
+    assert!(
+        count_near(&dark_rgba, (0x38, 0xBD, 0xF8)) > 10
+            && count_near(&dark_rgba, (0xEF, 0x44, 0x44)) == 0,
+        "Dark mode dark:placeholder:text-[#38BDF8] must paint #38BDF8 and ZERO Light #EF4444 pixels"
+    );
+
+    // Also verify exact `#71717A` dark placeholder resolution in `dark_scope` (`#71717A` vs Light `#FAFAFA`).
+    let mut zinc_ph: TestElem = dark_scope(
+        input_tw(
+            "MMMMMM",
+            "",
+            tw!("w-[140px] h-8 py-1 px-2 bg-[#09090B] placeholder:text-[#FAFAFA] dark:placeholder:text-[#71717A]"),
+        )
+        .on_input(|_| ()),
+    );
+    let mut ztree = Tree::new(&zinc_ph);
+    let mut zr = new_renderer();
+    let zsize = Size::new(140.0, 32.0);
+    let znode = zinc_ph
+        .as_widget_mut()
+        .layout(&mut ztree, &zr, &layout::Limits::new(Size::ZERO, zsize));
+    zinc_ph.as_widget().draw(
+        &ztree,
+        &mut zr,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&znode),
+        mouse::Cursor::Unavailable,
+        &Rectangle::with_size(zsize),
+    );
+    let zrgba = rasterize_renderer(&mut zr, 140, 32);
+    assert!(
+        count_near(&zrgba, (0x71, 0x71, 0x7A)) > 10
+            && count_near(&zrgba, (0xFA, 0xFA, 0xFA)) == 0,
+        "dark:placeholder:text-[#71717A] must paint #71717A and zero Light #FAFAFA pixels"
+    );
+
+    // 14b. `h-8 py-1` (and `h-8 py-4`) measures exact `32.0px` height!
+    let height_cases: [TestElem; 3] = [
+        Element::from(input_tw("ph", "val", tw!("w-[180px] h-8 py-1 text-sm"))),
+        Element::from(input_tw("ph", "val", tw!("w-[180px] h-8 py-4 text-sm"))),
+        text_input("ph", "val")
+            .on_input(|_| ())
+            .tw(tw!("w-[180px] h-8 py-1 text-sm")),
+    ];
+    for mut inp_el in height_cases {
+        let mut t = Tree::new(&inp_el);
+        let n = inp_el.as_widget_mut().layout(
+            &mut t,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(300.0, 100.0)),
+        );
+        assert!(
+            (n.size().height - 32.0).abs() < 0.05,
+            "h-8 + py-* input must measure exact 32.0px, got {}",
+            n.size().height
+        );
+    }
+
+    // 14c. `focus:border-[#F59E0B] focus:ring-2 focus:ring-[#38BDF8]` paints outer 2px ring
+    // alongside untouched 1px inner border when focused!
+    let mut ring_root: TestElem = box_tw(
+        text_input("Email", "hello")
+            .on_input(|_| ())
+            .tw(tw!(
+                "w-[120px] h-8 py-1 px-2 bg-[#18181B] text-white \
+                 border border-[#3F3F46] focus:border-[#F59E0B] \
+                 focus:ring-2 focus:ring-[#38BDF8]"
+            )),
+        tw!("p-4 bg-[#09090B]"),
+    );
+    let mut rtree = Tree::new(&ring_root);
+    let mut rr = new_renderer();
+    let rsize = Size::new(152.0, 64.0);
+    let rvp = Rectangle::with_size(rsize);
+    let rnode = ring_root
+        .as_widget_mut()
+        .layout(&mut rtree, &rr, &layout::Limits::new(Size::ZERO, rsize));
+    let mut clipboard = DummyClipboard;
+    let click_pt = Point::new(60.0, 32.0);
+    for ev in [
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        Event::Window(iced::window::Event::RedrawRequested(
+            iced::time::Instant::now(),
+        )),
+    ] {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        ring_root.as_widget_mut().update(
+            &mut rtree,
+            &ev,
+            Layout::new(&rnode),
+            mouse::Cursor::Available(click_pt),
+            &rr,
+            &mut clipboard,
+            &mut shell,
+            &rvp,
+        );
+    }
+    ring_root.as_widget().draw(
+        &rtree,
+        &mut rr,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&rnode),
+        mouse::Cursor::Available(click_pt),
+        &rvp,
+    );
+    let ring_rgba = rasterize_renderer(&mut rr, 152, 64);
+    // Input starts at (16, 16) size (120, 32). Outer ring-2 occupies y=14..16; 1px border at y=16.
+    assert_rgb_near(
+        pixel_rgb(&ring_rgba, 152, 76, 4),
+        (0x09, 0x09, 0x0B),
+        2,
+        "canvas outside focus ring",
+    );
+    assert_rgb_near(
+        pixel_rgb(&ring_rgba, 152, 76, 14),
+        (0x38, 0xBD, 0xF8),
+        3,
+        "outer focus:ring-2 (#38BDF8) must render outside input border",
+    );
+    assert_rgb_near(
+        pixel_rgb(&ring_rgba, 152, 76, 16),
+        (0xF5, 0x9E, 0x0B),
+        3,
+        "inner 1px focus:border-[#F59E0B] must stay intact alongside focus:ring-2",
+    );
+    assert_rgb_near(
+        pixel_rgb(&ring_rgba, 152, 125, 32),
+        (0x18, 0x18, 0x1B),
+        2,
+        "input interior background",
+    );
+
+    // 14d. `input_tw(..., tw!("flex-1"))` inside `row_tw(..., tw!("gap-5"))` measures exact
+    // `avail - label - gap` (0.0px overflow)!
+    let mut row_root: TestElem = row_tw(
+        vec![
+            box_tw(Space::new(), tw!("w-[60px] h-8")),
+            input_tw("Type", "", tw!("flex-1 h-8 py-1")).into(),
+        ],
+        tw!("w-[300px] gap-5"),
+    );
+    let mut row_tree = Tree::new(&row_root);
+    let row_node = row_root.as_widget_mut().layout(
+        &mut row_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(300.0, 100.0)),
+    );
+    // Dig into IssFlex children inside the outer container.
+    fn find_flex_children(l: Layout<'_>) -> Vec<Rectangle> {
+        let kids: Vec<_> = l.children().collect();
+        if kids.len() == 2 {
+            return kids.into_iter().map(|c| c.bounds()).collect();
+        }
+        for c in kids {
+            let found = find_flex_children(c);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        Vec::new()
+    }
+    let items = find_flex_children(Layout::new(&row_node));
+    assert_eq!(items.len(), 2, "expected label + input inside row_tw");
+    assert!((items[0].x - 0.0).abs() < 1e-3 && (items[0].width - 60.0).abs() < 1e-3);
+    assert!(
+        (items[1].x - 80.0).abs() < 1e-3 && (items[1].width - 220.0).abs() < 1e-3,
+        "input_tw(flex-1) in row_tw(w-[300px] gap-5) must measure x=80, w=220 (0.0px overflow), got {:?}",
+        items[1]
+    );
+}
+
+/// Invariant 15: `IssImage` forwards non-zero `border_radius` from `rounded-full` and enclosing
+/// `RoundedClipGuard` directly to `iced_core::image::Image::border_radius` (hardware clipping on
+/// `wgpu`), and `svg_tw` / `svg_handle_tw` resolve `dark:*` scopes and inherited `currentColor`.
+#[test]
+fn invariant_15_iss_image_border_radius_and_svg_dark_scope() {
+    use iced::advanced::image as adv_image;
+    use iced::advanced::svg as adv_svg;
+    use iced::widget::{image as widget_image, svg as widget_svg};
+
+    // 15a. Minimal mock renderer capturing hardware `Image::border_radius` and `Svg::color`
+    // (proves wgpu hardware border_radius forwarding and svg_handle_tw dark_scope + currentColor!).
+    struct RecordingRenderer {
+        recorded_image_radii: Vec<iced::border::Radius>,
+        recorded_svg_colors: Vec<Option<Color>>,
+    }
+
+    impl RecordingRenderer {
+        fn new() -> Self {
+            Self {
+                recorded_image_radii: Vec::new(),
+                recorded_svg_colors: Vec::new(),
+            }
+        }
+    }
+
+    impl iced::advanced::Renderer for RecordingRenderer {
+        fn fill_quad(&mut self, _quad: renderer::Quad, _background: impl Into<iced::Background>) {}
+        fn allocate_image(
+            &mut self,
+            _handle: &adv_image::Handle,
+            callback: impl FnOnce(Result<adv_image::Allocation, adv_image::Error>) + Send + 'static,
+        ) {
+            callback(Err(adv_image::Error::Unsupported));
+        }
+        fn reset(&mut self, _new_bounds: Rectangle) {}
+        fn start_layer(&mut self, _bounds: Rectangle) {}
+        fn end_layer(&mut self) {}
+        fn start_transformation(&mut self, _transformation: iced::Transformation) {}
+        fn end_transformation(&mut self) {}
+    }
+
+    impl adv_image::Renderer for RecordingRenderer {
+        type Handle = widget_image::Handle;
+        fn load_image(
+            &self,
+            _handle: &Self::Handle,
+        ) -> Result<adv_image::Allocation, adv_image::Error> {
+            Err(adv_image::Error::Unsupported)
+        }
+        fn measure_image(&self, _handle: &Self::Handle) -> Option<Size<u32>> {
+            Some(Size::new(40, 40))
+        }
+        fn draw_image(
+            &mut self,
+            image: adv_image::Image<Self::Handle>,
+            _bounds: Rectangle,
+            _clip_bounds: Rectangle,
+        ) {
+            self.recorded_image_radii.push(image.border_radius);
+        }
+    }
+
+    impl adv_svg::Renderer for RecordingRenderer {
+        fn measure_svg(&self, _handle: &adv_svg::Handle) -> Size<u32> {
+            Size::new(24, 24)
+        }
+        fn draw_svg(&mut self, svg: adv_svg::Svg, _bounds: Rectangle, _clip_bounds: Rectangle) {
+            self.recorded_svg_colors.push(svg.color);
+        }
+    }
+
+    impl iced::advanced::text::Renderer for RecordingRenderer {
+        type Font = Font;
+        type Paragraph = iced_graphics::text::Paragraph;
+        type Editor = iced_graphics::text::Editor;
+        const ICON_FONT: Font = Font::DEFAULT;
+        const CHECKMARK_ICON: char = '✓';
+        const ARROW_DOWN_ICON: char = '▾';
+        const SCROLL_UP_ICON: char = '▴';
+        const SCROLL_DOWN_ICON: char = '▾';
+        const SCROLL_LEFT_ICON: char = '◂';
+        const SCROLL_RIGHT_ICON: char = '▸';
+        const ICED_LOGO: char = 'i';
+        fn default_font(&self) -> Font {
+            Font::DEFAULT
+        }
+        fn default_size(&self) -> Pixels {
+            Pixels(16.0)
+        }
+        fn fill_paragraph(
+            &mut self,
+            _text: &Self::Paragraph,
+            _position: Point,
+            _color: Color,
+            _clip_bounds: Rectangle,
+        ) {
+        }
+        fn fill_editor(
+            &mut self,
+            _editor: &Self::Editor,
+            _position: Point,
+            _color: Color,
+            _clip_bounds: Rectangle,
+        ) {
+        }
+        fn fill_text(
+            &mut self,
+            _text: iced::advanced::Text<String, Font>,
+            _position: Point,
+            _color: Color,
+            _clip_bounds: Rectangle,
+        ) {
+        }
+    }
+
+    let handle = widget_image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
+    let mut rec = RecordingRenderer::new();
+    let vp = Rectangle::with_size(Size::new(60.0, 60.0));
+    let lim = layout::Limits::new(Size::ZERO, Size::new(60.0, 60.0));
+
+    // Direct `image_tw(..., tw!("w-[40px] h-[40px] rounded-full"))` forwards 20px hardware radius!
+    let mut direct_img: Element<'static, (), Theme, RecordingRenderer> =
+        image_tw(handle.clone(), tw!("w-[40px] h-[40px] rounded-full"));
+    let mut t1 = Tree::new(&direct_img);
+    let n1 = direct_img.as_widget_mut().layout(&mut t1, &rec, &lim);
+    direct_img.as_widget().draw(
+        &t1,
+        &mut rec,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&n1),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    assert_eq!(
+        rec.recorded_image_radii.last().copied(),
+        Some(iced::border::Radius::from(20.0)),
+        "IssImage(rounded-full) must forward 20px hardware Image::border_radius"
+    );
+
+    // Enclosing `RoundedClipGuard` (`overflow-hidden rounded-xl`) ALSO propagates to child `IssImage`!
+    let mut clipped_img: Element<'static, (), Theme, RecordingRenderer> = box_tw(
+        image_tw(handle, tw!("w-[40px] h-[40px]")),
+        tw!("w-[40px] h-[40px] rounded-xl overflow-hidden"),
+    );
+    let mut t2 = Tree::new(&clipped_img);
+    let n2 = clipped_img.as_widget_mut().layout(&mut t2, &rec, &lim);
+    clipped_img.as_widget().draw(
+        &t2,
+        &mut rec,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&n2),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    assert_eq!(
+        rec.recorded_image_radii.last().copied(),
+        Some(iced::border::Radius::from(12.0)),
+        "IssImage inside overflow-hidden rounded-xl must inherit 12px hardware Image::border_radius"
+    );
+
+    // 15b. `svg_handle_tw` respects `dark_scope` AND inherited `renderer::Style::text_color`!
+    let svg_h = widget_svg::Handle::from_memory(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>"#
+            .to_vec(),
+    );
+    let mut dark_svg_h: Element<'static, (), Theme, RecordingRenderer> = dark_scope(svg_handle_tw(
+        svg_h.clone(),
+        tw!("w-[24px] h-[24px] text-[#EF4444] dark:text-[#38BDF8] fill-current"),
+    ));
+    let mut t3 = Tree::new(&dark_svg_h);
+    let n3 = dark_svg_h.as_widget_mut().layout(&mut t3, &rec, &lim);
+    dark_svg_h.as_widget().draw(
+        &t3,
+        &mut rec,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&n3),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    assert_eq!(
+        rec.recorded_svg_colors.last().copied(),
+        Some(Some(to_iced_color(IssColor::hex(0x38BDF8)))),
+        "svg_handle_tw must resolve dark:text-[#38BDF8] inside dark_scope"
+    );
+
+    let mut inherited_svg_h: Element<'static, (), Theme, RecordingRenderer> = dark_scope(box_tw(
+        svg_handle_tw(svg_h, tw!("w-[24px] h-[24px] fill-current")),
+        tw!("text-[#EF4444] dark:text-[#22C55E]"),
+    ));
+    let mut t4 = Tree::new(&inherited_svg_h);
+    let n4 = inherited_svg_h.as_widget_mut().layout(&mut t4, &rec, &lim);
+    inherited_svg_h.as_widget().draw(
+        &t4,
+        &mut rec,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&n4),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    assert_eq!(
+        rec.recorded_svg_colors.last().copied(),
+        Some(Some(to_iced_color(IssColor::hex(0x22C55E)))),
+        "svg_handle_tw fill-current must inherit ancestor dark:text-[#22C55E] via renderer::Style::text_color"
+    );
+
+    // 15c. `svg_tw` (`IssSvg`) respects `dark_scope` end-to-end in real `tiny-skia` pixels!
+    let scene = SvgScene::new(24.0, 24.0).rect(0.0, 0.0, 24.0, 24.0);
+    let render_svg_center = |dark: bool| -> (u8, u8, u8) {
+        let elem = svg_tw(
+            scene.clone(),
+            tw!("w-[24px] h-[24px] text-[#EF4444] dark:text-[#38BDF8] fill-current"),
+        );
+        let mut root: TestElem = if dark {
+            dark_scope(elem)
+        } else {
+            light_scope(elem)
+        };
+        let mut r = new_renderer();
+        let mut t = Tree::new(&root);
+        let sz = Size::new(24.0, 24.0);
+        let n = root
+            .as_widget_mut()
+            .layout(&mut t, &r, &layout::Limits::new(Size::ZERO, sz));
+        root.as_widget().draw(
+            &t,
+            &mut r,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&n),
+            mouse::Cursor::Unavailable,
+            &Rectangle::with_size(sz),
+        );
+        let rgba = rasterize_renderer(&mut r, 24, 24);
+        pixel_rgb(&rgba, 24, 12, 12)
+    };
+    assert_rgb_near(
+        render_svg_center(false),
+        (0xEF, 0x44, 0x44),
+        2,
+        "svg_tw light_scope fill-current",
+    );
+    assert_rgb_near(
+        render_svg_center(true),
+        (0x38, 0xBD, 0xF8),
+        2,
+        "svg_tw dark_scope dark:text-[#38BDF8] fill-current",
     );
 }

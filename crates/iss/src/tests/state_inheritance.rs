@@ -202,15 +202,16 @@ fn interactive_snapshot_button_and_input_inherit_all_base_properties() {
     assert_eq!(i_foc.border.color, to_iced_color(palette::VIOLET_400));
     assert!((i_dis.value.a - 0.5).abs() < 0.02);
 
-    // TextInput `ring-2 focus:ring-sky-400` preserves base radius on focus!
+    // TextInput `ring-2 focus:ring-sky-400` preserves base radius & untouched inner 1px border on focus
+    // (outer ring is rendered by the wrapping `IssBox`, never by mutating inner border width/color!).
     let inp_ring =
         parse_classes("rounded-xl bg-zinc-900 border border-zinc-700 ring-2 focus:ring-sky-400")
             .unwrap();
     let rsnap = InteractiveSnapshot::from_style(&inp_ring.as_style_ref());
     let r_foc = rsnap.input_style(text_input::Status::Focused { is_hovered: false });
     assert_eq!(r_foc.border.radius, iced::border::Radius::from(12.0));
-    assert_eq!(r_foc.border.width, 2.0);
-    assert_eq!(r_foc.border.color, to_iced_color(palette::SKY_400));
+    assert_eq!(r_foc.border.width, 1.0);
+    assert_eq!(r_foc.border.color, to_iced_color(palette::ZINC_700));
 }
 
 #[cfg(feature = "tiny-skia")]

@@ -97,8 +97,8 @@ pub use crate::theme_scope::{
     with_theme_scope, IssDirScope, IssThemeProvider, IssThemeScope,
 };
 pub use crate::typography::{
-    resolve_iced_font, to_iced_family, to_iced_font_style, to_iced_stretch, to_iced_weight,
-    IssList, IssText,
+    resolve_iced_font, resolve_iced_font_with_default, to_iced_family, to_iced_font_style,
+    to_iced_stretch, to_iced_weight, IssList, IssText,
 };
 #[doc(hidden)]
 pub use iss_core as __private_core;
@@ -289,6 +289,9 @@ pub(crate) use widgets::wrap_in_styled_container;
 /// Internal differential-testing hooks for `iss-parity` (not part of the public API).
 #[doc(hidden)]
 pub mod __testing {
+    pub use crate::typography::{
+        iss_text_digit_measure_count, iss_text_resolved_font, iss_text_shape_count,
+    };
     pub use crate::widgets::{
         box_tw_force_iss_box, col_tw_force_iss_box, row_tw_force_iss_box, text_tw_force_extended,
     };

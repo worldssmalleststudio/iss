@@ -1,4 +1,4 @@
-//! Styled text decorations (solid/double/dotted/dashed/wavy), gradient text clip, and [`IssText`].
+//! Styled text decorations (solid/double/dotted/dashed/wavy), gradient text clip, and unified [`IssText`].
 
 use std::borrow::Cow;
 
@@ -10,24 +10,23 @@ use iced::advanced::Widget;
 use iced::alignment;
 use iced::border::Border;
 use iced::font::Font;
-use iced::widget::{text, Text};
-use iced::{mouse, Background, Color, Element, Length, Pixels, Point, Rectangle, Shadow, Size};
+use iced::widget::text;
+use iced::{mouse, Background, Color, Element, Length, Point, Rectangle, Shadow, Size};
 
 use iss_core::{
-    BgClip, ContentValue, FeatureFlags, FontVariantNumeric, IssLength, LineClamp, LineHeight,
-    PseudoElement, SelectorEvalContext, StyleRef, TextAlign, TextDecorationStyle,
-    TextDecorationThickness, TextOverflow, TextUnderlineOffset, WhiteSpace,
+    BgClip, ContentValue, FeatureFlags, FontVariantNumeric, IssLength, LineClamp, PseudoElement,
+    SelectorEvalContext, StyleRef, TextAlign, TextDecorationStyle, TextDecorationThickness,
+    TextOverflow, TextUnderlineOffset, WhiteSpace,
 };
 
 use crate::decorators::corners_to_radius;
 use crate::pseudo::{extract_first_pseudo_config, extract_inline_pseudo_run};
 use crate::selector_ctx::IssNodeState;
 use crate::to_iced_color;
-use super::extended::{quick_hash, ExtendedConfig, ExtendedState, ExtendedText};
+use super::extended::{IssTextState, TextConfig};
 use super::{
     apply_text_transform_cow, current_list_inside_indent, normalize_whitespace_cow,
-    resolve_fast_wrapping, resolve_horizontal_align, resolve_horizontal_align_dir,
-    resolve_iced_font,
+    resolve_fast_wrapping, resolve_horizontal_align_dir, FontOverride,
 };
 
 
@@ -106,261 +105,15 @@ pub(super) fn draw_styled_line<Renderer: iced::advanced::Renderer>(
     }
 }
 
-impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for ExtendedText<'a, Theme, Renderer>
-where
-    Theme: text::Catalog,
-    Renderer: adv_text::Renderer<Font = Font> + 'static,
-{
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<ExtendedState<Renderer::Paragraph>>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(ExtendedState::<Renderer::Paragraph>::default())
-    }
-
-    fn size(&self) -> Size<Length> {
-        let w = if self.can_use_native_paragraph(0.0) {
-            self.cfg.fast_width
-        } else {
-            self.cfg.width
-        };
-        Size::new(w, self.cfg.height)
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let inside_indent = current_list_inside_indent();
-        let state = tree
-            .state
-            .downcast_mut::<ExtendedState<Renderer::Paragraph>>();
-        self.layout_lines(state, renderer, limits, inside_indent)
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        defaults: &renderer::Style,
-        layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        let bounds = layout.bounds();
-        let state = tree
-            .state
-            .downcast_ref::<ExtendedState<Renderer::Paragraph>>();
-        let tstyle = theme.style(&self.class);
-        let color = self.cfg.color.or(tstyle.color).unwrap_or(defaults.text_color);
-        let text_shadows = self
-            .cfg
-            .text_shadow_effects
-            .as_deref()
-            .map(|ef| crate::effects::resolve_text_shadow_layers(ef, color, self.cfg.opacity))
-            .unwrap_or_default();
-
-        let base_text_hash = if !text_shadows.is_empty() {
-            quick_hash(&self.cfg.content, &self.cfg)
-        } else {
-            0
-        };
-
-        // Native single-paragraph fast mode (100.00% bit-identical to `iced::widget::Text::draw`).
-        if let Some(ref para) = state.native_para {
-            let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
-            if !text_shadows.is_empty() {
-                crate::effects::draw_paragraph_text_shadow(
-                    renderer,
-                    para,
-                    anchor,
-                    *viewport,
-                    base_text_hash,
-                    &text_shadows,
-                );
-            }
-            renderer.fill_paragraph(para, anchor, color, *viewport);
-            return;
-        }
-
-        let clip_bounds = if self.cfg.clip_overflow || self.cfg.truncate {
-            match bounds.intersection(viewport) {
-                Some(r) => r,
-                None => return,
-            }
-        } else {
-            *viewport
-        };
-
-        let text_y_cal = if state.line_h_px - state.font_sz_px * 1.21 >= 2.5 {
-            -1.0
-        } else {
-            0.0
-        };
-
-        let draw_lines = |renderer: &mut Renderer, clip: Rectangle| {
-            if let Some(ref dc) = state.drop_cap {
-                if let Some(bg) = dc.bg {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds: Rectangle {
-                                x: bounds.x + dc.box_rect.x,
-                                y: bounds.y + dc.box_rect.y,
-                                width: dc.box_rect.width,
-                                height: dc.box_rect.height,
-                            },
-                            border: Border {
-                                color: Color::TRANSPARENT,
-                                width: 0.0,
-                                radius: corners_to_radius(dc.radius),
-                            },
-                            shadow: Shadow::default(),
-                            snap: false,
-                        },
-                        Background::Color(bg),
-                    );
-                }
-                renderer.fill_paragraph(
-                    &dc.para,
-                    Point::new(bounds.x + dc.x, bounds.y + dc.y),
-                    dc.color.unwrap_or(color),
-                    clip,
-                );
-            }
-            for (idx, line) in state.lines.iter().enumerate() {
-                let avail_w = (bounds.width - line.indent).max(0.0);
-                let align_x = match resolve_horizontal_align_dir(
-                    Some(self.cfg.text_align),
-                    state.cached_rtl,
-                ) {
-                    alignment::Horizontal::Center => ((avail_w - line.width) * 0.5).max(0.0),
-                    alignment::Horizontal::Right => (avail_w - line.width).max(0.0),
-                    alignment::Horizontal::Left => 0.0,
-                };
-                let lx = bounds.x + line.indent + align_x;
-                let ly = bounds.y + (idx as f32) * state.line_h_px;
-                let ty = ly + text_y_cal;
-                for (span_idx, span) in line.spans.iter().enumerate() {
-                    if let Some((bg, pad, rad, bw, bh)) = span.bg_box {
-                        renderer.fill_quad(
-                            renderer::Quad {
-                                bounds: Rectangle {
-                                    x: lx + span.x_offset - pad[3],
-                                    y: ly + span.y_offset - pad[0],
-                                    width: bw,
-                                    height: bh,
-                                },
-                                border: Border {
-                                    color: Color::TRANSPARENT,
-                                    width: 0.0,
-                                    radius: corners_to_radius(rad),
-                                },
-                                shadow: Shadow::default(),
-                                snap: false,
-                            },
-                            Background::Color(bg),
-                        );
-                    }
-                    let base_span_color = span.color_override.unwrap_or(color);
-                    let span_color = if let Some(ref cb) = self.cfg.bg_clip_gradient {
-                        if base_span_color.a < 0.999 {
-                            let sx = lx + span.x_offset + span.para.min_width() * 0.5;
-                            let sy = ly + state.line_h_px * 0.5;
-                            let g = crate::backgrounds::sample_bg_gradient_color(
-                                cb,
-                                bounds,
-                                sx,
-                                sy,
-                                self.cfg.opacity,
-                            );
-                            if base_span_color.a < 0.001 {
-                                g
-                            } else {
-                                let inv = 1.0 - base_span_color.a;
-                                let out_a = (base_span_color.a + g.a * inv).clamp(0.0, 1.0);
-                                if out_a <= 1e-6 {
-                                    Color::TRANSPARENT
-                                } else {
-                                    Color::from_rgba(
-                                        (base_span_color.r * base_span_color.a + g.r * g.a * inv) / out_a,
-                                        (base_span_color.g * base_span_color.a + g.g * g.a * inv) / out_a,
-                                        (base_span_color.b * base_span_color.a + g.b * g.a * inv) / out_a,
-                                        out_a,
-                                    )
-                                }
-                            }
-                        } else {
-                            base_span_color
-                        }
-                    } else {
-                        base_span_color
-                    };
-                    if !text_shadows.is_empty() {
-                        let span_hash = base_text_hash
-                            ^ ((idx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
-                            ^ ((span_idx as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
-                        crate::effects::draw_paragraph_text_shadow(
-                            renderer,
-                            &span.para,
-                            Point::new(lx + span.x_offset, ty + span.y_offset),
-                            clip,
-                            span_hash,
-                            &text_shadows,
-                        );
-                    }
-                    renderer.fill_paragraph(
-                        &span.para,
-                        Point::new(lx + span.x_offset, ty + span.y_offset),
-                        span_color,
-                        clip,
-                    );
-                }
-                self.draw_decorations(
-                    renderer,
-                    lx,
-                    ly,
-                    line.width,
-                    state.font_sz_px,
-                    state.line_h_px,
-                    color,
-                );
-            }
-        };
-
-        if self.cfg.clip_overflow || self.cfg.truncate {
-            renderer.with_layer(clip_bounds, |renderer| {
-                draw_lines(renderer, clip_bounds);
-            });
-        } else {
-            draw_lines(renderer, clip_bounds);
-        }
-    }
-}
-
-struct DynamicText<'a, Theme, Renderer>
-where
-    Theme: text::Catalog,
-    Renderer: adv_text::Renderer<Font = Font>,
-{
+struct DynamicTextSource {
     raw_content: String,
     base_style: Box<iss_core::IssStyle>,
     forced_state: IssNodeState,
-    class: Theme::Class<'a>,
-    _marker: std::marker::PhantomData<Renderer>,
+    force_extended: bool,
 }
 
-impl<'a, Theme, Renderer> DynamicText<'a, Theme, Renderer>
-where
-    Theme: text::Catalog + 'a,
-    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
-    Renderer: adv_text::Renderer<Font = Font> + 'static,
-{
-    fn build_extended(&self) -> Option<ExtendedText<'a, Theme, Renderer>> {
+impl DynamicTextSource {
+    fn resolve_config(&self) -> Option<TextConfig<'static>> {
         let is_empty = self.raw_content.is_empty();
         let (ctx, desc_ops, direct_ops) =
             crate::selector_ctx::snapshot_current_selector_env_with_theme(
@@ -388,107 +141,385 @@ where
         if sref.is_hidden() || sref.is_sr_only() {
             return None;
         }
-        let ext = IssText::from_style_opts_with_ctx(
-            self.raw_content.clone(),
+        Some(build_text_config(
+            Cow::Owned(self.raw_content.clone()),
             &sref,
             &base_src.as_style_ref(),
             Some(&ctx),
-            true,
-        );
-        match ext.inner {
-            IssTextInner::Extended(e) => Some(e),
-            _ => None,
-        }
+            self.force_extended,
+        ))
     }
 }
 
-impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for DynamicText<'a, Theme, Renderer>
-where
-    Theme: text::Catalog + 'a,
-    Theme::Class<'a>: From<text::StyleFn<'a, Theme>>,
+#[allow(clippy::large_enum_variant)]
+enum TextSource<'a> {
+    Static(TextConfig<'a>),
+    Dynamic(Box<DynamicTextSource>),
+    Hidden,
+}
+
+fn build_text_config<'a>(
+    frag: Cow<'a, str>,
+    style: &StyleRef<'_>,
+    pseudo_source: &StyleRef<'_>,
+    ctx: Option<&SelectorEvalContext>,
+    force_extended: bool,
+) -> TextConfig<'a> {
+    let has_text_pseudos = pseudo_source
+        .features()
+        .contains(FeatureFlags::HAS_PSEUDO_ELEMENT)
+        && (pseudo_source.has_pseudo_element(PseudoElement::FirstLine)
+            || pseudo_source.has_pseudo_element(PseudoElement::FirstLetter)
+            || pseudo_source.has_before_or_after());
+
+    let fast_wrapping = resolve_fast_wrapping(style);
+
+    let raw_content: Cow<'a, str> = match style.content_value() {
+        Some(ContentValue::None) => Cow::Borrowed(""),
+        Some(ContentValue::Text) => Cow::Owned(style.content_str().unwrap_or("").to_owned()),
+        None => frag,
+    };
+
+    let ws = if style.truncate() {
+        WhiteSpace::Nowrap
+    } else {
+        style.white_space().unwrap_or(WhiteSpace::Normal)
+    };
+    let needs_text_prep = force_extended
+        || style.features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY)
+        || style.truncate()
+        || has_text_pseudos;
+    let transformed = if needs_text_prep {
+        let tab_size = style.tab_size().unwrap_or(8);
+        let normalized = normalize_whitespace_cow(raw_content, ws, tab_size);
+        apply_text_transform_cow(normalized, style.text_transform())
+    } else {
+        raw_content
+    };
+
+    let clamp_n = match style.line_clamp() {
+        Some(LineClamp::Lines(n)) if n >= 1 => Some(n),
+        _ => None,
+    };
+    let width = match style.effective_width() {
+        Some(w) => length_for_text(w),
+        None => Length::Shrink,
+    };
+    let fast_width = if fast_wrapping == text::Wrapping::None {
+        Length::Shrink
+    } else {
+        width
+    };
+    let height = match style.effective_height() {
+        Some(h) => length_for_text(h),
+        None => Length::Shrink,
+    };
+
+    let is_bg_clip_text = style.bg_clip() == Some(BgClip::Text);
+    let bg_clip_gradient = if is_bg_clip_text {
+        style.cold_bg().filter(|b| b.has_gradient()).copied()
+    } else {
+        None
+    };
+    let resolved_text_col = style.resolved_text_color(None);
+    let text_color = if is_bg_clip_text
+        && bg_clip_gradient.is_none()
+        && resolved_text_col.is_none_or(|c| c.a == 0)
+    {
+        style.resolved_bg(None).map(to_iced_color)
+    } else {
+        resolved_text_col.map(to_iced_color)
+    };
+
+    let (first_pseudo, before_run, after_run) = if has_text_pseudos {
+        let fallback_ctx;
+        let eval_ctx = match ctx {
+            Some(c) => c,
+            None => {
+                fallback_ctx = SelectorEvalContext::new();
+                &fallback_ctx
+            }
+        };
+        (
+            extract_first_pseudo_config(pseudo_source, eval_ctx),
+            extract_inline_pseudo_run(pseudo_source, PseudoElement::Before, eval_ctx).map(Box::new),
+            extract_inline_pseudo_run(pseudo_source, PseudoElement::After, eval_ctx).map(Box::new),
+        )
+    } else {
+        (None, None, None)
+    };
+
+    TextConfig {
+        content: transformed,
+        width,
+        fast_width,
+        height,
+        font_size: style.font_size(),
+        line_height: style.resolved_line_height(),
+        font_override: FontOverride::from_style(style),
+        color: text_color,
+        text_align: style.text_align().unwrap_or(TextAlign::Left),
+        white_space: ws,
+        truncate: style.truncate(),
+        text_overflow: style.text_overflow(),
+        text_wrap: style.text_wrap(),
+        word_break: style.word_break(),
+        overflow_wrap: style.overflow_wrap(),
+        hyphens: style.hyphens(),
+        letter_spacing: style.letter_spacing(),
+        tabular_nums: style
+            .font_variant_numeric()
+            .contains(FontVariantNumeric::TABULAR_NUMS),
+        line_clamp: clamp_n,
+        text_indent: style.text_indent().unwrap_or(0.0),
+        decoration_line: style.decoration_line(),
+        decoration_color: style.decoration_color(),
+        decoration_style: style.decoration_style().unwrap_or(TextDecorationStyle::Solid),
+        decoration_thickness: style
+            .decoration_thickness()
+            .unwrap_or(TextDecorationThickness::Auto),
+        underline_offset: style
+            .underline_offset()
+            .unwrap_or(TextUnderlineOffset::Auto),
+        clip_overflow: style.is_clipped()
+            || clamp_n.is_some()
+            || matches!(
+                style.text_overflow(),
+                Some(TextOverflow::Clip | TextOverflow::Ellipsis)
+            ),
+        fast_wrapping,
+        force_extended,
+        bg_clip_gradient,
+        text_shadow_effects: style
+            .cold_effects()
+            .filter(|e| e.has_active_text_shadow())
+            .copied()
+            .map(Box::new),
+        has_text_shadow_prop: style.text_shadow().is_some(),
+        opacity: style.opacity().unwrap_or(1.0),
+        first_pseudo,
+        before_run,
+        after_run,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_text_config<Theme, Renderer>(
+    cfg: &TextConfig<'_>,
+    state: &IssTextState<Renderer::Paragraph>,
+    class: &Theme::Class<'_>,
+    renderer: &mut Renderer,
+    theme: &Theme,
+    defaults: &renderer::Style,
+    bounds: Rectangle,
+    viewport: &Rectangle,
+) where
+    Theme: text::Catalog,
     Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<ExtendedState<Renderer::Paragraph>>()
+    let tstyle = theme.style(class);
+    let color = cfg.color.or(tstyle.color).unwrap_or(defaults.text_color);
+    let text_shadows = cfg
+        .text_shadow_effects
+        .as_deref()
+        .map(|ef| crate::effects::resolve_text_shadow_layers(ef, color, cfg.opacity))
+        .unwrap_or_default();
+
+    let base_text_hash = if !text_shadows.is_empty() {
+        state.cached_hash
+    } else {
+        0
+    };
+
+    // Native single-paragraph fast mode (bit-identical to `iced::widget::Text::draw`, cached by `TextStyleKey`).
+    if let Some(ref para) = state.native_para {
+        let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
+        if !text_shadows.is_empty() {
+            crate::effects::draw_paragraph_text_shadow(
+                renderer,
+                para,
+                anchor,
+                *viewport,
+                base_text_hash,
+                &text_shadows,
+            );
+        }
+        renderer.fill_paragraph(para, anchor, color, *viewport);
+        return;
     }
 
-    fn state(&self) -> tree::State {
-        tree::State::new(ExtendedState::<Renderer::Paragraph>::default())
-    }
+    let clip_bounds = if cfg.clip_overflow || cfg.truncate {
+        match bounds.intersection(viewport) {
+            Some(r) => r,
+            None => return,
+        }
+    } else {
+        *viewport
+    };
 
-    fn size(&self) -> Size<Length> {
-        let sref = self.base_style.as_style_ref();
-        let w = sref
-            .effective_width()
-            .map(length_for_text)
-            .unwrap_or(Length::Shrink);
-        let h = sref
-            .effective_height()
-            .map(length_for_text)
-            .unwrap_or(Length::Shrink);
-        Size::new(w, h)
-    }
+    let text_y_cal = if state.line_h_px - state.font_sz_px * 1.21 >= 2.5 {
+        -1.0
+    } else {
+        0.0
+    };
 
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let Some(mut ext) = self.build_extended() else {
-            return layout::Node::new(Size::ZERO);
-        };
-        <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
-            &mut ext, tree, renderer, limits,
-        )
-    }
+    let draw_lines = |renderer: &mut Renderer, clip: Rectangle| {
+        if let Some(ref dc) = state.drop_cap {
+            if let Some(bg) = dc.bg {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: Rectangle {
+                            x: bounds.x + dc.box_rect.x,
+                            y: bounds.y + dc.box_rect.y,
+                            width: dc.box_rect.width,
+                            height: dc.box_rect.height,
+                        },
+                        border: Border {
+                            color: Color::TRANSPARENT,
+                            width: 0.0,
+                            radius: corners_to_radius(dc.radius),
+                        },
+                        shadow: Shadow::default(),
+                        snap: false,
+                    },
+                    Background::Color(bg),
+                );
+            }
+            renderer.fill_paragraph(
+                &dc.para,
+                Point::new(bounds.x + dc.x, bounds.y + dc.y),
+                dc.color.unwrap_or(color),
+                clip,
+            );
+        }
+        for (idx, line) in state.lines.iter().enumerate() {
+            let avail_w = (bounds.width - line.indent).max(0.0);
+            let align_x = match resolve_horizontal_align_dir(Some(cfg.text_align), state.cached_rtl)
+            {
+                alignment::Horizontal::Center => ((avail_w - line.width) * 0.5).max(0.0),
+                alignment::Horizontal::Right => (avail_w - line.width).max(0.0),
+                alignment::Horizontal::Left => 0.0,
+            };
+            let lx = bounds.x + line.indent + align_x;
+            let ly = bounds.y + (idx as f32) * state.line_h_px;
+            let ty = ly + text_y_cal;
+            for (span_idx, span) in line.spans.iter().enumerate() {
+                if let Some((bg, pad, rad, bw, bh)) = span.bg_box {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: Rectangle {
+                                x: lx + span.x_offset - pad[3],
+                                y: ly + span.y_offset - pad[0],
+                                width: bw,
+                                height: bh,
+                            },
+                            border: Border {
+                                color: Color::TRANSPARENT,
+                                width: 0.0,
+                                radius: corners_to_radius(rad),
+                            },
+                            shadow: Shadow::default(),
+                            snap: false,
+                        },
+                        Background::Color(bg),
+                    );
+                }
+                let base_span_color = span.color_override.unwrap_or(color);
+                let span_color = if let Some(ref cb) = cfg.bg_clip_gradient {
+                    if base_span_color.a < 0.999 {
+                        let sx = lx + span.x_offset + span.para.min_width() * 0.5;
+                        let sy = ly + state.line_h_px * 0.5;
+                        let g = crate::backgrounds::sample_bg_gradient_color(
+                            cb,
+                            bounds,
+                            sx,
+                            sy,
+                            cfg.opacity,
+                        );
+                        if base_span_color.a < 0.001 {
+                            g
+                        } else {
+                            let inv = 1.0 - base_span_color.a;
+                            let out_a = (base_span_color.a + g.a * inv).clamp(0.0, 1.0);
+                            if out_a <= 1e-6 {
+                                Color::TRANSPARENT
+                            } else {
+                                Color::from_rgba(
+                                    (base_span_color.r * base_span_color.a + g.r * g.a * inv)
+                                        / out_a,
+                                    (base_span_color.g * base_span_color.a + g.g * g.a * inv)
+                                        / out_a,
+                                    (base_span_color.b * base_span_color.a + g.b * g.a * inv)
+                                        / out_a,
+                                    out_a,
+                                )
+                            }
+                        }
+                    } else {
+                        base_span_color
+                    }
+                } else {
+                    base_span_color
+                };
+                if !text_shadows.is_empty() {
+                    let span_hash = base_text_hash
+                        ^ ((idx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+                        ^ ((span_idx as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
+                    crate::effects::draw_paragraph_text_shadow(
+                        renderer,
+                        &span.para,
+                        Point::new(lx + span.x_offset, ty + span.y_offset),
+                        clip,
+                        span_hash,
+                        &text_shadows,
+                    );
+                }
+                renderer.fill_paragraph(
+                    &span.para,
+                    Point::new(lx + span.x_offset, ty + span.y_offset),
+                    span_color,
+                    clip,
+                );
+            }
+            cfg.draw_decorations(
+                renderer,
+                lx,
+                ly,
+                line.width,
+                state.font_sz_px,
+                state.line_h_px,
+                color,
+            );
+        }
+    };
 
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        defaults: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        let Some(mut ext) = self.build_extended() else {
-            return;
-        };
-        let _ = &self.class;
-        // Ensure paragraph matches the resolved dynamic text style when state changes on draw.
-        ext.class = Theme::default();
-        <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
-            &ext, tree, renderer, theme, defaults, layout, cursor, viewport,
-        );
+    if cfg.clip_overflow || cfg.truncate {
+        renderer.with_layer(clip_bounds, |renderer| {
+            draw_lines(renderer, clip_bounds);
+        });
+    } else {
+        draw_lines(renderer, clip_bounds);
     }
 }
 
-enum IssTextInner<'a, Theme, Renderer>
-where
-    Theme: text::Catalog,
-    Renderer: adv_text::Renderer<Font = Font>,
-{
-    Fast(Text<'a, Theme, Renderer>),
-    Extended(ExtendedText<'a, Theme, Renderer>),
-    Dynamic(Box<DynamicText<'a, Theme, Renderer>>),
-    Hidden(crate::layout_m5::IssHidden),
-}
-
-/// Dual-path ISS text widget returned by [`crate::text_tw`].
+/// Unified ISS text widget returned by [`crate::text_tw`].
 ///
-/// Takes the zero-overhead native Iced [`Text`] fast path when no extended typography
-/// features are active, and switches to the internal `ExtendedText` widget automatically for decorations,
-/// letter-spacing, tabular numerals, line-clamp, whitespace transforms, text-transform,
-/// text-indent, tab-size, hyphens, justify, vertical-align, and custom content.
+/// Combines native single-paragraph fast layout, extended typography (decorations, letter-spacing,
+/// `tabular-nums`, `line-clamp`, whitespace/text transforms, text-indent, hyphens, justify,
+/// gradient text clip, text shadows, `::first-line`/`::first-letter`/`::before`/`::after`), and
+/// dynamic selector/`dark:`/`@theme` resolution into ONE widget pipeline with:
+/// - `renderer.default_font().family` inheritance whenever `font-*` family is unset,
+/// - a complete `#[derive(Hash, PartialEq, Eq)]` cache key covering every layout-affecting field,
+/// - cached native paragraphs and cached `tabular-nums` digit widths in `Tree` state.
 pub struct IssText<'a, Theme = iced::Theme, Renderer = iced::Renderer>
 where
     Theme: text::Catalog,
     Renderer: adv_text::Renderer<Font = Font>,
 {
-    inner: IssTextInner<'a, Theme, Renderer>,
+    source: TextSource<'a>,
+    is_fast_path: bool,
+    class: Theme::Class<'a>,
+    _marker: std::marker::PhantomData<Renderer>,
 }
 
 impl<'a, Theme, Renderer> IssText<'a, Theme, Renderer>
@@ -507,53 +538,15 @@ where
             && !style.truncate()
             && !matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
         {
-            return Self::build_fast_text(content, style);
+            let cfg = build_text_config(content.into_fragment(), style, style, None, false);
+            return Self {
+                source: TextSource::Static(cfg),
+                is_fast_path: true,
+                class: Theme::default(),
+                _marker: std::marker::PhantomData,
+            };
         }
         Self::from_style_with_state(content, style, IssNodeState::NONE)
-    }
-
-    #[inline]
-    fn build_fast_text(
-        content: impl text::IntoFragment<'a>,
-        style: &StyleRef<'_>,
-    ) -> Self {
-        let fast_wrapping = resolve_fast_wrapping(style);
-        let mut t = Text::new(content).shaping(text::Shaping::Advanced);
-        if let Some(sz) = style.font_size() {
-            t = t.size(sz);
-        }
-        if let Some(lh) = style.resolved_line_height() {
-            let iced_lh = match (lh, style.font_size()) {
-                (LineHeight::Relative(r), Some(sz)) => {
-                    text::LineHeight::Absolute(Pixels((sz * r).round()))
-                }
-                _ => crate::to_iced_line_height(lh),
-            };
-            t = t.line_height(iced_lh);
-        }
-        if let Some(font) = resolve_iced_font(style) {
-            t = t.font(font);
-        }
-        if let Some(color) = style.resolved_text_color(None) {
-            t = t.color(to_iced_color(color));
-        }
-        if let Some(align) = style.text_align() {
-            t = t.align_x(resolve_horizontal_align(Some(align)));
-        }
-        if fast_wrapping != text::Wrapping::Word {
-            t = t.wrapping(fast_wrapping);
-        }
-        if let Some(w) = style.effective_width() {
-            if fast_wrapping != text::Wrapping::None {
-                t = t.width(length_for_text(w));
-            }
-        }
-        if let Some(h) = style.effective_height() {
-            t = t.height(length_for_text(h));
-        }
-        Self {
-            inner: IssTextInner::Fast(t),
-        }
     }
 
     #[cold]
@@ -562,16 +555,19 @@ where
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
         forced_state: IssNodeState,
+        force_extended: bool,
     ) -> Self {
         let frag = content.into_fragment();
         Self {
-            inner: IssTextInner::Dynamic(Box::new(DynamicText {
+            source: TextSource::Dynamic(Box::new(DynamicTextSource {
                 raw_content: frag.into_owned(),
                 base_style: Box::new(style.clone().into_owned()),
                 forced_state,
-                class: Theme::default(),
-                _marker: std::marker::PhantomData,
+                force_extended,
             })),
+            is_fast_path: false,
+            class: Theme::default(),
+            _marker: std::marker::PhantomData,
         }
     }
 
@@ -593,202 +589,73 @@ where
             || (matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
                 && !style.rtl_flipped())
         {
-            return Self::from_style_dynamic(content, style, forced_state);
+            return Self::from_style_dynamic(content, style, forced_state, false);
         }
-        Self::from_style_opts(content, style, false)
+        Self::from_style_static(content, style, false)
     }
 
     pub(crate) fn from_style_list_item(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
     ) -> Self {
-        Self::from_style_opts(content, style, true)
+        if style.has_selector_features()
+            || style.has_unresolved_dark()
+            || style.has_theme_tokens()
+            || (matches!(style.text_align(), Some(TextAlign::Start | TextAlign::End))
+                && !style.rtl_flipped())
+        {
+            return Self::from_style_dynamic(content, style, IssNodeState::NONE, true);
+        }
+        Self::from_style_static(content, style, true)
     }
 
     pub(crate) fn from_style_forced_extended(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
     ) -> Self {
-        Self::from_style_opts(content, style, true)
+        Self::from_style_static(content, style, true)
     }
 
-    #[inline]
-    fn from_style_opts(
+    fn from_style_static(
         content: impl text::IntoFragment<'a>,
         style: &StyleRef<'_>,
-        force_extended: bool,
-    ) -> Self {
-        Self::from_style_opts_with_ctx(content, style, style, None, force_extended)
-    }
-
-    fn from_style_opts_with_ctx(
-        content: impl text::IntoFragment<'a>,
-        style: &StyleRef<'_>,
-        pseudo_source: &StyleRef<'_>,
-        ctx: Option<&SelectorEvalContext>,
         force_extended: bool,
     ) -> Self {
         if style.is_hidden() || style.is_sr_only() {
             return Self {
-                inner: IssTextInner::Hidden(crate::layout_m5::IssHidden::new()),
+                source: TextSource::Hidden,
+                is_fast_path: false,
+                class: Theme::default(),
+                _marker: std::marker::PhantomData,
             };
         }
 
-        let has_text_pseudos = pseudo_source
+        let has_text_pseudos = style
             .features()
             .contains(FeatureFlags::HAS_PSEUDO_ELEMENT)
-            && (pseudo_source.has_pseudo_element(PseudoElement::FirstLine)
-                || pseudo_source.has_pseudo_element(PseudoElement::FirstLetter)
-                || pseudo_source.has_before_or_after());
+            && (style.has_pseudo_element(PseudoElement::FirstLine)
+                || style.has_pseudo_element(PseudoElement::FirstLetter)
+                || style.has_before_or_after());
 
         let needs_extended = force_extended
             || style.features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY)
             || style.truncate()
             || has_text_pseudos;
 
-        if !needs_extended {
-            return Self::build_fast_text(content, style);
-        }
-        let fast_wrapping = resolve_fast_wrapping(style);
-
-        let frag = content.into_fragment();
-        let raw_content: Cow<'a, str> = match style.content_value() {
-            Some(ContentValue::None) => Cow::Borrowed(""),
-            Some(ContentValue::Text) => Cow::Owned(style.content_str().unwrap_or("").to_owned()),
-            None => frag,
-        };
-
-        let ws = if style.truncate() {
-            WhiteSpace::Nowrap
-        } else {
-            style.white_space().unwrap_or(WhiteSpace::Normal)
-        };
-        let tab_size = style.tab_size().unwrap_or(8);
-        let normalized = normalize_whitespace_cow(raw_content, ws, tab_size);
-        let transformed = apply_text_transform_cow(normalized, style.text_transform());
-
-        let clamp_n = match style.line_clamp() {
-            Some(LineClamp::Lines(n)) if n >= 1 => Some(n),
-            _ => None,
-        };
-        let width = match style.effective_width() {
-            Some(w) => length_for_text(w),
-            None => Length::Shrink,
-        };
-        let fast_width = if fast_wrapping == text::Wrapping::None {
-            Length::Shrink
-        } else {
-            width
-        };
-        let height = match style.effective_height() {
-            Some(h) => length_for_text(h),
-            None => Length::Shrink,
-        };
-
-        let is_bg_clip_text = style.bg_clip() == Some(BgClip::Text);
-        let bg_clip_gradient = if is_bg_clip_text {
-            style
-                .cold_bg()
-                .filter(|b| b.has_gradient())
-                .copied()
-        } else {
-            None
-        };
-        let resolved_text_col = style.resolved_text_color(None);
-        let text_color = if is_bg_clip_text
-            && bg_clip_gradient.is_none()
-            && resolved_text_col.is_none_or(|c| c.a == 0)
-        {
-            style.resolved_bg(None).map(to_iced_color)
-        } else {
-            resolved_text_col.map(to_iced_color)
-        };
-
-        let (first_pseudo, before_run, after_run) = if has_text_pseudos {
-            let fallback_ctx;
-            let eval_ctx = match ctx {
-                Some(c) => c,
-                None => {
-                    fallback_ctx = SelectorEvalContext::new();
-                    &fallback_ctx
-                }
-            };
-            (
-                extract_first_pseudo_config(pseudo_source, eval_ctx),
-                extract_inline_pseudo_run(pseudo_source, PseudoElement::Before, eval_ctx)
-                    .map(Box::new),
-                extract_inline_pseudo_run(pseudo_source, PseudoElement::After, eval_ctx)
-                    .map(Box::new),
-            )
-        } else {
-            (None, None, None)
-        };
-
-        let cfg = ExtendedConfig {
-            content: transformed,
-            width,
-            fast_width,
-            height,
-            font_size: style.font_size(),
-            line_height: style.resolved_line_height(),
-            font: resolve_iced_font(style),
-            color: text_color,
-            text_align: style.text_align().unwrap_or(TextAlign::Left),
-            white_space: ws,
-            truncate: style.truncate(),
-            text_overflow: style.text_overflow(),
-            text_wrap: style.text_wrap(),
-            word_break: style.word_break(),
-            overflow_wrap: style.overflow_wrap(),
-            hyphens: style.hyphens(),
-            letter_spacing: style.letter_spacing(),
-            tabular_nums: style
-                .font_variant_numeric()
-                .contains(FontVariantNumeric::TABULAR_NUMS),
-            line_clamp: clamp_n,
-            text_indent: style.text_indent().unwrap_or(0.0),
-            decoration_line: style.decoration_line(),
-            decoration_color: style.decoration_color(),
-            decoration_style: style.decoration_style().unwrap_or(TextDecorationStyle::Solid),
-            decoration_thickness: style
-                .decoration_thickness()
-                .unwrap_or(TextDecorationThickness::Auto),
-            underline_offset: style
-                .underline_offset()
-                .unwrap_or(TextUnderlineOffset::Auto),
-            clip_overflow: style.is_clipped()
-                || clamp_n.is_some()
-                || matches!(
-                    style.text_overflow(),
-                    Some(TextOverflow::Clip | TextOverflow::Ellipsis)
-                ),
-            fast_wrapping,
-            bg_clip_gradient,
-            text_shadow_effects: style
-                .cold_effects()
-                .filter(|e| e.has_active_text_shadow())
-                .copied()
-                .map(Box::new),
-            has_text_shadow_prop: style.text_shadow().is_some(),
-            opacity: style.opacity().unwrap_or(1.0),
-            first_pseudo,
-            before_run,
-            after_run,
-        };
-
+        let cfg = build_text_config(content.into_fragment(), style, style, None, force_extended);
         Self {
-            inner: IssTextInner::Extended(ExtendedText {
-                cfg,
-                class: Theme::default(),
-                _marker: std::marker::PhantomData,
-            }),
+            source: TextSource::Static(cfg),
+            is_fast_path: !needs_extended,
+            class: Theme::default(),
+            _marker: std::marker::PhantomData,
         }
     }
 
-    /// Returns `true` when this text widget uses the zero-overhead native Iced `Text` fast path.
+    /// Returns `true` when this text widget uses the static native single-paragraph fast path
+    /// (zero dynamic selector resolution or extended multi-span typography).
     #[inline]
     pub fn is_fast_path(&self) -> bool {
-        matches!(self.inner, IssTextInner::Fast(_))
+        self.is_fast_path
     }
 }
 
@@ -821,29 +688,50 @@ where
     Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
     fn tag(&self) -> tree::Tag {
-        match &self.inner {
-            IssTextInner::Fast(t) => <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(t),
-            IssTextInner::Extended(e) => <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(e),
-            IssTextInner::Dynamic(d) => <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(d),
-            IssTextInner::Hidden(h) => <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::tag(h),
+        match &self.source {
+            TextSource::Hidden => {
+                <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::tag(
+                    &crate::layout_m5::IssHidden::new(),
+                )
+            }
+            TextSource::Static(_) | TextSource::Dynamic(_) => {
+                tree::Tag::of::<IssTextState<Renderer::Paragraph>>()
+            }
         }
     }
 
     fn state(&self) -> tree::State {
-        match &self.inner {
-            IssTextInner::Fast(t) => <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(t),
-            IssTextInner::Extended(e) => <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(e),
-            IssTextInner::Dynamic(d) => <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(d),
-            IssTextInner::Hidden(h) => <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::state(h),
+        match &self.source {
+            TextSource::Hidden => tree::State::None,
+            TextSource::Static(_) | TextSource::Dynamic(_) => {
+                tree::State::new(IssTextState::<Renderer::Paragraph>::default())
+            }
         }
     }
 
     fn size(&self) -> Size<Length> {
-        match &self.inner {
-            IssTextInner::Fast(t) => <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size(t),
-            IssTextInner::Extended(e) => <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size(e),
-            IssTextInner::Dynamic(d) => <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size(d),
-            IssTextInner::Hidden(h) => <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::size(h),
+        match &self.source {
+            TextSource::Hidden => Size::new(Length::Fixed(0.0), Length::Fixed(0.0)),
+            TextSource::Static(cfg) => {
+                let w = if cfg.can_use_native_paragraph(0.0) {
+                    cfg.fast_width
+                } else {
+                    cfg.width
+                };
+                Size::new(w, cfg.height)
+            }
+            TextSource::Dynamic(dyn_src) => {
+                let sref = dyn_src.base_style.as_style_ref();
+                let w = sref
+                    .effective_width()
+                    .map(length_for_text)
+                    .unwrap_or(Length::Shrink);
+                let h = sref
+                    .effective_height()
+                    .map(length_for_text)
+                    .unwrap_or(Length::Shrink);
+                Size::new(w, h)
+            }
         }
     }
 
@@ -853,26 +741,23 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        match &mut self.inner {
-            IssTextInner::Fast(t) => {
-                <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
-                    t, tree, renderer, limits,
-                )
+        let inside_indent = current_list_inside_indent();
+        match &self.source {
+            TextSource::Hidden => layout::Node::new(Size::ZERO),
+            TextSource::Static(cfg) => {
+                let state = tree
+                    .state
+                    .downcast_mut::<IssTextState<Renderer::Paragraph>>();
+                cfg.layout_lines(state, renderer, limits, inside_indent)
             }
-            IssTextInner::Extended(e) => {
-                <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
-                    e, tree, renderer, limits,
-                )
-            }
-            IssTextInner::Dynamic(d) => {
-                <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(
-                    d, tree, renderer, limits,
-                )
-            }
-            IssTextInner::Hidden(h) => {
-                <crate::layout_m5::IssHidden as Widget<Message, Theme, Renderer>>::layout(
-                    h, tree, renderer, limits,
-                )
+            TextSource::Dynamic(dyn_src) => {
+                let Some(cfg) = dyn_src.resolve_config() else {
+                    return layout::Node::new(Size::ZERO);
+                };
+                let state = tree
+                    .state
+                    .downcast_mut::<IssTextState<Renderer::Paragraph>>();
+                cfg.layout_lines(state, renderer, limits, inside_indent)
             }
         }
     }
@@ -882,28 +767,47 @@ where
         tree: &Tree,
         renderer: &mut Renderer,
         theme: &Theme,
-        style: &renderer::Style,
+        defaults: &renderer::Style,
         layout: Layout<'_>,
-        cursor: mouse::Cursor,
+        _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        match &self.inner {
-            IssTextInner::Fast(t) => {
-                <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
-                    t, tree, renderer, theme, style, layout, cursor, viewport,
-                )
+        let bounds = layout.bounds();
+        match &self.source {
+            TextSource::Hidden => {}
+            TextSource::Static(cfg) => {
+                let state = tree
+                    .state
+                    .downcast_ref::<IssTextState<Renderer::Paragraph>>();
+                draw_text_config(
+                    cfg,
+                    state,
+                    &self.class,
+                    renderer,
+                    theme,
+                    defaults,
+                    bounds,
+                    viewport,
+                );
             }
-            IssTextInner::Extended(e) => {
-                <ExtendedText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
-                    e, tree, renderer, theme, style, layout, cursor, viewport,
-                )
+            TextSource::Dynamic(dyn_src) => {
+                let Some(cfg) = dyn_src.resolve_config() else {
+                    return;
+                };
+                let state = tree
+                    .state
+                    .downcast_ref::<IssTextState<Renderer::Paragraph>>();
+                draw_text_config(
+                    &cfg,
+                    state,
+                    &self.class,
+                    renderer,
+                    theme,
+                    defaults,
+                    bounds,
+                    viewport,
+                );
             }
-            IssTextInner::Dynamic(d) => {
-                <DynamicText<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(
-                    d, tree, renderer, theme, style, layout, cursor, viewport,
-                )
-            }
-            IssTextInner::Hidden(_) => {}
         }
     }
 }
@@ -918,5 +822,35 @@ where
 {
     fn from(t: IssText<'a, Theme, Renderer>) -> Self {
         Element::new(t)
+    }
+}
+
+/// Internal testing helpers for verifying `IssText` font inheritance and paragraph/digit caching.
+#[doc(hidden)]
+pub fn iss_text_resolved_font<P: Paragraph + 'static>(tree: &Tree) -> Option<Font> {
+    if tree.tag == tree::Tag::of::<IssTextState<P>>() {
+        Some(tree.state.downcast_ref::<IssTextState<P>>().resolved_font)
+    } else {
+        None
+    }
+}
+
+#[doc(hidden)]
+pub fn iss_text_shape_count<P: Paragraph + 'static>(tree: &Tree) -> u64 {
+    if tree.tag == tree::Tag::of::<IssTextState<P>>() {
+        tree.state.downcast_ref::<IssTextState<P>>().shape_count
+    } else {
+        0
+    }
+}
+
+#[doc(hidden)]
+pub fn iss_text_digit_measure_count<P: Paragraph + 'static>(tree: &Tree) -> u64 {
+    if tree.tag == tree::Tag::of::<IssTextState<P>>() {
+        tree.state
+            .downcast_ref::<IssTextState<P>>()
+            .digit_measure_count
+    } else {
+        0
     }
 }

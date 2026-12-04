@@ -1,6 +1,7 @@
 //! Extended text measurement, wrapping, line clamping, truncation, and span layout.
 
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 
 use iced::advanced::layout;
 use iced::advanced::text::{self as adv_text, Paragraph};
@@ -22,17 +23,210 @@ use super::wrap::{
     build_line_spans, compute_max_digit_width, measure_str_plain, measure_str_width,
     truncate_line_with_ellipsis, wrap_paragraph, WrapConfig,
 };
-use super::{apply_text_transform, resolve_horizontal_align_dir};
+use super::{apply_text_transform, resolve_horizontal_align_dir, FontOverride};
+
+#[inline]
+pub(super) fn f32_bits(v: f32) -> u32 {
+    if v == 0.0 {
+        0
+    } else {
+        v.to_bits()
+    }
+}
+
+/// Deterministic 64-bit FNV-1a [`Hasher`] for turning derived [`TextStyleKey`] values into
+/// stable cache hashes (e.g. text-shadow glyph raster cache keys).
+pub(super) struct FnvHasher(u64);
+
+impl FnvHasher {
+    #[inline]
+    pub(super) const fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for FnvHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
+/// Complete derived cache key for every layout-affecting text property (excluding `content`,
+/// which lives alongside it in [`TextStyleKey`] so cache hits compare `&str` with zero allocation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct TextStylePropsKey {
+    pub(super) native_mode: bool,
+    pub(super) font_size_bits: u32,
+    pub(super) font: Font,
+    pub(super) line_height_kind: u8,
+    pub(super) line_height_bits: u32,
+    pub(super) letter_spacing_kind: u8,
+    pub(super) letter_spacing_bits: u32,
+    pub(super) tabular_nums: bool,
+    pub(super) line_clamp: Option<u16>,
+    pub(super) truncate: bool,
+    pub(super) text_overflow: u8,
+    pub(super) text_align: u8,
+    pub(super) white_space: u8,
+    pub(super) text_wrap: u8,
+    pub(super) word_break: u8,
+    pub(super) overflow_wrap: u8,
+    pub(super) hyphens: u8,
+    pub(super) text_indent_bits: u32,
+    pub(super) inside_indent_bits: u32,
+    pub(super) rtl: bool,
+    pub(super) fast_wrapping: u8,
+    pub(super) max_width_bits: u32,
+    pub(super) max_height_bits: u32,
+    pub(super) bg_clip_gradient: bool,
+    pub(super) pseudo_sig: u64,
+}
+
+/// Complete `#[derive(Hash, PartialEq, Eq)]` cache key covering text content AND every
+/// layout-affecting typography property so stale cache hits are structurally impossible.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct TextStyleKey {
+    pub(super) content: String,
+    pub(super) props: TextStylePropsKey,
+}
+
+impl TextStyleKey {
+    #[inline]
+    pub(super) fn hash_u64(&self) -> u64 {
+        let mut h = FnvHasher::new();
+        self.hash(&mut h);
+        h.finish()
+    }
+}
+
+#[inline]
+fn wrapping_tag(w: text::Wrapping) -> u8 {
+    match w {
+        text::Wrapping::None => 0,
+        text::Wrapping::Word => 1,
+        text::Wrapping::Glyph => 2,
+        text::Wrapping::WordOrGlyph => 3,
+    }
+}
+
+#[inline]
+fn line_height_key(lh: Option<LineHeight>) -> (u8, u32) {
+    match lh {
+        None => (0, 0),
+        Some(LineHeight::Relative(r)) => (1, f32_bits(r)),
+        Some(LineHeight::Absolute(px)) => (2, f32_bits(px)),
+    }
+}
+
+#[inline]
+fn letter_spacing_key(ls: Option<LetterSpacing>) -> (u8, u32) {
+    match ls {
+        None => (0, 0),
+        Some(LetterSpacing::Em(e)) => (1, f32_bits(e)),
+        Some(LetterSpacing::Px(px)) => (2, f32_bits(px)),
+    }
+}
+
+fn hash_pseudo_config(cfg: &TextConfig<'_>) -> u64 {
+    if cfg.first_pseudo.is_none() && cfg.before_run.is_none() && cfg.after_run.is_none() {
+        return 0;
+    }
+    let mut h = FnvHasher::new();
+    if let Some(ref fp) = cfg.first_pseudo {
+        1u8.hash(&mut h);
+        if let Some(ref fl) = fp.first_line {
+            1u8.hash(&mut h);
+            fl.font.hash(&mut h);
+            fl.font_size.map(f32_bits).hash(&mut h);
+            fl.text_transform.map(|t| t as u8).hash(&mut h);
+            letter_spacing_key(fl.letter_spacing).hash(&mut h);
+        }
+        if let Some(ref flet) = fp.first_letter {
+            2u8.hash(&mut h);
+            flet.font.hash(&mut h);
+            flet.font_size.map(f32_bits).hash(&mut h);
+            line_height_key(flet.line_height).hash(&mut h);
+            flet.text_transform.map(|t| t as u8).hash(&mut h);
+            flet.float_left.hash(&mut h);
+            flet.margin.map(f32_bits).hash(&mut h);
+            flet.pad.map(f32_bits).hash(&mut h);
+        }
+    }
+    for (tag, run_opt) in [(2u8, &cfg.before_run), (3u8, &cfg.after_run)] {
+        if let Some(ref run) = run_opt {
+            tag.hash(&mut h);
+            run.text.hash(&mut h);
+            run.font.hash(&mut h);
+            run.font_size.map(f32_bits).hash(&mut h);
+            run.pad.map(f32_bits).hash(&mut h);
+            run.margin.map(f32_bits).hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+impl TextStylePropsKey {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn from_config(
+        cfg: &TextConfig<'_>,
+        native_mode: bool,
+        font_sz_px: f32,
+        resolved_font: Font,
+        inside_indent: f32,
+        rtl: bool,
+        max_w: f32,
+        max_h: f32,
+    ) -> Self {
+        let (lh_kind, lh_bits) = line_height_key(cfg.line_height);
+        let (ls_kind, ls_bits) = letter_spacing_key(cfg.letter_spacing);
+        Self {
+            native_mode,
+            font_size_bits: f32_bits(font_sz_px),
+            font: resolved_font,
+            line_height_kind: lh_kind,
+            line_height_bits: lh_bits,
+            letter_spacing_kind: ls_kind,
+            letter_spacing_bits: ls_bits,
+            tabular_nums: cfg.tabular_nums,
+            line_clamp: cfg.line_clamp,
+            truncate: cfg.truncate,
+            text_overflow: cfg.text_overflow.map_or(0, |v| v as u8),
+            text_align: cfg.text_align as u8,
+            white_space: cfg.white_space as u8,
+            text_wrap: cfg.text_wrap.map_or(0, |v| v as u8),
+            word_break: cfg.word_break.map_or(0, |v| v as u8),
+            overflow_wrap: cfg.overflow_wrap.map_or(0, |v| v as u8),
+            hyphens: cfg.hyphens.map_or(0, |v| v as u8),
+            text_indent_bits: f32_bits(cfg.text_indent),
+            inside_indent_bits: f32_bits(inside_indent),
+            rtl,
+            fast_wrapping: wrapping_tag(cfg.fast_wrapping),
+            max_width_bits: f32_bits(max_w),
+            max_height_bits: f32_bits(max_h),
+            bg_clip_gradient: cfg.bg_clip_gradient.is_some(),
+            pseudo_sig: hash_pseudo_config(cfg),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
-pub(super) struct ExtendedConfig<'a> {
+pub(super) struct TextConfig<'a> {
     pub(super) content: Cow<'a, str>,
     pub(super) width: Length,
     pub(super) fast_width: Length,
     pub(super) height: Length,
     pub(super) font_size: Option<f32>,
     pub(super) line_height: Option<LineHeight>,
-    pub(super) font: Option<Font>,
+    pub(super) font_override: FontOverride,
     pub(super) color: Option<Color>,
     pub(super) text_align: TextAlign,
     pub(super) white_space: WhiteSpace,
@@ -53,6 +247,7 @@ pub(super) struct ExtendedConfig<'a> {
     pub(super) underline_offset: TextUnderlineOffset,
     pub(super) clip_overflow: bool,
     pub(super) fast_wrapping: text::Wrapping,
+    pub(super) force_extended: bool,
     pub(super) bg_clip_gradient: Option<ColdBackground>,
     pub(super) text_shadow_effects: Option<Box<ColdEffects>>,
     pub(super) has_text_shadow_prop: bool,
@@ -88,22 +283,26 @@ pub(super) struct MeasuredLine<P: Paragraph> {
     pub(super) spans: Vec<PlacedSpan<P>>,
 }
 
-pub(super) struct ExtendedState<P: Paragraph> {
+/// Unified `Tree` state for [`crate::IssText`] caching shaped native paragraphs, multi-line
+/// spans, full derived [`TextStyleKey`], and `tabular-nums` digit-width measurements.
+pub(crate) struct IssTextState<P: Paragraph> {
     pub(super) native_para: Option<P>,
     pub(super) drop_cap: Option<PlacedDropCap<P>>,
     pub(super) lines: Vec<MeasuredLine<P>>,
     pub(super) total_size: Size,
     pub(super) line_h_px: f32,
     pub(super) font_sz_px: f32,
-    pub(super) resolved_font: Font,
+    pub(crate) resolved_font: Font,
+    pub(super) cached_digit_key: Option<(Font, u32, u32)>,
     pub(super) max_digit_w: f32,
-    pub(super) cached_max_w: f32,
-    pub(super) cached_inside_indent: f32,
-    pub(super) cached_content_hash: u64,
+    pub(super) cached_key: Option<TextStyleKey>,
+    pub(super) cached_hash: u64,
     pub(super) cached_rtl: bool,
+    pub(crate) shape_count: u64,
+    pub(crate) digit_measure_count: u64,
 }
 
-impl<P: Paragraph> Default for ExtendedState<P> {
+impl<P: Paragraph> Default for IssTextState<P> {
     fn default() -> Self {
         Self {
             native_para: None,
@@ -113,97 +312,113 @@ impl<P: Paragraph> Default for ExtendedState<P> {
             line_h_px: 20.8,
             font_sz_px: 16.0,
             resolved_font: Font::DEFAULT,
+            cached_digit_key: None,
             max_digit_w: 0.0,
-            cached_max_w: -1.0,
-            cached_inside_indent: -1.0,
-            cached_content_hash: 0,
+            cached_key: None,
+            cached_hash: 0,
             cached_rtl: false,
+            shape_count: 0,
+            digit_measure_count: 0,
         }
     }
 }
 
-pub(super) fn quick_hash(s: &str, cfg: &ExtendedConfig<'_>) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in s.as_bytes() {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x100000001b3);
+impl<P: Paragraph> IssTextState<P> {
+    #[inline]
+    pub(super) fn matches_key(&self, content: &str, props: TextStylePropsKey) -> bool {
+        self.cached_key
+            .as_ref()
+            .is_some_and(|k| k.props == props && k.content == content)
     }
-    if let Some(sz) = cfg.font_size {
-        h ^= u64::from(sz.to_bits());
-        h = h.wrapping_mul(0x100000001b3);
+
+    #[inline]
+    pub(super) fn store_key(&mut self, content: &str, props: TextStylePropsKey) {
+        if let Some(ref mut k) = self.cached_key {
+            k.content.clear();
+            k.content.push_str(content);
+            k.props = props;
+            self.cached_hash = k.hash_u64();
+        } else {
+            let key = TextStyleKey {
+                content: content.to_owned(),
+                props,
+            };
+            self.cached_hash = key.hash_u64();
+            self.cached_key = Some(key);
+        }
     }
-    if let Some(f) = cfg.font {
-        h ^= (f.weight as u64) ^ ((f.style as u64) << 8);
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h ^= u64::from(cfg.text_indent.to_bits());
-    h
 }
 
-pub(super) struct ExtendedText<'a, Theme, Renderer>
-where
-    Theme: text::Catalog,
-    Renderer: adv_text::Renderer<Font = Font>,
-{
-    pub(super) cfg: ExtendedConfig<'a>,
-    pub(super) class: Theme::Class<'a>,
-    pub(super) _marker: std::marker::PhantomData<Renderer>,
-}
-
-impl<'a, Theme, Renderer> ExtendedText<'a, Theme, Renderer>
-where
-    Theme: text::Catalog,
-    Renderer: adv_text::Renderer<Font = Font>,
-{
+impl<'a> TextConfig<'a> {
     #[inline]
     pub(super) fn can_use_native_paragraph(&self, inside_indent: f32) -> bool {
-        !self.cfg.decoration_line.has_any_line()
-            && self.cfg.letter_spacing.is_none()
-            && !self.cfg.tabular_nums
-            && self.cfg.text_align != TextAlign::Justify
-            && self.cfg.line_clamp.is_none()
-            && !self.cfg.truncate
-            && self.cfg.text_overflow.is_none()
-            && self.cfg.text_indent == 0.0
+        !self.force_extended
+            && !self.decoration_line.has_any_line()
+            && self.letter_spacing.is_none()
+            && !self.tabular_nums
+            && self.text_align != TextAlign::Justify
+            && self.line_clamp.is_none()
+            && !self.truncate
+            && self.text_overflow.is_none()
+            && self.text_indent == 0.0
             && inside_indent == 0.0
-            && !matches!(self.cfg.text_wrap, Some(TextWrap::Balance | TextWrap::Pretty))
-            && !matches!(self.cfg.hyphens, Some(Hyphens::Manual | Hyphens::Auto))
-            && matches!(self.cfg.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
-            && !self.cfg.clip_overflow
-            && self.cfg.bg_clip_gradient.is_none()
-            && self.cfg.first_pseudo.is_none()
-            && self.cfg.before_run.is_none()
-            && self.cfg.after_run.is_none()
-            && (!self.cfg.has_text_shadow_prop
-                || self.cfg.font_size.is_some_and(|s| s >= 15.5))
+            && !matches!(self.text_wrap, Some(TextWrap::Balance | TextWrap::Pretty))
+            && !matches!(self.hyphens, Some(Hyphens::Manual | Hyphens::Auto))
+            && matches!(self.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
+            && !self.clip_overflow
+            && self.bg_clip_gradient.is_none()
+            && self.first_pseudo.is_none()
+            && self.before_run.is_none()
+            && self.after_run.is_none()
+            && (!self.has_text_shadow_prop || self.font_size.is_some_and(|s| s >= 15.5))
     }
 
-    pub(super) fn layout_lines(
+    pub(super) fn layout_lines<Renderer>(
         &self,
-        state: &mut ExtendedState<Renderer::Paragraph>,
+        state: &mut IssTextState<Renderer::Paragraph>,
         renderer: &Renderer,
         limits: &layout::Limits,
         inside_indent: f32,
-    ) -> layout::Node {
+    ) -> layout::Node
+    where
+        Renderer: adv_text::Renderer<Font = Font>,
+    {
         let rtl = crate::selector_ctx::is_current_direction_rtl();
+        let resolved_font = self.font_override.resolve(renderer.default_font());
+
         if self.can_use_native_paragraph(inside_indent) {
-            let eff_w = self.cfg.fast_width;
-            let eff_h = self.cfg.height;
-            let iced_lh = match (self.cfg.line_height, self.cfg.font_size) {
+            let eff_w = self.fast_width;
+            let eff_h = self.height;
+            let iced_lh = match (self.line_height, self.font_size) {
                 (Some(LineHeight::Relative(r)), Some(sz)) => {
                     adv_text::LineHeight::Absolute(Pixels((sz * r).round()))
                 }
                 (Some(lh), _) => crate::to_iced_line_height(lh),
                 (None, _) => adv_text::LineHeight::default(),
             };
-            let h_align = resolve_horizontal_align_dir(Some(self.cfg.text_align), rtl);
-            let resolved_size = self.cfg.font_size.map(Pixels).unwrap_or_else(|| renderer.default_size());
-            let resolved_font = self.cfg.font.unwrap_or_else(|| renderer.default_font());
+            let h_align = resolve_horizontal_align_dir(Some(self.text_align), rtl);
+            let resolved_size = self
+                .font_size
+                .map(Pixels)
+                .unwrap_or_else(|| renderer.default_size());
 
             return layout::sized(limits, eff_w, eff_h, |inner_limits| {
                 let bounds = inner_limits.max();
+                let props = TextStylePropsKey::from_config(
+                    self,
+                    true,
+                    resolved_size.0,
+                    resolved_font,
+                    0.0,
+                    rtl,
+                    bounds.width,
+                    bounds.height,
+                );
+                if state.native_para.is_some() && state.matches_key(&self.content, props) {
+                    return state.total_size;
+                }
                 let para = Renderer::Paragraph::with_text(adv_text::Text {
-                    content: &self.cfg.content,
+                    content: &self.content,
                     bounds,
                     size: resolved_size,
                     line_height: iced_lh,
@@ -211,79 +426,95 @@ where
                     align_x: h_align.into(),
                     align_y: alignment::Vertical::Top,
                     shaping: adv_text::Shaping::Advanced,
-                    wrapping: self.cfg.fast_wrapping,
+                    wrapping: self.fast_wrapping,
                 });
                 let min_b = para.min_bounds();
                 state.native_para = Some(para);
                 state.drop_cap = None;
                 state.lines.clear();
                 state.total_size = min_b;
+                state.font_sz_px = resolved_size.0;
+                state.resolved_font = resolved_font;
                 state.cached_rtl = rtl;
+                state.store_key(&self.content, props);
+                state.shape_count = state.shape_count.saturating_add(1);
                 min_b
             });
         }
 
-        state.native_para = None;
-        let limits = limits.width(self.cfg.width).height(self.cfg.height);
+        let limits = limits.width(self.width).height(self.height);
         let max_w = limits.max().width;
-
-        let content_hash = quick_hash(&self.cfg.content, &self.cfg);
-        if (state.cached_max_w - max_w).abs() < 0.05
-            && (state.cached_inside_indent - inside_indent).abs() < 0.05
-            && state.cached_content_hash == content_hash
-            && state.cached_rtl == rtl
-        {
-            let resolved = limits.resolve(self.cfg.width, self.cfg.height, state.total_size);
-            return layout::Node::new(resolved);
-        }
-        state.drop_cap = None;
-
         let font_sz = self
-            .cfg
             .font_size
             .unwrap_or_else(|| renderer.default_size().0);
-        let resolved_font = self.cfg.font.unwrap_or_else(|| renderer.default_font());
-        let line_h_px = match self.cfg.line_height {
+        let props = TextStylePropsKey::from_config(
+            self,
+            false,
+            font_sz,
+            resolved_font,
+            inside_indent,
+            rtl,
+            max_w,
+            f32::INFINITY,
+        );
+        if state.native_para.is_none() && state.matches_key(&self.content, props) {
+            let resolved = limits.resolve(self.width, self.height, state.total_size);
+            return layout::Node::new(resolved);
+        }
+
+        state.native_para = None;
+        state.drop_cap = None;
+
+        let line_h_px = match self.line_height {
             Some(LineHeight::Absolute(px)) => px,
             Some(LineHeight::Relative(r)) => (font_sz * r).round(),
             None => (font_sz * 1.3).round(),
         };
         let iced_lh = adv_text::LineHeight::Absolute(Pixels(line_h_px));
         let tracking_px = self
-            .cfg
             .letter_spacing
             .map_or(0.0, |ls| ls.resolve_px(font_sz));
-        let max_digit_w = if self.cfg.tabular_nums {
-            compute_max_digit_width::<Renderer::Paragraph>(resolved_font, font_sz, iced_lh)
+        let max_digit_w = if self.tabular_nums {
+            let digit_key = (resolved_font, f32_bits(font_sz), f32_bits(line_h_px));
+            if state.cached_digit_key == Some(digit_key) {
+                state.max_digit_w
+            } else {
+                let w =
+                    compute_max_digit_width::<Renderer::Paragraph>(resolved_font, font_sz, iced_lh);
+                state.cached_digit_key = Some(digit_key);
+                state.max_digit_w = w;
+                state.digit_measure_count = state.digit_measure_count.saturating_add(1);
+                w
+            }
         } else {
             0.0
         };
 
-        let first_indent = self.cfg.text_indent + inside_indent;
+        let first_indent = self.text_indent + inside_indent;
         let wrap_cfg = WrapConfig {
-            allow_wrap: !self.cfg.truncate
-                && !matches!(self.cfg.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
-                && !matches!(self.cfg.text_wrap, Some(TextWrap::Nowrap)),
-            break_all: matches!(self.cfg.word_break, Some(WordBreak::All)),
+            allow_wrap: !self.truncate
+                && !matches!(self.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre)
+                && !matches!(self.text_wrap, Some(TextWrap::Nowrap)),
+            break_all: matches!(self.word_break, Some(WordBreak::All)),
             break_word: matches!(
-                self.cfg.overflow_wrap,
+                self.overflow_wrap,
                 Some(OverflowWrap::BreakWord | OverflowWrap::Anywhere)
             ),
-            hyphens_manual: matches!(self.cfg.hyphens, Some(Hyphens::Manual | Hyphens::Auto)),
+            hyphens_manual: matches!(self.hyphens, Some(Hyphens::Manual | Hyphens::Auto)),
             preserve_spaces: matches!(
-                self.cfg.white_space,
+                self.white_space,
                 WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
             ),
             font: resolved_font,
             size: font_sz,
             line_height: iced_lh,
             tracking_px,
-            tabular_nums: self.cfg.tabular_nums,
+            tabular_nums: self.tabular_nums,
             max_digit_w,
         };
 
         // Extract optional `::first-letter` drop-cap or inline enlarged first character.
-        let fl_cfg = self.cfg.first_pseudo.as_deref();
+        let fl_cfg = self.first_pseudo.as_deref();
         let first_line_style = fl_cfg.and_then(|c| c.first_line.as_ref());
         let first_letter_style = fl_cfg.and_then(|c| c.first_letter.as_ref());
 
@@ -291,7 +522,7 @@ where
         let mut drop_cap_lines = 0usize;
         let mut drop_cap_min_h = 0.0_f32;
         let mut inline_first_letter: Option<(PlacedSpan<Renderer::Paragraph>, f32)> = None;
-        let mut body_content: &str = &self.cfg.content;
+        let mut body_content: &str = &self.content;
 
         if let Some(flet) = first_letter_style {
             let mut chars = body_content.chars();
@@ -363,7 +594,7 @@ where
         }
 
         // Pre-measure optional inline `::before` and `::after` text runs.
-        let before_span_info = self.cfg.before_run.as_deref().map(|run| {
+        let before_span_info = self.before_run.as_deref().map(|run| {
             let rf = run.font.unwrap_or(resolved_font);
             let rsz = run.font_size.unwrap_or(font_sz);
             let rlh = adv_text::LineHeight::Absolute(Pixels((rsz * 1.25).round()));
@@ -383,7 +614,7 @@ where
                 total_adv,
             )
         });
-        let after_span_info = self.cfg.after_run.as_deref().map(|run| {
+        let after_span_info = self.after_run.as_deref().map(|run| {
             let rf = run.font.unwrap_or(resolved_font);
             let rsz = run.font_size.unwrap_or(font_sz);
             let rlh = adv_text::LineHeight::Absolute(Pixels((rsz * 1.25).round()));
@@ -496,7 +727,7 @@ where
                 }
             }
             // `text-wrap: balance`: binary-search narrower width preserving line count (2..=6 lines).
-            if matches!(self.cfg.text_wrap, Some(TextWrap::Balance))
+            if matches!(self.text_wrap, Some(TextWrap::Balance))
                 && wrap_cfg.allow_wrap
                 && max_w.is_finite()
                 && (2..=6).contains(&wrapped.len())
@@ -523,7 +754,7 @@ where
         }
 
         // Apply `line-clamp` (N lines + ellipsis if overflowed, matching Chromium `-webkit-line-clamp`).
-        if let Some(clamp_n) = self.cfg.line_clamp {
+        if let Some(clamp_n) = self.line_clamp {
             let n = clamp_n as usize;
             if raw_lines.len() > n && n > 0 {
                 raw_lines.truncate(n);
@@ -552,7 +783,7 @@ where
 
         // Apply `truncate` or `text-ellipsis` on single-line nowrap overflow.
         let want_ellipsis =
-            self.cfg.truncate || matches!(self.cfg.text_overflow, Some(TextOverflow::Ellipsis));
+            self.truncate || matches!(self.text_overflow, Some(TextOverflow::Ellipsis));
         if want_ellipsis && !wrap_cfg.allow_wrap && max_w.is_finite() {
             for (txt, w, ind, _) in &mut raw_lines {
                 let avail = (max_w - *ind).max(1.0);
@@ -576,12 +807,12 @@ where
         }
 
         let total_h = ((raw_lines.len().max(1) as f32) * line_h_px).max(drop_cap_min_h);
-        let final_w = if max_w.is_finite() && (self.cfg.clip_overflow || self.cfg.truncate) {
+        let final_w = if max_w.is_finite() && (self.clip_overflow || self.truncate) {
             max_line_w.min(max_w)
         } else {
             max_line_w
         };
-        let resolved = limits.resolve(self.cfg.width, self.cfg.height, Size::new(final_w, total_h));
+        let resolved = limits.resolve(self.width, self.height, Size::new(final_w, total_h));
 
         let mut measured: Vec<MeasuredLine<Renderer::Paragraph>> =
             Vec::with_capacity(raw_lines.len());
@@ -617,8 +848,8 @@ where
                 &line_txt,
                 is_last,
                 avail_w,
-                self.cfg.text_align,
-                self.cfg.bg_clip_gradient.is_some(),
+                self.text_align,
+                self.bg_clip_gradient.is_some(),
                 &line_cfg,
             );
             if let Some(col) = line_color {
@@ -674,15 +905,14 @@ where
         state.font_sz_px = font_sz;
         state.resolved_font = resolved_font;
         state.max_digit_w = max_digit_w;
-        state.cached_max_w = max_w;
-        state.cached_inside_indent = inside_indent;
-        state.cached_content_hash = content_hash;
         state.cached_rtl = rtl;
+        state.store_key(&self.content, props);
+        state.shape_count = state.shape_count.saturating_add(1);
         layout::Node::new(resolved)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_decorations(
+    pub(super) fn draw_decorations<Renderer: iced::advanced::Renderer>(
         &self,
         renderer: &mut Renderer,
         x: f32,
@@ -692,17 +922,17 @@ where
         line_h: f32,
         text_color: Color,
     ) {
-        if !self.cfg.decoration_line.has_any_line() || width <= 0.0 {
+        if !self.decoration_line.has_any_line() || width <= 0.0 {
             return;
         }
-        let color = match self.cfg.decoration_color {
+        let color = match self.decoration_color {
             Some(DecorationColor::Color(c)) => to_iced_color(c),
             _ => text_color,
         };
         if color.a <= 0.0 {
             return;
         }
-        let thickness = match self.cfg.decoration_thickness {
+        let thickness = match self.decoration_thickness {
             TextDecorationThickness::Px(px) => px,
             TextDecorationThickness::Auto | TextDecorationThickness::FromFont => {
                 (font_sz / 14.0).clamp(1.0, 2.0).round()
@@ -716,21 +946,21 @@ where
         let baseline_y = line_y + half_leading + font_sz * 0.835;
 
         let draw_stroke = |renderer: &mut Renderer, y: f32| {
-            draw_styled_line(renderer, x, y, width, thickness, self.cfg.decoration_style, color);
+            draw_styled_line(renderer, x, y, width, thickness, self.decoration_style, color);
         };
 
-        if self.cfg.decoration_line.contains(TextDecorationLine::UNDERLINE) {
-            let offset = match self.cfg.underline_offset {
+        if self.decoration_line.contains(TextDecorationLine::UNDERLINE) {
+            let offset = match self.underline_offset {
                 TextUnderlineOffset::Px(px) => px + 1.5,
                 TextUnderlineOffset::Auto => 2.0,
             };
             draw_stroke(renderer, (baseline_y + offset).round());
         }
-        if self.cfg.decoration_line.contains(TextDecorationLine::OVERLINE) {
+        if self.decoration_line.contains(TextDecorationLine::OVERLINE) {
             let oy = (line_y + half_leading - font_sz * 0.12 - (thickness - 1.0)).round();
             draw_stroke(renderer, oy);
         }
-        if self.cfg.decoration_line.contains(TextDecorationLine::LINE_THROUGH) {
+        if self.decoration_line.contains(TextDecorationLine::LINE_THROUGH) {
             let sy = (baseline_y - font_sz * 0.30).round();
             draw_stroke(renderer, sy);
         }

@@ -644,7 +644,7 @@ where
             );
         let eff =
             crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
-        InteractiveSnapshot::from_style(&eff.as_style_ref()).button_style(status)
+        InteractiveSnapshot::from_style_with_ctx(&eff.as_style_ref(), &ctx).button_style(status)
     });
     finish_styled_button(styled, style, state, true)
 }
@@ -1175,13 +1175,46 @@ where
         if let Some(op) = style.opacity() {
             self = self.opacity(op.clamp(0.0, 1.0));
         }
-        let tint = match style.svg_fill() {
-            Some(SvgPaint::Color(c)) => Some(to_iced_color(c)),
-            Some(SvgPaint::Current) => style.text_color().map(to_iced_color),
-            _ => style.text_color().map(to_iced_color),
-        };
-        if let Some(color) = tint {
-            self = self.style(move |_theme: &Theme, _status| iced_svg::Style { color: Some(color) });
+        if style.has_unresolved_dark() || style.has_selector_features() || style.has_theme_tokens() {
+            let owned = style.clone().into_owned();
+            let closure_state = state.clone();
+            self = self.style(move |_theme: &Theme, _status| {
+                let (ctx, desc_ops, direct_ops) =
+                    crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                        closure_state.flags(),
+                        closure_state.attrs(),
+                        NodeStateFlags::NONE,
+                        &[],
+                        false,
+                        closure_state.theme_scope_raw(),
+                    );
+                let eff = crate::selector_ctx::resolve_cascaded_style(
+                    &owned,
+                    &ctx,
+                    &desc_ops,
+                    &direct_ops,
+                );
+                let sref = eff.as_style_ref();
+                let tint = match sref.svg_fill() {
+                    Some(SvgPaint::Color(c)) => Some(to_iced_color(c)),
+                    Some(SvgPaint::Current | SvgPaint::Inherit) => {
+                        sref.resolved_text_color(None).map(to_iced_color)
+                    }
+                    Some(SvgPaint::None) => Some(iced::Color::TRANSPARENT),
+                    None => sref.resolved_text_color(None).map(to_iced_color),
+                };
+                iced_svg::Style { color: tint }
+            });
+        } else {
+            let tint = match style.svg_fill() {
+                Some(SvgPaint::Color(c)) => Some(to_iced_color(c)),
+                Some(SvgPaint::Current | SvgPaint::Inherit) => style.text_color().map(to_iced_color),
+                Some(SvgPaint::None) => Some(iced::Color::TRANSPARENT),
+                None => style.text_color().map(to_iced_color),
+            };
+            if let Some(color) = tint {
+                self = self.style(move |_theme: &Theme, _status| iced_svg::Style { color: Some(color) });
+            }
         }
         let (align_x, align_y) = resolve_box_alignment(&style, false);
         if control_needs_outer_wrapper(&style, &state)

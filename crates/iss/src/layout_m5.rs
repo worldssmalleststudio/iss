@@ -836,6 +836,7 @@ pub struct IssImage {
     opacity: f32,
     width: Length,
     height: Length,
+    border_radius: [f32; 4],
 }
 
 impl IssImage {
@@ -854,7 +855,25 @@ impl IssImage {
             opacity: opacity.clamp(0.0, 1.0),
             width,
             height,
+            border_radius: [0.0; 4],
         }
+    }
+
+    /// Attaches per-corner radii `[tl, tr, br, bl]` forwarded to Iced's native hardware
+    /// `Image::border_radius` clipping (`wgpu` and `tiny-skia`).
+    #[inline]
+    pub fn with_border_radius(mut self, border_radius: [f32; 4]) -> Self {
+        self.border_radius = border_radius;
+        self
+    }
+
+    /// Computes effective per-corner radii for `bounds` by combining this image's own `rounded-*`
+    /// radii with any enclosing `RoundedClipGuard` ancestor and clamping to `min(w, h) / 2`.
+    #[inline]
+    pub fn effective_border_radius(&self, bounds: Rectangle) -> [f32; 4] {
+        let combined = crate::decorators::clamp_radii_to_clip_stack(bounds, self.border_radius);
+        let max_r = (bounds.width.min(bounds.height) * 0.5).max(0.0);
+        combined.map(|r| r.clamp(0.0, max_r))
     }
 
     /// Computes exact CSS `object-fit` + `object-position` drawing rectangle inside `bounds`.
@@ -948,9 +967,11 @@ where
         if draw_rect.width <= 0.0 || draw_rect.height <= 0.0 {
             return;
         }
-        let img = iced_image::Image::new(self.handle.clone())
+        let eff_r = self.effective_border_radius(bounds);
+        let mut img = iced_image::Image::new(self.handle.clone())
             .opacity(self.opacity)
             .filter_method(iced_image::FilterMethod::Linear);
+        img.border_radius = crate::decorators::corners_to_radius(eff_r);
 
         if let Some(clip) = bounds.intersection(viewport) {
             renderer.with_layer(clip, |renderer| {

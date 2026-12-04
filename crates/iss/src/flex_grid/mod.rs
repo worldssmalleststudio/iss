@@ -61,6 +61,45 @@ where
     }
 }
 
+/// Flex-aware variant of [`read_child_meta`] that maps native Iced `Length::Fill` /
+/// `Length::FillPortion(p)` widgets (such as `input_tw(..., tw!("flex-1 ..."))`, which returns
+/// a native `TextInput` without an `IssBox` wrapper) to CSS `flex-grow: p; flex-basis: 0px`
+/// on the main axis so `gap_main` is reserved cleanly with 0.0px overflow.
+pub(super) fn read_flex_child_meta<Message, Theme, Renderer>(
+    child: &Element<'_, Message, Theme, Renderer>,
+    child_tree: &Tree,
+    is_row: bool,
+) -> FlexGridItemMeta
+where
+    Renderer: iced::advanced::Renderer,
+{
+    if let Some(meta) = read_iss_item_meta(child_tree) {
+        if meta.has_flex_grid {
+            return meta.flex_grid;
+        }
+        let hint = child.as_widget().size();
+        return FlexGridItemMeta {
+            has_explicit_width: !matches!(hint.width, Length::Shrink),
+            has_explicit_height: !matches!(hint.height, Length::Shrink),
+            ..Default::default()
+        };
+    }
+    let hint = child.as_widget().size();
+    let main_len = if is_row { hint.width } else { hint.height };
+    let (flex_grow, flex_basis) = match main_len {
+        Length::Fill => (Some(1.0), Some(IssLength::Px(0.0))),
+        Length::FillPortion(p) => (Some(f32::from(p)), Some(IssLength::Px(0.0))),
+        _ => (None, None),
+    };
+    FlexGridItemMeta {
+        flex_grow,
+        flex_basis,
+        has_explicit_width: !matches!(hint.width, Length::Shrink),
+        has_explicit_height: !matches!(hint.height, Length::Shrink),
+        ..Default::default()
+    }
+}
+
 pub(super) fn resolve_iss_length(len: Option<IssLength>, container_axis: f32) -> Option<f32> {
     match len? {
         IssLength::Px(px) => Some(px),
