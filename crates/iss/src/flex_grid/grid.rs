@@ -1075,16 +1075,18 @@ where
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        for ((child, child_tree), child_layout) in self
-            .children
-            .iter_mut()
-            .zip(&mut tree.children)
-            .zip(layout.children())
-        {
-            child
-                .as_widget_mut()
-                .operate(child_tree, child_layout, renderer, operation);
-        }
+        operation.traverse(&mut |operation| {
+            for ((child, child_tree), child_layout) in self
+                .children
+                .iter_mut()
+                .zip(&mut tree.children)
+                .zip(layout.children())
+            {
+                child
+                    .as_widget_mut()
+                    .operate(child_tree, child_layout, renderer, operation);
+            }
+        });
     }
 
     fn update(

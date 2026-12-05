@@ -1264,3 +1264,495 @@ fn wgpu_invariant_09_tw_merge_cn_explicit_resets_bare_rounded_and_subpixel_pos()
         leaves[0]
     );
 }
+
+// ============================================================================
+// Milestone G1 Dual-Backend (`wgpu` + `tiny-skia`) External Boundary Invariants
+// ============================================================================
+
+#[derive(Default)]
+struct WgpuMinimalHeadlessRenderer {
+    quads: Vec<(Rectangle, Option<Color>)>,
+}
+
+impl iced::advanced::Renderer for WgpuMinimalHeadlessRenderer {
+    fn fill_quad(&mut self, quad: renderer::Quad, background: impl Into<Background>) {
+        let color = match background.into() {
+            Background::Color(c) => Some(c),
+            Background::Gradient(_) => None,
+        };
+        self.quads.push((quad.bounds, color));
+    }
+    fn reset(&mut self, _new_bounds: Rectangle) {
+        self.quads.clear();
+    }
+    fn start_layer(&mut self, _bounds: Rectangle) {}
+    fn end_layer(&mut self) {}
+    fn start_transformation(&mut self, _transformation: Transformation) {}
+    fn end_transformation(&mut self) {}
+    fn allocate_image(
+        &mut self,
+        _handle: &adv_image::Handle,
+        callback: impl FnOnce(Result<adv_image::Allocation, adv_image::Error>) + Send + 'static,
+    ) {
+        callback(Err(adv_image::Error::Unsupported));
+    }
+}
+
+struct WgpuFocusableWidget {
+    id: iced::widget::Id,
+    explicit_report: bool,
+}
+
+#[derive(Default)]
+struct WgpuFocusableState {
+    focused: bool,
+}
+
+impl iced::advanced::widget::operation::Focusable for WgpuFocusableState {
+    fn is_focused(&self) -> bool {
+        self.focused
+    }
+    fn focus(&mut self) {
+        self.focused = true;
+    }
+    fn unfocus(&mut self) {
+        self.focused = false;
+    }
+}
+
+impl<M, T, R: iced::advanced::Renderer> Widget<M, T, R> for WgpuFocusableWidget {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        iced::advanced::widget::tree::Tag::of::<WgpuFocusableState>()
+    }
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        iced::advanced::widget::tree::State::new(WgpuFocusableState::default())
+    }
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(50.0), Length::Fixed(24.0))
+    }
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &R,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::Node::new(limits.resolve(Length::Fixed(50.0), Length::Fixed(24.0), Size::ZERO))
+    }
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &R,
+        operation: &mut dyn Operation,
+    ) {
+        let st = tree.state.downcast_mut::<WgpuFocusableState>();
+        if !self.explicit_report {
+            operation.focusable(Some(&self.id), layout.bounds(), st);
+        }
+    }
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &R,
+        _clipboard: &mut dyn Clipboard,
+        _shell: &mut Shell<'_, M>,
+        _viewport: &Rectangle,
+    ) {
+        let st = tree.state.downcast_mut::<WgpuFocusableState>();
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
+            st.focused = cursor.is_over(layout.bounds());
+            if self.explicit_report {
+                report_focused(st.focused);
+            }
+        }
+    }
+    fn draw(
+        &self,
+        _tree: &Tree,
+        _renderer: &mut R,
+        _theme: &T,
+        _style: &renderer::Style,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+    }
+}
+
+type ScopeSnap = (Option<bool>, IssDirection, f32, Option<IssColor>);
+
+struct WgpuScopeLeaf {
+    id: iced::widget::Id,
+    visits: Arc<AtomicUsize>,
+    snap: Arc<std::sync::Mutex<Option<ScopeSnap>>>,
+}
+
+impl WgpuScopeLeaf {
+    fn new(id: &'static str) -> Self {
+        Self {
+            id: iced::widget::Id::new(id),
+            visits: Arc::new(AtomicUsize::new(0)),
+            snap: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+    fn record(&self) {
+        let st = IssNodeState::new().with_data("open", "true");
+        let resolved = resolve_style_in_scope(
+            tw!("bg-white dark:bg-(--color-accent) data-[open=true]:border-sky-400"),
+            &st,
+        );
+        *self.snap.lock().unwrap() = Some((
+            current_theme_scope(),
+            current_direction(),
+            current_render_scale(),
+            resolved.as_style_ref().bg(),
+        ));
+    }
+}
+
+impl<M, T, R: iced::advanced::Renderer> Widget<M, T, R> for WgpuScopeLeaf {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(30.0), Length::Fixed(20.0))
+    }
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &R,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.record();
+        layout::Node::new(limits.resolve(Length::Fixed(30.0), Length::Fixed(20.0), Size::ZERO))
+    }
+    fn operate(
+        &mut self,
+        _tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &R,
+        operation: &mut dyn Operation,
+    ) {
+        self.visits.fetch_add(1, Ordering::SeqCst);
+        self.record();
+        operation.container(Some(&self.id), layout.bounds());
+    }
+    fn draw(
+        &self,
+        _tree: &Tree,
+        _renderer: &mut R,
+        _theme: &T,
+        _style: &renderer::Style,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        self.record();
+    }
+}
+
+struct WgpuEarlyStopOp {
+    stop_id: iced::widget::Id,
+    stopped: bool,
+    anon_containers: usize,
+}
+
+impl Operation for WgpuEarlyStopOp {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        if !self.stopped {
+            operate(self);
+        }
+    }
+    fn container(&mut self, id: Option<&iced::widget::Id>, _bounds: Rectangle) {
+        if let Some(id) = id {
+            if id == &self.stop_id {
+                self.stopped = true;
+            }
+        } else {
+            self.anon_containers += 1;
+        }
+    }
+}
+
+/// WGPU Invariant 10 (Gaps 1, 2, 6, 7, 9): Pure-`wgpu` verification of `operation.container` +
+/// `operation.traverse` early-stopping across `IssBox` + all 4 scope widgets + `ScopedOverlay`,
+/// ambient getters (`current_theme_scope`, `current_direction`, `current_render_scale`),
+/// `resolve_style_in_scope`, and `CapturedOverlayScope`.
+#[test]
+fn wgpu_invariant_10_operation_traverse_ambient_scopes_and_captured_overlay() {
+    let tok = Arc::new(theme! { color "accent" => palette::VIOLET_500 });
+    let leaf1 = WgpuScopeLeaf::new("wgpu-leaf-1");
+    let v1 = Arc::clone(&leaf1.visits);
+    let s1 = Arc::clone(&leaf1.snap);
+    let leaf2 = WgpuScopeLeaf::new("wgpu-leaf-2");
+    let v2 = Arc::clone(&leaf2.visits);
+
+    let mut root: WgpuElem = dark_scope(dir_rtl(theme_provider(
+        Arc::clone(&tok),
+        scale_scope(
+            2.0,
+            box_tw(
+                row_tw(
+                    vec![
+                        box_tw(Element::new(leaf1), tw!("w-[30px] h-[20px] ring-1")),
+                        box_tw(Element::new(leaf2), tw!("w-[30px] h-[20px] dark:bg-zinc-900")),
+                    ],
+                    tw!("gap-2"),
+                ),
+                tw!("dark:bg-zinc-950 p-2"),
+            ),
+        ),
+    )));
+
+    let rec = MockWgpuRenderer::default();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, &rec, &layout::Limits::new(Size::ZERO, Size::new(160.0, 60.0)));
+
+    assert_eq!(
+        *s1.lock().unwrap(),
+        Some((Some(true), IssDirection::Rtl, 2.0, Some(palette::VIOLET_500)))
+    );
+
+    let mut op = WgpuEarlyStopOp {
+        stop_id: iced::widget::Id::new("wgpu-leaf-1"),
+        stopped: false,
+        anon_containers: 0,
+    };
+    root.as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &rec, &mut op);
+    assert!(op.stopped);
+    assert!(op.anon_containers >= 2);
+    assert_eq!(v1.load(Ordering::SeqCst), 1);
+    assert_eq!(v2.load(Ordering::SeqCst), 0);
+
+    // CapturedOverlayScope across hoisted overlay boundary on pure wgpu
+    let captured = with_theme_scope(true, || {
+        with_direction(IssDirection::Rtl, || {
+            with_iss_theme(Arc::clone(&tok), || {
+                with_render_scale(3.0, CapturedOverlayScope::capture)
+            })
+        })
+    });
+    assert_eq!(current_theme_scope(), None);
+    assert!(!is_current_direction_rtl());
+    assert!((current_render_scale() - 1.0).abs() < 1e-4);
+
+    let ov_leaf = WgpuScopeLeaf::new("wgpu-ov-leaf");
+    let ov_snap = Arc::clone(&ov_leaf.snap);
+    let mut ov_elem: WgpuElem = Element::new(ov_leaf);
+    let mut ov_tree = Tree::new(&ov_elem);
+    let raw = overlay::Element::new(Box::new(MockSimpleOverlay {
+        content: &mut ov_elem,
+        tree: &mut ov_tree,
+        origin: Point::ORIGIN,
+    }));
+    let mut wrapped = captured.wrap_overlay(raw);
+    let _ = wrapped.as_overlay_mut().layout(&rec, Size::new(80.0, 30.0));
+    assert_eq!(
+        *ov_snap.lock().unwrap(),
+        Some((Some(true), IssDirection::Rtl, 3.0, Some(palette::VIOLET_500)))
+    );
+}
+
+/// WGPU Invariant 11 (Gaps 3, 4, 5, 10, 11, 12, 13): Named `group-data` / `peer-data` >= 24 B,
+/// `aria-invalid:*`, `IssNodeState::from_parts` + `&mut self` pushers, generic `live_focused`,
+/// `scroll_box_tw_with`, `button_tw_state` / `input_tw_state`, and headless `surface_tw` on
+/// pure `wgpu` (`--no-default-features --features wgpu`).
+#[test]
+fn wgpu_invariant_11_selectors_focus_scroll_controls_and_headless_surface() {
+    // Gaps 3, 5, 12 via `tw!` + `IssNodeState::from_parts` + `&mut self` pushers
+    let mut st = IssNodeState::from_parts(
+        NodeStateFlags::NONE,
+        [NodeAttr::data("orientation", "horizontal")],
+    );
+    st.push_data("state", "indeterminate")
+        .push_aria("invalid", "true");
+    let res = with_group_state(&IssGroupState::new().with_named_group("tabs", st.clone()), || {
+        resolve_style_in_scope(
+            tw!(
+                "group-data-[orientation=horizontal]/tabs:flex-row \
+                 aria-invalid:border-rose-500 \
+                 data-[state=indeterminate]:bg-zinc-800"
+            ),
+            &st,
+        )
+    });
+    assert_eq!(res.as_style_ref().flex_direction(), Some(FlexDirection::Row));
+    assert_eq!(res.as_style_ref().border_color(), Some(palette::ROSE_500));
+    assert_eq!(res.as_style_ref().bg(), Some(palette::ZINC_800));
+
+    // Gap 4: generic focusable widget inside `box_tw` on pure wgpu
+    let fid = iced::widget::Id::new("wgpu-custom-focus");
+    let mut fbox: WgpuElem = box_tw(
+        box_tw(
+            Element::new(WgpuFocusableWidget {
+                id: fid.clone(),
+                explicit_report: false,
+            }),
+            tw!("bg-zinc-900 focus:bg-sky-500"),
+        ),
+        tw!("p-2 bg-zinc-800 focus-within:bg-emerald-500"),
+    );
+    let mut rec = MockWgpuRenderer::default();
+    let mut ftree = Tree::new(&fbox);
+    let fnode = fbox
+        .as_widget_mut()
+        .layout(&mut ftree, &rec, &layout::Limits::new(Size::ZERO, Size::new(100.0, 50.0)));
+    fbox.as_widget_mut().operate(
+        &mut ftree,
+        Layout::new(&fnode),
+        &rec,
+        &mut iced::advanced::widget::operation::focusable::focus::<()>(fid),
+    );
+    fbox.as_widget().draw(
+        &ftree,
+        &mut rec,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&fnode),
+        mouse::Cursor::Unavailable,
+        &Rectangle::with_size(Size::new(100.0, 50.0)),
+    );
+    let sky = to_iced_color(palette::SKY_500);
+    let em = to_iced_color(palette::EMERALD_500);
+    assert!(
+        rec.quads.iter().any(|q| q.bg == Some(sky)),
+        "focus:bg-sky-500 must paint sky-500 on custom focusable widget"
+    );
+    assert!(
+        rec.quads.iter().any(|q| q.bg == Some(em)),
+        "focus-within:bg-emerald-500 must paint emerald-500 on ancestor"
+    );
+
+    // Gap 10: `scroll_box_tw_with` + `scroll_to` + `on_scroll` on pure wgpu
+    let sid = iced::widget::Id::new("wgpu-scroll");
+    let mut scroller: Element<'_, f32, Theme, MockWgpuRenderer> = scroll_box_tw_with(
+        Space::new().width(80).height(300),
+        tw!("w-[100px] h-[50px] overflow-y-auto"),
+        Some(sid.clone()),
+        Some(|v: iced::widget::scrollable::Viewport| v.absolute_offset().y),
+    );
+    let mut stree = Tree::new(&scroller);
+    let snode = scroller
+        .as_widget_mut()
+        .layout(&mut stree, &rec, &layout::Limits::new(Size::ZERO, Size::new(100.0, 50.0)));
+    scroller.as_widget_mut().operate(
+        &mut stree,
+        Layout::new(&snode),
+        &rec,
+        &mut iced::advanced::widget::operation::scrollable::scroll_to::<()>(
+            sid,
+            iced::widget::scrollable::AbsoluteOffset {
+                x: Some(0.0),
+                y: Some(90.0),
+            },
+        ),
+    );
+    let mut clip = DummyClipboard;
+    let mut msgs = Vec::new();
+    let mut shell = Shell::new(&mut msgs);
+    scroller.as_widget_mut().update(
+        &mut stree,
+        &Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -20.0 },
+        }),
+        Layout::new(&snode),
+        mouse::Cursor::Available(Point::new(20.0, 20.0)),
+        &rec,
+        &mut clip,
+        &mut shell,
+        &Rectangle::with_size(Size::new(100.0, 50.0)),
+    );
+    assert!(msgs.iter().any(|&y| y > 90.0));
+
+    // Gap 11: `button_tw_state` and `input_tw_state` on pure wgpu
+    let mut btn: WgpuElem = button_tw_state(
+        Space::new().width(30).height(20),
+        tw!("bg-zinc-800 data-[loading]:bg-amber-400"),
+        IssNodeState::new().with_data_flag("loading"),
+    )
+    .on_press(())
+    .into();
+    let mut b_rec = MockWgpuRenderer::default();
+    let mut btree = Tree::new(&btn);
+    let bnode = btn
+        .as_widget_mut()
+        .layout(&mut btree, &b_rec, &layout::Limits::new(Size::ZERO, Size::new(60.0, 30.0)));
+    btn.as_widget().draw(
+        &btree,
+        &mut b_rec,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&bnode),
+        mouse::Cursor::Unavailable,
+        &Rectangle::with_size(Size::new(60.0, 30.0)),
+    );
+    let amber = to_iced_color(palette::AMBER_400);
+    assert!(b_rec.quads.iter().any(|q| q.bg == Some(amber)));
+
+    let mut inp: WgpuElem = input_tw_state(
+        "Name",
+        "",
+        tw!("w-[100px] border border-zinc-700 aria-invalid:border-rose-500"),
+        IssNodeState::new().aria_invalid(),
+    )
+    .into();
+    let mut i_rec = MockWgpuRenderer::default();
+    let mut itree = Tree::new(&inp);
+    let inode = inp
+        .as_widget_mut()
+        .layout(&mut itree, &i_rec, &layout::Limits::new(Size::ZERO, Size::new(100.0, 36.0)));
+    inp.as_widget().draw(
+        &itree,
+        &mut i_rec,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&inode),
+        mouse::Cursor::Unavailable,
+        &Rectangle::with_size(Size::new(100.0, 36.0)),
+    );
+    let rose = to_iced_color(palette::ROSE_500);
+    assert!(i_rec.quads.iter().any(|q| q.border_color == rose));
+
+    // Gap 13: Renderer-agnostic `flex_row_tw` / `surface_tw` with `Theme = ()` and `iced_core::Renderer`
+    let mut headless: Element<'_, (), (), WgpuMinimalHeadlessRenderer> = dark_scope(flex_row_tw(
+        vec![
+            surface_tw(Space::new().width(20).height(20), tw!("flex-1 h-[20px] dark:bg-sky-500")),
+            surface_tw(Space::new().width(20).height(20), tw!("w-[20px] h-[20px] bg-emerald-500")),
+        ],
+        tw!("w-[100px] p-2 gap-2"),
+    ));
+    let mut h_rec = WgpuMinimalHeadlessRenderer::default();
+    let mut htree = Tree::new(&headless);
+    let hnode = headless
+        .as_widget_mut()
+        .layout(&mut htree, &h_rec, &layout::Limits::new(Size::ZERO, Size::new(100.0, 40.0)));
+    headless.as_widget().draw(
+        &htree,
+        &mut h_rec,
+        &(),
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&hnode),
+        mouse::Cursor::Unavailable,
+        &Rectangle::with_size(Size::new(100.0, 40.0)),
+    );
+    // 100 - 16(p-2) - 8(gap-2) - 20 = 56px
+    assert!(
+        h_rec
+            .quads
+            .iter()
+            .any(|(b, c)| *c == Some(sky) && (b.width - 56.0).abs() < 0.5),
+        "headless flex_row_tw + surface_tw must lay out flex-1 at 56px with dark:bg-sky-500, got {:?}",
+        h_rec.quads
+    );
+}

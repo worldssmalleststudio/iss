@@ -2723,3 +2723,725 @@ fn invariant_19_wgpu_opacity_propagation_and_live_css_transitions() {
         "settled transition at >=150ms must reach exact target bg-black",
     );
 }
+
+// ============================================================================
+// Milestone G1: External Boundary Orthogonality Invariants (Gaps 1-7 & 9-13)
+// ============================================================================
+
+/// Minimal renderer implementing ONLY `iced::advanced::Renderer` (no `text::Renderer`,
+/// no `image::Renderer`, no `Theme: Catalog`) to prove Gap 13 shared `view()` portability.
+#[derive(Default)]
+struct MinimalHeadlessRenderer {
+    quads: Vec<(Rectangle, Option<Color>)>,
+}
+
+impl iced::advanced::Renderer for MinimalHeadlessRenderer {
+    fn fill_quad(&mut self, quad: renderer::Quad, background: impl Into<iced::Background>) {
+        let color = match background.into() {
+            iced::Background::Color(c) => Some(c),
+            iced::Background::Gradient(_) => None,
+        };
+        self.quads.push((quad.bounds, color));
+    }
+
+    fn reset(&mut self, _new_bounds: Rectangle) {
+        self.quads.clear();
+    }
+
+    fn start_layer(&mut self, _bounds: Rectangle) {}
+    fn end_layer(&mut self) {}
+    fn start_transformation(&mut self, _transformation: iced::Transformation) {}
+    fn end_transformation(&mut self) {}
+    fn allocate_image(
+        &mut self,
+        _handle: &iced::advanced::image::Handle,
+        callback: impl FnOnce(Result<iced::advanced::image::Allocation, iced::advanced::image::Error>)
+            + Send
+            + 'static,
+    ) {
+        callback(Err(iced::advanced::image::Error::Unsupported));
+    }
+}
+
+/// Custom focusable widget exercising BOTH standard Iced `Operation::focusable` AND optional
+/// explicit `iss::report_focus_visible` reporting.
+struct CustomFocusableWidget {
+    id: iced::widget::Id,
+    use_explicit_report: bool,
+    pointer_only_focus: bool,
+}
+
+#[derive(Default)]
+struct CustomFocusableState {
+    focused: bool,
+}
+
+impl iced::advanced::widget::operation::Focusable for CustomFocusableState {
+    fn is_focused(&self) -> bool {
+        self.focused
+    }
+    fn focus(&mut self) {
+        self.focused = true;
+    }
+    fn unfocus(&mut self) {
+        self.focused = false;
+    }
+}
+
+impl<M, T, R: iced::advanced::Renderer> Widget<M, T, R> for CustomFocusableWidget {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        iced::advanced::widget::tree::Tag::of::<CustomFocusableState>()
+    }
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        iced::advanced::widget::tree::State::new(CustomFocusableState::default())
+    }
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(60.0), Length::Fixed(30.0))
+    }
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &R,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::Node::new(limits.resolve(Length::Fixed(60.0), Length::Fixed(30.0), Size::ZERO))
+    }
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &R,
+        operation: &mut dyn Operation,
+    ) {
+        let st = tree.state.downcast_mut::<CustomFocusableState>();
+        if !self.use_explicit_report {
+            operation.focusable(Some(&self.id), layout.bounds(), st);
+        }
+    }
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &R,
+        _clipboard: &mut dyn Clipboard,
+        _shell: &mut Shell<'_, M>,
+        _viewport: &Rectangle,
+    ) {
+        let st = tree.state.downcast_mut::<CustomFocusableState>();
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
+            st.focused = cursor.is_over(layout.bounds());
+            if self.use_explicit_report {
+                if self.pointer_only_focus {
+                    report_focus_visible(st.focused, false);
+                } else {
+                    report_focused(st.focused);
+                }
+            }
+        }
+    }
+    fn draw(
+        &self,
+        _tree: &Tree,
+        _renderer: &mut R,
+        _theme: &T,
+        _style: &renderer::Style,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+    }
+}
+
+/// Probe widget that records ambient ISS scopes when visited by `operate` / `layout` / `draw`.
+struct ScopeProbeLeaf {
+    id: iced::widget::Id,
+    visited: Arc<std::sync::atomic::AtomicUsize>,
+    observed_dark: Arc<std::sync::Mutex<Option<Option<bool>>>>,
+    observed_dir: Arc<std::sync::Mutex<Option<IssDirection>>>,
+    observed_scale: Arc<std::sync::Mutex<Option<f32>>>,
+    observed_resolved_bg: Arc<std::sync::Mutex<Option<Option<IssColor>>>>,
+    observed_pad_right: Arc<std::sync::Mutex<Option<f32>>>,
+}
+
+impl ScopeProbeLeaf {
+    fn new(id: &'static str) -> Self {
+        Self {
+            id: iced::widget::Id::new(id),
+            visited: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            observed_dark: Arc::new(std::sync::Mutex::new(None)),
+            observed_dir: Arc::new(std::sync::Mutex::new(None)),
+            observed_scale: Arc::new(std::sync::Mutex::new(None)),
+            observed_resolved_bg: Arc::new(std::sync::Mutex::new(None)),
+            observed_pad_right: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    fn record_scopes(&self) {
+        *self.observed_dark.lock().unwrap() = Some(current_theme_scope());
+        *self.observed_dir.lock().unwrap() = Some(current_direction());
+        *self.observed_scale.lock().unwrap() = Some(current_render_scale());
+        let state = IssNodeState::new().with_data("highlighted", "true");
+        let resolved = resolve_style_in_scope(
+            tw!("bg-white dark:bg-(--color-surface) ps-4 data-[highlighted=true]:border-sky-500"),
+            &state,
+        );
+        *self.observed_resolved_bg.lock().unwrap() = Some(resolved.as_style_ref().bg());
+        *self.observed_pad_right.lock().unwrap() = Some(resolved.as_style_ref().resolved_padding()[1]);
+    }
+}
+
+impl<M, T, R: iced::advanced::Renderer> Widget<M, T, R> for ScopeProbeLeaf {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(40.0), Length::Fixed(20.0))
+    }
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &R,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.record_scopes();
+        layout::Node::new(limits.resolve(Length::Fixed(40.0), Length::Fixed(20.0), Size::ZERO))
+    }
+    fn operate(
+        &mut self,
+        _tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &R,
+        operation: &mut dyn Operation,
+    ) {
+        self.visited.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.record_scopes();
+        operation.container(Some(&self.id), layout.bounds());
+    }
+    fn draw(
+        &self,
+        _tree: &Tree,
+        _renderer: &mut R,
+        _theme: &T,
+        _style: &renderer::Style,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        self.record_scopes();
+    }
+}
+
+/// Early-stopping Operation that halts traversal as soon as `max_containers` are visited or
+/// after seeing `stop_id`.
+struct EarlyStopOp {
+    stop_id: iced::widget::Id,
+    stopped: bool,
+    anonymous_containers: usize,
+}
+
+impl Operation for EarlyStopOp {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        if !self.stopped {
+            operate(self);
+        }
+    }
+    fn container(&mut self, id: Option<&iced::widget::Id>, _bounds: Rectangle) {
+        if let Some(id) = id {
+            if id == &self.stop_id {
+                self.stopped = true;
+            }
+        } else {
+            self.anonymous_containers += 1;
+        }
+    }
+}
+
+/// G1 Invariant 1 (Gaps 1, 2, 6, 7, 9): `operation.container` + `operation.traverse` early-stop
+/// across `IssBox` + all 4 scope widgets + `ScopedOverlay`, public ambient scope getters,
+/// `resolve_style_in_scope`, and `CapturedOverlayScope` across hoisted overlay roots.
+#[test]
+fn g1_invariant_01_operation_traverse_ambient_getters_and_captured_overlay_scope() {
+    use std::sync::atomic::Ordering;
+
+    let brand_theme = Arc::new(theme! {
+        color "surface" => palette::INDIGO_700,
+    });
+
+    let leaf_a = ScopeProbeLeaf::new("leaf-a");
+    let a_visited = Arc::clone(&leaf_a.visited);
+    let a_dark = Arc::clone(&leaf_a.observed_dark);
+    let a_dir = Arc::clone(&leaf_a.observed_dir);
+    let a_scale = Arc::clone(&leaf_a.observed_scale);
+    let a_bg = Arc::clone(&leaf_a.observed_resolved_bg);
+    let a_pr = Arc::clone(&leaf_a.observed_pad_right);
+
+    let leaf_b = ScopeProbeLeaf::new("leaf-b");
+    let b_visited = Arc::clone(&leaf_b.visited);
+
+    // Nest all 4 transparent scope widgets + dynamic IssBox + row_tw + static IssBox
+    let mut tree_elem: TestElem<'_> = dark_scope(dir_rtl(theme_provider(
+        Arc::clone(&brand_theme),
+        scale_scope(
+            2.0,
+            box_tw(
+                row_tw(
+                    vec![
+                        box_tw(Element::new(leaf_a), tw!("w-[40px] h-[20px] ring-1")),
+                        box_tw(Element::new(leaf_b), tw!("w-[40px] h-[20px] dark:bg-zinc-900")),
+                    ],
+                    tw!("gap-2"),
+                ),
+                tw!("dark:bg-zinc-950 p-2"),
+            ),
+        ),
+    )));
+
+    let renderer = new_renderer();
+    let mut tree = Tree::new(&tree_elem);
+    let node = tree_elem.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(200.0, 80.0)),
+    );
+
+    // Verify Gaps 2, 6, 9 during layout: ambient scopes active inside leaf_a
+    assert_eq!(*a_dark.lock().unwrap(), Some(Some(true)));
+    assert_eq!(*a_dir.lock().unwrap(), Some(IssDirection::Rtl));
+    assert_eq!(*a_scale.lock().unwrap(), Some(2.0));
+    assert_eq!(*a_bg.lock().unwrap(), Some(Some(palette::INDIGO_700)));
+    assert_eq!(*a_pr.lock().unwrap(), Some(16.0)); // RTL ps-4 flips to pad_right
+
+    // Verify outside scopes, ambient getters return default root values
+    assert_eq!(current_theme_scope(), None);
+    assert_eq!(current_direction(), IssDirection::Ltr);
+    assert!(!is_current_direction_rtl());
+    assert!((current_render_scale() - 1.0).abs() < 1e-4);
+
+    // Verify Gaps 1 & 7: early-stopping operation stops at `leaf-a`, never visits `leaf-b`,
+    // AND invokes `operation.container(None, ...)` on `IssBox`!
+    let mut op = EarlyStopOp {
+        stop_id: iced::widget::Id::new("leaf-a"),
+        stopped: false,
+        anonymous_containers: 0,
+    };
+    tree_elem
+        .as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut op);
+    assert!(op.stopped, "EarlyStopOp must stop after leaf-a");
+    assert!(
+        op.anonymous_containers >= 2,
+        "IssBox::operate must call operation.container(None, surface_bounds)"
+    );
+    assert_eq!(a_visited.load(Ordering::SeqCst), 1, "leaf-a must be visited once");
+    assert_eq!(
+        b_visited.load(Ordering::SeqCst),
+        0,
+        "leaf-b must be skipped after early-stop across IssBox/IssFlex/scope boundaries"
+    );
+
+    // Verify Gap 9: CapturedOverlayScope captures at trigger site and re-enters at hoisted root
+    let captured = with_theme_scope(true, || {
+        with_direction(IssDirection::Rtl, || {
+            with_iss_theme(Arc::clone(&brand_theme), || {
+                with_render_scale(2.5, CapturedOverlayScope::capture)
+            })
+        })
+    });
+    assert_eq!(captured.theme_scope(), Some(true));
+    assert_eq!(captured.direction(), IssDirection::Rtl);
+    assert!((captured.render_scale() - 2.5).abs() < 1e-4);
+    assert!(captured.has_theme_tokens());
+
+    // Outside all scopes, wrap an overlay with `captured.wrap_overlay`
+    let ov_leaf = ScopeProbeLeaf::new("ov-leaf");
+    let ov_visited = Arc::clone(&ov_leaf.visited);
+    let ov_dark = Arc::clone(&ov_leaf.observed_dark);
+    let ov_dir = Arc::clone(&ov_leaf.observed_dir);
+    let ov_scale = Arc::clone(&ov_leaf.observed_scale);
+    let ov_bg = Arc::clone(&ov_leaf.observed_resolved_bg);
+    let ov_pr = Arc::clone(&ov_leaf.observed_pad_right);
+
+    let mut ov_content: TestElem<'_> = Element::new(ov_leaf);
+    let mut ov_tree = Tree::new(&ov_content);
+    let raw_ov = overlay::Element::new(Box::new(TestOverlayAdapter {
+        content: &mut ov_content,
+        state: &mut ov_tree,
+        translation: Vector::ZERO,
+    }));
+    let mut wrapped_ov = captured.wrap_overlay(raw_ov);
+    let ov_node = wrapped_ov
+        .as_overlay_mut()
+        .layout(&renderer, Size::new(100.0, 40.0));
+    assert_eq!(*ov_dark.lock().unwrap(), Some(Some(true)));
+    assert_eq!(*ov_dir.lock().unwrap(), Some(IssDirection::Rtl));
+    assert_eq!(*ov_scale.lock().unwrap(), Some(2.5));
+    assert_eq!(*ov_bg.lock().unwrap(), Some(Some(palette::INDIGO_700)));
+    assert_eq!(*ov_pr.lock().unwrap(), Some(16.0));
+
+    // Verify ScopedOverlay::operate honors `operation.traverse` early-stop!
+    let mut pre_stopped = EarlyStopOp {
+        stop_id: iced::widget::Id::new("unused"),
+        stopped: true,
+        anonymous_containers: 0,
+    };
+    wrapped_ov
+        .as_overlay_mut()
+        .operate(Layout::new(&ov_node), &renderer, &mut pre_stopped);
+    assert_eq!(
+        ov_visited.load(Ordering::SeqCst),
+        0,
+        "ScopedOverlay::operate must respect operation.traverse early-stop"
+    );
+}
+
+/// G1 Invariant 2 (Gaps 3, 4, 5, 12): Named `group-data-[orientation=horizontal]/tabs:*` (22 B),
+/// `peer-data-[state=indeterminate]/row:*` (19 B), `aria-invalid:*`, O(1) `IssNodeState::from_parts`
+/// + `&mut self` pushers, AND generic `live_focused` (`Operation::focusable` + `report_focused`).
+#[test]
+fn g1_invariant_02_named_attrs_aria_invalid_node_state_and_generic_focus() {
+    // Gap 5: O(1) `from_parts` + `&mut self` pushers inside FnMut closure
+    let mut state = IssNodeState::from_parts(
+        NodeStateFlags::OPEN,
+        [
+            NodeAttr::data("orientation", "vertical"),
+            NodeAttr::data("orientation", "horizontal"), // last-write-wins dedup
+            NodeAttr::aria("expanded", "true"),
+        ],
+    );
+    let mutate = |st: &mut IssNodeState| {
+        st.push_data("state", "indeterminate")
+            .push_data_flag("loading")
+            .push_aria("invalid", "true")
+            .push_attr(NodeAttr::data("extra", "ok"));
+    };
+    mutate(&mut state);
+    assert_eq!(state.attrs().len(), 6);
+
+    // Gap 3 & Gap 12 via compile-time `tw!` macro + live pixel verification
+    let mut tabs_row: TestElem<'_> = box_tw_state(
+        row_tw(
+            vec![
+                box_tw_state(
+                    Space::new().width(20).height(20),
+                    tw!("peer/row w-[20px] h-[20px] bg-zinc-700"),
+                    IssNodeState::new().with_data("state", "indeterminate"),
+                ),
+                box_tw_state(
+                    Space::new().width(20).height(20),
+                    tw!(
+                        "w-[20px] h-[20px] bg-zinc-900 \
+                         group-data-[orientation=horizontal]/tabs:bg-sky-500 \
+                         peer-data-[state=indeterminate]/row:border-2 \
+                         aria-invalid:border-rose-500"
+                    ),
+                    IssNodeState::new().aria_invalid(),
+                ),
+            ],
+            tw!("gap-2"),
+        ),
+        tw!("group/tabs p-2 bg-black"),
+        state,
+    );
+
+    let renderer = new_renderer();
+    let mut tree = Tree::new(&tabs_row);
+    let node = tabs_row.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(100.0, 40.0)),
+    );
+    let rgba = render_to_rgba(&mut tabs_row, &mut tree, &node, 100, 40, mouse::Cursor::Unavailable);
+    // Second child starts at x = 8 (p-2) + 20 + 8 (gap-2) = 36, y = 8..28.
+    // Border at (36, 18) = rose-500 (244, 63, 94); interior at (46, 18) = sky-500 (14, 165, 233).
+    assert_rgb_near(
+        pixel_rgb(&rgba, 100, 46, 18),
+        (14, 165, 233),
+        3,
+        "group-data-[orientation=horizontal]/tabs:bg-sky-500 must render sky-500",
+    );
+    assert_rgb_near(
+        pixel_rgb(&rgba, 100, 36, 18),
+        (244, 63, 94),
+        4,
+        "peer-data-[state=indeterminate]/row:border-2 + aria-invalid:border-rose-500 must render rose-500",
+    );
+
+    // Gap 4a: Standard `Operation::focusable` custom widget inside `focus:` / `focus-visible:` / `focus-within:`
+    let focus_id = iced::widget::Id::new("custom-focusable-a");
+    let mut focus_tree_elem: TestElem<'_> = box_tw(
+        box_tw(
+            Element::new(CustomFocusableWidget {
+                id: focus_id.clone(),
+                use_explicit_report: false,
+                pointer_only_focus: false,
+            }),
+            tw!("bg-zinc-900 focus:bg-sky-500 focus-visible:border-2 focus-visible:border-amber-400"),
+        ),
+        tw!("p-2 bg-zinc-800 focus-within:bg-emerald-500"),
+    );
+    let mut ftree = Tree::new(&focus_tree_elem);
+    let fnode = focus_tree_elem.as_widget_mut().layout(
+        &mut ftree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(100.0, 60.0)),
+    );
+    // Initially unfocused -> inner zinc-900, outer zinc-800
+    let before = render_to_rgba(&mut focus_tree_elem, &mut ftree, &fnode, 100, 60, mouse::Cursor::Unavailable);
+    assert_rgb_near(pixel_rgb(&before, 100, 30, 20), (24, 24, 27), 3, "unfocused inner must be zinc-900");
+    assert_rgb_near(pixel_rgb(&before, 100, 2, 2), (39, 39, 42), 3, "unfocused outer must be zinc-800");
+
+    // Focus via Iced `focusable::focus(id)` operation -> inner sky-500 + amber-400 border, outer emerald-500!
+    focus_tree_elem.as_widget_mut().operate(
+        &mut ftree,
+        Layout::new(&fnode),
+        &renderer,
+        &mut iced::advanced::widget::operation::focusable::focus::<()>(focus_id),
+    );
+    let focused_rgba = render_to_rgba(&mut focus_tree_elem, &mut ftree, &fnode, 100, 60, mouse::Cursor::Unavailable);
+    assert_rgb_near(pixel_rgb(&focused_rgba, 100, 30, 20), (14, 165, 233), 3, "focused custom widget must activate focus:bg-sky-500");
+    assert_rgb_near(pixel_rgb(&focused_rgba, 100, 2, 2), (16, 185, 129), 3, "ancestor must activate focus-within:bg-emerald-500");
+
+    // Unfocus via Iced `focusable::unfocus()` -> reverts cleanly
+    focus_tree_elem.as_widget_mut().operate(
+        &mut ftree,
+        Layout::new(&fnode),
+        &renderer,
+        &mut iced::advanced::widget::operation::focusable::unfocus::<()>(),
+    );
+    let unfocused_rgba = render_to_rgba(&mut focus_tree_elem, &mut ftree, &fnode, 100, 60, mouse::Cursor::Unavailable);
+    assert_rgb_near(pixel_rgb(&unfocused_rgba, 100, 30, 20), (24, 24, 27), 3, "unfocused inner must revert to zinc-900");
+    assert_rgb_near(pixel_rgb(&unfocused_rgba, 100, 2, 2), (39, 39, 42), 3, "unfocused outer must revert to zinc-800");
+
+    // Gap 4b: Explicit `report_focus_visible(true, false)` distinguishes focus vs focus-visible
+    let mut ptr_elem: TestElem<'_> = box_tw(
+        Element::new(CustomFocusableWidget {
+            id: iced::widget::Id::new("custom-ptr"),
+            use_explicit_report: true,
+            pointer_only_focus: true,
+        }),
+        tw!("bg-zinc-900 focus:bg-sky-500 focus-visible:bg-rose-500"),
+    );
+    let mut ptree = Tree::new(&ptr_elem);
+    let pnode = ptr_elem.as_widget_mut().layout(
+        &mut ptree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(80.0, 40.0)),
+    );
+    let mut clip = DummyClipboard;
+    let mut msgs = Vec::new();
+    let mut shell = Shell::new(&mut msgs);
+    let vp = Rectangle::with_size(Size::new(80.0, 40.0));
+    ptr_elem.as_widget_mut().update(
+        &mut ptree,
+        &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Layout::new(&pnode),
+        mouse::Cursor::Available(Point::new(15.0, 15.0)),
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &vp,
+    );
+    assert_eq!(shell.redraw_request(), window::RedrawRequest::NextFrame);
+    let ptr_rgba = render_to_rgba(&mut ptr_elem, &mut ptree, &pnode, 80, 40, mouse::Cursor::Unavailable);
+    assert_rgb_near(
+        pixel_rgb(&ptr_rgba, 80, 20, 15),
+        (14, 165, 233),
+        3,
+        "report_focus_visible(true, false) must activate focus:bg-sky-500 without focus-visible:bg-rose-500",
+    );
+}
+
+/// G1 Invariant 3 (Gaps 10, 11, 13): `scroll_box_tw_with` + `IssScrollBox` (`id` + `on_scroll`),
+/// `button_tw_state` / `input_tw_state`, and renderer-agnostic `surface_tw`/`flex_row_tw`/
+/// `flex_col_tw`/`flex_grid_tw` working on a minimal `iced_core::Renderer` with `Theme = ()`.
+#[test]
+fn g1_invariant_03_scroll_box_with_control_states_and_headless_surface() {
+    // Gap 10: `scroll_box_tw_with` supports `scrollable::scroll_to(id)` AND `on_scroll`
+    let scroll_id = iced::widget::Id::new("g1-scroll-list");
+    let mut scroll_elem: TestElem<'_, f32> = scroll_box_tw_with(
+        Space::new().width(100).height(400),
+        tw!("w-[120px] h-[60px] overflow-y-auto bg-zinc-900"),
+        Some(scroll_id.clone()),
+        Some(|vp: iced::widget::scrollable::Viewport| vp.absolute_offset().y),
+    );
+    let renderer = new_renderer();
+    let mut stree = Tree::new(&scroll_elem);
+    let snode = scroll_elem.as_widget_mut().layout(
+        &mut stree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(120.0, 60.0)),
+    );
+    scroll_elem.as_widget_mut().operate(
+        &mut stree,
+        Layout::new(&snode),
+        &renderer,
+        &mut iced::advanced::widget::operation::scrollable::scroll_to::<()>(
+            scroll_id,
+            iced::widget::scrollable::AbsoluteOffset {
+                x: Some(0.0),
+                y: Some(120.0),
+            },
+        ),
+    );
+    let mut clip = DummyClipboard;
+    let mut msgs: Vec<f32> = Vec::new();
+    let mut shell = Shell::new(&mut msgs);
+    let vp = Rectangle::with_size(Size::new(120.0, 60.0));
+    scroll_elem.as_widget_mut().update(
+        &mut stree,
+        &Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -30.0 },
+        }),
+        Layout::new(&snode),
+        mouse::Cursor::Available(Point::new(40.0, 30.0)),
+        &renderer,
+        &mut clip,
+        &mut shell,
+        &vp,
+    );
+    assert!(
+        msgs.iter().any(|&y| y > 120.0),
+        "scroll_box_tw_with must honor both scroll_to(id) and on_scroll, got offsets {msgs:?}"
+    );
+
+    // Fluent `IssScrollBox` also converts cleanly to Element
+    let _fluent: TestElem<'_, f32> = IssScrollBox::new(
+        Space::new().width(100).height(200),
+        tw!("w-[100px] h-[50px] overflow-y-auto"),
+    )
+    .id("fluent-scroll")
+    .on_scroll(|v| v.absolute_offset().y)
+    .into();
+
+    // Gap 11: `button_tw_state` and `input_tw_state` render state-driven data-*/aria-* styles
+    let mut btn_elem: TestElem<'_> = button_tw_state(
+        Space::new().width(40).height(20),
+        tw!("p-2 bg-zinc-800 data-[state=on]:bg-emerald-500"),
+        IssNodeState::new().with_data("state", "on"),
+    )
+    .on_press(())
+    .into();
+    let mut btree = Tree::new(&btn_elem);
+    let bnode = btn_elem.as_widget_mut().layout(
+        &mut btree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(80.0, 40.0)),
+    );
+    let brgba = render_to_rgba(&mut btn_elem, &mut btree, &bnode, 80, 40, mouse::Cursor::Unavailable);
+    assert_rgb_near(
+        pixel_rgb(&brgba, 80, 20, 15),
+        (16, 185, 129),
+        3,
+        "button_tw_state must apply data-[state=on]:bg-emerald-500",
+    );
+
+    let mut inp_elem: TestElem<'_> = input_tw_state(
+        "Email",
+        "bad",
+        tw!("w-[120px] border-2 border-zinc-700 bg-zinc-900 aria-invalid:border-rose-500 data-[invalid]:bg-rose-950"),
+        IssNodeState::new().aria_invalid().with_data_flag("invalid"),
+    )
+    .into();
+    let mut itree = Tree::new(&inp_elem);
+    let inode = inp_elem.as_widget_mut().layout(
+        &mut itree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(120.0, 40.0)),
+    );
+    let irgba = render_to_rgba(&mut inp_elem, &mut itree, &inode, 120, 40, mouse::Cursor::Unavailable);
+    assert_rgb_near(
+        pixel_rgb(&irgba, 120, 1, 10),
+        (244, 63, 94),
+        4,
+        "input_tw_state must apply aria-invalid:border-rose-500",
+    );
+
+    // Gap 13: Shared generic `view()` compiles & runs on BOTH MinimalHeadlessRenderer (`Theme = ()`)
+    // AND SkiaRenderer (`Theme = iced::Theme`) with zero Catalog / text::Renderer / image::Renderer!
+    fn shared_headless_view<'a, T: 'a, R: iced::advanced::Renderer + 'a>() -> Element<'a, (), T, R> {
+        let tok = theme! { color "card" => palette::SKY_600 };
+        dark_scope(theme_provider(
+            tok,
+            flex_col_tw(
+                vec![
+                    flex_row_tw(
+                        vec![
+                            surface_tw(
+                                Space::new().width(20).height(20),
+                                tw!("flex-1 h-[20px] bg-white dark:bg-(--color-card)"),
+                            ),
+                            surface_tw_state(
+                                Space::new().width(30).height(20),
+                                tw!("w-[30px] h-[20px] bg-zinc-800 data-[active]:bg-emerald-500"),
+                                IssNodeState::new().with_data_flag("active"),
+                            ),
+                        ],
+                        tw!("w-full gap-2"),
+                    ),
+                    iss::surface::grid_tw(
+                        vec![
+                            iss::surface::box_tw(Space::new().height(16), tw!("h-[16px] bg-amber-400")),
+                            iss::surface::box_tw(Space::new().height(16), tw!("h-[16px] bg-rose-500")),
+                        ],
+                        tw!("w-full grid-cols-2 gap-2"),
+                    ),
+                ],
+                tw!("w-[120px] p-2 gap-2 bg-zinc-950"),
+            ),
+        ))
+    }
+
+    let mut headless_elem: Element<'_, (), (), MinimalHeadlessRenderer> = shared_headless_view();
+    let mut h_renderer = MinimalHeadlessRenderer::default();
+    let mut h_tree = Tree::new(&headless_elem);
+    let h_node = headless_elem.as_widget_mut().layout(
+        &mut h_tree,
+        &h_renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(120.0, 100.0)),
+    );
+    headless_elem.as_widget().draw(
+        &h_tree,
+        &mut h_renderer,
+        &(),
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&h_node),
+        mouse::Cursor::Unavailable,
+        &Rectangle::with_size(Size::new(120.0, 100.0)),
+    );
+    // Verify flex-1 card resolved dark + @theme `--color-card` (SKY_600) AND sized to 120 - 16(p-2) - 8(gap-2) - 30 = 66px!
+    let sky600 = to_iced_color(palette::SKY_600);
+    let em500 = to_iced_color(palette::EMERALD_500);
+    let has_sky_flex1 = h_renderer.quads.iter().any(|(b, c)| {
+        *c == Some(sky600) && (b.width - 66.0).abs() < 0.5 && (b.height - 20.0).abs() < 0.5
+    });
+    let has_em_active = h_renderer.quads.iter().any(|(b, c)| {
+        *c == Some(em500) && (b.width - 30.0).abs() < 0.5
+    });
+    assert!(
+        has_sky_flex1,
+        "headless flex_row_tw + surface_tw must resolve dark + @theme + flex-1 width=66px, quads={:?}",
+        h_renderer.quads
+    );
+    assert!(
+        has_em_active,
+        "headless surface_tw_state must resolve data-[active]:bg-emerald-500, quads={:?}",
+        h_renderer.quads
+    );
+
+    // Same generic view also runs directly on SkiaRenderer + iced::Theme!
+    let mut skia_elem: TestElem<'_> = shared_headless_view();
+    let mut sk_tree = Tree::new(&skia_elem);
+    let sk_node = skia_elem.as_widget_mut().layout(
+        &mut sk_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(120.0, 100.0)),
+    );
+    let sk_rgba = render_to_rgba(&mut skia_elem, &mut sk_tree, &sk_node, 120, 100, mouse::Cursor::Unavailable);
+    assert_rgb_near(
+        pixel_rgb(&sk_rgba, 120, 20, 16),
+        (2, 132, 199), // SKY_600
+        3,
+        "shared surface view on SkiaRenderer must match SKY_600",
+    );
+}

@@ -17,13 +17,18 @@ mod draw;
 mod layout;
 mod widget;
 
+use std::cell::Cell;
+
 use iced::advanced::image as adv_image;
+use iced::advanced::layout::Layout;
 use iced::advanced::text as adv_text;
+use iced::advanced::widget::operation::{Focusable, Outcome, Scrollable, TextInput};
 use iced::advanced::widget::tree::{self, Tree};
+use iced::advanced::widget::{Id, Operation};
 use iced::alignment;
 use iced::font::Font;
 use iced::widget::image as widget_image;
-use iced::{mouse, Color, Element, Length, Padding, Rectangle, Shadow, Size, Vector};
+use iced::{mouse, window, Color, Element, Event, Length, Padding, Rectangle, Shadow, Size, Vector};
 
 use iss_core::{
     AlignItems, BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects,
@@ -93,6 +98,8 @@ pub(crate) struct IssBoxTreeState {
     pub(crate) live_hover: bool,
     pub(crate) live_pressed: bool,
     pub(crate) live_focused: bool,
+    pub(crate) live_focus_visible: bool,
+    pub(crate) live_focus_within: bool,
     pub(crate) selector: Option<Box<IssSelectorTreeState>>,
     pub(crate) transition: Option<Box<TransitionState>>,
 }
@@ -105,6 +112,8 @@ impl IssBoxTreeState {
             live_hover: false,
             live_pressed: false,
             live_focused: false,
+            live_focus_visible: false,
+            live_focus_within: false,
             selector: None,
             transition: None,
         }
@@ -117,6 +126,8 @@ impl IssBoxTreeState {
             live_hover: false,
             live_pressed: false,
             live_focused: false,
+            live_focus_visible: false,
+            live_focus_within: false,
             selector: Some(Box::new(selector)),
             transition: None,
         }
@@ -212,6 +223,12 @@ impl IssBoxTreeState {
         if self.live_focused {
             s = s.union(NodeStateFlags::FOCUS);
         }
+        if self.live_focus_visible {
+            s = s.union(NodeStateFlags::FOCUS_VISIBLE);
+        }
+        if self.live_focus_within {
+            s = s.union(NodeStateFlags::FOCUS_WITHIN);
+        }
         s
     }
 
@@ -239,6 +256,12 @@ impl IssBoxTreeState {
         }
         if self.live_focused {
             s = s.union(NodeStateFlags::FOCUS);
+        }
+        if self.live_focus_visible {
+            s = s.union(NodeStateFlags::FOCUS_VISIBLE);
+        }
+        if self.live_focus_within {
+            s = s.union(NodeStateFlags::FOCUS_WITHIN);
         }
         s
     }
@@ -429,24 +452,24 @@ impl IssBoxConfig {
     }
 
     #[inline]
-    pub(super) fn cursor_custom(&self) -> Option<&str> {
+    pub(crate) fn cursor_custom(&self) -> Option<&str> {
         self.extras
             .as_deref()
             .and_then(|e| e.cursor_custom.as_deref())
     }
 
     #[inline]
-    pub(super) fn hover_cursor(&self) -> Option<Cursor> {
+    pub(crate) fn hover_cursor(&self) -> Option<Cursor> {
         self.extras.as_deref().and_then(|e| e.hover_cursor)
     }
 
     #[inline]
-    pub(super) fn hover_state(&self) -> Option<&StateStyle> {
+    pub(crate) fn hover_state(&self) -> Option<&StateStyle> {
         self.extras.as_deref().and_then(|e| e.hover_state.as_ref())
     }
 
     #[inline]
-    pub(super) fn active_zoom(&self) -> Option<f32> {
+    pub(crate) fn active_zoom(&self) -> Option<f32> {
         let z = self
             .cold_transforms
             .as_ref()
@@ -460,7 +483,7 @@ impl IssBoxConfig {
 
     /// Returns `Some(Vector::new(dx, dy))` when this box has an active pure 2D translation.
     #[inline]
-    pub(super) fn pure_2d_translation(&self, bounds: Rectangle) -> Option<Vector> {
+    pub(crate) fn pure_2d_translation(&self, bounds: Rectangle) -> Option<Vector> {
         let tr = self.cold_transforms.as_ref()?;
         let eff_bounds = match self.active_zoom() {
             Some(z) => Rectangle {
@@ -593,7 +616,7 @@ pub(super) struct ResolvedBox<'c> {
 }
 
 #[inline]
-pub(super) fn inverse_translate_cursor(cursor: mouse::Cursor, shift: Vector) -> mouse::Cursor {
+pub(crate) fn inverse_translate_cursor(cursor: mouse::Cursor, shift: Vector) -> mouse::Cursor {
     match cursor {
         mouse::Cursor::Available(p) => mouse::Cursor::Available(p - shift),
         mouse::Cursor::Levitating(p) => mouse::Cursor::Levitating(p - shift),
@@ -602,7 +625,7 @@ pub(super) fn inverse_translate_cursor(cursor: mouse::Cursor, shift: Vector) -> 
 }
 
 #[inline]
-pub(super) fn shift_viewport(viewport: &Rectangle, shift: Vector) -> Rectangle {
+pub(crate) fn shift_viewport(viewport: &Rectangle, shift: Vector) -> Rectangle {
     Rectangle {
         x: viewport.x - shift.x,
         y: viewport.y - shift.y,
@@ -1034,4 +1057,409 @@ where
     fn from(b: IssBox<'a, Message, Theme, Renderer>) -> Self {
         Element::new(b)
     }
+}
+
+// ============================================================================
+// Zero-`unsafe` Generic Focus Reporting & Iced `Operation::focusable` Probing
+// ============================================================================
+
+const FOCUS_BIT_HAS_DIRECT: u8 = 1 << 0;
+const FOCUS_BIT_DIRECT_FOCUSED: u8 = 1 << 1;
+const FOCUS_BIT_DIRECT_VISIBLE: u8 = 1 << 2;
+const FOCUS_BIT_DESCENDANT_FOCUSED: u8 = 1 << 3;
+const FOCUS_BIT_HAS_DESCENDANT_REPORT: u8 = 1 << 4;
+
+thread_local! {
+    static FOCUS_REPORT_SLOT: Cell<u8> = const { Cell::new(0) };
+    static IN_FOCUS_PROBE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Reports live focus state from a custom focusable widget during `Widget::update` or
+/// `Widget::operate` so an enclosing [`IssBox`] or [`crate::IssSurface`] activates `focus:*`,
+/// `focus-visible:*`, and ancestor `focus-within:*` automatically.
+///
+/// Widgets that implement standard Iced [`Operation::focusable`] are also detected automatically
+/// without needing to call this hook; calling `report_focused` overrides or supplements probing
+/// with zero heap allocation.
+#[inline]
+pub fn report_focused(focused: bool) {
+    report_focus_visible(focused, focused);
+}
+
+/// Like [`report_focused`], allowing custom widgets to distinguish pointer focus
+/// (`focused = true, focus_visible = false`) from keyboard/focus-visible focus
+/// (`focused = true, focus_visible = true`).
+#[inline]
+pub fn report_focus_visible(focused: bool, focus_visible: bool) {
+    FOCUS_REPORT_SLOT.with(|slot| {
+        let mut bits =
+            slot.get() & (FOCUS_BIT_DESCENDANT_FOCUSED | FOCUS_BIT_HAS_DESCENDANT_REPORT);
+        bits |= FOCUS_BIT_HAS_DIRECT;
+        if focused {
+            bits |= FOCUS_BIT_DIRECT_FOCUSED;
+            if focus_visible {
+                bits |= FOCUS_BIT_DIRECT_VISIBLE;
+            }
+        }
+        slot.set(bits);
+    });
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FocusReport {
+    pub(crate) has_direct: bool,
+    pub(crate) direct_focused: bool,
+    pub(crate) direct_focus_visible: bool,
+    pub(crate) has_descendant_report: bool,
+    pub(crate) descendant_focused: bool,
+}
+
+/// Zero-allocation RAII focus report collector pushed around child `update` / `operate` calls.
+pub(crate) struct FocusReportGuard {
+    prev: u8,
+    finished: bool,
+}
+
+impl FocusReportGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        let prev = FOCUS_REPORT_SLOT.with(|s| {
+            let p = s.get();
+            s.set(0);
+            p
+        });
+        Self {
+            prev,
+            finished: false,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn finish(mut self) -> FocusReport {
+        self.finished = true;
+        let cur = FOCUS_REPORT_SLOT.with(|s| {
+            let c = s.get();
+            let mut next_parent = self.prev;
+            if (c & (FOCUS_BIT_HAS_DIRECT | FOCUS_BIT_HAS_DESCENDANT_REPORT)) != 0 {
+                next_parent |= FOCUS_BIT_HAS_DESCENDANT_REPORT;
+            }
+            if (c & (FOCUS_BIT_DIRECT_FOCUSED | FOCUS_BIT_DESCENDANT_FOCUSED)) != 0 {
+                next_parent |= FOCUS_BIT_DESCENDANT_FOCUSED;
+            }
+            s.set(next_parent);
+            c
+        });
+        FocusReport {
+            has_direct: (cur & FOCUS_BIT_HAS_DIRECT) != 0,
+            direct_focused: (cur & FOCUS_BIT_DIRECT_FOCUSED) != 0,
+            direct_focus_visible: (cur & FOCUS_BIT_DIRECT_VISIBLE) != 0,
+            has_descendant_report: (cur & FOCUS_BIT_HAS_DESCENDANT_REPORT) != 0,
+            descendant_focused: (cur & FOCUS_BIT_DESCENDANT_FOCUSED) != 0,
+        }
+    }
+
+    /// Marks the currently active parent focus-report slot as having a focused descendant.
+    #[inline]
+    pub(crate) fn propagate_descendant_focused() {
+        FOCUS_REPORT_SLOT.with(|s| {
+            s.set(s.get() | FOCUS_BIT_DESCENDANT_FOCUSED | FOCUS_BIT_HAS_DESCENDANT_REPORT);
+        });
+    }
+}
+
+impl Drop for FocusReportGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if !self.finished {
+            FOCUS_REPORT_SLOT.with(|s| s.set(self.prev));
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn in_focus_probe() -> bool {
+    IN_FOCUS_PROBE.with(Cell::get)
+}
+
+#[inline]
+pub(crate) fn is_focus_relevant_event(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_))
+            | Event::Keyboard(_)
+            | Event::Touch(_)
+            | Event::Window(window::Event::Focused | window::Event::Unfocused)
+    )
+}
+
+struct FocusProbe {
+    depth: u32,
+    saw_focusable: bool,
+    direct_focused: bool,
+    descendant_focused: bool,
+}
+
+impl Operation for FocusProbe {
+    fn container(&mut self, _id: Option<&Id>, _bounds: Rectangle) {}
+
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        self.depth += 1;
+        operate(self);
+        self.depth -= 1;
+    }
+
+    fn focusable(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Focusable) {
+        self.saw_focusable = true;
+        if state.is_focused() {
+            if self.depth == 0 {
+                self.direct_focused = true;
+            } else {
+                self.descendant_focused = true;
+            }
+        }
+    }
+}
+
+/// Probes a child widget subtree using standard Iced [`Operation::focusable`] without recursion.
+///
+/// Returns `Some((direct_focused, descendant_focused))` when at least one `Focusable` widget
+/// exists in the subtree, or `None` when none exist.
+pub(crate) fn probe_child_focus<Message, Theme, Renderer>(
+    content: &mut Element<'_, Message, Theme, Renderer>,
+    child_tree: &mut Tree,
+    content_layout: Layout<'_>,
+    renderer: &Renderer,
+) -> Option<(bool, bool)>
+where
+    Renderer: iced::advanced::Renderer,
+{
+    if in_focus_probe() {
+        return None;
+    }
+    struct ProbeGuard(bool);
+    impl Drop for ProbeGuard {
+        #[inline]
+        fn drop(&mut self) {
+            IN_FOCUS_PROBE.with(|c| c.set(self.0));
+        }
+    }
+    let prev = IN_FOCUS_PROBE.with(|c| {
+        let p = c.get();
+        c.set(true);
+        p
+    });
+    let _g = ProbeGuard(prev);
+    let mut probe = FocusProbe {
+        depth: 0,
+        saw_focusable: false,
+        direct_focused: false,
+        descendant_focused: false,
+    };
+    content
+        .as_widget_mut()
+        .operate(child_tree, content_layout, renderer, &mut probe);
+    probe
+        .saw_focusable
+        .then_some((probe.direct_focused, probe.descendant_focused))
+}
+
+/// Single-pass `Operation` proxy that forwards every `Operation` method 1-to-1 to `inner`
+/// (preserving early-stopping, `operation::scope`, `scroll_to`, `text_input`, `custom`, etc.)
+/// while sniffing `Focusable::is_focused()` AFTER `inner.focusable(...)` runs, eliminating any
+/// second traversal pass during `Widget::operate`.
+struct FocusSniffOperation<'a> {
+    inner: &'a mut dyn Operation,
+    depth: u32,
+    saw_focusable: bool,
+    direct_focused: bool,
+    descendant_focused: bool,
+}
+
+impl Operation for FocusSniffOperation<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let next_depth = self.depth + 1;
+        let saw_focusable = &mut self.saw_focusable;
+        let direct_focused = &mut self.direct_focused;
+        let descendant_focused = &mut self.descendant_focused;
+        self.inner.traverse(&mut |next_inner| {
+            let mut nested = FocusSniffOperation {
+                inner: next_inner,
+                depth: next_depth,
+                saw_focusable: false,
+                direct_focused: false,
+                descendant_focused: false,
+            };
+            operate(&mut nested);
+            *saw_focusable |= nested.saw_focusable;
+            *direct_focused |= nested.direct_focused;
+            *descendant_focused |= nested.descendant_focused;
+        });
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.inner.container(id, bounds);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content_bounds: Rectangle,
+        translation: Vector,
+        state: &mut dyn Scrollable,
+    ) {
+        self.inner
+            .scrollable(id, bounds, content_bounds, translation, state);
+    }
+
+    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
+        self.inner.focusable(id, bounds, state);
+        self.saw_focusable = true;
+        if state.is_focused() {
+            if self.depth == 0 {
+                self.direct_focused = true;
+            } else {
+                self.descendant_focused = true;
+            }
+        }
+    }
+
+    fn text_input(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn TextInput) {
+        self.inner.text_input(id, bounds, state);
+    }
+
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.inner.text(id, bounds, text);
+    }
+
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        self.inner.custom(id, bounds, state);
+    }
+
+    fn finish(&self) -> Outcome<()> {
+        self.inner.finish()
+    }
+}
+
+/// Runs `operation.container(None, surface_bounds)` + `operation.traverse(...)` on `content` in
+/// a SINGLE pass while updating `IssBoxTreeState` focus flags for dynamic boxes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn operate_box_content<Message, Theme, Renderer>(
+    tree: &mut Tree,
+    content: &mut Element<'_, Message, Theme, Renderer>,
+    surface_bounds: Rectangle,
+    content_layout: Layout<'_>,
+    renderer: &Renderer,
+    operation: &mut dyn Operation,
+    is_dynamic: bool,
+    is_layout_delegate: bool,
+) where
+    Renderer: iced::advanced::Renderer,
+{
+    operation.container(None, surface_bounds);
+    if !is_dynamic || in_focus_probe() {
+        operation.traverse(&mut |op| {
+            content
+                .as_widget_mut()
+                .operate(&mut tree.children[0], content_layout, renderer, op);
+        });
+        return;
+    }
+
+    let mut saw_focusable = false;
+    let mut direct_focused = false;
+    let mut descendant_focused = false;
+    let focus_guard = FocusReportGuard::enter();
+    operation.traverse(&mut |op| {
+        let mut sniff = FocusSniffOperation {
+            inner: op,
+            depth: 0,
+            saw_focusable: false,
+            direct_focused: false,
+            descendant_focused: false,
+        };
+        content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], content_layout, renderer, &mut sniff);
+        saw_focusable |= sniff.saw_focusable;
+        direct_focused |= sniff.direct_focused;
+        descendant_focused |= sniff.descendant_focused;
+    });
+    let report = focus_guard.finish();
+
+    if report.has_direct {
+        let st = tree.state.downcast_mut::<IssBoxTreeState>();
+        st.live_focused = report.direct_focused && !is_layout_delegate;
+        st.live_focus_visible = report.direct_focus_visible && !is_layout_delegate;
+        st.live_focus_within =
+            report.descendant_focused || (report.direct_focused && is_layout_delegate);
+    } else if saw_focusable {
+        let st = tree.state.downcast_mut::<IssBoxTreeState>();
+        st.live_focused = direct_focused && !is_layout_delegate;
+        st.live_focus_visible = st.live_focused;
+        st.live_focus_within =
+            descendant_focused || (direct_focused && is_layout_delegate) || report.descendant_focused;
+    } else if report.has_descendant_report {
+        let st = tree.state.downcast_mut::<IssBoxTreeState>();
+        st.live_focus_within = report.descendant_focused;
+    }
+
+    let st = tree.state.downcast_ref::<IssBoxTreeState>();
+    if st.live_focused || st.live_focus_within {
+        FocusReportGuard::propagate_descendant_focused();
+    }
+}
+
+/// Synchronizes `live_focused`, `live_focus_visible`, and `live_focus_within` on `IssBoxTreeState`
+/// from an explicit [`FocusReport`] and/or a [`probe_child_focus`] pass.
+///
+/// Returns `true` if any focus flag changed.
+pub(crate) fn sync_box_focus_state<Message, Theme, Renderer>(
+    tree: &mut Tree,
+    content: &mut Element<'_, Message, Theme, Renderer>,
+    content_layout: Layout<'_>,
+    renderer: &Renderer,
+    report: FocusReport,
+    allow_probe: bool,
+    is_layout_delegate: bool,
+) -> bool
+where
+    Renderer: iced::advanced::Renderer,
+{
+    let (prev_f, prev_fv, prev_fw) = {
+        let st = tree.state.downcast_ref::<IssBoxTreeState>();
+        (st.live_focused, st.live_focus_visible, st.live_focus_within)
+    };
+
+    if report.has_direct {
+        let st = tree.state.downcast_mut::<IssBoxTreeState>();
+        st.live_focused = report.direct_focused && !is_layout_delegate;
+        st.live_focus_visible = report.direct_focus_visible && !is_layout_delegate;
+        st.live_focus_within =
+            report.descendant_focused || (report.direct_focused && is_layout_delegate);
+    } else if allow_probe {
+        if let Some((direct, desc)) =
+            probe_child_focus(content, &mut tree.children[0], content_layout, renderer)
+        {
+            let st = tree.state.downcast_mut::<IssBoxTreeState>();
+            st.live_focused = direct && !is_layout_delegate;
+            st.live_focus_visible = st.live_focused;
+            st.live_focus_within =
+                desc || (direct && is_layout_delegate) || report.descendant_focused;
+        } else if report.has_descendant_report {
+            let st = tree.state.downcast_mut::<IssBoxTreeState>();
+            st.live_focus_within = report.descendant_focused;
+        }
+    } else if report.has_descendant_report {
+        let st = tree.state.downcast_mut::<IssBoxTreeState>();
+        st.live_focus_within = report.descendant_focused;
+    }
+
+    let st = tree.state.downcast_ref::<IssBoxTreeState>();
+    if st.live_focused || st.live_focus_within {
+        FocusReportGuard::propagate_descendant_focused();
+    }
+    st.live_focused != prev_f
+        || st.live_focus_visible != prev_fv
+        || st.live_focus_within != prev_fw
 }

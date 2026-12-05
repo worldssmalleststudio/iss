@@ -158,6 +158,7 @@ fn parse_attr_predicate(cond: &str) -> Option<(AttrKind, String)> {
             "disabled" => "disabled=true",
             "expanded" => "expanded=true",
             "hidden" => "hidden=true",
+            "invalid" => "invalid=true",
             "pressed" => "pressed=true",
             "readonly" => "readonly=true",
             "required" => "required=true",
@@ -199,15 +200,14 @@ fn make_attr_atom(
             expr: InlineStr::<28>::from_str(expr),
         })
     } else {
-        if expr.len() > 18 || name.as_str().len() > 12 {
+        let name_str = name.as_str();
+        if expr.len() > SelectorAtom::NAMED_ATTR_MAX_EXPR
+            || name_str.len() > SelectorAtom::NAMED_ATTR_MAX_NAME
+            || expr.len() + name_str.len() > SelectorAtom::NAMED_ATTR_BUF_CAP
+        {
             return None;
         }
-        Some(SelectorAtom::NamedAttr {
-            kind,
-            target,
-            expr: InlineStr::<18>::from_str(expr),
-            name: InlineStr::<12>::from_str(name.as_str()),
-        })
+        Some(SelectorAtom::named_attr(kind, target, expr, name_str))
     }
 }
 

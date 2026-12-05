@@ -23,15 +23,16 @@ pub struct IssNodeState {
     flags: NodeStateFlags,
     /// Optional explicit scoped theme override: `0 = unset`, `1 = light`, `2 = dark`.
     theme_scope: u8,
-    /// Boxed slice keeps `IssNodeState` compact and saves a capacity word per allocation.
-    attrs: Option<Box<[NodeAttr]>>,
+    /// Contiguous `Vec<NodeAttr>` keeps empty states zero-allocation (`Vec::new()` is `const`)
+    /// while supporting O(1) amortized pushes and single-allocation [`Self::from_parts`].
+    attrs: Vec<NodeAttr>,
 }
 
 impl IssNodeState {
     pub const NONE: Self = Self {
         flags: NodeStateFlags::NONE,
         theme_scope: 0,
-        attrs: None,
+        attrs: Vec::new(),
     };
 
     #[inline]
@@ -44,7 +45,40 @@ impl IssNodeState {
         Self {
             flags,
             theme_scope: 0,
-            attrs: None,
+            attrs: Vec::new(),
+        }
+    }
+
+    /// Constructs an [`IssNodeState`] from state `flags` and an attribute iterator in a single
+    /// allocation (zero allocations when `attrs` is empty).
+    ///
+    /// Duplicate `(kind, key)` entries follow last-write-wins semantics matching
+    /// [`Self::with_data`] and [`Self::with_aria`].
+    pub fn from_parts(
+        flags: NodeStateFlags,
+        attrs: impl IntoIterator<Item = NodeAttr>,
+    ) -> Self {
+        let iter = attrs.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut vec: Vec<NodeAttr> = if lower > 0 {
+            Vec::with_capacity(lower)
+        } else {
+            Vec::new()
+        };
+        for attr in iter {
+            if let Some(existing) = vec
+                .iter_mut()
+                .find(|a| a.kind == attr.kind && a.key == attr.key)
+            {
+                *existing = attr;
+            } else {
+                vec.push(attr);
+            }
+        }
+        Self {
+            flags,
+            theme_scope: 0,
+            attrs: vec,
         }
     }
 
@@ -60,14 +94,12 @@ impl IssNodeState {
 
     #[inline]
     pub fn attrs(&self) -> &[NodeAttr] {
-        self.attrs.as_deref().unwrap_or(&[])
+        self.attrs.as_slice()
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.flags.is_empty()
-            && self.theme_scope == 0
-            && self.attrs.as_deref().is_none_or(<[NodeAttr]>::is_empty)
+        self.flags.is_empty() && self.theme_scope == 0 && self.attrs.is_empty()
     }
 
     #[inline]
@@ -76,40 +108,72 @@ impl IssNodeState {
         if other.theme_scope != 0 {
             self.theme_scope = other.theme_scope;
         }
-        if let Some(other_attrs) = other.attrs {
-            if !other_attrs.is_empty() {
-                match self.attrs.take() {
-                    Some(existing) if !existing.is_empty() => {
-                        let mut merged = existing.into_vec();
-                        merged.extend(other_attrs.into_vec());
-                        self.attrs = Some(merged.into_boxed_slice());
-                    }
-                    _ => {
-                        self.attrs = Some(other_attrs);
-                    }
+        if !other.attrs.is_empty() {
+            if self.attrs.is_empty() {
+                self.attrs = other.attrs;
+            } else {
+                self.attrs.reserve(other.attrs.len());
+                for attr in other.attrs {
+                    self.push_attr(attr);
                 }
             }
         }
         self
     }
 
-    fn push_attr(&mut self, attr: NodeAttr) {
-        if let Some(dst) = self.attrs.as_deref_mut() {
-            if let Some(existing) = dst
-                .iter_mut()
-                .find(|a| a.kind == attr.kind && a.key == attr.key)
-            {
-                *existing = attr;
-                return;
-            }
-        }
-        let mut vec = self
+    /// Appends or replaces an attribute `(kind, key)` in-place with amortized O(1) cost.
+    #[inline]
+    pub fn push_attr(&mut self, attr: NodeAttr) -> &mut Self {
+        if let Some(existing) = self
             .attrs
-            .take()
-            .map(Vec::from)
-            .unwrap_or_default();
-        vec.push(attr);
-        self.attrs = Some(vec.into_boxed_slice());
+            .iter_mut()
+            .find(|a| a.kind == attr.kind && a.key == attr.key)
+        {
+            *existing = attr;
+        } else {
+            self.attrs.push(attr);
+        }
+        self
+    }
+
+    /// Appends or replaces a `data-<key>="<value>"` attribute in-place (`&mut self`).
+    #[inline]
+    pub fn push_data(&mut self, key: &str, value: &str) -> &mut Self {
+        let name = key.strip_prefix("data-").unwrap_or(key);
+        self.push_attr(NodeAttr::data(name, value))
+    }
+
+    /// Appends or replaces a boolean presence `data-<key>` attribute in-place (`&mut self`).
+    #[inline]
+    pub fn push_data_flag(&mut self, key: &str) -> &mut Self {
+        let name = key.strip_prefix("data-").unwrap_or(key);
+        self.push_attr(NodeAttr::data_flag(name))
+    }
+
+    /// Appends or replaces an `aria-<key>="<value>"` attribute in-place (`&mut self`).
+    #[inline]
+    pub fn push_aria(&mut self, key: &str, value: &str) -> &mut Self {
+        let name = key.strip_prefix("aria-").unwrap_or(key);
+        self.push_attr(NodeAttr::aria(name, value))
+    }
+
+    /// Appends or replaces a boolean `aria-<key>="true"` attribute in-place (`&mut self`).
+    #[inline]
+    pub fn push_aria_flag(&mut self, key: &str) -> &mut Self {
+        self.push_aria(key, "true")
+    }
+
+    /// Extends attributes from an iterator in-place, pre-reserving from `size_hint`.
+    pub fn extend_attrs(&mut self, attrs: impl IntoIterator<Item = NodeAttr>) -> &mut Self {
+        let iter = attrs.into_iter();
+        let (lower, _) = iter.size_hint();
+        if lower > 0 {
+            self.attrs.reserve(lower);
+        }
+        for attr in iter {
+            self.push_attr(attr);
+        }
+        self
     }
 
     // Core interactive & form states
@@ -160,6 +224,7 @@ impl IssNodeState {
     #[inline] pub fn aria_disabled(self) -> Self { self.with_aria("disabled", "true") }
     #[inline] pub fn aria_expanded(self) -> Self { self.with_aria("expanded", "true") }
     #[inline] pub fn aria_hidden(self) -> Self { self.with_aria("hidden", "true") }
+    #[inline] pub fn aria_invalid(self) -> Self { self.with_aria("invalid", "true") }
     #[inline] pub fn aria_pressed(self) -> Self { self.with_aria("pressed", "true") }
     #[inline] pub fn aria_readonly(self) -> Self { self.with_aria("readonly", "true") }
     #[inline] pub fn aria_required(self) -> Self { self.with_aria("required", "true") }
@@ -515,8 +580,19 @@ pub(crate) fn is_selector_tree_hidden(tree: &Tree) -> bool {
 
 /// Fast O(1) check returning `true` when an enclosing `dir_rtl` / `with_direction(Rtl)` scope is active.
 #[inline]
-pub(crate) fn is_current_direction_rtl() -> bool {
+pub fn is_current_direction_rtl() -> bool {
     CURRENT_DIR_RTL.with(Cell::get)
+}
+
+/// Returns the active ambient writing direction (`IssDirection::Rtl` inside `dir_rtl` /
+/// `with_direction(IssDirection::Rtl, ...)`, otherwise `IssDirection::Ltr`).
+#[inline]
+pub fn current_direction() -> IssDirection {
+    if is_current_direction_rtl() {
+        IssDirection::Rtl
+    } else {
+        IssDirection::Ltr
+    }
 }
 
 /// RAII guard setting the active writing direction (`LTR` / `RTL`) on the current thread.
@@ -1033,6 +1109,151 @@ pub(crate) fn resolve_cascaded_style(
         merged.recompute_features();
     }
     merged
+}
+
+/// Resolves `classes` and explicit node `state` (`IssNodeState`) against the currently active
+/// ambient ISS scopes (`dark_scope`, `light_scope`, `dir_rtl`, `dir_ltr`, `theme_provider`,
+/// `group`/`group/*`, `peer`, `@container`, `with_media_prefs`, `*:*`, and `**:*`).
+///
+/// Designed for external or uncontrolled Iced widgets whose live state (`open`, `checked`,
+/// `highlighted`, `focused`, `data-*`, `aria-*`) lives inside widget `Tree` state and is resolved
+/// during `layout` / `draw`.
+pub fn resolve_style_in_scope<'s>(
+    classes: impl crate::IntoIss<'s>,
+    state: &IssNodeState,
+) -> iss_core::IssStyle {
+    let owned = classes.into_iss().into_owned();
+    let is_empty = state.flags().contains(NodeStateFlags::EMPTY);
+    let (ctx, desc_ops, direct_ops) = snapshot_current_selector_env_with_theme(
+        state.flags(),
+        state.attrs(),
+        NodeStateFlags::NONE,
+        &[],
+        is_empty,
+        state.theme_scope_raw(),
+    );
+    resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops)
+}
+
+/// Snapshot of active selector ancestor frames, `**:*` descendant ops, and media overrides
+/// captured by [`crate::CapturedOverlayScope::capture`].
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CapturedSelectorSnapshot {
+    pub(crate) ancestors: Vec<AncestorFrame>,
+    pub(crate) descendant_ops_stack: Vec<Vec<ExtendedVariantEntry>>,
+    pub(crate) media_override: Option<ViewportResolveCtx>,
+}
+
+impl CapturedSelectorSnapshot {
+    pub(crate) fn capture() -> Self {
+        let has_sel = has_active_selector_context();
+        let has_media = HAS_MEDIA_OVERRIDE.with(Cell::get);
+        if !has_sel && !has_media {
+            return Self::default();
+        }
+        SELECTOR_TLS.with(|tls| {
+            let st = tls.borrow();
+            Self {
+                ancestors: st.ancestors.clone(),
+                descendant_ops_stack: st.descendant_ops_stack.clone(),
+                media_override: st.media_override,
+            }
+        })
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ancestors.is_empty()
+            && self.descendant_ops_stack.is_empty()
+            && self.media_override.is_none()
+    }
+}
+
+/// RAII guard restoring a [`CapturedSelectorSnapshot`] across hoisted overlay boundaries.
+pub(crate) struct CapturedSelectorGuard {
+    active: bool,
+    ancestors_pushed: usize,
+    desc_ops_pushed: usize,
+    prev_media_flag: bool,
+    prev_media_override: Option<ViewportResolveCtx>,
+    has_media: bool,
+}
+
+impl CapturedSelectorGuard {
+    pub(crate) fn enter(snap: &CapturedSelectorSnapshot) -> Self {
+        if snap.is_empty() {
+            return Self {
+                active: false,
+                ancestors_pushed: 0,
+                desc_ops_pushed: 0,
+                prev_media_flag: false,
+                prev_media_override: None,
+                has_media: false,
+            };
+        }
+        inc_selector_depth();
+        let has_media = snap.media_override.is_some();
+        let prev_media_flag = if has_media {
+            HAS_MEDIA_OVERRIDE.with(|c| {
+                let p = c.get();
+                c.set(true);
+                p
+            })
+        } else {
+            false
+        };
+        let (ancestors_pushed, desc_ops_pushed, prev_media_override) = SELECTOR_TLS.with(|tls| {
+            let mut st = tls.borrow_mut();
+            let a_n = snap.ancestors.len();
+            if a_n > 0 {
+                st.ancestors.extend(snap.ancestors.iter().cloned());
+            }
+            let d_n = snap.descendant_ops_stack.len();
+            if d_n > 0 {
+                st.descendant_ops_stack
+                    .extend(snap.descendant_ops_stack.iter().cloned());
+            }
+            let prev_m = if let Some(vp) = snap.media_override {
+                st.media_override.replace(vp)
+            } else {
+                None
+            };
+            (a_n, d_n, prev_m)
+        });
+        Self {
+            active: true,
+            ancestors_pushed,
+            desc_ops_pushed,
+            prev_media_flag,
+            prev_media_override,
+            has_media,
+        }
+    }
+}
+
+impl Drop for CapturedSelectorGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        if self.has_media {
+            HAS_MEDIA_OVERRIDE.with(|c| c.set(self.prev_media_flag));
+        }
+        SELECTOR_TLS.with(|tls| {
+            let mut st = tls.borrow_mut();
+            let new_a_len = st.ancestors.len().saturating_sub(self.ancestors_pushed);
+            st.ancestors.truncate(new_a_len);
+            let new_d_len = st
+                .descendant_ops_stack
+                .len()
+                .saturating_sub(self.desc_ops_pushed);
+            st.descendant_ops_stack.truncate(new_d_len);
+            if self.has_media {
+                st.media_override = self.prev_media_override;
+            }
+        });
+        dec_selector_depth();
+    }
 }
 
 /// Runs a closure with a deterministic [`IssGroupState`] active on the current thread.

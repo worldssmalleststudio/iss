@@ -54,8 +54,10 @@ pub fn with_render_scale<R>(scale: f32, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Returns the active HiDPI physical pixel scale factor set by [`crate::scale_scope`] or
+/// [`with_render_scale`] (default `1.0`).
 #[inline]
-pub(crate) fn current_render_scale() -> f32 {
+pub fn current_render_scale() -> f32 {
     RENDER_SCALE.with(Cell::get)
 }
 

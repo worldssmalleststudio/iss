@@ -27,8 +27,9 @@ use crate::selector_ctx::{AncestorScopeGuard, SuppressNativeChildSurfaceGuard};
 use crate::theme_scope::{OverlayScope, ScopedOverlay};
 
 use super::{
-    inverse_translate_cursor, shift_viewport, IssBox, IssBoxMode, IssBoxTreeState,
-    IssDynamicBoxTag, PosMode,
+    inverse_translate_cursor, is_focus_relevant_event, operate_box_content, shift_viewport,
+    sync_box_focus_state, FocusReportGuard, IssBox, IssBoxMode, IssBoxTreeState, IssDynamicBoxTag,
+    PosMode,
 };
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -446,11 +447,20 @@ where
         if !visible {
             return;
         }
-        self.content.as_widget_mut().operate(
-            &mut tree.children[0],
+        let is_dynamic = self.is_dynamic();
+        let is_layout_delegate = matches!(
+            &self.mode,
+            IssBoxMode::Dynamic(d) if d.content_is_layout_delegate
+        );
+        operate_box_content(
+            tree,
+            &mut self.content,
+            surface_bounds,
             content_layout,
             renderer,
             operation,
+            is_dynamic,
+            is_layout_delegate,
         );
     }
 
@@ -680,6 +690,7 @@ where
         let overscroll_x = cfg_ref.overscroll_x;
         let overscroll_y = cfg_ref.overscroll_y;
 
+        let focus_guard = FocusReportGuard::enter();
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -690,6 +701,25 @@ where
             shell,
             &child_viewport,
         );
+        let focus_report = focus_guard.finish();
+        if self.is_dynamic() {
+            let is_layout_delegate = matches!(
+                &self.mode,
+                IssBoxMode::Dynamic(d) if d.content_is_layout_delegate
+            );
+            let focus_changed = sync_box_focus_state(
+                tree,
+                &mut self.content,
+                content_layout,
+                renderer,
+                focus_report,
+                is_focus_relevant_event(event),
+                is_layout_delegate,
+            );
+            if focus_changed {
+                shell.request_redraw();
+            }
+        }
 
         // Reconcile live CSS `transition-*` AFTER child update so both self hover/active/focus
         // AND child focus (e.g. `TextInput` inside `input_tw`) trigger smooth transitions and

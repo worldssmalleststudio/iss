@@ -29,7 +29,7 @@ thread_local! {
 /// Returns the nearest enclosing scoped dark/light theme override (`Some(true)` = dark,
 /// `Some(false)` = light, `None` = inherit viewport/system).
 #[inline]
-pub(crate) fn current_theme_scope() -> Option<bool> {
+pub fn current_theme_scope() -> Option<bool> {
     match CURRENT_THEME_SCOPE.with(Cell::get) {
         1 => Some(false),
         2 => Some(true),
@@ -112,6 +112,7 @@ pub(crate) enum OverlayScope {
     ThemeTokens(Arc<IssTheme>),
     RenderScale(f32),
     Ancestor(Box<AncestorOverlayScope>),
+    Captured(Box<CapturedOverlayScope>),
 }
 
 #[allow(dead_code)]
@@ -124,6 +125,7 @@ enum OverlayScopeGuard {
         crate::selector_ctx::AncestorScopeGuard,
         crate::container_query::ContainerQueryGuard,
     ),
+    Captured(CapturedOverlayGuard),
 }
 
 impl OverlayScope {
@@ -160,7 +162,157 @@ impl OverlayScope {
                 };
                 OverlayScopeGuard::Ancestor(ag, cq)
             }
+            Self::Captured(cap) => OverlayScopeGuard::Captured(cap.enter()),
         }
+    }
+}
+
+/// Snapshot of all active ambient ISS scopes (`dark_scope`/`light_scope`, `dir_rtl`/`dir_ltr`,
+/// `@theme` token stack, HiDPI `scale_scope`, `@container` widths, and `group`/media scopes)
+/// captured at a trigger site so external portal hosts can re-enter them across hoisted
+/// Iced `Overlay` roots.
+#[derive(Debug, Clone)]
+pub struct CapturedOverlayScope {
+    theme_scope: Option<bool>,
+    direction: iss_core::IssDirection,
+    render_scale: f32,
+    theme_tokens: Vec<Arc<IssTheme>>,
+    container_queries: crate::container_query::ContainerQueryStack,
+    selector: crate::selector_ctx::CapturedSelectorSnapshot,
+}
+
+#[allow(dead_code)]
+struct CapturedOverlayGuard {
+    _theme: ThemeScopeGuard,
+    _dir: crate::selector_ctx::DirectionGuard,
+    _scale: crate::effects::RenderScaleGuard,
+    _tokens: IssThemeTokenStackGuard,
+    _containers: Vec<crate::container_query::ContainerQueryGuard>,
+    _selector: crate::selector_ctx::CapturedSelectorGuard,
+}
+
+struct IssThemeTokenStackGuard {
+    pushed: usize,
+}
+
+impl IssThemeTokenStackGuard {
+    fn enter(themes: &[Arc<IssTheme>]) -> Self {
+        if themes.is_empty() {
+            return Self { pushed: 0 };
+        }
+        THEME_TOKEN_STACK.with(|s| {
+            let mut st = s.borrow_mut();
+            for t in themes {
+                st.push(Arc::clone(t));
+            }
+        });
+        THEME_TOKEN_DEPTH.with(|d| d.set(d.get() + themes.len() as u32));
+        Self {
+            pushed: themes.len(),
+        }
+    }
+}
+
+impl Drop for IssThemeTokenStackGuard {
+    fn drop(&mut self) {
+        if self.pushed == 0 {
+            return;
+        }
+        THEME_TOKEN_DEPTH.with(|d| d.set(d.get().saturating_sub(self.pushed as u32)));
+        THEME_TOKEN_STACK.with(|s| {
+            let mut st = s.borrow_mut();
+            let next_len = st.len().saturating_sub(self.pushed);
+            st.truncate(next_len);
+        });
+    }
+}
+
+impl CapturedOverlayScope {
+    /// Captures the currently active ambient ISS scope stack on this thread.
+    pub fn capture() -> Self {
+        let theme_tokens = if has_active_iss_theme() {
+            THEME_TOKEN_STACK.with(|s| s.borrow().clone())
+        } else {
+            Vec::new()
+        };
+        Self {
+            theme_scope: current_theme_scope(),
+            direction: crate::selector_ctx::current_direction(),
+            render_scale: crate::effects::current_render_scale(),
+            theme_tokens,
+            container_queries: crate::container_query::ContainerQueryStack::current(),
+            selector: crate::selector_ctx::CapturedSelectorSnapshot::capture(),
+        }
+    }
+
+    /// Captured scoped dark/light override (`Some(true)` = dark, `Some(false)` = light, `None` = unset).
+    #[inline]
+    pub fn theme_scope(&self) -> Option<bool> {
+        self.theme_scope
+    }
+
+    /// Captured writing direction (`IssDirection::Rtl` or `IssDirection::Ltr`).
+    #[inline]
+    pub fn direction(&self) -> iss_core::IssDirection {
+        self.direction
+    }
+
+    /// Captured HiDPI render scale factor (default `1.0`).
+    #[inline]
+    pub fn render_scale(&self) -> f32 {
+        self.render_scale
+    }
+
+    /// Returns `true` if any `@theme` token providers were active when captured.
+    #[inline]
+    pub fn has_theme_tokens(&self) -> bool {
+        !self.theme_tokens.is_empty()
+    }
+
+    fn enter(&self) -> CapturedOverlayGuard {
+        let theme = match self.theme_scope {
+            Some(is_dark) => ThemeScopeGuard::enter(is_dark),
+            None => ThemeScopeGuard::none(),
+        };
+        let dir = crate::selector_ctx::DirectionGuard::enter(self.direction);
+        let scale = crate::effects::RenderScaleGuard::enter(self.render_scale);
+        let tokens = IssThemeTokenStackGuard::enter(&self.theme_tokens);
+        let containers = self
+            .container_queries
+            .frames()
+            .iter()
+            .map(|f| crate::container_query::ContainerQueryGuard::enter(f.width, f.name_str()))
+            .collect();
+        let selector = crate::selector_ctx::CapturedSelectorGuard::enter(&self.selector);
+        CapturedOverlayGuard {
+            _theme: theme,
+            _dir: dir,
+            _scale: scale,
+            _tokens: tokens,
+            _containers: containers,
+            _selector: selector,
+        }
+    }
+
+    /// Runs `f` with the captured ambient ISS scope stack active on the current thread.
+    pub fn with_scope<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _g = self.enter();
+        f()
+    }
+
+    /// Wraps an Iced `overlay::Element` so every overlay lifecycle pass (`layout`, `draw`,
+    /// `operate`, `update`, `mouse_interaction`, and nested `overlay`) re-enters the captured
+    /// ambient ISS scope stack automatically.
+    pub fn wrap_overlay<'b, Message, Theme, Renderer>(
+        &self,
+        overlay: overlay::Element<'b, Message, Theme, Renderer>,
+    ) -> overlay::Element<'b, Message, Theme, Renderer>
+    where
+        Message: 'b,
+        Theme: 'b,
+        Renderer: iced::advanced::Renderer + 'b,
+    {
+        ScopedOverlay::wrap(overlay, OverlayScope::Captured(Box::new(self.clone())))
     }
 }
 
@@ -219,9 +371,11 @@ where
         operation: &mut dyn Operation,
     ) {
         let _g = self.scope.enter();
-        self.inner
-            .as_overlay_mut()
-            .operate(layout, renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.inner
+                .as_overlay_mut()
+                .operate(layout, renderer, operation);
+        });
     }
 
     fn update(
@@ -340,9 +494,11 @@ where
         operation: &mut dyn Operation,
     ) {
         let _g = ThemeScopeGuard::enter(self.is_dark);
-        self.content
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.content
+                .as_widget_mut()
+                .operate(&mut tree.children[0], layout, renderer, operation);
+        });
     }
 
     fn update(
@@ -543,9 +699,11 @@ where
         operation: &mut dyn Operation,
     ) {
         let _g = crate::selector_ctx::DirectionGuard::enter(self.direction);
-        self.content
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.content
+                .as_widget_mut()
+                .operate(&mut tree.children[0], layout, renderer, operation);
+        });
     }
 
     fn update(
@@ -803,9 +961,11 @@ where
         operation: &mut dyn Operation,
     ) {
         let _g = IssThemeTokenGuard::enter(Arc::clone(&self.theme));
-        self.content
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.content
+                .as_widget_mut()
+                .operate(&mut tree.children[0], layout, renderer, operation);
+        });
     }
 
     fn update(
@@ -993,9 +1153,11 @@ where
         operation: &mut dyn Operation,
     ) {
         let _g = crate::effects::RenderScaleGuard::enter(self.scale);
-        self.content
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+        operation.traverse(&mut |operation| {
+            self.content
+                .as_widget_mut()
+                .operate(&mut tree.children[0], layout, renderer, operation);
+        });
     }
 
     fn update(

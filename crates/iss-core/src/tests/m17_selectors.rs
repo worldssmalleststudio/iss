@@ -405,3 +405,80 @@ fn milestone17_opt_stacked_variants_important_and_w3c_an_plus_b_edge_cases() {
     .unwrap();
     assert_eq!(ot.as_style_ref().extended_variants().len(), 4);
 }
+
+#[test]
+fn g1_named_attr_extended_capacity_and_aria_invalid_shorthand() {
+    use crate::{FlexDirection, NodeAttr};
+
+    // Gap 3: Named group/peer data/aria predicates >= 24 B expr while keeping SelectorAtom <= 36 B
+    let tabs = parse_classes("group-data-[orientation=horizontal]/tabs:flex-row").unwrap();
+    let mut ctx_tabs = SelectorEvalContext::new();
+    ctx_tabs.push_named_group_attrs("tabs", &[NodeAttr::data("orientation", "horizontal")]);
+    assert_eq!(
+        tabs.resolve_with_selector_ctx(&ctx_tabs)
+            .as_style_ref()
+            .flex_direction(),
+        Some(FlexDirection::Row)
+    );
+    let mut ctx_other = SelectorEvalContext::new();
+    ctx_other.push_named_group_attrs("other", &[NodeAttr::data("orientation", "horizontal")]);
+    assert_eq!(
+        tabs.resolve_with_selector_ctx(&ctx_other)
+            .as_style_ref()
+            .flex_direction(),
+        None
+    );
+
+    let peer_row = parse_classes("peer-data-[state=indeterminate]/row:bg-zinc-800").unwrap();
+    let mut ctx_peer = SelectorEvalContext::new();
+    ctx_peer.push_named_peer_attrs("row", &[NodeAttr::data("state", "indeterminate")]);
+    assert_eq!(
+        peer_row
+            .resolve_with_selector_ctx(&ctx_peer)
+            .as_style_ref()
+            .bg(),
+        Some(palette::ZINC_800)
+    );
+
+    // 24-byte expr + 9-byte name (= 33 B shared budget)
+    let long_named =
+        parse_classes("group-data-[orientation=horizontal-x]/accordion:bg-sky-500").unwrap();
+    let mut ctx_long = SelectorEvalContext::new();
+    ctx_long.push_named_group_attrs(
+        "accordion",
+        &[NodeAttr::data("orientation", "horizontal-x")],
+    );
+    assert_eq!(
+        long_named
+            .resolve_with_selector_ctx(&ctx_long)
+            .as_style_ref()
+            .bg(),
+        Some(palette::SKY_500)
+    );
+
+    // Gap 12: `aria-invalid:*` boolean shorthand + group/peer/not/has forms
+    let invalid = parse_classes(
+        "aria-invalid:border-rose-500 group-aria-invalid/field:text-rose-400 \
+         not-aria-invalid:border-zinc-700",
+    )
+    .unwrap();
+    let mut ctx_inv = SelectorEvalContext::new();
+    ctx_inv.self_attrs.push(NodeAttr::aria("invalid", "true"));
+    ctx_inv.push_named_group_attrs("field", &[NodeAttr::aria("invalid", "true")]);
+    let res_inv = invalid.resolve_with_selector_ctx(&ctx_inv);
+    assert_eq!(res_inv.as_style_ref().border_color(), Some(palette::ROSE_500));
+    assert_eq!(res_inv.as_style_ref().text_color(), Some(palette::ROSE_400));
+
+    let ctx_ok = SelectorEvalContext::new();
+    let res_ok = invalid.resolve_with_selector_ctx(&ctx_ok);
+    assert_eq!(res_ok.as_style_ref().border_color(), Some(palette::ZINC_700));
+    assert_eq!(res_ok.as_style_ref().text_color(), None);
+
+    // Verify all size budgets remain green
+    assert_eq!(size_of::<TwStyle>(), 8);
+    assert!(size_of::<HotStyle>() <= 128);
+    assert!(size_of::<IssStyle>() <= 192);
+    assert!(size_of::<crate::style::SelectorAtom>() <= 36);
+    assert!(size_of::<crate::style::SelectorChain>() <= 148);
+    assert!(size_of::<crate::style::ExtendedVariantEntry>() <= 168);
+}

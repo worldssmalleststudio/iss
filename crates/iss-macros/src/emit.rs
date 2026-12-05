@@ -850,11 +850,12 @@ fn emit_selector_atom(atom: SelectorAtom) -> String {
             "_i::SelectorAtom::Attr{{kind:_i::AttrKind::{kind:?},target:_i::AttrTarget::{target:?},expr:{}}}",
             emit_inline_str_n(expr)
         ),
-        SelectorAtom::NamedAttr { kind, target, expr, name } => format!(
-            "_i::SelectorAtom::NamedAttr{{kind:_i::AttrKind::{kind:?},target:_i::AttrTarget::{target:?},expr:{},name:{}}}",
-            emit_inline_str_n(expr),
-            emit_inline_str_n(name)
-        ),
+        SelectorAtom::NamedAttr { meta, buf } => {
+            let (kind, target, expr, name) = SelectorAtom::named_attr_parts(meta, &buf);
+            format!(
+                "_i::SelectorAtom::named_attr(_i::AttrKind::{kind:?},_i::AttrTarget::{target:?},{expr:?},{name:?})"
+            )
+        }
         SelectorAtom::Media(m) => format!("_i::SelectorAtom::Media(_i::MediaPref::{m:?})"),
         SelectorAtom::ViewportMin(px_le) => format!("_i::SelectorAtom::ViewportMin({px_le:?})"),
         SelectorAtom::ViewportMax(px_le) => format!("_i::SelectorAtom::ViewportMax({px_le:?})"),

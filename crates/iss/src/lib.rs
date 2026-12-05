@@ -50,6 +50,7 @@ mod layout_widgets;
 mod pseudo;
 mod selector_box;
 mod selector_ctx;
+pub mod surface;
 mod svg;
 mod tables;
 mod theme_scope;
@@ -71,21 +72,27 @@ pub use crate::animations::{
 };
 pub use crate::container_query::{with_container_width, ContainerQueryFrame, ContainerQueryStack};
 pub use crate::decorators::IssRoundedClip;
-pub use crate::effects::with_render_scale;
+pub use crate::effects::{current_render_scale, with_render_scale};
 #[doc(hidden)]
 pub use crate::effects::with_fallback_opacity_mode as __with_fallback_opacity_mode;
 pub use crate::flex_grid::{IssFlex, IssGrid};
 pub use crate::interactivity::{
     checkbox_tw, cursor_to_iced_interaction, cursor_with_custom_to_iced_interaction,
-    scroll_box_tw, scrollbar_gutter_insets, snap_offset_for_items, ScrollbarStyleSnapshot,
+    scroll_box_tw, scroll_box_tw_with, scrollbar_gutter_insets, snap_offset_for_items,
+    IssScrollBox, ScrollbarStyleSnapshot,
 };
-pub use crate::iss_box::{IssBox, IssNode};
+pub use crate::iss_box::{report_focus_visible, report_focused, IssBox, IssNode};
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
 pub use crate::pseudo::IssPseudoBox;
 pub use crate::selector_box::IssSelectorBox;
 pub use crate::selector_ctx::{
-    with_direction, with_group_state, with_media_prefs, IssGroupState, IssNodeState,
+    current_direction, is_current_direction_rtl, resolve_style_in_scope, with_direction,
+    with_group_state, with_media_prefs, IssGroupState, IssNodeState,
+};
+pub use crate::surface::{
+    flex_col_tw, flex_col_tw_state, flex_grid_tw, flex_grid_tw_state, flex_row_tw,
+    flex_row_tw_state, surface_tw, surface_tw_state, IssSurface,
 };
 pub use crate::svg::{
     svg_handle_tw, svg_tw, IssSvg, SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape,
@@ -95,8 +102,9 @@ pub use crate::tables::{
     table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,
 };
 pub use crate::theme_scope::{
-    dark_scope, dir_ltr, dir_rtl, light_scope, scale_scope, theme_provider, theme_scope,
-    with_iss_theme, with_theme_scope, IssDirScope, IssScaleScope, IssThemeProvider, IssThemeScope,
+    current_theme_scope, dark_scope, dir_ltr, dir_rtl, light_scope, scale_scope, theme_provider,
+    theme_scope, with_iss_theme, with_theme_scope, CapturedOverlayScope, IssDirScope,
+    IssScaleScope, IssThemeProvider, IssThemeScope,
 };
 pub use crate::typography::{
     resolve_iced_font, resolve_iced_font_with_default, to_iced_family, to_iced_font_style,
@@ -282,9 +290,10 @@ pub mod typed;
 mod widgets;
 
 pub use widgets::{
-    box_tw, box_tw_state, button_tw, col_tw, col_tw_state, columns_tw, flex_tw, flex_tw_state,
-    flow_tw, grid_tw, grid_tw_state, image_tw, inline_box_tw, input_tw, list_item_tw, list_tw,
-    row_tw, row_tw_state, stack_tw, text_tw, text_tw_state, TwExt,
+    box_tw, box_tw_state, button_tw, button_tw_state, col_tw, col_tw_state, columns_tw, flex_tw,
+    flex_tw_state, flow_tw, grid_tw, grid_tw_state, image_tw, inline_box_tw, input_tw,
+    input_tw_state, list_item_tw, list_tw, row_tw, row_tw_state, stack_tw, text_tw, text_tw_state,
+    TwExt,
 };
 pub(crate) use widgets::wrap_in_styled_container;
 

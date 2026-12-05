@@ -823,6 +823,31 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
+    scroll_box_tw_with(
+        content,
+        classes,
+        None,
+        None::<fn(scrollable::Viewport) -> Message>,
+    )
+}
+
+/// Like [`scroll_box_tw`], with optional [`iced::widget::Id`] (enabling programmatic
+/// `scrollable::scroll_to` / `scrollable::snap_to`) and `on_scroll` viewport observer callback.
+pub fn scroll_box_tw_with<'a, 's, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+    id: Option<iced::widget::Id>,
+    on_scroll: Option<impl Fn(scrollable::Viewport) -> Message + 'a>,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
     let style = classes.into_iss();
     let (scroll_x, scroll_y, _) = scrollable_axes(&style);
 
@@ -841,14 +866,70 @@ where
         .width(if scroll_x { Length::Shrink } else { Length::Fill })
         .height(if scroll_y { Length::Shrink } else { Length::Fill });
 
-    let scroller: Element<'a, Message, Theme, Renderer> =
-        apply_scrollable_style(Scrollable::new(inner), &style, true)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+    let mut scroller = apply_scrollable_style(Scrollable::new(inner), &style, true)
+        .width(Length::Fill)
+        .height(Length::Fill);
+    if let Some(id) = id {
+        scroller = scroller.id(id);
+    }
+    if let Some(on_scroll) = on_scroll {
+        scroller = scroller.on_scroll(on_scroll);
+    }
+    let scroller_elem: Element<'a, Message, Theme, Renderer> = scroller.into();
 
     let outer = strip_scroll_overflow_for_outer(&style, true);
-    crate::box_tw(scroller, outer)
+    crate::box_tw(scroller_elem, outer)
+}
+
+/// Fluent builder for an ISS-styled scrollable container supporting `.id(...)` and `.on_scroll(...)`.
+pub struct IssScrollBox<'a, Message, Theme, Renderer> {
+    content: Element<'a, Message, Theme, Renderer>,
+    style: IssStyle,
+    id: Option<iced::widget::Id>,
+    on_scroll: Option<Box<dyn Fn(scrollable::Viewport) -> Message + 'a>>,
+}
+
+impl<'a, Message, Theme, Renderer> IssScrollBox<'a, Message, Theme, Renderer> {
+    /// Creates a new fluent scrollable builder styled with `classes`.
+    pub fn new<'s>(
+        content: impl Into<Element<'a, Message, Theme, Renderer>>,
+        classes: impl IntoIss<'s>,
+    ) -> Self {
+        Self {
+            content: content.into(),
+            style: classes.into_iss().into_owned(),
+            id: None,
+            on_scroll: None,
+        }
+    }
+
+    /// Sets the inner Iced [`Scrollable`] widget [`iced::widget::Id`] for programmatic scrolling.
+    pub fn id(mut self, id: impl Into<iced::widget::Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Registers a viewport scroll observer callback on the inner Iced [`Scrollable`].
+    pub fn on_scroll(mut self, f: impl Fn(scrollable::Viewport) -> Message + 'a) -> Self {
+        self.on_scroll = Some(Box::new(f));
+        self
+    }
+}
+
+impl<'a, Message, Theme, Renderer> From<IssScrollBox<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: container::Catalog + scrollable::Catalog + 'a,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    fn from(builder: IssScrollBox<'a, Message, Theme, Renderer>) -> Self {
+        scroll_box_tw_with(builder.content, builder.style, builder.id, builder.on_scroll)
+    }
 }
 
 /// Resolves the effective caret highlight color for `input_tw` (`caret-*`).

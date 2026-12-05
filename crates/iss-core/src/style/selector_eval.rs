@@ -711,12 +711,10 @@ impl SelectorEvalContext {
                 target,
                 ref expr,
             } => self.matches_attr_target(kind, target, expr.as_str(), ""),
-            SelectorAtom::NamedAttr {
-                kind,
-                target,
-                ref expr,
-                ref name,
-            } => self.matches_attr_target(kind, target, expr.as_str(), name.as_str()),
+            SelectorAtom::NamedAttr { meta, ref buf } => {
+                let (kind, target, expr, name) = SelectorAtom::named_attr_parts(meta, buf);
+                self.matches_attr_target(kind, target, expr, name)
+            }
             SelectorAtom::Media(pref) => self.matches_media(pref),
             SelectorAtom::ViewportMin(le) => self
                 .viewport_width

@@ -285,17 +285,13 @@ pub fn format_selector_css_with_theme_mode(
                     target_suffixes,
                 );
             }
-            SelectorAtom::NamedAttr {
-                kind,
-                target,
-                expr,
-                name,
-            } => {
+            SelectorAtom::NamedAttr { meta, buf } => {
+                let (kind, target, expr, name) = SelectorAtom::named_attr_parts(meta, &buf);
                 push_attr_atom(
                     kind,
                     target,
-                    expr.as_str(),
-                    name.as_str(),
+                    expr,
+                    name,
                     &mut ancestor_prefixes,
                     target_suffixes,
                 );

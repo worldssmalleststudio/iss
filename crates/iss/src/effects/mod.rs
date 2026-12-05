@@ -14,15 +14,15 @@ mod text_shadow;
 pub(crate) use blend::{bg_to_mix_blend, blend_rgba};
 #[cfg(feature = "tiny-skia")]
 pub(crate) use compositor::{
-    active_backdrop_flush_key, current_render_scale, downcast_skia_mut, flush_active_backdrop,
-    hash_skia_layers, with_active_backdrop, OffscreenBuffer,
+    active_backdrop_flush_key, downcast_skia_mut, flush_active_backdrop, hash_skia_layers,
+    with_active_backdrop, OffscreenBuffer,
 };
 pub(crate) use compositor::{
     current_inherited_fallback_opacity, draw_subtree_rounded_clip,
     draw_subtree_with_opacity_and_mask, draw_with_mix_blend, has_active_backdrop,
     run_backdrop_group_clipped, FallbackOpacityGuard, RenderScaleGuard,
 };
-pub use compositor::{with_fallback_opacity_mode, with_render_scale};
+pub use compositor::{current_render_scale, with_fallback_opacity_mode, with_render_scale};
 #[cfg(feature = "tiny-skia")]
 pub(crate) use masks::eval_mask_field;
 #[cfg(feature = "tiny-skia")]

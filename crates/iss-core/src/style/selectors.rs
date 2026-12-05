@@ -552,6 +552,37 @@ pub enum AttrTarget {
     NotInAncestor = 10,
 }
 
+impl AttrTarget {
+    #[inline]
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::SelfNode,
+            2 => Self::NotSelf,
+            3 => Self::HasDescendant,
+            4 => Self::InAncestor,
+            5 => Self::Group,
+            6 => Self::Peer,
+            7 => Self::NotHasDescendant,
+            8 => Self::NotGroup,
+            9 => Self::NotPeer,
+            10 => Self::NotInAncestor,
+            _ => Self::SelfNode,
+        }
+    }
+}
+
+const fn clamp_utf8_len(bytes: &[u8], max_len: usize) -> usize {
+    let mut len = if bytes.len() > max_len {
+        max_len
+    } else {
+        bytes.len()
+    };
+    while len > 0 && len < bytes.len() && (bytes[len] & 0xC0) == 0x80 {
+        len -= 1;
+    }
+    len
+}
+
 /// Runtime ARIA or `data-*` attribute attached to a widget node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeAttr {
@@ -737,12 +768,15 @@ pub enum SelectorAtom {
         target: AttrTarget,
         expr: InlineStr<28>,
     },
-    /// Named group/peer ARIA/data predicate (`group-data-[state=open]/card`, `peer-aria-expanded/nav`).
+    /// Named group/peer ARIA/data predicate (`group-data-[orientation=horizontal]/tabs`,
+    /// `peer-data-[state=indeterminate]/row`, `peer-aria-expanded/nav`).
+    ///
+    /// Packs `kind`, `target`, `expr` (up to 28 B), and `name` (up to 24 B) contiguously into
+    /// a 33-byte shared buffer (`expr.len() + name.len() <= 33`) so `size_of::<SelectorAtom>()`
+    /// remains `<= 36 B`.
     NamedAttr {
-        kind: AttrKind,
-        target: AttrTarget,
-        expr: InlineStr<18>,
-        name: InlineStr<12>,
+        meta: [u8; 2],
+        buf: [u8; 33],
     },
     /// Directionality (`rtl:`, `ltr:`) or media/feature preference (`motion-safe:`, `motion-reduce:`,
     /// `contrast-more:`, `contrast-less:`, `forced-colors:`, `portrait:`, `landscape:`, `print:`,
@@ -762,6 +796,83 @@ pub enum SelectorAtom {
         px_le: [u8; 4],
         name: InlineStr<24>,
     },
+}
+
+impl SelectorAtom {
+    /// Maximum combined UTF-8 byte length of `expr` + `name` in [`SelectorAtom::NamedAttr`].
+    pub const NAMED_ATTR_BUF_CAP: usize = 33;
+    /// Maximum UTF-8 byte length of `expr` in [`SelectorAtom::NamedAttr`] (matches unnamed `Attr`).
+    pub const NAMED_ATTR_MAX_EXPR: usize = 28;
+    /// Maximum UTF-8 byte length of `name` in [`SelectorAtom::NamedAttr`].
+    pub const NAMED_ATTR_MAX_NAME: usize = 24;
+
+    /// Constructs a compact [`SelectorAtom::NamedAttr`] in `const` context.
+    pub const fn named_attr(
+        kind: AttrKind,
+        target: AttrTarget,
+        expr: &str,
+        name: &str,
+    ) -> Self {
+        let expr_bytes = expr.as_bytes();
+        let name_bytes = name.as_bytes();
+        let expr_cap = if Self::NAMED_ATTR_MAX_EXPR < Self::NAMED_ATTR_BUF_CAP {
+            Self::NAMED_ATTR_MAX_EXPR
+        } else {
+            Self::NAMED_ATTR_BUF_CAP
+        };
+        let expr_len = clamp_utf8_len(expr_bytes, expr_cap);
+        let rem = Self::NAMED_ATTR_BUF_CAP - expr_len;
+        let name_cap = if Self::NAMED_ATTR_MAX_NAME < rem {
+            Self::NAMED_ATTR_MAX_NAME
+        } else {
+            rem
+        };
+        let name_len = clamp_utf8_len(name_bytes, name_cap);
+
+        let mut buf = [0u8; 33];
+        let mut i = 0;
+        while i < expr_len {
+            buf[i] = expr_bytes[i];
+            i += 1;
+        }
+        let mut j = 0;
+        while j < name_len {
+            buf[expr_len + j] = name_bytes[j];
+            j += 1;
+        }
+
+        let kind_bit: u16 = match kind {
+            AttrKind::Aria => 0,
+            AttrKind::Data => 1,
+        };
+        let target_bits: u16 = (target as u8 as u16) & 0x0f;
+        let bits: u16 = kind_bit
+            | (target_bits << 1)
+            | ((expr_len as u16 & 0x3f) << 5)
+            | ((name_len as u16 & 0x1f) << 11);
+
+        Self::NamedAttr {
+            meta: bits.to_le_bytes(),
+            buf,
+        }
+    }
+
+    /// Unpacks `(kind, target, expr, name)` from a [`SelectorAtom::NamedAttr`] payload.
+    #[inline]
+    pub fn named_attr_parts(meta: [u8; 2], buf: &[u8; 33]) -> (AttrKind, AttrTarget, &str, &str) {
+        let bits = u16::from_le_bytes(meta);
+        let kind = if (bits & 1) == 0 {
+            AttrKind::Aria
+        } else {
+            AttrKind::Data
+        };
+        let target = AttrTarget::from_u8(((bits >> 1) & 0x0f) as u8);
+        let expr_len = (((bits >> 5) & 0x3f) as usize).min(Self::NAMED_ATTR_BUF_CAP);
+        let name_len = (((bits >> 11) & 0x1f) as usize).min(Self::NAMED_ATTR_BUF_CAP - expr_len);
+        let expr = core::str::from_utf8(&buf[..expr_len]).unwrap_or("");
+        let name = core::str::from_utf8(&buf[expr_len..expr_len + name_len]).unwrap_or("");
+        (kind, target, expr, name)
+    }
 }
 
 /// Up to 4 stacked extended selector atoms on a single utility token.

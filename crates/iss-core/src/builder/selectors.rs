@@ -253,6 +253,7 @@ macro_rules! impl_selector_variant_methods {
             #[inline] pub fn aria_disabled(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("disabled=true", f) }
             #[inline] pub fn aria_expanded(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("expanded=true", f) }
             #[inline] pub fn aria_hidden(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("hidden=true", f) }
+            #[inline] pub fn aria_invalid(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("invalid=true", f) }
             #[inline] pub fn aria_pressed(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("pressed=true", f) }
             #[inline] pub fn aria_readonly(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("readonly=true", f) }
             #[inline] pub fn aria_required(self, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self { self.aria("required=true", f) }
@@ -261,13 +262,15 @@ macro_rules! impl_selector_variant_methods {
                 self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::Group, expr: normalize_attr_expr(expr) }, f)
             }
             #[inline] pub fn group_aria_named(self, expr: &str, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-                self.selector(SelectorAtom::NamedAttr { kind: AttrKind::Aria, target: AttrTarget::Group, expr: normalize_attr_expr(expr), name: InlineStr::from_str(name) }, f)
+                let norm = normalize_attr_expr::<28>(expr);
+                self.selector(SelectorAtom::named_attr(AttrKind::Aria, AttrTarget::Group, norm.as_str(), name), f)
             }
             #[inline] pub fn peer_aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::Peer, expr: normalize_attr_expr(expr) }, f)
             }
             #[inline] pub fn peer_aria_named(self, expr: &str, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-                self.selector(SelectorAtom::NamedAttr { kind: AttrKind::Aria, target: AttrTarget::Peer, expr: normalize_attr_expr(expr), name: InlineStr::from_str(name) }, f)
+                let norm = normalize_attr_expr::<28>(expr);
+                self.selector(SelectorAtom::named_attr(AttrKind::Aria, AttrTarget::Peer, norm.as_str(), name), f)
             }
             #[inline] pub fn not_aria(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::Attr { kind: AttrKind::Aria, target: AttrTarget::NotSelf, expr: normalize_attr_expr(expr) }, f)
@@ -290,13 +293,15 @@ macro_rules! impl_selector_variant_methods {
                 self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::Group, expr: normalize_attr_expr(expr) }, f)
             }
             #[inline] pub fn group_data_named(self, expr: &str, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-                self.selector(SelectorAtom::NamedAttr { kind: AttrKind::Data, target: AttrTarget::Group, expr: normalize_attr_expr(expr), name: InlineStr::from_str(name) }, f)
+                let norm = normalize_attr_expr::<28>(expr);
+                self.selector(SelectorAtom::named_attr(AttrKind::Data, AttrTarget::Group, norm.as_str(), name), f)
             }
             #[inline] pub fn peer_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::Peer, expr: normalize_attr_expr(expr) }, f)
             }
             #[inline] pub fn peer_data_named(self, expr: &str, name: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
-                self.selector(SelectorAtom::NamedAttr { kind: AttrKind::Data, target: AttrTarget::Peer, expr: normalize_attr_expr(expr), name: InlineStr::from_str(name) }, f)
+                let norm = normalize_attr_expr::<28>(expr);
+                self.selector(SelectorAtom::named_attr(AttrKind::Data, AttrTarget::Peer, norm.as_str(), name), f)
             }
             #[inline] pub fn in_data(self, expr: &str, f: impl FnOnce(VariantBuilder) -> VariantBuilder) -> Self {
                 self.selector(SelectorAtom::Attr { kind: AttrKind::Data, target: AttrTarget::InAncestor, expr: normalize_attr_expr(expr) }, f)

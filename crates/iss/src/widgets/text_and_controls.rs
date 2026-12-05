@@ -490,6 +490,22 @@ where
     Theme::Class<'a>: From<button::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::Renderer + 'a,
 {
+    button_tw_state(content, classes, IssNodeState::NONE)
+}
+
+/// Like [`button_tw`], with an explicit [`IssNodeState`] (`data-*`, `aria-*`, `invalid`,
+/// `disabled`, `loading`, etc.) merged into live button status evaluation.
+pub fn button_tw_state<'a, 's, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    classes: impl IntoIss<'s>,
+    state: IssNodeState,
+) -> Button<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: button::Catalog + 'a,
+    Theme::Class<'a>: From<button::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::Renderer + 'a,
+{
     let style = classes.into_iss();
     let (width, height, _) = resolve_box_lengths(&style);
     let (align_x, align_y) = super::container::resolve_box_alignment(&style, true);
@@ -509,31 +525,45 @@ where
     if style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
+        || !state.is_empty()
     {
         let owned = style.clone().into_owned();
+        let closure_state = state;
         Button::new(inner)
             .padding(effective_padding(&style))
             .width(width)
             .height(height)
             .style(move |_theme: &Theme, status| {
-                let self_f = match status {
+                let mut self_f = closure_state.flags();
+                match status {
                     button::Status::Hovered => {
-                        NodeStateFlags::HOVER.union(NodeStateFlags::ENABLED)
+                        self_f = self_f
+                            .union(NodeStateFlags::HOVER)
+                            .union(NodeStateFlags::ENABLED);
                     }
-                    button::Status::Pressed => NodeStateFlags::HOVER
-                        .union(NodeStateFlags::ACTIVE)
-                        .union(NodeStateFlags::ENABLED),
-                    button::Status::Disabled => NodeStateFlags::DISABLED,
-                    button::Status::Active => NodeStateFlags::ENABLED,
-                };
+                    button::Status::Pressed => {
+                        self_f = self_f
+                            .union(NodeStateFlags::HOVER)
+                            .union(NodeStateFlags::ACTIVE)
+                            .union(NodeStateFlags::ENABLED);
+                    }
+                    button::Status::Disabled => {
+                        self_f = self_f.union(NodeStateFlags::DISABLED);
+                    }
+                    button::Status::Active => {
+                        if !self_f.contains(NodeStateFlags::DISABLED) {
+                            self_f = self_f.union(NodeStateFlags::ENABLED);
+                        }
+                    }
+                }
                 let (ctx, desc_ops, direct_ops) =
                     crate::selector_ctx::snapshot_current_selector_env_with_theme(
                         self_f,
-                        &[],
+                        closure_state.attrs(),
                         NodeStateFlags::NONE,
                         &[],
                         false,
-                        0,
+                        closure_state.theme_scope_raw(),
                     );
                 let eff = crate::selector_ctx::resolve_cascaded_style(
                     &owned,
@@ -694,11 +724,28 @@ where
     Theme::Class<'a>: From<text_input::StyleFn<'a, Theme>>,
     Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
 {
+    input_tw_state(placeholder, value, classes, IssNodeState::NONE)
+}
+
+/// Like [`input_tw`], with an explicit [`IssNodeState`] (`invalid`, `required`, `read_only`,
+/// `aria-invalid`, `data-*`, etc.) forwarded into live text-input style evaluation.
+pub fn input_tw_state<'a, 's, Message, Theme, Renderer>(
+    placeholder: &str,
+    value: &str,
+    classes: impl IntoIss<'s>,
+    state: IssNodeState,
+) -> TextInput<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: text_input::Catalog + 'a,
+    Theme::Class<'a>: From<text_input::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
+{
     let style = classes.into_iss();
     apply_input_style(
         TextInput::new(placeholder, value),
         &style,
-        &IssNodeState::NONE,
+        &state,
         value.is_empty(),
     )
 }
