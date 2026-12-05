@@ -293,7 +293,7 @@ where
 
         // If this element has BOTH a backdrop-filter AND an offscreen subtree layer (opacity/mask/filter),
         // flush the active backdrop BEFORE swapping to the offscreen subtree renderer.
-        #[cfg(feature = "tiny-skia")]
+        #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
         let flushed_backdrop = {
             let has_backdrop_filter = cfg
                 .cold_filters
@@ -305,7 +305,7 @@ where
                 false
             }
         };
-        #[cfg(not(feature = "tiny-skia"))]
+        #[cfg(not(any(feature = "tiny-skia", feature = "wgpu")))]
         let flushed_backdrop = false;
 
         if has_element_filter {

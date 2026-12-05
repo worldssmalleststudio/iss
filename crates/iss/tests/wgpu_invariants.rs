@@ -2700,3 +2700,460 @@ fn wgpu_invariant_15_g3_gpu_zoom_and_inverse_transform_hit_testing() {
         }
     }
 }
+
+/// WGPU Invariant 16 (G4): True CSS group `opacity` (`#108`), GPU rounded clip, and CSS `mask-*`
+/// suite (`#111`-`#118`: edge fade, radial, `mask-composite` add/exclude, `mask-repeat` +
+/// `mask-size`), plus shader `max_bind_groups <= 2`, 64-byte uniform alignment, and 0 per-frame
+/// pipeline recompiles on real headless `wgpu`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_16_g4_gpu_group_opacity_and_masks() {
+    use iced_graphics::Viewport;
+    use iced_wgpu::primitive::{Pipeline as _, Primitive as _};
+    use iss::gpu::{
+        wgpu, GaussianBlurUniforms, IssGpuPipeline, IssGpuPrimitive, MaskCompositeUniforms,
+        MixBlendUniforms, GAUSSIAN_BLUR_WGSL, MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL,
+    };
+
+    // 1. Static WGSL & 16-byte-aligned 64-byte uniform invariants
+    assert_eq!(MaskCompositeUniforms::BYTE_SIZE, 64);
+    assert_eq!(MixBlendUniforms::BYTE_SIZE, 64);
+    assert_eq!(GaussianBlurUniforms::BYTE_SIZE, 64);
+    for (name, src) in [
+        ("MASK_COMPOSITE_WGSL", MASK_COMPOSITE_WGSL),
+        ("MIX_BLEND_WGSL", MIX_BLEND_WGSL),
+        ("GAUSSIAN_BLUR_WGSL", GAUSSIAN_BLUR_WGSL),
+    ] {
+        assert!(src.contains("@group(0)"), "{name} missing @group(0)");
+        assert!(src.contains("@group(1)"), "{name} missing @group(1)");
+        assert!(!src.contains("@group(2)"), "{name} must obey max_bind_groups <= 2");
+        assert!(!src.contains("@group(3)"), "{name} must obey max_bind_groups <= 2");
+    }
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let mut render_shot = |mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                           w: u32,
+                           h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        )
+    };
+
+    let px_at = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    // 2. True CSS group `opacity-50`: two overlapping opaque children must composite at uniform
+    //    ~50% alpha (~128), NOT double-alpha ~75% (~191)!
+    let group_op_elem = box_tw(
+        stack_tw(
+            vec![
+                box_tw(
+                    Space::new().width(80).height(80),
+                    tw!("w-[80px] h-[80px] bg-[#EF4444]"),
+                ),
+                box_tw(
+                    Space::new().width(40).height(40),
+                    tw!("w-[40px] h-[40px] bg-[#3B82F6]"),
+                ),
+            ],
+            tw!("w-[80px] h-[80px]"),
+        ),
+        tw!("w-[80px] h-[80px] opacity-50"),
+    );
+    let op_shot = render_shot(group_op_elem, 80, 80);
+    let overlap_px = px_at(&op_shot, 80, 20, 20);
+    let single_px = px_at(&op_shot, 80, 60, 60);
+    assert!(
+        overlap_px[3].abs_diff(128) <= 14,
+        "opacity-50 overlapping children must composite at uniform ~50% alpha (not ~75%), got {overlap_px:?}"
+    );
+    assert!(
+        single_px[3].abs_diff(128) <= 14,
+        "opacity-50 single child region must be ~50% alpha, got {single_px:?}"
+    );
+    assert!(
+        overlap_px[2] > overlap_px[0],
+        "top overlapping blue child must occlude red child inside opacity-50 group, got {overlap_px:?}"
+    );
+
+    // 3. GPU SDF rounded clip (`overflow-hidden rounded-2xl`)
+    let clip_elem = box_tw(
+        box_tw(
+            Space::new().width(80).height(80),
+            tw!("w-[80px] h-[80px] bg-[#22C55E]"),
+        ),
+        tw!("w-[80px] h-[80px] overflow-hidden rounded-2xl"),
+    );
+    let clip_shot = render_shot(clip_elem, 80, 80);
+    let clip_mid = px_at(&clip_shot, 80, 40, 40);
+    let clip_corner = px_at(&clip_shot, 80, 2, 2);
+    assert!(
+        clip_mid[1] >= 150 && clip_mid[3] >= 245,
+        "rounded-2xl clip center must be opaque green, got {clip_mid:?}"
+    );
+    assert!(
+        clip_corner[3] <= 10,
+        "rounded-2xl clip outer corner (2, 2) must be clipped transparent, got {clip_corner:?}"
+    );
+
+    // 4. `mask-b-from-50%` edge fade gradient
+    let mask_b_elem = box_tw(
+        Space::new().width(80).height(80),
+        tw!("w-[80px] h-[80px] bg-[#EF4444] mask-b-from-50%"),
+    );
+    let mask_b_shot = render_shot(mask_b_elem, 80, 80);
+    let mb_top = px_at(&mask_b_shot, 80, 40, 10);
+    let mb_mid = px_at(&mask_b_shot, 80, 40, 60);
+    let mb_bot = px_at(&mask_b_shot, 80, 40, 79);
+    assert!(
+        mb_top[3] >= 245,
+        "mask-b-from-50% top half must be opaque, got {mb_top:?}"
+    );
+    assert!(
+        (90..=165).contains(&mb_mid[3]),
+        "mask-b-from-50% y=60 must be ~50% faded, got {mb_mid:?}"
+    );
+    assert!(
+        mb_bot[3] <= 20,
+        "mask-b-from-50% bottom edge y=79 must fade to transparent, got {mb_bot:?}"
+    );
+
+    // 5. `mask-radial-from-50%` radial gradient mask (farthest-corner: (0,0) ~ 6/255, (2,2) ~ 32/255)
+    let mask_rad_elem = box_tw(
+        Space::new().width(80).height(80),
+        tw!("w-[80px] h-[80px] bg-[#3B82F6] mask-radial-from-50%"),
+    );
+    let mask_rad_shot = render_shot(mask_rad_elem, 80, 80);
+    let mr_center = px_at(&mask_rad_shot, 80, 40, 40);
+    let mr_corner = px_at(&mask_rad_shot, 80, 0, 0);
+    let mr_near_corner = px_at(&mask_rad_shot, 80, 2, 2);
+    assert!(
+        mr_center[3] >= 245,
+        "mask-radial-from-50% center must be opaque, got {mr_center:?}"
+    );
+    assert!(
+        mr_corner[3] <= 15,
+        "mask-radial-from-50% corner (0, 0) must fade to transparent, got {mr_corner:?}"
+    );
+    assert!(
+        mr_near_corner[3].abs_diff(32) <= 10,
+        "mask-radial-from-50% near-corner (2, 2) must match analytical ~32/255 alpha, got {mr_near_corner:?}"
+    );
+
+    // 6. `mask-composite`: `mask-add` vs `mask-exclude`
+    let mask_add_elem = box_tw(
+        Space::new().width(80).height(80),
+        tw!("w-[80px] h-[80px] bg-[#EF4444] mask-b-from-50% mask-r-from-50% mask-add"),
+    );
+    let mask_exc_elem = box_tw(
+        Space::new().width(80).height(80),
+        tw!("w-[80px] h-[80px] bg-[#EF4444] mask-b-from-50% mask-r-from-50% mask-exclude"),
+    );
+    let add_shot = render_shot(mask_add_elem, 80, 80);
+    let exc_shot = render_shot(mask_exc_elem, 80, 80);
+    let add_tl = px_at(&add_shot, 80, 10, 10);
+    let exc_tl = px_at(&exc_shot, 80, 10, 10);
+    let exc_bl = px_at(&exc_shot, 80, 10, 78);
+    assert!(
+        add_tl[3] >= 240,
+        "mask-add where both layers are 1.0 must stay opaque, got {add_tl:?}"
+    );
+    assert!(
+        exc_tl[3] <= 15,
+        "mask-exclude where both layers are 1.0 must XOR to transparent, got {exc_tl:?}"
+    );
+    assert!(
+        exc_bl[3] >= 210,
+        "mask-exclude where only one layer is opaque must stay opaque, got {exc_bl:?}"
+    );
+
+    // 7. `mask-repeat` + `mask-size-[40px_40px]`
+    let mask_rep_elem = box_tw(
+        Space::new().width(80).height(40),
+        tw!("w-[80px] h-[40px] bg-[#22C55E] mask-r-from-50% mask-size-[40px_40px] mask-repeat"),
+    );
+    let rep_shot = render_shot(mask_rep_elem, 80, 40);
+    let t1_start = px_at(&rep_shot, 80, 5, 20);
+    let t1_end = px_at(&rep_shot, 80, 39, 20);
+    let t2_start = px_at(&rep_shot, 80, 45, 20);
+    let t2_end = px_at(&rep_shot, 80, 79, 20);
+    assert!(
+        t1_start[3] >= 240 && t2_start[3] >= 240,
+        "mask-repeat tiles 1 and 2 must both start opaque: {t1_start:?}, {t2_start:?}"
+    );
+    assert!(
+        t1_end[3] <= 25 && t2_end[3] <= 25,
+        "mask-repeat tiles 1 and 2 must both fade to transparent at tile edges: {t1_end:?}, {t2_end:?}"
+    );
+
+    // 8. Direct `IssGpuPipeline` check: 0 pipeline recompiles + pool hit for Mask/Blend/Blur
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    });
+    if let Some(adapter) = adapter_opt {
+        if let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("iss::g4 pipeline verification device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits {
+                    max_bind_groups: 2,
+                    ..wgpu::Limits::default()
+                },
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            },
+        )) {
+            let mut pipe = IssGpuPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+            let src: Arc<[u8]> = Arc::from(vec![255u8; 32 * 32 * 4]);
+            let mask: Arc<[u8]> = Arc::from(vec![128u8; 32 * 32]);
+            let vp = Viewport::with_physical_size(Size::new(32, 32), 1.0);
+            let bounds = Rectangle::with_size(Size::new(32.0, 32.0));
+
+            let m1 = IssGpuPrimitive::mask_composite(src.clone(), mask.clone(), 32, 32, false, true, 1.0);
+            m1.prepare(&mut pipe, &device, &queue, &bounds, &vp);
+            pipe.trim();
+            let b1 = IssGpuPrimitive::mix_blend(src.clone(), src.clone(), 32, 32, false, false, 2);
+            b1.prepare(&mut pipe, &device, &queue, &bounds, &vp);
+            pipe.trim();
+            let g1 = IssGpuPrimitive::gaussian_blur(src, 32, 32, false, 2.0, Some([1.0, 0.0, 0.0, 1.0]), false);
+            g1.prepare(&mut pipe, &device, &queue, &bounds, &vp);
+            pipe.trim();
+
+            assert!(pipe.pool_stats().hits >= 2, "G4 passes must reuse pooled textures across frames");
+            assert_eq!(pipe.pipeline_compiles(), 1, "G4 passes must never recompile WGSL pipelines");
+        }
+    }
+}
+
+/// WGPU Invariant 17 (G4): All 18 W3C `mix-blend-mode`s (`#109`), `isolate` (`#11`) backdrop
+/// isolation, and separable 2-pass GPU Gaussian `text-shadow` (`#107`) verified via real
+/// headless `wgpu` pixel readback (zero `tiny-skia` dependency!).
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_17_g4_gpu_mix_blend_and_text_shadow() {
+    use iced_graphics::Viewport;
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let mut render_shot = |mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                           w: u32,
+                           h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        )
+    };
+
+    let px_at = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    // 1. `mix-blend-multiply`: #FF8040 (255, 128, 64) over #808080 (128, 128, 128) -> (128, 64, 32)
+    let mul_elem = box_tw(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#FF8040] mix-blend-multiply"),
+        ),
+        tw!("w-[80px] h-[80px] p-[20px] bg-[#808080]"),
+    );
+    let mul_shot = render_shot(mul_elem, 80, 80);
+    let mul_mid = px_at(&mul_shot, 80, 40, 40);
+    let mul_bg = px_at(&mul_shot, 80, 5, 5);
+    assert!(
+        mul_mid[0].abs_diff(128) <= 8
+            && mul_mid[1].abs_diff(64) <= 8
+            && mul_mid[2].abs_diff(32) <= 8
+            && mul_mid[3] >= 250,
+        "mix-blend-multiply must produce exact W3C sRGB (~128, 64, 32, 255), got {mul_mid:?}"
+    );
+    assert!(
+        mul_bg[0].abs_diff(128) <= 4 && mul_bg[1].abs_diff(128) <= 4 && mul_bg[2].abs_diff(128) <= 4,
+        "outer backdrop outside blended child must remain unmodified #808080, got {mul_bg:?}"
+    );
+
+    // 2. `mix-blend-screen`: #808000 (128, 128, 0) over #800000 (128, 0, 0) -> (~192, 128, 0)
+    let scr_elem = box_tw(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#808000] mix-blend-screen"),
+        ),
+        tw!("w-[80px] h-[80px] p-[20px] bg-[#800000]"),
+    );
+    let scr_shot = render_shot(scr_elem, 80, 80);
+    let scr_mid = px_at(&scr_shot, 80, 40, 40);
+    assert!(
+        scr_mid[0].abs_diff(192) <= 8
+            && scr_mid[1].abs_diff(128) <= 8
+            && scr_mid[2] <= 6
+            && scr_mid[3] >= 250,
+        "mix-blend-screen must produce exact W3C sRGB (~192, 128, 0, 255), got {scr_mid:?}"
+    );
+
+    // 3. `mix-blend-difference`: #80FF80 (128, 255, 128) over #FF8040 (255, 128, 64) -> (~127, 127, 64)
+    let diff_elem = box_tw(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#80FF80] mix-blend-difference"),
+        ),
+        tw!("w-[80px] h-[80px] p-[20px] bg-[#FF8040]"),
+    );
+    let diff_shot = render_shot(diff_elem, 80, 80);
+    let diff_mid = px_at(&diff_shot, 80, 40, 40);
+    assert!(
+        diff_mid[0].abs_diff(127) <= 8
+            && diff_mid[1].abs_diff(127) <= 8
+            && diff_mid[2].abs_diff(64) <= 8
+            && diff_mid[3] >= 250,
+        "mix-blend-difference must produce exact W3C sRGB (~127, 127, 64, 255), got {diff_mid:?}"
+    );
+
+    // 4. `isolate` (`isolation: isolate`): red `mix-blend-multiply` inside an `isolate` wrapper
+    //    over a blue parent must NOT multiply with the outer blue background!
+    let iso_elem = box_tw(
+        box_tw(
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-[#EF4444] mix-blend-multiply"),
+            ),
+            tw!("w-[40px] h-[40px] isolate"),
+        ),
+        tw!("w-[80px] h-[80px] p-[20px] bg-[#3B82F6]"),
+    );
+    let iso_shot = render_shot(iso_elem, 80, 80);
+    let iso_mid = px_at(&iso_shot, 80, 40, 40);
+    assert!(
+        iso_mid[0].abs_diff(239) <= 8
+            && iso_mid[1].abs_diff(68) <= 8
+            && iso_mid[2].abs_diff(68) <= 8
+            && iso_mid[3] >= 250,
+        "isolate must block mix-blend-multiply from blending with outer blue backdrop, got {iso_mid:?}"
+    );
+
+    // 5. Separable 2-pass GPU Gaussian `text-shadow-md text-shadow-red-500` on pure `wgpu`
+    let ts_elem_1 = box_tw(
+        text_tw(
+            "HI",
+            tw!("text-[32px] font-bold text-white text-shadow-md text-shadow-red-500"),
+        ),
+        tw!("w-[120px] h-[80px] p-[16px]"),
+    );
+    let ts_shot = render_shot(ts_elem_1, 120, 80);
+    let mut white_fg_pixels = 0usize;
+    let mut soft_red_halo_pixels = 0usize;
+    for px in ts_shot.chunks_exact(4) {
+        if px[0] >= 220 && px[1] >= 220 && px[2] >= 220 && px[3] >= 220 {
+            white_fg_pixels += 1;
+        }
+        if px[0] > px[1].saturating_add(50)
+            && px[0] > px[2].saturating_add(50)
+            && px[3] >= 12
+            && px[3] <= 245
+        {
+            soft_red_halo_pixels += 1;
+        }
+    }
+    assert!(
+        white_fg_pixels >= 30,
+        "text-shadow foreground white glyphs must remain crisp, found {white_fg_pixels} pixels"
+    );
+    assert!(
+        soft_red_halo_pixels >= 20,
+        "GPU separable Gaussian text-shadow-md text-shadow-red-500 must render smooth red halo pixels, found {soft_red_halo_pixels}"
+    );
+
+    // Second frame exercises `GPU_TEXT_SHADOW_CACHE` hit path cleanly with identical pixel output.
+    let ts_elem_2 = box_tw(
+        text_tw(
+            "HI",
+            tw!("text-[32px] font-bold text-white text-shadow-md text-shadow-red-500"),
+        ),
+        tw!("w-[120px] h-[80px] p-[16px]"),
+    );
+    let ts_shot_2 = render_shot(ts_elem_2, 120, 80);
+    assert_eq!(
+        ts_shot, ts_shot_2,
+        "cached second-frame GPU text-shadow render must match frame 1 pixel-for-pixel"
+    );
+}

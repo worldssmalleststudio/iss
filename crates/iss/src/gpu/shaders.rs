@@ -183,6 +183,427 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Single-pass CSS Masking Level 1 composite shader (strictly 2 bind groups).
+///
+/// Bind groups:
+/// - `@group(0) @binding(0)`: `MaskCompositeUniforms` (64 bytes, 16-byte aligned)
+/// - `@group(0) @binding(1)`: linear `sampler`
+/// - `@group(1) @binding(0)`: `u_src` (`texture_2d<f32>`, captured subtree RGBA8)
+/// - `@group(1) @binding(1)`: `u_mask` (`texture_2d<f32>`, pooled `R8Unorm` scalar mask field)
+pub const MASK_COMPOSITE_WGSL: &str = r#"
+struct MaskCompositeUniforms {
+    src_uv_rect: vec4<f32>,
+    mask_uv_rect: vec4<f32>,
+    // (opacity, premultiplied_flag, 0.0, 0.0)
+    opacity_premul: vec4<f32>,
+    _pad: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> params: MaskCompositeUniforms;
+@group(0) @binding(1) var u_sampler: sampler;
+@group(1) @binding(0) var u_src: texture_2d<f32>;
+@group(1) @binding(1) var u_mask: texture_2d<f32>;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+fn quad_corner(vertex_index: u32) -> vec2<f32> {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
+    );
+    return corners[vertex_index];
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let corner = quad_corner(vertex_index);
+    let ndc = vec2<f32>(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0);
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = corner;
+    return out;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    let src_uv = mix(params.src_uv_rect.xy, params.src_uv_rect.zw, input.uv);
+    let mask_uv = mix(params.mask_uv_rect.xy, params.mask_uv_rect.zw, input.uv);
+    let src = textureSample(u_src, u_sampler, src_uv);
+    let mask_a = textureSample(u_mask, u_sampler, mask_uv).r;
+    let factor = clamp(params.opacity_premul.x, 0.0, 1.0) * mask_a;
+    if (params.opacity_premul.y >= 0.5) {
+        return src * factor;
+    }
+    return vec4<f32>(src.rgb * (src.a * factor), src.a * factor);
+}
+"#;
+
+/// Single-pass W3C Compositing & Blending Level 1/2 shader supporting all 18 `mix-blend-mode`s
+/// (strictly 2 bind groups).
+///
+/// Bind groups:
+/// - `@group(0) @binding(0)`: `MixBlendUniforms` (64 bytes, 16-byte aligned)
+/// - `@group(0) @binding(1)`: linear `sampler`
+/// - `@group(1) @binding(0)`: `u_src` (`texture_2d<f32>`, blended element RGBA8)
+/// - `@group(1) @binding(1)`: `u_dst` (`texture_2d<f32>`, captured backdrop RGBA8)
+pub const MIX_BLEND_WGSL: &str = r#"
+struct MixBlendUniforms {
+    src_uv_rect: vec4<f32>,
+    dst_uv_rect: vec4<f32>,
+    // (mode_id 1..=18, target_is_srgb, src_is_srgb, dst_is_srgb)
+    mode_flags: vec4<f32>,
+    _pad: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> params: MixBlendUniforms;
+@group(0) @binding(1) var u_sampler: sampler;
+@group(1) @binding(0) var u_src: texture_2d<f32>;
+@group(1) @binding(1) var u_dst: texture_2d<f32>;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+fn quad_corner(vertex_index: u32) -> vec2<f32> {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
+    );
+    return corners[vertex_index];
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let corner = quad_corner(vertex_index);
+    let ndc = vec2<f32>(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0);
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = corner;
+    return out;
+}
+
+fn lin_to_srgb_ch(x: f32) -> f32 {
+    let c = clamp(x, 0.0, 1.0);
+    if (c <= 0.0031308) {
+        return c * 12.92;
+    }
+    return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+
+fn lin_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(lin_to_srgb_ch(c.r), lin_to_srgb_ch(c.g), lin_to_srgb_ch(c.b));
+}
+
+fn srgb_to_lin_ch(x: f32) -> f32 {
+    let c = clamp(x, 0.0, 1.0);
+    if (c <= 0.04045) {
+        return c / 12.92;
+    }
+    return pow((c + 0.055) / 1.055, 2.4);
+}
+
+fn srgb_to_lin(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(srgb_to_lin_ch(c.r), srgb_to_lin_ch(c.g), srgb_to_lin_ch(c.b));
+}
+
+fn blend_lum(c: vec3<f32>) -> f32 {
+    return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
+}
+
+fn blend_clip_color(c_in: vec3<f32>) -> vec3<f32> {
+    var c = c_in;
+    let l = blend_lum(c);
+    let n = min(c.r, min(c.g, c.b));
+    let x = max(c.r, max(c.g, c.b));
+    if (n < 0.0) {
+        let denom = max(l - n, 1e-6);
+        c = vec3<f32>(l) + ((c - vec3<f32>(l)) * l) / denom;
+    }
+    if (x > 1.0) {
+        let denom = max(x - l, 1e-6);
+        c = vec3<f32>(l) + ((c - vec3<f32>(l)) * (1.0 - l)) / denom;
+    }
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn blend_set_lum(c: vec3<f32>, l: f32) -> vec3<f32> {
+    let d = l - blend_lum(c);
+    return blend_clip_color(c + vec3<f32>(d));
+}
+
+fn blend_sat(c: vec3<f32>) -> f32 {
+    return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+}
+
+fn blend_set_sat(c: vec3<f32>, s: f32) -> vec3<f32> {
+    let c_min = min(c.r, min(c.g, c.b));
+    let c_max = max(c.r, max(c.g, c.b));
+    let span = c_max - c_min;
+    if (span <= 1e-6) {
+        return vec3<f32>(0.0);
+    }
+    return ((c - vec3<f32>(c_min)) * s) / span;
+}
+
+fn ch_hard_light(cb: f32, cs: f32) -> f32 {
+    if (cs <= 0.5) {
+        return cb * (2.0 * cs);
+    }
+    let s2 = 2.0 * cs - 1.0;
+    return cb + s2 - cb * s2;
+}
+
+fn ch_soft_light(cb: f32, cs: f32) -> f32 {
+    if (cs <= 0.5) {
+        return cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb);
+    }
+    var d: f32;
+    if (cb <= 0.25) {
+        d = ((16.0 * cb - 12.0) * cb + 4.0) * cb;
+    } else {
+        d = sqrt(max(cb, 0.0));
+    }
+    return cb + (2.0 * cs - 1.0) * (d - cb);
+}
+
+fn ch_color_dodge(cb: f32, cs: f32) -> f32 {
+    if (cb <= 0.0) {
+        return 0.0;
+    }
+    if (cs >= 1.0) {
+        return 1.0;
+    }
+    return min(cb / max(1.0 - cs, 1e-6), 1.0);
+}
+
+fn ch_color_burn(cb: f32, cs: f32) -> f32 {
+    if (cb >= 1.0) {
+        return 1.0;
+    }
+    if (cs <= 0.0) {
+        return 0.0;
+    }
+    return 1.0 - min((1.0 - cb) / max(cs, 1e-6), 1.0);
+}
+
+fn blend_rgb_core(mode_id: i32, cb: vec3<f32>, cs: vec3<f32>) -> vec3<f32> {
+    switch (mode_id) {
+        case 2: { return cb * cs; } // Multiply
+        case 3: { return cb + cs - cb * cs; } // Screen
+        case 4: { // Overlay
+            return vec3<f32>(
+                ch_hard_light(cs.r, cb.r),
+                ch_hard_light(cs.g, cb.g),
+                ch_hard_light(cs.b, cb.b),
+            );
+        }
+        case 5: { return min(cb, cs); } // Darken
+        case 6: { return max(cb, cs); } // Lighten
+        case 7: { // ColorDodge
+            return vec3<f32>(
+                ch_color_dodge(cb.r, cs.r),
+                ch_color_dodge(cb.g, cs.g),
+                ch_color_dodge(cb.b, cs.b),
+            );
+        }
+        case 8: { // ColorBurn
+            return vec3<f32>(
+                ch_color_burn(cb.r, cs.r),
+                ch_color_burn(cb.g, cs.g),
+                ch_color_burn(cb.b, cs.b),
+            );
+        }
+        case 9: { // HardLight
+            return vec3<f32>(
+                ch_hard_light(cb.r, cs.r),
+                ch_hard_light(cb.g, cs.g),
+                ch_hard_light(cb.b, cs.b),
+            );
+        }
+        case 10: { // SoftLight
+            return vec3<f32>(
+                ch_soft_light(cb.r, cs.r),
+                ch_soft_light(cb.g, cs.g),
+                ch_soft_light(cb.b, cs.b),
+            );
+        }
+        case 11: { return abs(cb - cs); } // Difference
+        case 12: { return cb + cs - 2.0 * cb * cs; } // Exclusion
+        case 13: { return blend_set_lum(blend_set_sat(cs, blend_sat(cb)), blend_lum(cb)); } // Hue
+        case 14: { return blend_set_lum(blend_set_sat(cb, blend_sat(cs)), blend_lum(cb)); } // Saturation
+        case 15: { return blend_set_lum(cs, blend_lum(cb)); } // Color
+        case 16: { return blend_set_lum(cb, blend_lum(cs)); } // Luminosity
+        default: { return cs; } // Normal (1)
+    }
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    let src_uv = mix(params.src_uv_rect.xy, params.src_uv_rect.zw, input.uv);
+    let dst_uv = mix(params.dst_uv_rect.xy, params.dst_uv_rect.zw, input.uv);
+    let src_raw = textureSample(u_src, u_sampler, src_uv);
+    let dst_raw = textureSample(u_dst, u_sampler, dst_uv);
+
+    let as_ = clamp(src_raw.a, 0.0, 1.0);
+    if (as_ <= 1e-5) {
+        return dst_raw;
+    }
+    let ab = clamp(dst_raw.a, 0.0, 1.0);
+
+    let src_straight_lin = clamp(src_raw.rgb / max(as_, 1e-6), vec3<f32>(0.0), vec3<f32>(1.0));
+    let dst_straight_lin = select(
+        vec3<f32>(0.0),
+        clamp(dst_raw.rgb / max(ab, 1e-6), vec3<f32>(0.0), vec3<f32>(1.0)),
+        ab > 1e-5,
+    );
+
+    let cs = select(src_straight_lin, lin_to_srgb(src_straight_lin), params.mode_flags.z >= 0.5);
+    let cb = select(dst_straight_lin, lin_to_srgb(dst_straight_lin), params.mode_flags.w >= 0.5);
+
+    let mode_id = i32(round(params.mode_flags.x));
+    var out_srgb: vec3<f32>;
+    var ao: f32;
+
+    if (mode_id == 18) {
+        // PlusLighter
+        ao = min(as_ + ab, 1.0);
+        if (ao <= 1e-6) {
+            return vec4<f32>(0.0);
+        }
+        out_srgb = clamp(min(cs * as_ + cb * ab, vec3<f32>(1.0)) / ao, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if (mode_id == 17) {
+        // PlusDarker
+        ao = min(as_ + ab, 1.0);
+        if (ao <= 1e-6) {
+            return vec4<f32>(0.0);
+        }
+        let prem = clamp(
+            vec3<f32>(ao) - ((vec3<f32>(as_) - cs * as_) + (vec3<f32>(ab) - cb * ab)),
+            vec3<f32>(0.0),
+            vec3<f32>(ao),
+        );
+        out_srgb = clamp(prem / ao, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else {
+        ao = clamp(as_ + ab * (1.0 - as_), 0.0, 1.0);
+        if (ao <= 1e-6) {
+            return vec4<f32>(0.0);
+        }
+        let b = blend_rgb_core(mode_id, cb, cs);
+        let cr = (1.0 - ab) * cs + ab * b;
+        out_srgb = clamp((as_ * cr + ab * (1.0 - as_) * cb) / ao, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+
+    let out_rgb = select(out_srgb, srgb_to_lin(out_srgb), params.mode_flags.y >= 0.5);
+    return vec4<f32>(out_rgb * ao, ao);
+}
+"#;
+
+/// Separable 1D Gaussian blur shader for GPU `text-shadow` (G4) and `blur-*`/`drop-shadow-*`/
+/// `backdrop-blur-*` (G5), strictly 2 bind groups.
+///
+/// Bind groups:
+/// - `@group(0) @binding(0)`: `GaussianBlurUniforms` (64 bytes, 16-byte aligned)
+/// - `@group(0) @binding(1)`: linear `sampler`
+/// - `@group(1) @binding(0)`: `u_src` (`texture_2d<f32>`)
+pub const GAUSSIAN_BLUR_WGSL: &str = r#"
+struct GaussianBlurUniforms {
+    // (u_min, v_min, u_max, v_max) active sub-rect inside bucketed texture
+    uv_rect: vec4<f32>,
+    // (step_u, step_v, sigma_px, radius_px)
+    dir_sigma_radius: vec4<f32>,
+    // Shadow tint color (r, g, b, a) in target color space when tint_mode >= 0.5
+    tint_color: vec4<f32>,
+    // (tint_mode, clamp_edge, 0.0, 0.0)
+    mode_flags: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> params: GaussianBlurUniforms;
+@group(0) @binding(1) var u_sampler: sampler;
+@group(1) @binding(0) var u_src: texture_2d<f32>;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+fn quad_corner(vertex_index: u32) -> vec2<f32> {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
+    );
+    return corners[vertex_index];
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let corner = quad_corner(vertex_index);
+    let ndc = vec2<f32>(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0);
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = corner;
+    return out;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    let base_uv = mix(params.uv_rect.xy, params.uv_rect.zw, input.uv);
+    let step_uv = params.dir_sigma_radius.xy;
+    let sigma = max(params.dir_sigma_radius.z, 0.1);
+    let radius = clamp(i32(ceil(params.dir_sigma_radius.w)), 0, 64);
+    let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
+    let clamp_edge = params.mode_flags.y >= 0.5;
+    let half_step = abs(step_uv) * 0.5;
+    let uv_min_safe = params.uv_rect.xy + half_step;
+    let uv_max_safe = max(params.uv_rect.zw - half_step, uv_min_safe);
+
+    var acc = vec4<f32>(0.0);
+    var weight_sum = 0.0;
+
+    for (var i = -radius; i <= radius; i = i + 1) {
+        let fi = f32(i);
+        let w = exp(-(fi * fi) * inv_2s2);
+        let sample_uv = base_uv + step_uv * fi;
+        if (clamp_edge) {
+            let clamped = clamp(sample_uv, uv_min_safe, uv_max_safe);
+            acc = acc + textureSampleLevel(u_src, u_sampler, clamped, 0.0) * w;
+        } else {
+            let in_bounds = sample_uv.x >= params.uv_rect.x
+                && sample_uv.x <= params.uv_rect.z
+                && sample_uv.y >= params.uv_rect.y
+                && sample_uv.y <= params.uv_rect.w;
+            if (in_bounds) {
+                let clamped = clamp(sample_uv, uv_min_safe, uv_max_safe);
+                acc = acc + textureSampleLevel(u_src, u_sampler, clamped, 0.0) * w;
+            }
+        }
+        weight_sum = weight_sum + w;
+    }
+
+    let blurred = acc / max(weight_sum, 1e-6);
+    if (params.mode_flags.x >= 0.5) {
+        let out_a = clamp(blurred.a * params.tint_color.a, 0.0, 1.0);
+        return vec4<f32>(params.tint_color.rgb * out_a, out_a);
+    }
+    return blurred;
+}
+"#;
+
 /// Blit shader mode selector packed into `BlitUniforms::mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlitMode {
@@ -392,6 +813,122 @@ impl TransformUniforms {
     }
 }
 
+/// 64-byte WGSL uniform block matching `struct MaskCompositeUniforms` in [`MASK_COMPOSITE_WGSL`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MaskCompositeUniforms {
+    pub src_uv_rect: [f32; 4],
+    pub mask_uv_rect: [f32; 4],
+    pub opacity: f32,
+    pub premultiplied: bool,
+}
+
+impl MaskCompositeUniforms {
+    /// Exact byte size in WGSL `var<uniform>` layout (`4 * 16 = 64 B`).
+    pub const BYTE_SIZE: usize = 64;
+
+    /// Packs this uniform block into little-endian bytes with zero `unsafe`.
+    #[inline]
+    pub fn to_bytes(&self) -> [u8; Self::BYTE_SIZE] {
+        pack_f32x16([
+            self.src_uv_rect[0],
+            self.src_uv_rect[1],
+            self.src_uv_rect[2],
+            self.src_uv_rect[3],
+            self.mask_uv_rect[0],
+            self.mask_uv_rect[1],
+            self.mask_uv_rect[2],
+            self.mask_uv_rect[3],
+            self.opacity,
+            if self.premultiplied { 1.0 } else { 0.0 },
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ])
+    }
+}
+
+/// 64-byte WGSL uniform block matching `struct MixBlendUniforms` in [`MIX_BLEND_WGSL`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MixBlendUniforms {
+    pub src_uv_rect: [f32; 4],
+    pub dst_uv_rect: [f32; 4],
+    pub mode_id: u8,
+    pub target_is_srgb: bool,
+    pub src_is_srgb: bool,
+    pub dst_is_srgb: bool,
+}
+
+impl MixBlendUniforms {
+    /// Exact byte size in WGSL `var<uniform>` layout (`4 * 16 = 64 B`).
+    pub const BYTE_SIZE: usize = 64;
+
+    /// Packs this uniform block into little-endian bytes with zero `unsafe`.
+    #[inline]
+    pub fn to_bytes(&self) -> [u8; Self::BYTE_SIZE] {
+        pack_f32x16([
+            self.src_uv_rect[0],
+            self.src_uv_rect[1],
+            self.src_uv_rect[2],
+            self.src_uv_rect[3],
+            self.dst_uv_rect[0],
+            self.dst_uv_rect[1],
+            self.dst_uv_rect[2],
+            self.dst_uv_rect[3],
+            f32::from(self.mode_id),
+            if self.target_is_srgb { 1.0 } else { 0.0 },
+            if self.src_is_srgb { 1.0 } else { 0.0 },
+            if self.dst_is_srgb { 1.0 } else { 0.0 },
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ])
+    }
+}
+
+/// 64-byte WGSL uniform block matching `struct GaussianBlurUniforms` in [`GAUSSIAN_BLUR_WGSL`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GaussianBlurUniforms {
+    pub uv_rect: [f32; 4],
+    pub step_uv: [f32; 2],
+    pub sigma: f32,
+    pub radius_px: f32,
+    pub tint_color: [f32; 4],
+    pub tint_mode: bool,
+    pub clamp_edge: bool,
+}
+
+impl GaussianBlurUniforms {
+    /// Exact byte size in WGSL `var<uniform>` layout (`4 * 16 = 64 B`).
+    pub const BYTE_SIZE: usize = 64;
+
+    /// Packs this uniform block into little-endian bytes with zero `unsafe`.
+    #[inline]
+    pub fn to_bytes(&self) -> [u8; Self::BYTE_SIZE] {
+        pack_f32x16([
+            self.uv_rect[0],
+            self.uv_rect[1],
+            self.uv_rect[2],
+            self.uv_rect[3],
+            self.step_uv[0],
+            self.step_uv[1],
+            self.sigma,
+            self.radius_px,
+            self.tint_color[0],
+            self.tint_color[1],
+            self.tint_color[2],
+            self.tint_color[3],
+            if self.tint_mode { 1.0 } else { 0.0 },
+            if self.clamp_edge { 1.0 } else { 0.0 },
+            0.0,
+            0.0,
+        ])
+    }
+}
+
 #[inline]
 fn pack_f32x16(words: [f32; 16]) -> [u8; 64] {
     let mut out = [0u8; 64];
@@ -404,4 +941,7 @@ fn pack_f32x16(words: [f32; 16]) -> [u8; 64] {
 
 const _: () = assert!(BlitUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(TransformWarpUniforms::BYTE_SIZE.is_multiple_of(16));
+const _: () = assert!(MaskCompositeUniforms::BYTE_SIZE.is_multiple_of(16));
+const _: () = assert!(MixBlendUniforms::BYTE_SIZE.is_multiple_of(16));
+const _: () = assert!(GaussianBlurUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(TransformUniforms::BYTE_SIZE.is_multiple_of(16));

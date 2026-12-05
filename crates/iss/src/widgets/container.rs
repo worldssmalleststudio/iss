@@ -792,6 +792,18 @@ pub(crate) fn has_dynamic_box_variants(style: &StyleRef<'_>) -> bool {
     })
 }
 
+/// O(1) `TypeId` check detecting when a direct child is an [`IssBox`] (which may carry
+/// `mix-blend-*`, `backdrop-filter`, or `isolate`), so an enclosing hot-only `box_tw` routes
+/// through `IssBox` to host the backdrop group instead of a plain `iced::widget::Container`.
+#[inline]
+fn child_may_need_backdrop<Message, Theme, Renderer: iced::advanced::Renderer>(
+    el: &Element<'_, Message, Theme, Renderer>,
+) -> bool {
+    let t = el.as_widget().tag();
+    t == iced::advanced::widget::tree::Tag::of::<crate::iss_box::IssBoxTreeState>()
+        || t == iced::advanced::widget::tree::Tag::of::<crate::iss_box::IssDynamicBoxTag>()
+}
+
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wrap_in_styled_container_with_state<'a, Message, Theme, Renderer>(
@@ -826,6 +838,7 @@ where
         && !force_iss_box
         && !skip_user_padding
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
+        && !child_may_need_backdrop(&content)
     {
         return build_hot_native_container(content, style, content_is_layout_delegate);
     }
@@ -898,6 +911,7 @@ where
         && eff_features.is_none()
         && hover_state.is_none()
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), style.cold_effects())
+        && !child_may_need_backdrop(&content)
     {
         return apply_native_container_fast(
             Container::new(content),
@@ -1246,14 +1260,16 @@ where
         + 'static,
 {
     let style = classes.into_iss();
+    let content_el = content.into();
     if style.features().is_none()
         && style.variants().is_empty()
         && style.cold_motion().is_none()
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
+        && !child_may_need_backdrop(&content_el)
     {
-        return build_hot_native_container(content.into(), &style, false);
+        return build_hot_native_container(content_el, &style, false);
     }
-    box_tw_state(content, style, IssNodeState::NONE)
+    box_tw_state(content_el, style, IssNodeState::NONE)
 }
 
 /// Like [`box_tw`], with an explicit deterministic [`IssNodeState`] (e.g. `hovered`, `checked`,
@@ -1274,17 +1290,19 @@ where
         + 'static,
 {
     let style = classes.into_iss();
+    let content_el = content.into();
     if style.features().is_none()
         && style.variants().is_empty()
         && style.cold_motion().is_none()
         && state.is_empty()
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
+        && !child_may_need_backdrop(&content_el)
     {
-        return build_hot_native_container(content.into(), &style, false);
+        return build_hot_native_container(content_el, &style, false);
     }
     let (align_x, align_y) = resolve_box_alignment(&style, false);
     wrap_in_styled_container_with_state(
-        content.into(),
+        content_el,
         &style,
         align_x,
         align_y,

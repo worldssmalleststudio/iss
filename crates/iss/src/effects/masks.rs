@@ -1,15 +1,21 @@
 //! CSS mask image evaluation (`linear`, `radial`, `conic`, edge gradients, clip/origin/size/repeat/composite).
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(feature = "wgpu")]
+use std::cell::RefCell;
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use std::f32::consts::TAU;
+#[cfg(feature = "wgpu")]
+use std::sync::Arc;
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iced::{Padding, Rectangle};
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use super::shadows::rounded_rect_sdf;
+#[cfg(feature = "wgpu")]
+use super::shadows::{f32_q, fnv1a_u64, EFFECTS_SCRATCH, MAX_EFFECTS_CACHE_ENTRIES};
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::{
     BgCoord, BgSize, BgSizeDim, ColdEffects, IssColor, MaskClip, MaskComposite, MaskMode,
     MaskOrigin, MaskRepeat, RadialExtent, RadialShape,
@@ -19,7 +25,7 @@ use iss_core::{
 // 4. Exact CSS Masking Level 1 Analytical Mask Field (`#111..#119`)
 // ============================================================================
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 fn iss_color_f32(c: IssColor) -> [f32; 4] {
     [
@@ -30,7 +36,7 @@ fn iss_color_f32(c: IssColor) -> [f32; 4] {
     ]
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 fn eval_two_stop_mask(
     dist: f32,
@@ -70,7 +76,7 @@ fn eval_two_stop_mask(
     }
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 fn composite_mask(op: MaskComposite, top: f32, bottom: f32) -> f32 {
     match op {
@@ -81,7 +87,7 @@ fn composite_mask(op: MaskComposite, top: f32, bottom: f32) -> f32 {
     }
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 fn box_inset_rect(
     bounds: Rectangle,
@@ -120,7 +126,7 @@ fn box_inset_rect(
 
 /// Evaluates the CSS Masking Level 1 scalar mask field `[0.0, 1.0]` into reusable `field`
 /// for every pixel of `out_w x out_h` corresponding to `(origin_x, origin_y)` in page coordinates.
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn eval_mask_field(
     effects: &ColdEffects,
@@ -485,4 +491,188 @@ pub(crate) fn eval_mask_field(
             field[row + px] = acc * clip_cov;
         }
     }
+}
+
+#[cfg(feature = "wgpu")]
+struct CachedGpuMaskEntry {
+    key: u64,
+    w: u32,
+    h: u32,
+    r8: Arc<[u8]>,
+}
+
+#[cfg(feature = "wgpu")]
+thread_local! {
+    static GPU_MASK_CACHE: RefCell<Vec<CachedGpuMaskEntry>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(feature = "wgpu")]
+#[inline]
+fn hash_bg_coord(h: &mut u64, coord: Option<BgCoord>) {
+    match coord {
+        None => fnv1a_u64(h, &[0]),
+        Some(BgCoord::Px(px)) => {
+            fnv1a_u64(h, &[1]);
+            fnv1a_u64(h, &f32_q(px).to_le_bytes());
+        }
+        Some(BgCoord::Percent(p)) => {
+            fnv1a_u64(h, &[2]);
+            fnv1a_u64(h, &f32_q(p).to_le_bytes());
+        }
+    }
+}
+
+#[cfg(feature = "wgpu")]
+#[allow(clippy::too_many_arguments)]
+fn hash_gpu_mask_key(
+    effects: &ColdEffects,
+    bounds: Rectangle,
+    border_widths: [f32; 4],
+    border_radius: [f32; 4],
+    user_pad: Padding,
+    origin_x: f32,
+    origin_y: f32,
+    out_w: u32,
+    out_h: u32,
+    scale: f32,
+) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    fnv1a_u64(&mut h, &effects.mask_flags.to_le_bytes());
+    fnv1a_u64(&mut h, &[effects.mask_clip().map_or(0, |v| v as u8)]);
+    fnv1a_u64(&mut h, &[effects.mask_origin().map_or(0, |v| v as u8)]);
+    fnv1a_u64(&mut h, &[effects.mask_repeat().map_or(0, |v| v as u8)]);
+    fnv1a_u64(&mut h, &[effects.mask_mode().map_or(0, |v| v as u8)]);
+    fnv1a_u64(&mut h, &[effects.mask_composite().map_or(0, |v| v as u8)]);
+    fnv1a_u64(&mut h, &[effects.mask_radial_shape().map_or(0, |v| v as u8)]);
+    fnv1a_u64(&mut h, &[effects.mask_radial_extent().map_or(0, |v| v as u8)]);
+    match effects.mask_size() {
+        None => fnv1a_u64(&mut h, &[0]),
+        Some(BgSize::Auto) => fnv1a_u64(&mut h, &[1]),
+        Some(BgSize::Cover) => fnv1a_u64(&mut h, &[2]),
+        Some(BgSize::Contain) => fnv1a_u64(&mut h, &[3]),
+        Some(BgSize::Custom(dx, dy)) => {
+            fnv1a_u64(&mut h, &[4]);
+            for d in [dx, dy] {
+                match d {
+                    BgSizeDim::Auto => fnv1a_u64(&mut h, &[0]),
+                    BgSizeDim::Px(v) => {
+                        fnv1a_u64(&mut h, &[1]);
+                        fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+                    }
+                    BgSizeDim::Percent(v) => {
+                        fnv1a_u64(&mut h, &[2]);
+                        fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+                    }
+                }
+            }
+        }
+    }
+    hash_bg_coord(&mut h, effects.mask_position_x());
+    hash_bg_coord(&mut h, effects.mask_position_y());
+    hash_bg_coord(&mut h, effects.mask_radial_at_x());
+    hash_bg_coord(&mut h, effects.mask_radial_at_y());
+    fnv1a_u64(&mut h, &f32_q(effects.mask_linear_angle().unwrap_or(0.0)).to_le_bytes());
+    fnv1a_u64(&mut h, &f32_q(effects.mask_conic_angle().unwrap_or(0.0)).to_le_bytes());
+    for idx in 0..7 {
+        let fc = effects.mask_stop_from_color(idx);
+        let tc = effects.mask_stop_to_color(idx);
+        fnv1a_u64(&mut h, &[fc.r, fc.g, fc.b, fc.a, tc.r, tc.g, tc.b, tc.a]);
+        hash_bg_coord(&mut h, effects.mask_stop_from_pos(idx));
+        hash_bg_coord(&mut h, effects.mask_stop_to_pos(idx));
+    }
+    // Hash geometry relative to `(origin_x, origin_y)` so translated identical elements hit cache!
+    fnv1a_u64(&mut h, &f32_q(bounds.x - origin_x).to_le_bytes());
+    fnv1a_u64(&mut h, &f32_q(bounds.y - origin_y).to_le_bytes());
+    fnv1a_u64(&mut h, &f32_q(bounds.width).to_le_bytes());
+    fnv1a_u64(&mut h, &f32_q(bounds.height).to_le_bytes());
+    for v in border_widths {
+        fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+    }
+    for v in border_radius {
+        fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+    }
+    for v in [user_pad.top, user_pad.right, user_pad.bottom, user_pad.left] {
+        fnv1a_u64(&mut h, &f32_q(v).to_le_bytes());
+    }
+    fnv1a_u64(&mut h, &out_w.to_le_bytes());
+    fnv1a_u64(&mut h, &out_h.to_le_bytes());
+    fnv1a_u64(&mut h, &f32_q(scale).to_le_bytes());
+    h
+}
+
+/// Evaluates and LRU-caches the CSS Masking Level 1 scalar mask field as compact `R8Unorm` bytes
+/// (`out_w * out_h` bytes, 4x smaller than RGBA8) for single-pass GPU `MASK_COMPOSITE_WGSL`.
+#[cfg(feature = "wgpu")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cached_gpu_mask_r8(
+    effects: &ColdEffects,
+    bounds: Rectangle,
+    border_widths: [f32; 4],
+    border_radius: [f32; 4],
+    user_pad: Padding,
+    origin_x: f32,
+    origin_y: f32,
+    out_w: u32,
+    out_h: u32,
+    scale: f32,
+) -> Arc<[u8]> {
+    let key = hash_gpu_mask_key(
+        effects,
+        bounds,
+        border_widths,
+        border_radius,
+        user_pad,
+        origin_x,
+        origin_y,
+        out_w,
+        out_h,
+        scale,
+    );
+    GPU_MASK_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(pos) = cache
+            .iter()
+            .position(|e| e.key == key && e.w == out_w && e.h == out_h)
+        {
+            let last = cache.len() - 1;
+            if pos != last {
+                cache[pos..].rotate_left(1);
+            }
+            return cache[last].r8.clone();
+        }
+        let w_us = out_w as usize;
+        let h_us = out_h as usize;
+        let r8_vec = EFFECTS_SCRATCH.with(|sc_cell| {
+            let mut sc = sc_cell.borrow_mut();
+            eval_mask_field(
+                effects,
+                bounds,
+                border_widths,
+                border_radius,
+                user_pad,
+                origin_x,
+                origin_y,
+                w_us,
+                h_us,
+                scale,
+                &mut sc.mask_field,
+            );
+            sc.mask_field
+                .iter()
+                .take(w_us * h_us)
+                .map(|&v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+                .collect::<Vec<u8>>()
+        });
+        let r8: Arc<[u8]> = Arc::from(r8_vec);
+        if cache.len() >= MAX_EFFECTS_CACHE_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push(CachedGpuMaskEntry {
+            key,
+            w: out_w,
+            h: out_h,
+            r8: r8.clone(),
+        });
+        r8
+    })
 }

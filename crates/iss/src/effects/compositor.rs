@@ -104,7 +104,7 @@ impl Drop for FallbackOpacityGuard {
 }
 
 #[inline]
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(crate) fn is_fallback_opacity_forced() -> bool {
     FORCE_FALLBACK_OPACITY.with(Cell::get)
 }
@@ -216,9 +216,13 @@ thread_local! {
     static BACKDROP_STACK: RefCell<Vec<BackdropFrame>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Returns `true` if a `mix-blend-mode` backdrop capture group is currently active on this thread.
+/// Returns `true` if a `mix-blend-mode` / `backdrop-filter` capture group is currently active.
 #[inline]
 pub(crate) fn has_active_backdrop() -> bool {
+    #[cfg(feature = "wgpu")]
+    if crate::gpu::has_active_gpu_backdrop() {
+        return true;
+    }
     #[cfg(feature = "tiny-skia")]
     {
         BACKDROP_STACK.with(|s| !s.borrow().is_empty())
@@ -659,11 +663,11 @@ impl OffscreenBuffer {
 }
 
 /// Renders an entire widget subtree into an offscreen HiDPI surface, applies group `opacity`
-/// and/or CSS `mask-*`, and draws the composited RGBA layer back onto `renderer` in ONE
-/// `draw_image` call.
+/// and/or CSS `mask-*`, and draws the composited RGBA layer back onto `renderer` (`wgpu`-first
+/// single-pass GPU blit / `MASK_COMPOSITE_WGSL`, with `tiny-skia` software fallback).
 ///
-/// Returns `true` if compositing succeeded via software offscreen rendering; `false` if the renderer
-/// is not `tiny-skia` (caller falls back gracefully with [`FallbackOpacityGuard`]).
+/// Returns `true` if compositing succeeded; `false` only on non-`wgpu`/non-`tiny-skia` minimal
+/// renderers (or when `with_fallback_opacity_mode` is forced for testing).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_subtree_with_opacity_and_mask<Renderer>(
     renderer: &mut Renderer,
@@ -679,6 +683,87 @@ pub(crate) fn draw_subtree_with_opacity_and_mask<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    #[cfg(feature = "wgpu")]
+    {
+        let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+        if !has_mask && is_fallback_opacity_forced() {
+            return false;
+        }
+        if crate::gpu::is_wgpu_renderer(renderer) {
+            let pad = 64.0f32;
+            let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
+            let y0 = (bounds.y - pad).floor().max(viewport.y.floor());
+            let x1 = (bounds.x + bounds.width + pad)
+                .ceil()
+                .min((viewport.x + viewport.width).ceil());
+            let y1 = (bounds.y + bounds.height + pad)
+                .ceil()
+                .min((viewport.y + viewport.height).ceil());
+            let log_w = (x1 - x0).max(0.0);
+            let log_h = (y1 - y0).max(0.0);
+            if log_w < 1.0 || log_h < 1.0 {
+                return true;
+            }
+            let capture_vp = Rectangle {
+                x: x0,
+                y: y0,
+                width: log_w,
+                height: log_h,
+            };
+            let scale = crate::gpu::GpuSubtreeCapture::effective_scale();
+            let Some(cap) = crate::gpu::GpuSubtreeCapture::capture_with_scale(
+                renderer,
+                x0,
+                y0,
+                log_w,
+                log_h,
+                scale,
+                capture_vp,
+                draw_fn,
+            ) else {
+                return false;
+            };
+            if has_mask {
+                let mask_r8 = super::masks::cached_gpu_mask_r8(
+                    effects.expect("checked"),
+                    bounds,
+                    border_widths,
+                    border_radius,
+                    user_pad,
+                    x0,
+                    y0,
+                    cap.phys_w,
+                    cap.phys_h,
+                    cap.scale,
+                );
+                crate::gpu::draw_gpu_mask_composite(
+                    renderer,
+                    capture_vp,
+                    cap.rgba,
+                    mask_r8,
+                    cap.phys_w,
+                    cap.phys_h,
+                    cap.is_srgb,
+                    true,
+                    opacity,
+                );
+            } else {
+                crate::gpu::draw_gpu_blit_captured(
+                    renderer,
+                    capture_vp,
+                    cap.rgba,
+                    cap.phys_w,
+                    cap.phys_h,
+                    [0.0; 4],
+                    opacity,
+                    true,
+                    cap.is_srgb,
+                );
+            }
+            return true;
+        }
+    }
+
     #[cfg(feature = "tiny-skia")]
     {
         let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
@@ -1066,14 +1151,19 @@ pub(crate) fn blend_rgba_straight_onto_active_backdrop(
     })
 }
 
-/// Flushes pending primitives in the active backdrop group renderer onto the top backdrop pixmap
-/// (reusing thread-local scratch buffers), swaps in a fresh empty group renderer for subsequent
-/// primitives, and returns `true` if a backdrop was flushed.
-#[cfg(feature = "tiny-skia")]
+/// Flushes pending primitives in the active backdrop group renderer onto the top backdrop
+/// (`wgpu`-first GPU snapshot, with `tiny-skia` software fallback).
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> bool {
-    if !has_active_backdrop() || downcast_skia_mut(renderer).is_none() {
-        return false;
+    #[cfg(feature = "wgpu")]
+    if crate::gpu::has_active_gpu_backdrop() && crate::gpu::is_wgpu_renderer(renderer) {
+        return crate::gpu::flush_active_gpu_backdrop(renderer);
     }
+    #[cfg(feature = "tiny-skia")]
+    {
+        if !has_active_backdrop() || downcast_skia_mut(renderer).is_none() {
+            return false;
+        }
     let (full_w, full_h, default_font, default_size) = BACKDROP_STACK.with(|s| {
         let stack = s.borrow();
         let top = stack.last().expect("active backdrop");
@@ -1239,6 +1329,12 @@ pub(crate) fn flush_active_backdrop<Renderer: 'static>(renderer: &mut Renderer) 
         }
     });
     true
+    }
+    #[cfg(not(feature = "tiny-skia"))]
+    {
+        let _ = renderer;
+        false
+    }
 }
 
 /// Returns the structural flush key of the active backdrop when it holds a single unmodified
@@ -1282,7 +1378,8 @@ pub(crate) fn with_active_backdrop<R>(
     })
 }
 
-/// Runs a `mix-blend-mode` / `backdrop-filter` capture group over `bounds` with optional rounded-rect clip.
+/// Runs a `mix-blend-mode` / `backdrop-filter` capture group over `bounds` with optional
+/// rounded-rect clip (`wgpu`-first GPU backdrop host, with `tiny-skia` fallback).
 pub(crate) fn run_backdrop_group_clipped<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
@@ -1293,6 +1390,17 @@ pub(crate) fn run_backdrop_group_clipped<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    #[cfg(feature = "wgpu")]
+    if crate::gpu::is_wgpu_renderer(renderer) {
+        return crate::gpu::run_gpu_backdrop_group_clipped(
+            renderer,
+            bounds,
+            clip_radii,
+            viewport,
+            draw_fn,
+        );
+    }
+
     #[cfg(feature = "tiny-skia")]
     {
         use iced::advanced::text::Renderer as TextRenderer;
@@ -1743,6 +1851,57 @@ pub(crate) fn draw_subtree_rounded_clip<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    #[cfg(feature = "wgpu")]
+    {
+        if inner_radius.iter().all(|&r| r <= 0.05) {
+            return false;
+        }
+        if crate::gpu::is_wgpu_renderer(renderer) {
+            let x0 = inner_bounds.x.floor();
+            let y0 = inner_bounds.y.floor();
+            let x1 = (inner_bounds.x + inner_bounds.width).ceil();
+            let y1 = (inner_bounds.y + inner_bounds.height).ceil();
+            let log_w = (x1 - x0).max(0.0);
+            let log_h = (y1 - y0).max(0.0);
+            if log_w < 1.0 || log_h < 1.0 {
+                return true;
+            }
+            let scale = crate::gpu::GpuSubtreeCapture::effective_scale();
+            let Some(cap) = crate::gpu::GpuSubtreeCapture::capture_with_scale(
+                renderer,
+                x0,
+                y0,
+                log_w,
+                log_h,
+                scale,
+                clip_bounds,
+                draw_fn,
+            ) else {
+                return false;
+            };
+            let dst_rect = Rectangle {
+                x: x0,
+                y: y0,
+                width: log_w,
+                height: log_h,
+            };
+            renderer.with_layer(clip_bounds, |r| {
+                crate::gpu::draw_gpu_blit_captured(
+                    r,
+                    dst_rect,
+                    cap.rgba,
+                    cap.phys_w,
+                    cap.phys_h,
+                    inner_radius,
+                    1.0,
+                    true,
+                    cap.is_srgb,
+                );
+            });
+            return true;
+        }
+    }
+
     #[cfg(feature = "tiny-skia")]
     {
         if inner_radius.iter().all(|&r| r <= 0.05) {
@@ -1854,7 +2013,8 @@ where
 }
 
 /// Flushes pending primitives into the active backdrop, renders the blended element into an
-/// isolated offscreen pixmap, and blends it onto the active backdrop with exact CSS `mix-blend-mode`.
+/// isolated offscreen surface, and blends it onto the active backdrop with exact CSS `mix-blend-mode`
+/// (`wgpu`-first single-pass `MIX_BLEND_WGSL` across all 18 modes, with `tiny-skia` fallback).
 pub(crate) fn draw_with_mix_blend<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
@@ -1865,6 +2025,12 @@ pub(crate) fn draw_with_mix_blend<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    #[cfg(feature = "wgpu")]
+    if crate::gpu::has_active_gpu_backdrop() && crate::gpu::is_wgpu_renderer(renderer) {
+        let _ = bounds;
+        return crate::gpu::draw_gpu_with_mix_blend(renderer, mode, viewport, draw_fn);
+    }
+
     #[cfg(feature = "tiny-skia")]
     {
         if !has_active_backdrop() || downcast_skia_mut(renderer).is_none() {

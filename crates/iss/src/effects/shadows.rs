@@ -45,7 +45,7 @@ thread_local! {
     pub(super) static EFFECTS_SCRATCH: RefCell<EffectsScratch> = RefCell::new(EffectsScratch::default());
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct TextShadowCacheKey {
     pub(super) text_hash: u64,
@@ -74,7 +74,7 @@ pub(super) struct EffectsScratch {
     #[cfg(feature = "tiny-skia")]
     pub(super) glyph_alpha: Vec<f32>,
     pub(super) accum: Vec<[f32; 4]>,
-    #[cfg(feature = "tiny-skia")]
+    #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
     pub(super) mask_field: Vec<f32>,
     #[cfg(feature = "tiny-skia")]
     pub(crate) pm_bytes: Vec<u8>,

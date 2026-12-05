@@ -14,9 +14,11 @@ mod text_shadow;
 pub(crate) use blend::{bg_to_mix_blend, blend_rgba};
 #[cfg(feature = "tiny-skia")]
 pub(crate) use compositor::{
-    active_backdrop_flush_key, downcast_skia_mut, flush_active_backdrop, hash_skia_layers,
-    with_active_backdrop, OffscreenBuffer,
+    active_backdrop_flush_key, downcast_skia_mut, hash_skia_layers, with_active_backdrop,
+    OffscreenBuffer,
 };
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+pub(crate) use compositor::flush_active_backdrop;
 pub(crate) use compositor::{
     current_inherited_fallback_opacity, draw_subtree_rounded_clip,
     draw_subtree_with_opacity_and_mask, draw_with_mix_blend, has_active_backdrop,

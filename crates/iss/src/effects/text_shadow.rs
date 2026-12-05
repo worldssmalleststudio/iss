@@ -1,12 +1,15 @@
 //! Paragraph text-shadow resolution and offscreen rasterization.
 
+#[cfg(feature = "wgpu")]
+use std::cell::RefCell;
+#[cfg(feature = "tiny-skia")]
+use std::any::Any;
+
 #[cfg(feature = "tiny-skia")]
 use iced::advanced::image as adv_image;
 use iced::advanced::text as adv_text;
 #[cfg(feature = "tiny-skia")]
 use iced::widget::image as widget_image;
-#[cfg(feature = "tiny-skia")]
-use std::any::Any;
 
 use iced::{Color, Point, Rectangle};
 
@@ -16,10 +19,11 @@ use crate::to_iced_color;
 #[cfg(feature = "tiny-skia")]
 use super::compositor::downcast_skia_mut;
 use super::shadows::resolve_shadow_layer_color;
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+use super::shadows::{f32_q, fnv1a_u64, TextShadowCacheKey, MAX_EFFECTS_CACHE_ENTRIES};
 #[cfg(feature = "tiny-skia")]
 use super::shadows::{
-    f32_q, fnv1a_u64, gaussian_blur_alpha, CachedTextShadowEntry, EffectsScratch,
-    TextShadowCacheKey, EFFECTS_SCRATCH, MAX_EFFECTS_CACHE_ENTRIES, TEXT_SHADOW_CACHE,
+    gaussian_blur_alpha, CachedTextShadowEntry, EffectsScratch, EFFECTS_SCRATCH, TEXT_SHADOW_CACHE,
 };
 
 // ============================================================================
@@ -68,6 +72,17 @@ pub(crate) fn resolve_text_shadow_layers(
     out
 }
 
+#[cfg(feature = "wgpu")]
+struct CachedGpuGlyphEntry {
+    key: TextShadowCacheKey,
+    cap: crate::gpu::CapturedSubtree,
+}
+
+#[cfg(feature = "wgpu")]
+thread_local! {
+    static GPU_TEXT_SHADOW_CACHE: RefCell<Vec<CachedGpuGlyphEntry>> = const { RefCell::new(Vec::new()) };
+}
+
 #[cfg(feature = "tiny-skia")]
 fn hash_text_shadow_layers(layers: &[(f32, f32, f32, Color)]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -84,9 +99,11 @@ fn hash_text_shadow_layers(layers: &[(f32, f32, f32, Color)]) -> u64 {
 }
 
 /// Draws text-shadow layers behind a shaped `Paragraph`.
-/// On `tiny-skia`, renders the paragraph ONCE into a reused scratch pixmap and runs exact separable
-/// 2D Gaussian blur (`sigma = blur * 0.5`) per layer with a 64-entry LRU cache (0 allocs on cache hit).
-/// On non-`tiny-skia` renderers (`wgpu`), degrades gracefully to a 5x5 alpha-calibrated Gaussian tap grid.
+/// - On `wgpu`, captures the glyph alpha silhouette ONCE into an LRU-cached `CapturedSubtree`
+///   and runs real 2-pass separable GPU Gaussian blur (`GAUSSIAN_BLUR_WGSL`) tinted per layer.
+/// - On `tiny-skia`, renders into a reused scratch pixmap and runs exact separable 2D Gaussian
+///   blur (`sigma = blur * 0.5`) with a 64-entry LRU cache.
+/// - On minimal non-`wgpu`/non-`tiny-skia` renderers, degrades gracefully to a 5x5 tap grid.
 pub(crate) fn draw_paragraph_text_shadow<Renderer>(
     renderer: &mut Renderer,
     para: &Renderer::Paragraph,
@@ -100,6 +117,127 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
 {
     if layers.is_empty() {
         return;
+    }
+
+    #[cfg(feature = "wgpu")]
+    {
+        use iced::advanced::text::Paragraph as _;
+
+        let any_blurred = layers.iter().any(|&(_, _, blur, c)| c.a > 1e-4 && blur > 0.35);
+        if any_blurred && crate::gpu::is_wgpu_renderer(renderer) {
+            let min_b = para.min_bounds();
+            if min_b.width > 0.0 && min_b.height > 0.0 {
+                let max_blur = layers
+                    .iter()
+                    .filter(|l| l.3.a > 1e-4)
+                    .map(|l| l.2)
+                    .fold(0.0f32, f32::max);
+                let bp = (max_blur * 1.5 + 2.0).ceil().clamp(2.0, 64.0);
+                let ox = (pos.x - bp).floor();
+                let oy = (pos.y - bp).floor();
+                let cw = (min_b.width + 2.0 * bp + 2.0).ceil().clamp(1.0, 2048.0);
+                let ch = (min_b.height + 2.0 * bp + 2.0).ceil().clamp(1.0, 1024.0);
+                let scale = crate::gpu::GpuSubtreeCapture::effective_scale();
+
+                let mut spec_h: u64 = 0xcbf2_9ce4_8422_2325;
+                fnv1a_u64(&mut spec_h, &f32_q(bp).to_le_bytes());
+                fnv1a_u64(&mut spec_h, &f32_q(scale).to_le_bytes());
+                let key = TextShadowCacheKey {
+                    text_hash,
+                    w_q: f32_q(min_b.width),
+                    h_q: f32_q(min_b.height),
+                    frac_x_q: f32_q(pos.x - pos.x.floor()),
+                    frac_y_q: f32_q(pos.y - pos.y.floor()),
+                    spec_hash: spec_h,
+                };
+
+                let cached_cap = GPU_TEXT_SHADOW_CACHE.with(|cache| {
+                    let mut cache = cache.borrow_mut();
+                    if let Some(idx) = cache.iter().position(|e| e.key == key) {
+                        let last = cache.len() - 1;
+                        if idx != last {
+                            cache[idx..].rotate_left(1);
+                        }
+                        Some(cache[last].cap.clone())
+                    } else {
+                        None
+                    }
+                });
+
+                let cap_opt = match cached_cap {
+                    Some(c) => Some(c),
+                    None => {
+                        let cap_vp = Rectangle {
+                            x: ox,
+                            y: oy,
+                            width: cw,
+                            height: ch,
+                        };
+                        let captured = crate::gpu::GpuSubtreeCapture::capture_with_scale(
+                            renderer,
+                            ox,
+                            oy,
+                            cw,
+                            ch,
+                            scale,
+                            cap_vp,
+                            |r, vp| {
+                                r.fill_paragraph(para, pos, Color::WHITE, *vp);
+                            },
+                        );
+                        if let Some(ref c) = captured {
+                            GPU_TEXT_SHADOW_CACHE.with(|cache| {
+                                let mut cache = cache.borrow_mut();
+                                if cache.len() >= MAX_EFFECTS_CACHE_ENTRIES {
+                                    cache.remove(0);
+                                }
+                                cache.push(CachedGpuGlyphEntry {
+                                    key,
+                                    cap: c.clone(),
+                                });
+                            });
+                        }
+                        captured
+                    }
+                };
+
+                if let Some(cap) = cap_opt {
+                    for &(dx, dy, blur, color) in layers.iter().rev() {
+                        if color.a <= 1e-4 {
+                            continue;
+                        }
+                        if blur <= 0.35 {
+                            renderer.fill_paragraph(
+                                para,
+                                Point::new(pos.x + dx, pos.y + dy),
+                                color,
+                                clip,
+                            );
+                            continue;
+                        }
+                        let draw_rect = Rectangle {
+                            x: ox + dx,
+                            y: oy + dy,
+                            width: cw,
+                            height: ch,
+                        };
+                        let sigma_phys = (blur * 0.5) * cap.scale;
+                        crate::gpu::draw_gpu_gaussian_blur(
+                            renderer,
+                            draw_rect,
+                            cap.rgba.clone(),
+                            cap.phys_w,
+                            cap.phys_h,
+                            cap.is_srgb,
+                            sigma_phys,
+                            Some([color.r, color.g, color.b, color.a]),
+                            false,
+                        );
+                    }
+                    return;
+                }
+            }
+        }
     }
 
     #[cfg(feature = "tiny-skia")]

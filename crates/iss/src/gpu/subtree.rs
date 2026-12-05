@@ -10,12 +10,14 @@ use std::sync::Arc;
 
 use iced::advanced::renderer::Renderer as _;
 use iced::advanced::text::Renderer as _;
-use iced::{Color, Font, Pixels, Point, Rectangle, Size, Vector};
+use iced::{Color, Font, Pixels, Point, Rectangle, Size, Transformation, Vector};
 use iced_graphics::{Shell, Viewport};
 use iced_wgpu::wgpu;
 
-use super::downcast_wgpu_mut;
+use iss_core::MixBlendMode;
+
 use super::pool::MAX_TEXTURE_DIM;
+use super::{downcast_wgpu_mut, draw_gpu_blit_captured, draw_gpu_mix_blend};
 
 const MAX_POOLED_SUB_RENDERERS: usize = 4;
 
@@ -72,6 +74,35 @@ impl SubtreeRendererPool {
 
 thread_local! {
     static SUBTREE_POOL: RefCell<SubtreeRendererPool> = const { RefCell::new(SubtreeRendererPool::new()) };
+    static GPU_BACKDROP_STACK: RefCell<Vec<GpuBackdropFrame>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Active GPU backdrop capture frame for `mix-blend-mode` (G4) and `backdrop-filter` (G5).
+#[derive(Clone)]
+pub struct GpuBackdropSnapshot {
+    pub rgba: Arc<[u8]>,
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub log_w: f32,
+    pub log_h: f32,
+    pub phys_w: u32,
+    pub phys_h: u32,
+    pub scale: f32,
+    pub is_srgb: bool,
+}
+
+struct GpuBackdropFrame {
+    origin_x: f32,
+    origin_y: f32,
+    log_w: f32,
+    log_h: f32,
+    phys_w: u32,
+    phys_h: u32,
+    scale: f32,
+    is_srgb: bool,
+    default_font: Font,
+    default_size: Pixels,
+    flushed: Option<Arc<[u8]>>,
 }
 
 fn init_headless_wgpu_engine() -> Option<iced_wgpu::Engine> {
@@ -242,4 +273,281 @@ impl GpuSubtreeCapture {
             is_srgb: iced_graphics::color::GAMMA_CORRECTION,
         })
     }
+}
+
+/// Returns `true` when a GPU backdrop capture group is active on the current thread.
+#[inline]
+pub fn has_active_gpu_backdrop() -> bool {
+    GPU_BACKDROP_STACK.with(|s| !s.borrow().is_empty())
+}
+
+/// Flushes the currently accumulated GPU backdrop group into a cached RGBA8 snapshot
+/// (used by G4 `mix-blend-mode` + `backdrop-filter` and G5 GPU `backdrop-blur-*`).
+pub fn flush_active_gpu_backdrop<Renderer: 'static>(renderer: &mut Renderer) -> bool {
+    let Some(wgpu_r) = downcast_wgpu_mut(renderer) else {
+        return false;
+    };
+    let meta = GPU_BACKDROP_STACK.with(|s| {
+        s.borrow()
+            .last()
+            .map(|f| (f.origin_x, f.origin_y, f.phys_w, f.phys_h, f.scale))
+    });
+    let Some((ox, oy, phys_w, phys_h, scale)) = meta else {
+        return false;
+    };
+    wgpu_r.end_transformation();
+    let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
+    let rgba: Arc<[u8]> = Arc::from(wgpu_r.screenshot(&vp, Color::TRANSPARENT));
+    wgpu_r.start_transformation(Transformation::translate(-ox, -oy));
+    GPU_BACKDROP_STACK.with(|s| {
+        if let Some(top) = s.borrow_mut().last_mut() {
+            top.flushed = Some(rgba);
+        }
+    });
+    true
+}
+
+/// Returns the latest flushed GPU backdrop snapshot if a GPU backdrop group is active.
+pub fn current_gpu_backdrop_snapshot() -> Option<GpuBackdropSnapshot> {
+    GPU_BACKDROP_STACK.with(|s| {
+        let stack = s.borrow();
+        let top = stack.last()?;
+        let rgba = top.flushed.clone()?;
+        Some(GpuBackdropSnapshot {
+            rgba,
+            origin_x: top.origin_x,
+            origin_y: top.origin_y,
+            log_w: top.log_w,
+            log_h: top.log_h,
+            phys_w: top.phys_w,
+            phys_h: top.phys_h,
+            scale: top.scale,
+            is_srgb: top.is_srgb,
+        })
+    })
+}
+
+/// Runs a GPU backdrop capture group over `bounds` (with optional SDF rounded-rect clip) for
+/// `mix-blend-mode` (G4), `isolation: isolate`, and `backdrop-filter` (G5).
+pub fn run_gpu_backdrop_group_clipped<Renderer>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    clip_radii: Option<[f32; 4]>,
+    viewport: &Rectangle,
+    draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
+) -> bool
+where
+    Renderer: iced::advanced::Renderer + 'static,
+{
+    let (default_font, default_size) = {
+        let Some(wgpu_r) = downcast_wgpu_mut(renderer) else {
+            return false;
+        };
+        (wgpu_r.default_font(), wgpu_r.default_size())
+    };
+
+    let ox = bounds.x.floor().max(viewport.x.floor());
+    let oy = bounds.y.floor().max(viewport.y.floor());
+    let x1 = (bounds.x + bounds.width)
+        .ceil()
+        .min((viewport.x + viewport.width).ceil());
+    let y1 = (bounds.y + bounds.height)
+        .ceil()
+        .min((viewport.y + viewport.height).ceil());
+    let log_w = (x1 - ox).max(0.0);
+    let log_h = (y1 - oy).max(0.0);
+    if log_w < 1.0 || log_h < 1.0 {
+        return true;
+    }
+
+    let max_dim = MAX_TEXTURE_DIM as f32;
+    let eff_scale = GpuSubtreeCapture::effective_scale()
+        .min(max_dim / log_w)
+        .min(max_dim / log_h)
+        .clamp(0.05, 4.0);
+    let phys_w = (log_w * eff_scale).ceil().clamp(1.0, max_dim) as u32;
+    let phys_h = (log_h * eff_scale).ceil().clamp(1.0, max_dim) as u32;
+    let is_srgb = iced_graphics::color::GAMMA_CORRECTION;
+
+    let Some(mut group_r) =
+        SUBTREE_POOL.with(|pool| pool.borrow_mut().acquire(default_font, default_size))
+    else {
+        return false;
+    };
+    group_r.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
+    group_r.start_transformation(Transformation::translate(-ox, -oy));
+
+    struct BackdropGuard<'a, R: 'static> {
+        renderer: &'a mut R,
+        saved: Option<iced_wgpu::Renderer>,
+    }
+    impl<R: 'static> Drop for BackdropGuard<'_, R> {
+        fn drop(&mut self) {
+            GPU_BACKDROP_STACK.with(|s| {
+                let _ = s.borrow_mut().pop();
+            });
+            if let (Some(wgpu_r), Some(mut orig)) =
+                (downcast_wgpu_mut(self.renderer), self.saved.take())
+            {
+                std::mem::swap(wgpu_r, &mut orig);
+            }
+        }
+    }
+    impl<R: 'static> BackdropGuard<'_, R> {
+        fn finish(mut self) -> iced_wgpu::Renderer {
+            let mut orig = self.saved.take().expect("saved main wgpu renderer");
+            let wgpu_r = downcast_wgpu_mut(self.renderer).expect("checked wgpu renderer");
+            std::mem::swap(wgpu_r, &mut orig);
+            orig
+        }
+    }
+
+    GPU_BACKDROP_STACK.with(|s| {
+        s.borrow_mut().push(GpuBackdropFrame {
+            origin_x: ox,
+            origin_y: oy,
+            log_w,
+            log_h,
+            phys_w,
+            phys_h,
+            scale: eff_scale,
+            is_srgb,
+            default_font,
+            default_size,
+            flushed: None,
+        });
+    });
+
+    let main_saved = {
+        let wgpu_r = downcast_wgpu_mut(renderer).expect("checked wgpu renderer");
+        std::mem::replace(wgpu_r, group_r)
+    };
+    let guard = BackdropGuard {
+        renderer,
+        saved: Some(main_saved),
+    };
+
+    draw_fn(guard.renderer, viewport);
+
+    let mut final_r = guard.finish();
+    final_r.end_transformation();
+    let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
+    let final_rgba: Arc<[u8]> = Arc::from(final_r.screenshot(&vp, Color::TRANSPARENT));
+    SUBTREE_POOL.with(|pool| {
+        pool.borrow_mut()
+            .release(default_font, default_size, final_r);
+    });
+
+    let dst_rect = Rectangle {
+        x: ox,
+        y: oy,
+        width: log_w,
+        height: log_h,
+    };
+    draw_gpu_blit_captured(
+        renderer,
+        dst_rect,
+        final_rgba,
+        phys_w,
+        phys_h,
+        clip_radii.unwrap_or([0.0; 4]),
+        1.0,
+        true,
+        is_srgb,
+    );
+    true
+}
+
+/// Captures the active GPU backdrop and the blended child subtree, then composites them via
+/// single-pass `MIX_BLEND_WGSL` across all 18 W3C `mix-blend-mode`s directly on the GPU.
+pub fn draw_gpu_with_mix_blend<Renderer>(
+    renderer: &mut Renderer,
+    mode: MixBlendMode,
+    viewport: &Rectangle,
+    draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
+) -> bool
+where
+    Renderer: iced::advanced::Renderer + 'static,
+{
+    if downcast_wgpu_mut(renderer).is_none() {
+        return false;
+    }
+    let meta = GPU_BACKDROP_STACK.with(|s| {
+        s.borrow().last().map(|f| {
+            (
+                f.origin_x,
+                f.origin_y,
+                f.log_w,
+                f.log_h,
+                f.phys_w,
+                f.phys_h,
+                f.scale,
+                f.is_srgb,
+                f.default_font,
+                f.default_size,
+            )
+        })
+    });
+    let Some((ox, oy, log_w, log_h, phys_w, phys_h, scale, is_srgb, default_font, default_size)) =
+        meta
+    else {
+        return false;
+    };
+
+    let Some(mut elem_r) =
+        SUBTREE_POOL.with(|pool| pool.borrow_mut().acquire(default_font, default_size))
+    else {
+        return false;
+    };
+    elem_r.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
+    elem_r.start_transformation(Transformation::translate(-ox, -oy));
+
+    // 1. Swap out current group renderer (holds prior siblings) and install fresh `elem_r`.
+    let mut prior_r = {
+        let wgpu_r = downcast_wgpu_mut(renderer).expect("checked wgpu renderer");
+        std::mem::replace(wgpu_r, elem_r)
+    };
+    prior_r.end_transformation();
+    let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
+    let dst_rgba: Arc<[u8]> = Arc::from(prior_r.screenshot(&vp, Color::TRANSPARENT));
+
+    // 2. Render blended child into `renderer` (`elem_r`).
+    draw_fn(renderer, viewport);
+
+    // 3. Reuse `prior_r` as clean `next_r`, swap out `elem_r`, and snapshot blended child.
+    prior_r.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
+    let mut captured_elem = {
+        let wgpu_r = downcast_wgpu_mut(renderer).expect("checked wgpu renderer");
+        std::mem::replace(wgpu_r, prior_r)
+    };
+    captured_elem.end_transformation();
+    let src_rgba: Arc<[u8]> = Arc::from(captured_elem.screenshot(&vp, Color::TRANSPARENT));
+    SUBTREE_POOL.with(|pool| {
+        pool.borrow_mut()
+            .release(default_font, default_size, captured_elem);
+    });
+
+    // 4. Composite `MIX_BLEND_WGSL` (`BlendState::REPLACE`) over the group rect into `next_r`,
+    //    then restore `translate(-ox, -oy)` so subsequent siblings paint on top cleanly.
+    let local_rect = Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h));
+    draw_gpu_mix_blend(
+        renderer,
+        local_rect,
+        src_rgba,
+        dst_rgba,
+        phys_w,
+        phys_h,
+        is_srgb,
+        is_srgb,
+        mode as u8,
+    );
+    if let Some(wgpu_r) = downcast_wgpu_mut(renderer) {
+        wgpu_r.start_transformation(Transformation::translate(-ox, -oy));
+    }
+    GPU_BACKDROP_STACK.with(|s| {
+        if let Some(top) = s.borrow_mut().last_mut() {
+            top.flushed = None;
+        }
+    });
+    true
 }

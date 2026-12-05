@@ -30,10 +30,15 @@ pub use pool::{
     MAX_TEXTURE_DIM, TEXTURE_BUCKET_QUANTUM,
 };
 pub use shaders::{
-    BlitMode, BlitUniforms, TransformUniforms, TransformWarpUniforms, BLIT_SDF_WGSL,
-    TRANSFORM_WARP_WGSL,
+    BlitMode, BlitUniforms, GaussianBlurUniforms, MaskCompositeUniforms, MixBlendUniforms,
+    TransformUniforms, TransformWarpUniforms, BLIT_SDF_WGSL, GAUSSIAN_BLUR_WGSL,
+    MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL, TRANSFORM_WARP_WGSL,
 };
-pub use subtree::{CapturedSubtree, GpuSubtreeCapture};
+pub use subtree::{
+    current_gpu_backdrop_snapshot, draw_gpu_with_mix_blend, flush_active_gpu_backdrop,
+    has_active_gpu_backdrop, run_gpu_backdrop_group_clipped, CapturedSubtree, GpuBackdropSnapshot,
+    GpuSubtreeCapture,
+};
 
 /// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` using 100% safe `Any`.
 ///
@@ -158,5 +163,121 @@ pub fn draw_gpu_solid_sdf<Renderer: 'static>(
         renderer,
         bounds,
         IssGpuPrimitive::solid_sdf(linear, border_radius, opacity),
+    )
+}
+
+/// Enqueues a captured RGBA8 subtree blit with explicit sRGB format flag, SDF rounded clip, and opacity.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_blit_captured<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    rgba: Arc<[u8]>,
+    width: u32,
+    height: u32,
+    border_radius: [f32; 4],
+    opacity: f32,
+    premultiplied: bool,
+    is_srgb: bool,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::blit_captured(
+            rgba,
+            width,
+            height,
+            border_radius,
+            opacity,
+            premultiplied,
+            is_srgb,
+        ),
+    )
+}
+
+/// Enqueues a single-pass CSS mask composite (`src_rgba * mask_r8 * opacity`) onto a live `wgpu` renderer.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_mask_composite<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    src_rgba: Arc<[u8]>,
+    mask_r8: Arc<[u8]>,
+    width: u32,
+    height: u32,
+    is_srgb: bool,
+    premultiplied: bool,
+    opacity: f32,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::mask_composite(
+            src_rgba,
+            mask_r8,
+            width,
+            height,
+            is_srgb,
+            premultiplied,
+            opacity,
+        ),
+    )
+}
+
+/// Enqueues a single-pass W3C `mix-blend-mode` composite across all 18 modes onto a live `wgpu` renderer.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_mix_blend<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    src_rgba: Arc<[u8]>,
+    dst_rgba: Arc<[u8]>,
+    width: u32,
+    height: u32,
+    src_is_srgb: bool,
+    dst_is_srgb: bool,
+    mode_id: u8,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::mix_blend(
+            src_rgba,
+            dst_rgba,
+            width,
+            height,
+            src_is_srgb,
+            dst_is_srgb,
+            mode_id,
+        ),
+    )
+}
+
+/// Enqueues a separable 2-pass GPU Gaussian blur (with optional shadow tint) onto a live `wgpu` renderer.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_gaussian_blur<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    src_rgba: Arc<[u8]>,
+    width: u32,
+    height: u32,
+    is_srgb: bool,
+    sigma: f32,
+    tint_srgb: Option<[f32; 4]>,
+    clamp_edge: bool,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::gaussian_blur(
+            src_rgba,
+            width,
+            height,
+            is_srgb,
+            sigma,
+            tint_srgb,
+            clamp_edge,
+        ),
     )
 }
