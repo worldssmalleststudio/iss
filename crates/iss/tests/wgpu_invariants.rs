@@ -3157,3 +3157,613 @@ fn wgpu_invariant_17_g4_gpu_mix_blend_and_text_shadow() {
         "cached second-frame GPU text-shadow render must match frame 1 pixel-for-pixel"
     );
 }
+
+/// WGPU Invariant 18 (G5): All 10 element filter classes (`#120`-`#129`: `filter`, `blur`,
+/// `brightness`, `contrast`, `drop-shadow`, `grayscale`, `hue-rotate`, `invert`, `saturate`,
+/// `sepia`) verified via real headless `wgpu` pixel readback, `ColorFilterUniforms` 128-byte
+/// alignment, `max_bind_groups <= 2`, and 0 per-frame pipeline recompiles.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
+    use iced_graphics::Viewport;
+    use iced_wgpu::primitive::{Pipeline as _, Primitive as _};
+    use iss::gpu::{
+        wgpu, ColorFilterUniforms, IssGpuPipeline, IssGpuPrimitive, COLOR_FILTER_WGSL,
+    };
+
+    // 1. Static WGSL & 16-byte-aligned uniform invariants
+    assert_eq!(ColorFilterUniforms::BYTE_SIZE, 128);
+    assert_eq!(ColorFilterUniforms::BYTE_SIZE % 16, 0);
+    let cu = ColorFilterUniforms {
+        color_matrix: ColorFilterUniforms::IDENTITY_MATRIX,
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
+        border_radius: [0.0; 4],
+        phys_size: [64.0, 64.0],
+        opacity: 1.0,
+        color_opacity: 1.0,
+        src_is_srgb: true,
+        target_is_srgb: true,
+        has_mask: false,
+        mask_uv_max: [1.0, 1.0],
+    };
+    assert_eq!(cu.to_bytes().len(), 128);
+    assert!(COLOR_FILTER_WGSL.contains("@group(0)"));
+    assert!(COLOR_FILTER_WGSL.contains("@group(1)"));
+    assert!(!COLOR_FILTER_WGSL.contains("@group(2)"));
+    assert!(!COLOR_FILTER_WGSL.contains("@group(3)"));
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let mut render_shot = |mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                           w: u32,
+                           h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        )
+    };
+
+    let px_at = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    // `#121 blur-md`: 40x40 white box at (40, 40) blurs smoothly outside its edges
+    let blur_shot = render_shot(
+        box_tw(
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-white blur-md"),
+            ),
+            tw!("w-[120px] h-[120px] p-[40px]"),
+        ),
+        120,
+        120,
+    );
+    let blur_edge_out = px_at(&blur_shot, 120, 36, 60);
+    let blur_far = px_at(&blur_shot, 120, 4, 4);
+    assert!(
+        blur_edge_out[3] >= 20 && blur_edge_out[3] <= 235,
+        "blur-md must spread soft blurred alpha outside original x=40 edge, got {blur_edge_out:?}"
+    );
+    assert!(
+        blur_far[3] <= 5,
+        "blur-md far corner (4, 4) must stay transparent, got {blur_far:?}"
+    );
+
+    // `#122 brightness-150`: #804020 (128, 64, 32) -> (~192, ~96, ~48)
+    let br_shot = render_shot(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#804020] brightness-150"),
+        ),
+        40,
+        40,
+    );
+    let br_mid = px_at(&br_shot, 40, 20, 20);
+    assert!(
+        br_mid[0].abs_diff(192) <= 8 && br_mid[1].abs_diff(96) <= 8 && br_mid[2].abs_diff(48) <= 8,
+        "brightness-150 on #804020 must yield (~192, 96, 48), got {br_mid:?}"
+    );
+
+    // `#123 contrast-150`: #C04080 (192, 64, 128) -> (~224, ~32, ~128)
+    let co_shot = render_shot(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#C04080] contrast-150"),
+        ),
+        40,
+        40,
+    );
+    let co_mid = px_at(&co_shot, 40, 20, 20);
+    assert!(
+        co_mid[0].abs_diff(224) <= 8 && co_mid[1].abs_diff(32) <= 8 && co_mid[2].abs_diff(128) <= 8,
+        "contrast-150 on #C04080 must yield (~224, 32, 128), got {co_mid:?}"
+    );
+
+    // `#125 grayscale`: #EF4444 -> neutral gray (r == g == b)
+    let gr_shot = render_shot(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#EF4444] grayscale"),
+        ),
+        40,
+        40,
+    );
+    let gr_mid = px_at(&gr_shot, 40, 20, 20);
+    assert!(
+        gr_mid[0].abs_diff(gr_mid[1]) <= 4 && gr_mid[1].abs_diff(gr_mid[2]) <= 4 && gr_mid[0] >= 85,
+        "grayscale on #EF4444 must yield neutral gray, got {gr_mid:?}"
+    );
+
+    // `#126 hue-rotate-90`: #FF0000 rotates toward yellow-green (g > 40, r < 180)
+    let hr_shot = render_shot(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#FF0000] hue-rotate-90"),
+        ),
+        40,
+        40,
+    );
+    let hr_mid = px_at(&hr_shot, 40, 20, 20);
+    assert!(
+        hr_mid[1] >= 40 && hr_mid[0] <= 180,
+        "hue-rotate-90 on #FF0000 must shift hue into green channel, got {hr_mid:?}"
+    );
+
+    // `#127 invert`: #33CC00 (51, 204, 0) -> (~204, ~51, ~255)
+    let inv_shot = render_shot(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#33CC00] invert"),
+        ),
+        40,
+        40,
+    );
+    let inv_mid = px_at(&inv_shot, 40, 20, 20);
+    assert!(
+        inv_mid[0].abs_diff(204) <= 8 && inv_mid[1].abs_diff(51) <= 8 && inv_mid[2] >= 248,
+        "invert on #33CC00 must yield (~204, 51, 255), got {inv_mid:?}"
+    );
+
+    // `#128 saturate-200`: #C08080 boosts red and lowers green/blue
+    let sat_shot = render_shot(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#C08080] saturate-200"),
+        ),
+        40,
+        40,
+    );
+    let sat_mid = px_at(&sat_shot, 40, 20, 20);
+    assert!(
+        sat_mid[0] >= 220 && sat_mid[1] <= 120,
+        "saturate-200 on #C08080 must boost red and pull down green, got {sat_mid:?}"
+    );
+
+    // `#129 sepia`: #808080 neutral gray -> warm sepia (r > g > b)
+    let sep_shot = render_shot(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#808080] sepia"),
+        ),
+        40,
+        40,
+    );
+    let sep_mid = px_at(&sep_shot, 40, 20, 20);
+    assert!(
+        sep_mid[0] > sep_mid[1] + 10 && sep_mid[1] > sep_mid[2] + 15,
+        "sepia on #808080 must shift warm (r > g > b), got {sep_mid:?}"
+    );
+
+    // `#120 chained filter`: `brightness-125 grayscale` on #804040
+    let chain_shot = render_shot(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#804040] brightness-125 grayscale"),
+        ),
+        40,
+        40,
+    );
+    let chain_mid = px_at(&chain_shot, 40, 20, 20);
+    assert!(
+        chain_mid[0].abs_diff(chain_mid[1]) <= 4
+            && chain_mid[1].abs_diff(chain_mid[2]) <= 4
+            && chain_mid[0] >= 90,
+        "chained brightness-125 grayscale must produce brightened neutral gray, got {chain_mid:?}"
+    );
+
+    // `#124 drop-shadow`: shape-following colored `drop-shadow-md drop-shadow-red-500`
+    let ds_shot = render_shot(
+        box_tw(
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] bg-white drop-shadow-md drop-shadow-red-500"),
+            ),
+            tw!("w-[120px] h-[120px] p-[40px]"),
+        ),
+        120,
+        120,
+    );
+    let ds_fg = px_at(&ds_shot, 120, 60, 60);
+    let ds_below = px_at(&ds_shot, 120, 60, 84);
+    assert!(
+        ds_fg[0] >= 245 && ds_fg[1] >= 245 && ds_fg[2] >= 245,
+        "drop-shadow foreground white box must stay crisp white, got {ds_fg:?}"
+    );
+    assert!(
+        ds_below[0] > ds_below[1].saturating_add(40) && ds_below[3] >= 15,
+        "drop-shadow-md drop-shadow-red-500 must render soft red shadow below box, got {ds_below:?}"
+    );
+
+    // Direct `IssGpuPipeline` check: FilterChain compiles 0 new pipelines and hits texture pool
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    });
+    if let Some(adapter) = adapter_opt {
+        if let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("iss::g5 filter chain pipeline check"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits {
+                    max_bind_groups: 2,
+                    ..wgpu::Limits::default()
+                },
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            },
+        )) {
+            let mut pipe = IssGpuPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+            let src: Arc<[u8]> = Arc::from(vec![200u8; 32 * 32 * 4]);
+            let vp = Viewport::with_physical_size(Size::new(32, 32), 1.0);
+            let bounds = Rectangle::with_size(Size::new(32.0, 32.0));
+
+            let f1 = IssGpuPrimitive::filter_chain(
+                src.clone(),
+                32,
+                32,
+                false,
+                [0.0, 0.0, 1.0, 1.0],
+                4.0,
+                2,
+                ColorFilterUniforms::IDENTITY_MATRIX,
+                1.0,
+                1.0,
+                [8.0; 4],
+                None,
+            );
+            f1.prepare(&mut pipe, &device, &queue, &bounds, &vp);
+            pipe.trim();
+
+            let f2 = IssGpuPrimitive::filter_chain(
+                src,
+                32,
+                32,
+                false,
+                [0.0, 0.0, 1.0, 1.0],
+                4.0,
+                2,
+                ColorFilterUniforms::IDENTITY_MATRIX,
+                1.0,
+                1.0,
+                [8.0; 4],
+                None,
+            );
+            f2.prepare(&mut pipe, &device, &queue, &bounds, &vp);
+            pipe.trim();
+
+            assert!(pipe.pool_stats().hits >= 3, "FilterChain frame 2 must hit pooled textures");
+            assert_eq!(pipe.pipeline_compiles(), 1, "FilterChain must never recompile WGSL pipelines");
+        }
+    }
+}
+
+/// WGPU Invariant 19 (G5): Frosted-glass GPU `backdrop-filter` suite (`#130`-`#139`) + UI SDK
+/// Gap 8 proof (real `backdrop-blur-md` inside an Iced `Widget::overlay` / `ScopedOverlay` over
+/// a high-contrast base scene on pure `wgpu`, zero `tiny-skia`!).
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_19_g5_gpu_backdrop_blur_and_overlay_gap8() {
+    use iced_graphics::Viewport;
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let px_at = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    // Part A: In-tree frosted-glass `backdrop-blur-md backdrop-saturate-150 backdrop-brightness-90
+    //         backdrop-opacity-75 rounded-2xl` over a high-contrast red|blue split scene!
+    {
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = stack_tw(
+            vec![
+                row_tw(
+                    vec![
+                        box_tw(
+                            Space::new().width(60).height(80),
+                            tw!("w-[60px] h-[80px] bg-[#EF4444]"),
+                        ),
+                        box_tw(
+                            Space::new().width(60).height(80),
+                            tw!("w-[60px] h-[80px] bg-[#3B82F6]"),
+                        ),
+                    ],
+                    tw!("w-[120px] h-[80px]"),
+                ),
+                box_tw(
+                    Space::new().width(60).height(60),
+                    tw!("absolute top-[10px] left-[30px] w-[60px] h-[60px] rounded-2xl backdrop-blur-md backdrop-saturate-150 backdrop-brightness-90 backdrop-opacity-75"),
+                ),
+            ],
+            tw!("w-[120px] h-[80px]"),
+        );
+        let vp = Rectangle::with_size(Size::new(120.0, 80.0));
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let shot = renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(120, 80), 1.0),
+            Color::TRANSPARENT,
+        );
+        let blurred_left = px_at(&shot, 120, 57, 40);
+        let blurred_right = px_at(&shot, 120, 63, 40);
+        let sharp_left = px_at(&shot, 120, 57, 4);
+        let sharp_right = px_at(&shot, 120, 63, 4);
+        let corner_out = px_at(&shot, 120, 31, 11);
+
+        assert!(
+            blurred_left[0] >= 55 && blurred_left[2] >= 55,
+            "in-tree backdrop-blur-md seam left (57, 40) must blend red+blue into purple, got {blurred_left:?}"
+        );
+        assert!(
+            blurred_right[0] >= 55 && blurred_right[2] >= 55,
+            "in-tree backdrop-blur-md seam right (63, 40) must blend red+blue into purple, got {blurred_right:?}"
+        );
+        assert!(
+            sharp_left[0] >= 200 && sharp_left[2] <= 90,
+            "unblurred top strip left (57, 4) must remain crisp red, got {sharp_left:?}"
+        );
+        assert!(
+            sharp_right[2] >= 200 && sharp_right[0] <= 90,
+            "unblurred top strip right (63, 4) must remain crisp blue, got {sharp_right:?}"
+        );
+        assert!(
+            corner_out[0] >= 200 && corner_out[2] <= 90,
+            "outside rounded-2xl glass corner (31, 11) must stay crisp unblurred red, got {corner_out:?}"
+        );
+    }
+
+    // Part B (UI SDK Gap 8): Real Iced `Widget::overlay` wrapped by `backdrop_host` containing a
+    // `backdrop-blur-md bg-white/10` modal scrim over a high-contrast red|blue base page!
+    struct WgpuOverlayHost<'a> {
+        base: Element<'a, (), Theme, iced_wgpu::Renderer>,
+        overlay_content: Element<'a, (), Theme, iced_wgpu::Renderer>,
+        overlay_origin: Point,
+    }
+    struct WgpuSimpleOverlay<'a, 'b> {
+        content: &'b mut Element<'a, (), Theme, iced_wgpu::Renderer>,
+        tree: &'b mut Tree,
+        origin: Point,
+    }
+    impl<'a, 'b> overlay::Overlay<(), Theme, iced_wgpu::Renderer> for WgpuSimpleOverlay<'a, 'b> {
+        fn layout(&mut self, renderer: &iced_wgpu::Renderer, bounds: Size) -> layout::Node {
+            self.content
+                .as_widget_mut()
+                .layout(self.tree, renderer, &layout::Limits::new(Size::ZERO, bounds))
+                .move_to(self.origin)
+        }
+        fn draw(
+            &self,
+            renderer: &mut iced_wgpu::Renderer,
+            theme: &Theme,
+            style: &renderer::Style,
+            layout: Layout<'_>,
+            cursor: mouse::Cursor,
+        ) {
+            self.content.as_widget().draw(
+                self.tree,
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                &layout.bounds(),
+            );
+        }
+    }
+    impl<'a> Widget<(), Theme, iced_wgpu::Renderer> for WgpuOverlayHost<'a> {
+        fn size(&self) -> Size<Length> {
+            self.base.as_widget().size()
+        }
+        fn children(&self) -> Vec<Tree> {
+            vec![Tree::new(&self.base), Tree::new(&self.overlay_content)]
+        }
+        fn diff(&self, tree: &mut Tree) {
+            tree.diff_children(&[&self.base, &self.overlay_content]);
+        }
+        fn layout(
+            &mut self,
+            tree: &mut Tree,
+            renderer: &iced_wgpu::Renderer,
+            limits: &layout::Limits,
+        ) -> layout::Node {
+            self.base
+                .as_widget_mut()
+                .layout(&mut tree.children[0], renderer, limits)
+        }
+        fn draw(
+            &self,
+            tree: &Tree,
+            renderer: &mut iced_wgpu::Renderer,
+            theme: &Theme,
+            style: &renderer::Style,
+            layout: Layout<'_>,
+            cursor: mouse::Cursor,
+            viewport: &Rectangle,
+        ) {
+            self.base.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                viewport,
+            );
+        }
+        fn overlay<'b>(
+            &'b mut self,
+            tree: &'b mut Tree,
+            _layout: Layout<'b>,
+            _renderer: &iced_wgpu::Renderer,
+            _viewport: &Rectangle,
+            _translation: Vector,
+        ) -> Option<overlay::Element<'b, (), Theme, iced_wgpu::Renderer>> {
+            Some(overlay::Element::new(Box::new(WgpuSimpleOverlay {
+                content: &mut self.overlay_content,
+                tree: &mut tree.children[1],
+                origin: self.overlay_origin,
+            })))
+        }
+    }
+
+    let base_scene = row_tw(
+        vec![
+            box_tw(
+                Space::new().width(60).height(80),
+                tw!("w-[60px] h-[80px] bg-[#EF4444]"),
+            ),
+            box_tw(
+                Space::new().width(60).height(80),
+                tw!("w-[60px] h-[80px] bg-[#3B82F6]"),
+            ),
+        ],
+        tw!("w-[120px] h-[80px]"),
+    );
+    let overlay_scrim = box_tw(
+        Space::new().width(80).height(60),
+        tw!("w-[80px] h-[60px] backdrop-blur-md bg-white/10"),
+    );
+    let mut root: Element<'_, (), Theme, iced_wgpu::Renderer> = backdrop_host(Element::new(
+        WgpuOverlayHost {
+            base: base_scene,
+            overlay_content: overlay_scrim,
+            overlay_origin: Point::new(20.0, 10.0),
+        },
+    ));
+
+    let vp = Rectangle::with_size(Size::new(120.0, 80.0));
+    iced::advanced::Renderer::reset(&mut renderer, vp);
+    let mut tree = Tree::new(&root);
+    let node = root.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp.size()),
+    );
+    root.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    {
+        let mut ov = root
+            .as_widget_mut()
+            .overlay(&mut tree, Layout::new(&node), &renderer, &vp, Vector::ZERO)
+            .expect("backdrop_host overlay present");
+        let ov_node = ov.as_overlay_mut().layout(&renderer, vp.size());
+        ov.as_overlay().draw(
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&ov_node),
+            mouse::Cursor::Unavailable,
+        );
+    }
+
+    let ov_shot = renderer.screenshot(
+        &Viewport::with_physical_size(Size::new(120, 80), 1.0),
+        Color::TRANSPARENT,
+    );
+    let ov_blur_l = px_at(&ov_shot, 120, 57, 40);
+    let ov_blur_r = px_at(&ov_shot, 120, 63, 40);
+    let ov_sharp_l = px_at(&ov_shot, 120, 57, 4);
+    let ov_sharp_r = px_at(&ov_shot, 120, 63, 4);
+
+    assert!(
+        ov_blur_l[0] >= 70 && ov_blur_l[2] >= 70,
+        "Gap 8 wgpu overlay backdrop-blur-md must genuinely blur seam left (57, 40), got {ov_blur_l:?}"
+    );
+    assert!(
+        ov_blur_r[0] >= 70 && ov_blur_r[2] >= 70,
+        "Gap 8 wgpu overlay backdrop-blur-md must genuinely blur seam right (63, 40), got {ov_blur_r:?}"
+    );
+    assert!(
+        ov_sharp_l[0] >= 200 && ov_sharp_l[2] <= 90,
+        "base scene above overlay scrim left (57, 4) must remain sharp red, got {ov_sharp_l:?}"
+    );
+    assert!(
+        ov_sharp_r[2] >= 200 && ov_sharp_r[0] <= 90,
+        "base scene above overlay scrim right (63, 4) must remain sharp blue, got {ov_sharp_r:?}"
+    );
+}

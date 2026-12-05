@@ -3445,3 +3445,182 @@ fn g1_invariant_03_scroll_box_with_control_states_and_headless_surface() {
         "shared surface view on SkiaRenderer must match SKY_600",
     );
 }
+
+/// G5 Invariant 1 (UI SDK Gap 8 on `tiny-skia`): Real `backdrop-blur-md` inside an Iced
+/// `Widget::overlay` wrapped by `backdrop_host` genuinely blurs a high-contrast base scene.
+#[test]
+fn g5_invariant_01_gap8_overlay_backdrop_blur_tiny_skia() {
+    struct SkiaOverlayHost<'a> {
+        base: TestElem<'a>,
+        overlay_content: TestElem<'a>,
+        overlay_origin: Point,
+    }
+    struct SkiaSimpleOverlay<'a, 'b> {
+        content: &'b mut TestElem<'a>,
+        tree: &'b mut Tree,
+        origin: Point,
+    }
+    impl<'a, 'b> overlay::Overlay<(), Theme, SkiaRenderer> for SkiaSimpleOverlay<'a, 'b> {
+        fn layout(&mut self, renderer: &SkiaRenderer, bounds: Size) -> layout::Node {
+            self.content
+                .as_widget_mut()
+                .layout(self.tree, renderer, &layout::Limits::new(Size::ZERO, bounds))
+                .move_to(self.origin)
+        }
+        fn draw(
+            &self,
+            renderer: &mut SkiaRenderer,
+            theme: &Theme,
+            style: &renderer::Style,
+            layout: Layout<'_>,
+            cursor: mouse::Cursor,
+        ) {
+            self.content.as_widget().draw(
+                self.tree,
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                &layout.bounds(),
+            );
+        }
+    }
+    impl<'a> Widget<(), Theme, SkiaRenderer> for SkiaOverlayHost<'a> {
+        fn size(&self) -> Size<Length> {
+            self.base.as_widget().size()
+        }
+        fn children(&self) -> Vec<Tree> {
+            vec![Tree::new(&self.base), Tree::new(&self.overlay_content)]
+        }
+        fn diff(&self, tree: &mut Tree) {
+            tree.diff_children(&[&self.base, &self.overlay_content]);
+        }
+        fn layout(
+            &mut self,
+            tree: &mut Tree,
+            renderer: &SkiaRenderer,
+            limits: &layout::Limits,
+        ) -> layout::Node {
+            self.base
+                .as_widget_mut()
+                .layout(&mut tree.children[0], renderer, limits)
+        }
+        fn draw(
+            &self,
+            tree: &Tree,
+            renderer: &mut SkiaRenderer,
+            theme: &Theme,
+            style: &renderer::Style,
+            layout: Layout<'_>,
+            cursor: mouse::Cursor,
+            viewport: &Rectangle,
+        ) {
+            self.base.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                viewport,
+            );
+        }
+        fn overlay<'b>(
+            &'b mut self,
+            tree: &'b mut Tree,
+            _layout: Layout<'b>,
+            _renderer: &SkiaRenderer,
+            _viewport: &Rectangle,
+            _translation: Vector,
+        ) -> Option<overlay::Element<'b, (), Theme, SkiaRenderer>> {
+            Some(overlay::Element::new(Box::new(SkiaSimpleOverlay {
+                content: &mut self.overlay_content,
+                tree: &mut tree.children[1],
+                origin: self.overlay_origin,
+            })))
+        }
+    }
+
+    let base_scene = row_tw(
+        vec![
+            box_tw(
+                Space::new().width(60).height(80),
+                tw!("w-[60px] h-[80px] bg-[#EF4444]"),
+            ),
+            box_tw(
+                Space::new().width(60).height(80),
+                tw!("w-[60px] h-[80px] bg-[#3B82F6]"),
+            ),
+        ],
+        tw!("w-[120px] h-[80px]"),
+    );
+    let overlay_scrim = box_tw(
+        Space::new().width(80).height(60),
+        tw!("w-[80px] h-[60px] backdrop-blur-md bg-white/10"),
+    );
+    let mut root: TestElem<'_> = backdrop_host(Element::new(SkiaOverlayHost {
+        base: base_scene,
+        overlay_content: overlay_scrim,
+        overlay_origin: Point::new(20.0, 10.0),
+    }));
+
+    let mut renderer = new_renderer();
+    let vp = Rectangle::with_size(Size::new(120.0, 80.0));
+    let mut tree = Tree::new(&root);
+    let node = root.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp.size()),
+    );
+    root.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    {
+        let mut ov = root
+            .as_widget_mut()
+            .overlay(&mut tree, Layout::new(&node), &renderer, &vp, Vector::ZERO)
+            .expect("backdrop_host overlay present");
+        let ov_node = ov.as_overlay_mut().layout(&renderer, vp.size());
+        ov.as_overlay().draw(
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&ov_node),
+            mouse::Cursor::Unavailable,
+        );
+    }
+
+    let rgba = rasterize_renderer(&mut renderer, 120, 80);
+    let blur_l = pixel_rgb(&rgba, 120, 57, 40);
+    let blur_r = pixel_rgb(&rgba, 120, 63, 40);
+    let sharp_l = pixel_rgb(&rgba, 120, 57, 4);
+    let sharp_r = pixel_rgb(&rgba, 120, 63, 4);
+
+    assert!(
+        blur_l.0 >= 70 && blur_l.2 >= 70,
+        "Gap 8 tiny-skia overlay backdrop-blur-md must blur seam left (57, 40), got {blur_l:?}"
+    );
+    assert!(
+        blur_r.0 >= 70 && blur_r.2 >= 70,
+        "Gap 8 tiny-skia overlay backdrop-blur-md must blur seam right (63, 40), got {blur_r:?}"
+    );
+    assert!(
+        sharp_l.0 >= 200 && sharp_l.2 <= 90,
+        "base scene above overlay scrim left (57, 4) must remain sharp red, got {sharp_l:?}"
+    );
+    assert!(
+        sharp_r.2 >= 200 && sharp_r.0 <= 90,
+        "base scene above overlay scrim right (63, 4) must remain sharp blue, got {sharp_r:?}"
+    );
+}

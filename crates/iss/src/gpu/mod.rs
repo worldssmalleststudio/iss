@@ -30,11 +30,12 @@ pub use pool::{
     MAX_TEXTURE_DIM, TEXTURE_BUCKET_QUANTUM,
 };
 pub use shaders::{
-    BlitMode, BlitUniforms, GaussianBlurUniforms, MaskCompositeUniforms, MixBlendUniforms,
-    TransformUniforms, TransformWarpUniforms, BLIT_SDF_WGSL, GAUSSIAN_BLUR_WGSL,
-    MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL, TRANSFORM_WARP_WGSL,
+    BlitMode, BlitUniforms, ColorFilterUniforms, GaussianBlurUniforms, MaskCompositeUniforms,
+    MixBlendUniforms, TransformUniforms, TransformWarpUniforms, BLIT_SDF_WGSL, COLOR_FILTER_WGSL,
+    GAUSSIAN_BLUR_WGSL, MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL, TRANSFORM_WARP_WGSL,
 };
 pub use subtree::{
+    capture_or_reuse_overlay_gpu_backdrop, clear_overlay_gpu_backdrop_cache,
     current_gpu_backdrop_snapshot, draw_gpu_with_mix_blend, flush_active_gpu_backdrop,
     has_active_gpu_backdrop, run_gpu_backdrop_group_clipped, CapturedSubtree, GpuBackdropSnapshot,
     GpuSubtreeCapture,
@@ -278,6 +279,46 @@ pub fn draw_gpu_gaussian_blur<Renderer: 'static>(
             sigma,
             tint_srgb,
             clamp_edge,
+        ),
+    )
+}
+
+/// Enqueues a full W3C filter / backdrop-filter chain (optional H+V GPU Gaussian blur +
+/// single-pass pre-folded sRGB color matrix + SDF rounded clip + optional mask) onto `wgpu`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_filter_chain<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    src_rgba: Arc<[u8]>,
+    width: u32,
+    height: u32,
+    is_srgb: bool,
+    crop_rect: [f32; 4],
+    blur_sigma: f32,
+    blur_edge_mode: u8,
+    color_matrix: [f32; 12],
+    color_opacity: f32,
+    opacity: f32,
+    border_radius: [f32; 4],
+    mask_r8: Option<Arc<[u8]>>,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::filter_chain(
+            src_rgba,
+            width,
+            height,
+            is_srgb,
+            crop_rect,
+            blur_sigma,
+            blur_edge_mode,
+            color_matrix,
+            color_opacity,
+            opacity,
+            border_radius,
+            mask_r8,
         ),
     )
 }

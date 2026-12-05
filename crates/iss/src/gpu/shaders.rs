@@ -560,14 +560,23 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     return out;
 }
 
+fn mirror_coord(v: f32, lo: f32, hi: f32) -> f32 {
+    let span = max(hi - lo, 1e-6);
+    let rel = v - lo;
+    let period = 2.0 * span;
+    let m = rel - period * floor(rel / period);
+    let reflected = select(m, period - m, m > span);
+    return clamp(lo + reflected, lo, hi);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let base_uv = mix(params.uv_rect.xy, params.uv_rect.zw, input.uv);
     let step_uv = params.dir_sigma_radius.xy;
-    let sigma = max(params.dir_sigma_radius.z, 0.1);
+    let sigma = max(params.dir_sigma_radius.z, 0.05);
     let radius = clamp(i32(ceil(params.dir_sigma_radius.w)), 0, 64);
     let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
-    let clamp_edge = params.mode_flags.y >= 0.5;
+    let edge_mode = params.mode_flags.y;
     let half_step = abs(step_uv) * 0.5;
     let uv_min_safe = params.uv_rect.xy + half_step;
     let uv_max_safe = max(params.uv_rect.zw - half_step, uv_min_safe);
@@ -577,9 +586,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     for (var i = -radius; i <= radius; i = i + 1) {
         let fi = f32(i);
-        let w = exp(-(fi * fi) * inv_2s2);
+        let w = select(exp(-(fi * fi) * inv_2s2), 1.0, radius == 0);
         let sample_uv = base_uv + step_uv * fi;
-        if (clamp_edge) {
+        if (edge_mode >= 1.5) {
+            // Skia `SkTileMode::kMirror` reflection for frosted-glass `backdrop-blur-*`
+            let mx = mirror_coord(sample_uv.x, uv_min_safe.x, uv_max_safe.x);
+            let my = mirror_coord(sample_uv.y, uv_min_safe.y, uv_max_safe.y);
+            acc = acc + textureSampleLevel(u_src, u_sampler, vec2<f32>(mx, my), 0.0) * w;
+        } else if (edge_mode >= 0.5) {
             let clamped = clamp(sample_uv, uv_min_safe, uv_max_safe);
             acc = acc + textureSampleLevel(u_src, u_sampler, clamped, 0.0) * w;
         } else {
@@ -601,6 +615,145 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(params.tint_color.rgb * out_a, out_a);
     }
     return blurred;
+}
+"#;
+
+/// Single-pass W3C Filter Effects Level 1 pre-folded color-matrix shader with analytical
+/// rounded-rect SDF clip, optional `R8Unorm` mask, and `opacity` / `backdrop-opacity`
+/// (strictly 2 bind groups).
+///
+/// Bind groups:
+/// - `@group(0) @binding(0)`: `ColorFilterUniforms` (112 bytes, 16-byte aligned)
+/// - `@group(0) @binding(1)`: linear `sampler`
+/// - `@group(1) @binding(0)`: `u_src` (`texture_2d<f32>`, source or blurred RGBA8)
+/// - `@group(1) @binding(1)`: `u_mask` (`texture_2d<f32>`, pooled `R8Unorm` mask or 1x1 white)
+pub const COLOR_FILTER_WGSL: &str = r#"
+struct ColorFilterUniforms {
+    // Pre-folded 3x3 sRGB color matrix rows + additive offsets (w)
+    row0: vec4<f32>,
+    row1: vec4<f32>,
+    row2: vec4<f32>,
+    // (u_min, v_min, u_max, v_max) active crop sub-rect inside bucketed source texture
+    uv_rect: vec4<f32>,
+    // (tl, tr, br, bl) corner radii in physical pixels
+    border_radius: vec4<f32>,
+    // (phys_w, phys_h, opacity, color_opacity)
+    phys_size_opacity: vec4<f32>,
+    // (src_is_srgb, target_is_srgb, has_mask, mask_u_max)
+    flags: vec4<f32>,
+    // (mask_v_max, 0.0, 0.0, 0.0)
+    mask_extra: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> params: ColorFilterUniforms;
+@group(0) @binding(1) var u_sampler: sampler;
+@group(1) @binding(0) var u_src: texture_2d<f32>;
+@group(1) @binding(1) var u_mask: texture_2d<f32>;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+fn quad_corner(vertex_index: u32) -> vec2<f32> {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
+    );
+    return corners[vertex_index];
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let corner = quad_corner(vertex_index);
+    let ndc = vec2<f32>(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0);
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = corner;
+    return out;
+}
+
+fn lin_to_srgb_ch(x: f32) -> f32 {
+    let c = clamp(x, 0.0, 1.0);
+    if (c <= 0.0031308) {
+        return c * 12.92;
+    }
+    return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+
+fn lin_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(lin_to_srgb_ch(c.r), lin_to_srgb_ch(c.g), lin_to_srgb_ch(c.b));
+}
+
+fn srgb_to_lin_ch(x: f32) -> f32 {
+    let c = clamp(x, 0.0, 1.0);
+    if (c <= 0.04045) {
+        return c / 12.92;
+    }
+    return pow((c + 0.055) / 1.055, 2.4);
+}
+
+fn srgb_to_lin(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(srgb_to_lin_ch(c.r), srgb_to_lin_ch(c.g), srgb_to_lin_ch(c.b));
+}
+
+fn rounded_rect_sdf(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
+    let r_right = select(radii.y, radii.z, p.y > 0.0);
+    let r_left = select(radii.x, radii.w, p.y > 0.0);
+    let r = select(r_left, r_right, p.x > 0.0);
+    let max_r = min(half_size.x, half_size.y);
+    let clamped_r = clamp(r, 0.0, max_r);
+    let q = abs(p) - half_size + vec2<f32>(clamped_r, clamped_r);
+    return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - clamped_r;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    let src_uv = mix(params.uv_rect.xy, params.uv_rect.zw, input.uv);
+    let src_raw = textureSample(u_src, u_sampler, src_uv);
+    let a0 = clamp(src_raw.a, 0.0, 1.0);
+    if (a0 <= 1e-5) {
+        return vec4<f32>(0.0);
+    }
+
+    let straight_in = clamp(src_raw.rgb / max(a0, 1e-6), vec3<f32>(0.0), vec3<f32>(1.0));
+    let cs = select(straight_in, lin_to_srgb(straight_in), params.flags.x >= 0.5);
+    let out_srgb = clamp(
+        vec3<f32>(
+            dot(params.row0.xyz, cs) + params.row0.w,
+            dot(params.row1.xyz, cs) + params.row1.w,
+            dot(params.row2.xyz, cs) + params.row2.w,
+        ),
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+    let out_rgb = select(out_srgb, srgb_to_lin(out_srgb), params.flags.y >= 0.5);
+
+    var cov = 1.0;
+    let radii = params.border_radius;
+    if (max(max(radii.x, radii.y), max(radii.z, radii.w)) > 0.05) {
+        let half_size = max(params.phys_size_opacity.xy * 0.5, vec2<f32>(0.5, 0.5));
+        let local_p = (input.uv - vec2<f32>(0.5, 0.5)) * params.phys_size_opacity.xy;
+        let dist = rounded_rect_sdf(local_p, half_size, radii);
+        cov = clamp(0.5 - dist, 0.0, 1.0);
+    }
+
+    var mask_a = 1.0;
+    if (params.flags.z >= 0.5) {
+        let m_uv = vec2<f32>(input.uv.x * params.flags.w, input.uv.y * params.mask_extra.x);
+        mask_a = textureSample(u_mask, u_sampler, m_uv).r;
+    }
+
+    let out_a = clamp(
+        a0 * params.phys_size_opacity.z * params.phys_size_opacity.w * cov * mask_a,
+        0.0,
+        1.0,
+    );
+    return vec4<f32>(out_rgb * out_a, out_a);
 }
 "#;
 
@@ -898,7 +1051,8 @@ pub struct GaussianBlurUniforms {
     pub radius_px: f32,
     pub tint_color: [f32; 4],
     pub tint_mode: bool,
-    pub clamp_edge: bool,
+    /// Edge boundary mode: `0 = zero`, `1 = clamp`, `2 = mirror` (`SkTileMode::kMirror`).
+    pub edge_mode: u8,
 }
 
 impl GaussianBlurUniforms {
@@ -922,10 +1076,91 @@ impl GaussianBlurUniforms {
             self.tint_color[2],
             self.tint_color[3],
             if self.tint_mode { 1.0 } else { 0.0 },
-            if self.clamp_edge { 1.0 } else { 0.0 },
+            f32::from(self.edge_mode),
             0.0,
             0.0,
         ])
+    }
+}
+
+/// 128-byte WGSL uniform block matching `struct ColorFilterUniforms` in [`COLOR_FILTER_WGSL`].
+///
+/// Layout (strictly 16-byte aligned, `8 * 16 = 128 B`, zero implicit padding):
+/// - `0..48`:   `row0`, `row1`, `row2` (`[m0, m1, m2, offset]`)
+/// - `48..64`:  `uv_rect` (`[u_min, v_min, u_max, v_max]`)
+/// - `64..80`:  `border_radius` (`[tl, tr, br, bl]` in physical pixels)
+/// - `80..96`:  `phys_size_opacity` (`[phys_w, phys_h, opacity, color_opacity]`)
+/// - `96..112`: `flags` (`[src_is_srgb, target_is_srgb, has_mask, mask_u_max]`)
+/// - `112..128`: `mask_extra` (`[mask_v_max, 0, 0, 0]`)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColorFilterUniforms {
+    pub color_matrix: [f32; 12],
+    pub uv_rect: [f32; 4],
+    pub border_radius: [f32; 4],
+    pub phys_size: [f32; 2],
+    pub opacity: f32,
+    pub color_opacity: f32,
+    pub src_is_srgb: bool,
+    pub target_is_srgb: bool,
+    pub has_mask: bool,
+    pub mask_uv_max: [f32; 2],
+}
+
+impl ColorFilterUniforms {
+    /// Exact byte size in WGSL `var<uniform>` layout (`8 * 16 = 128 B`).
+    pub const BYTE_SIZE: usize = 128;
+
+    /// Identity sRGB 3x3 + zero-offset matrix (`[1,0,0,0, 0,1,0,0, 0,0,1,0]`).
+    pub const IDENTITY_MATRIX: [f32; 12] = [
+        1.0, 0.0, 0.0, 0.0, //
+        0.0, 1.0, 0.0, 0.0, //
+        0.0, 0.0, 1.0, 0.0,
+    ];
+
+    /// Packs this uniform block into little-endian bytes with zero `unsafe`.
+    #[inline]
+    pub fn to_bytes(&self) -> [u8; Self::BYTE_SIZE] {
+        let m = self.color_matrix;
+        let words: [f32; 32] = [
+            m[0],
+            m[1],
+            m[2],
+            m[3],
+            m[4],
+            m[5],
+            m[6],
+            m[7],
+            m[8],
+            m[9],
+            m[10],
+            m[11],
+            self.uv_rect[0],
+            self.uv_rect[1],
+            self.uv_rect[2],
+            self.uv_rect[3],
+            self.border_radius[0],
+            self.border_radius[1],
+            self.border_radius[2],
+            self.border_radius[3],
+            self.phys_size[0],
+            self.phys_size[1],
+            self.opacity,
+            self.color_opacity,
+            if self.src_is_srgb { 1.0 } else { 0.0 },
+            if self.target_is_srgb { 1.0 } else { 0.0 },
+            if self.has_mask { 1.0 } else { 0.0 },
+            self.mask_uv_max[0],
+            self.mask_uv_max[1],
+            0.0,
+            0.0,
+            0.0,
+        ];
+        let mut out = [0u8; Self::BYTE_SIZE];
+        for (i, w) in words.into_iter().enumerate() {
+            let base = i * 4;
+            out[base..base + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        out
     }
 }
 
@@ -944,4 +1179,5 @@ const _: () = assert!(TransformWarpUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(MaskCompositeUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(MixBlendUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(GaussianBlurUniforms::BYTE_SIZE.is_multiple_of(16));
+const _: () = assert!(ColorFilterUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(TransformUniforms::BYTE_SIZE.is_multiple_of(16));

@@ -104,9 +104,9 @@ pub use crate::tables::{
     table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,
 };
 pub use crate::theme_scope::{
-    current_theme_scope, dark_scope, dir_ltr, dir_rtl, light_scope, scale_scope, theme_provider,
-    theme_scope, with_iss_theme, with_theme_scope, CapturedOverlayScope, IssDirScope,
-    IssScaleScope, IssThemeProvider, IssThemeScope,
+    backdrop_host, current_theme_scope, dark_scope, dir_ltr, dir_rtl, light_scope, scale_scope,
+    theme_provider, theme_scope, with_iss_theme, with_theme_scope, CapturedOverlayScope,
+    IssBackdropHost, IssDirScope, IssScaleScope, IssThemeProvider, IssThemeScope,
 };
 pub use crate::typography::{
     resolve_iced_font, resolve_iced_font_with_default, to_iced_family, to_iced_font_style,

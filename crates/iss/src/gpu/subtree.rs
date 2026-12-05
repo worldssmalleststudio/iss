@@ -75,6 +75,7 @@ impl SubtreeRendererPool {
 thread_local! {
     static SUBTREE_POOL: RefCell<SubtreeRendererPool> = const { RefCell::new(SubtreeRendererPool::new()) };
     static GPU_BACKDROP_STACK: RefCell<Vec<GpuBackdropFrame>> = const { RefCell::new(Vec::new()) };
+    static OVERLAY_GPU_BACKDROP_CACHE: RefCell<Option<GpuBackdropSnapshot>> = const { RefCell::new(None) };
 }
 
 /// Active GPU backdrop capture frame for `mix-blend-mode` (G4) and `backdrop-filter` (G5).
@@ -325,6 +326,66 @@ pub fn current_gpu_backdrop_snapshot() -> Option<GpuBackdropSnapshot> {
             is_srgb: top.is_srgb,
         })
     })
+}
+
+/// Clears the transient per-overlay-draw GPU backdrop snapshot (called automatically on
+/// `OverlayDrawGuard::drop` so zero GPU/CPU backdrop bytes linger between frames).
+#[inline]
+pub fn clear_overlay_gpu_backdrop_cache() {
+    OVERLAY_GPU_BACKDROP_CACHE.with(|c| {
+        *c.borrow_mut() = None;
+    });
+}
+
+/// Lazily snapshots the live `iced_wgpu::Renderer`'s already-recorded base-scene layers for
+/// cross-overlay `backdrop-blur-*` (UI SDK Gap 8), caching the snapshot for the duration of
+/// the active `ScopedOverlay::draw` pass so multiple glass cards in one overlay share 1 capture.
+pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
+    renderer: &mut Renderer,
+    needed_bounds: Rectangle,
+    overlay_bounds: Rectangle,
+) -> Option<GpuBackdropSnapshot> {
+    let union = needed_bounds.union(&overlay_bounds);
+    let req_w = (union.x + union.width + 64.0).ceil().max(1.0);
+    let req_h = (union.y + union.height + 64.0).ceil().max(1.0);
+    if let Some(existing) = OVERLAY_GPU_BACKDROP_CACHE.with(|c| {
+        let guard = c.borrow();
+        guard.as_ref().and_then(|snap| {
+            if snap.log_w + 0.5 >= req_w && snap.log_h + 0.5 >= req_h {
+                Some(snap.clone())
+            } else {
+                None
+            }
+        })
+    }) {
+        return Some(existing);
+    }
+
+    let wgpu_r = downcast_wgpu_mut(renderer)?;
+    let max_dim = MAX_TEXTURE_DIM as f32;
+    let eff_scale = GpuSubtreeCapture::effective_scale()
+        .min(max_dim / req_w)
+        .min(max_dim / req_h)
+        .clamp(0.05, 4.0);
+    let phys_w = (req_w * eff_scale).ceil().clamp(1.0, max_dim) as u32;
+    let phys_h = (req_h * eff_scale).ceil().clamp(1.0, max_dim) as u32;
+    let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), eff_scale);
+    let rgba: Arc<[u8]> = Arc::from(wgpu_r.screenshot(&vp, Color::TRANSPARENT));
+    let snap = GpuBackdropSnapshot {
+        rgba,
+        origin_x: 0.0,
+        origin_y: 0.0,
+        log_w: req_w,
+        log_h: req_h,
+        phys_w,
+        phys_h,
+        scale: eff_scale,
+        is_srgb: iced_graphics::color::GAMMA_CORRECTION,
+    };
+    OVERLAY_GPU_BACKDROP_CACHE.with(|c| {
+        *c.borrow_mut() = Some(snap.clone());
+    });
+    Some(snap)
 }
 
 /// Runs a GPU backdrop capture group over `bounds` (with optional SDF rounded-rect clip) for

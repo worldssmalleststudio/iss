@@ -14,6 +14,73 @@ thread_local! {
     /// Test-only hook allowing pixel tests on `tiny-skia` to exercise the exact `wgpu` fallback
     /// opacity propagation path deterministically.
     static FORCE_FALLBACK_OPACITY: Cell<bool> = const { Cell::new(false) };
+    /// Nesting depth of active `ScopedOverlay::draw` passes (Gap 8: enables cross-overlay
+    /// frosted-glass `backdrop-blur-*` on both `wgpu` and `tiny-skia`).
+    static OVERLAY_DRAW_DEPTH: Cell<u32> = const { Cell::new(0) };
+    static OVERLAY_DRAW_BOUNDS: Cell<Rectangle> = const {
+        Cell::new(Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        })
+    };
+}
+
+/// Returns `true` when executing inside a `ScopedOverlay::draw` pass (Gap 8).
+#[inline]
+pub(crate) fn is_in_overlay_draw() -> bool {
+    OVERLAY_DRAW_DEPTH.with(|d| d.get() > 0)
+}
+
+/// Returns the bounding box of the currently drawing `ScopedOverlay`.
+#[inline]
+pub(crate) fn current_overlay_draw_bounds() -> Rectangle {
+    OVERLAY_DRAW_BOUNDS.with(Cell::get)
+}
+
+/// RAII guard entered around `ScopedOverlay::draw` so cross-overlay `backdrop-blur-*` can
+/// lazily snapshot the already-recorded base-scene layers on both `wgpu` and `tiny-skia` and
+/// evict transient snapshots immediately when overlay drawing ends (zero stale-frame leaks).
+pub(crate) struct OverlayDrawGuard {
+    prev_bounds: Rectangle,
+}
+
+impl OverlayDrawGuard {
+    #[inline]
+    pub(crate) fn enter(bounds: Rectangle) -> Self {
+        let prev_bounds = OVERLAY_DRAW_BOUNDS.with(|b| {
+            let prev = b.get();
+            if OVERLAY_DRAW_DEPTH.with(|d| d.get()) == 0 {
+                b.set(bounds);
+            } else {
+                b.set(prev.union(&bounds));
+            }
+            prev
+        });
+        OVERLAY_DRAW_DEPTH.with(|d| d.set(d.get().saturating_add(1)));
+        Self { prev_bounds }
+    }
+}
+
+impl Drop for OverlayDrawGuard {
+    #[inline]
+    fn drop(&mut self) {
+        OVERLAY_DRAW_BOUNDS.with(|b| b.set(self.prev_bounds));
+        let remaining = OVERLAY_DRAW_DEPTH.with(|d| {
+            let next = d.get().saturating_sub(1);
+            d.set(next);
+            next
+        });
+        if remaining == 0 {
+            #[cfg(feature = "wgpu")]
+            crate::gpu::clear_overlay_gpu_backdrop_cache();
+            #[cfg(feature = "tiny-skia")]
+            OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
+                *c.borrow_mut() = None;
+            });
+        }
+    }
 }
 
 /// RAII guard setting the active physical pixel scale factor (`0.5..=4.0`, default `1.0`)
@@ -212,8 +279,16 @@ impl BackdropFrame {
 }
 
 #[cfg(feature = "tiny-skia")]
+struct OverlaySkiaBackdrop {
+    bgra: Vec<u8>,
+    full_w: u32,
+    full_h: u32,
+}
+
+#[cfg(feature = "tiny-skia")]
 thread_local! {
     static BACKDROP_STACK: RefCell<Vec<BackdropFrame>> = const { RefCell::new(Vec::new()) };
+    static OVERLAY_SKIA_BACKDROP_CACHE: RefCell<Option<OverlaySkiaBackdrop>> = const { RefCell::new(None) };
 }
 
 /// Returns `true` if a `mix-blend-mode` / `backdrop-filter` capture group is currently active.
@@ -1375,6 +1450,63 @@ pub(crate) fn with_active_backdrop<R>(
                 top.height,
             ))
         }
+    })
+}
+
+/// Lazily rasterizes the live `iced_tiny_skia::Renderer`'s already-recorded base-scene layers
+/// into a transient BGRA8 overlay backdrop cache (evicted automatically on `OverlayDrawGuard::drop`),
+/// then invokes `f` with the exact same `(data, full_w, full_h, ox, oy, w, h)` signature as
+/// `with_active_backdrop` (UI SDK Gap 8 for `tiny-skia`).
+#[cfg(feature = "tiny-skia")]
+pub(crate) fn with_overlay_skia_backdrop<Renderer: 'static, R>(
+    renderer: &mut Renderer,
+    needed_bounds: Rectangle,
+    overlay_bounds: Rectangle,
+    f: impl FnOnce(&[u8], u32, u32, i32, i32, u32, u32) -> R,
+) -> Option<R> {
+    let union = needed_bounds.union(&overlay_bounds);
+    let req_w = (union.x + union.width + 64.0).ceil().clamp(1.0, 4096.0) as u32;
+    let req_h = (union.y + union.height + 64.0).ceil().clamp(1.0, 4096.0) as u32;
+
+    let needs_capture = OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
+        c.borrow()
+            .as_ref()
+            .is_none_or(|b| b.full_w < req_w || b.full_h < req_h)
+    });
+
+    if needs_capture {
+        let skia = downcast_skia_mut(renderer)?;
+        let mut pm = tiny_skia::Pixmap::new(req_w, req_h)?;
+        let mut clip_mask = tiny_skia::Mask::new(req_w, req_h)?;
+        let vp = iced_graphics::Viewport::with_physical_size(iced::Size::new(req_w, req_h), 1.0);
+        let damage = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: req_w as f32,
+            height: req_h as f32,
+        };
+        skia.draw(&mut pm.as_mut(), &mut clip_mask, &vp, &[damage], Color::TRANSPARENT);
+        OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
+            *c.borrow_mut() = Some(OverlaySkiaBackdrop {
+                bgra: pm.take(),
+                full_w: req_w,
+                full_h: req_h,
+            });
+        });
+    }
+
+    OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
+        let guard = c.borrow();
+        let snap = guard.as_ref()?;
+        Some(f(
+            &snap.bgra,
+            snap.full_w,
+            snap.full_h,
+            0,
+            0,
+            snap.full_w,
+            snap.full_h,
+        ))
     })
 }
 

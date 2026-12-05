@@ -428,9 +428,14 @@ where
         flushed_backdrop: bool,
     ) {
         let child_tree = &tree.children[0];
-        let starts_backdrop =
-            (!crate::effects::has_active_backdrop() && subtree_needs_backdrop(child_tree))
-                || (cfg.meta.isolated && subtree_needs_mix_blend(child_tree));
+        let in_overlay = crate::effects::is_in_overlay_draw();
+        let starts_backdrop = (!crate::effects::has_active_backdrop()
+            && if in_overlay {
+                subtree_needs_mix_blend(child_tree)
+            } else {
+                subtree_needs_backdrop(child_tree)
+            })
+            || (cfg.meta.isolated && subtree_needs_mix_blend(child_tree));
 
         if starts_backdrop {
             let clip_radii = if cfg.clip_rounded {
@@ -520,7 +525,9 @@ where
         // Snap backdrop-filter surfaces to Blink integer pixel bounds (`ToPixelSnappedRect`)
         // only when an enclosing backdrop group is active so inactive `backdrop-blur-*` on
         // overlays or `wgpu` never perturbs subpixel bounds.
-        let bounds = if has_active_backdrop && crate::effects::has_active_backdrop() {
+        let bounds = if has_active_backdrop
+            && (crate::effects::has_active_backdrop() || crate::effects::is_in_overlay_draw())
+        {
             let sx = bounds.x.round();
             let sy = bounds.y.round();
             let sw = ((bounds.x + bounds.width).round() - sx).max(0.0);

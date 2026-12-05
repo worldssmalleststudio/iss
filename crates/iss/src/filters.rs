@@ -13,16 +13,18 @@
 
 #[cfg(feature = "tiny-skia")]
 use std::cell::RefCell;
+#[cfg(feature = "wgpu")]
+use std::sync::Arc;
 
 use iced::advanced::image as adv_image;
 use iced::widget::image as widget_image;
 use iced::{Color, Padding, Rectangle};
 
 use iss_core::{ColdEffects, ColdFilters};
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::{DropShadowPreset, ShadowColor};
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use crate::to_iced_color;
 
 #[cfg(feature = "tiny-skia")]
@@ -427,7 +429,7 @@ fn gaussian_blur_rgba_premul_full(
 // 2. Exact W3C Filter Effects Level 1 Color Matrix & Transfer Functions
 // ============================================================================
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[derive(Clone, Copy)]
 pub(crate) struct ColorFilterParams {
     pub(crate) brightness: Option<f32>,
@@ -470,7 +472,7 @@ fn mat3_mul(m: [f32; 9], r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     )
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 pub(crate) fn grayscale_matrix(amount: f32) -> [f32; 9] {
     let s = 1.0 - amount.clamp(0.0, 1.0);
@@ -487,7 +489,7 @@ pub(crate) fn grayscale_matrix(amount: f32) -> [f32; 9] {
     ]
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 pub(crate) fn hue_rotate_matrix(deg: f32) -> [f32; 9] {
     let rad = deg.to_radians();
@@ -506,7 +508,7 @@ pub(crate) fn hue_rotate_matrix(deg: f32) -> [f32; 9] {
     ]
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 pub(crate) fn saturate_matrix(amount: f32) -> [f32; 9] {
     let s = amount.max(0.0);
@@ -523,7 +525,7 @@ pub(crate) fn saturate_matrix(amount: f32) -> [f32; 9] {
     ]
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 pub(crate) fn sepia_matrix(amount: f32) -> [f32; 9] {
     let s = 1.0 - amount.clamp(0.0, 1.0);
@@ -538,6 +540,73 @@ pub(crate) fn sepia_matrix(amount: f32) -> [f32; 9] {
         0.534 - 0.534 * s,
         0.131 + 0.869 * s,
     ]
+}
+
+/// Pre-folds the full W3C Filter Effects Level 1 color transfer chain (`brightness`, `contrast`,
+/// `grayscale`, `hue-rotate`, `invert`, `saturate`, `sepia`) into ONE 3x3 + vec3 affine matrix
+/// `[m00, m01, m02, off_r, m10, m11, m12, off_g, m20, m21, m22, off_b]` and `color_opacity` for
+/// single-pass GPU `COLOR_FILTER_WGSL`.
+#[cfg(feature = "wgpu")]
+fn fold_color_filter_matrix(params: ColorFilterParams) -> ([f32; 12], f32) {
+    let mut m = [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let mut off = [0.0f32; 3];
+
+    let apply_affine = |m: &mut [f32; 9], off: &mut [f32; 3], nm: [f32; 9], noff: [f32; 3]| {
+        let cur_m = *m;
+        let cur_off = *off;
+        for r in 0..3 {
+            let r3 = r * 3;
+            for c in 0..3 {
+                m[r3 + c] = nm[r3] * cur_m[c] + nm[r3 + 1] * cur_m[3 + c] + nm[r3 + 2] * cur_m[6 + c];
+            }
+            off[r] = nm[r3] * cur_off[0] + nm[r3 + 1] * cur_off[1] + nm[r3 + 2] * cur_off[2] + noff[r];
+        }
+    };
+
+    if let Some(br) = params.brightness.filter(|&v| (v - 1.0).abs() > 1e-4) {
+        apply_affine(&mut m, &mut off, [br, 0.0, 0.0, 0.0, br, 0.0, 0.0, 0.0, br], [0.0; 3]);
+    }
+    if let Some(co) = params.contrast.filter(|&v| (v - 1.0).abs() > 1e-4) {
+        let inc = 0.5 * (1.0 - co);
+        apply_affine(
+            &mut m,
+            &mut off,
+            [co, 0.0, 0.0, 0.0, co, 0.0, 0.0, 0.0, co],
+            [inc, inc, inc],
+        );
+    }
+    if let Some(g) = params.grayscale.filter(|&v| v > 1e-4) {
+        apply_affine(&mut m, &mut off, grayscale_matrix(g), [0.0; 3]);
+    }
+    if let Some(deg) = params.hue_rotate_deg.filter(|&d| {
+        let rem = d.rem_euclid(360.0);
+        rem > 1e-4 && (360.0 - rem) > 1e-4
+    }) {
+        apply_affine(&mut m, &mut off, hue_rotate_matrix(deg), [0.0; 3]);
+    }
+    if let Some(t) = params.invert.filter(|&v| v > 1e-4) {
+        let k = 1.0 - 2.0 * t;
+        apply_affine(
+            &mut m,
+            &mut off,
+            [k, 0.0, 0.0, 0.0, k, 0.0, 0.0, 0.0, k],
+            [t, t, t],
+        );
+    }
+    if let Some(s) = params.saturate.filter(|&v| (v - 1.0).abs() > 1e-4) {
+        apply_affine(&mut m, &mut off, saturate_matrix(s), [0.0; 3]);
+    }
+    if let Some(sp) = params.sepia.filter(|&v| v > 1e-4) {
+        apply_affine(&mut m, &mut off, sepia_matrix(sp), [0.0; 3]);
+    }
+
+    let packed = [
+        m[0], m[1], m[2], off[0], //
+        m[3], m[4], m[5], off[1], //
+        m[6], m[7], m[8], off[2],
+    ];
+    let color_opacity = params.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+    (packed, color_opacity)
 }
 
 /// Precompiled W3C Filter Effects Level 1 color pipeline: precomputes all trig, 3x3 matrices,
@@ -696,7 +765,7 @@ fn unpremul_bgra8(b: u8, g: u8, r: u8, a: u8) -> [f32; 4] {
 // 3. Shape-Following Alpha-Silhouette Drop Shadow (`filter: drop-shadow(...)`)
 // ============================================================================
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[derive(Clone, Copy)]
 struct ResolvedDropShadow {
     dx: f32,
@@ -705,7 +774,7 @@ struct ResolvedDropShadow {
     color: Color,
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 fn resolve_drop_shadow(filters: &ColdFilters, current_color: Color) -> Option<ResolvedDropShadow> {
     let preset = filters.drop_shadow()?;
     if preset == DropShadowPreset::None {
@@ -866,6 +935,125 @@ pub(crate) fn draw_subtree_with_filters<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    #[cfg(feature = "wgpu")]
+    if crate::gpu::is_wgpu_renderer(renderer) {
+        let blur_sigma = filters.blur().unwrap_or(0.0).max(0.0);
+        let ds_opt = resolve_drop_shadow(filters, current_color);
+        let blur_pad = (blur_sigma * 3.0).ceil();
+        let ds_pad = ds_opt
+            .map(|d| (d.blur * 3.0).ceil() + d.dx.abs().max(d.dy.abs()).ceil() + 4.0)
+            .unwrap_or(0.0);
+        let pad = blur_pad.max(ds_pad).clamp(64.0, 220.0);
+
+        let x0 = (bounds.x - pad).floor().max(viewport.x.floor());
+        let y0 = (bounds.y - pad).floor().max(viewport.y.floor());
+        let x1 = (bounds.x + bounds.width + pad)
+            .ceil()
+            .min((viewport.x + viewport.width).ceil());
+        let y1 = (bounds.y + bounds.height + pad)
+            .ceil()
+            .min((viewport.y + viewport.height).ceil());
+        let log_w = (x1 - x0).max(0.0);
+        let log_h = (y1 - y0).max(0.0);
+        if log_w < 1.0 || log_h < 1.0 {
+            return true;
+        }
+
+        let capture_vp = Rectangle {
+            x: x0,
+            y: y0,
+            width: log_w,
+            height: log_h,
+        };
+        let scale = crate::gpu::GpuSubtreeCapture::effective_scale();
+        let Some(cap) = crate::gpu::GpuSubtreeCapture::capture_with_scale(
+            renderer,
+            x0,
+            y0,
+            log_w,
+            log_h,
+            scale,
+            capture_vp,
+            draw_fn,
+        ) else {
+            return false;
+        };
+
+        let color_params = ColorFilterParams {
+            brightness: filters.brightness(),
+            contrast: filters.contrast(),
+            grayscale: filters.grayscale(),
+            hue_rotate_deg: filters.hue_rotate(),
+            invert: filters.invert(),
+            opacity: None,
+            saturate: filters.saturate(),
+            sepia: filters.sepia(),
+        };
+        let (color_matrix, color_opacity) = fold_color_filter_matrix(color_params);
+        let has_mask = effects.is_some_and(ColdEffects::has_active_mask);
+        let mask_r8 = if has_mask {
+            Some(crate::effects::cached_gpu_mask_r8(
+                effects.expect("checked"),
+                bounds,
+                border_widths,
+                border_radius,
+                user_pad,
+                x0,
+                y0,
+                cap.phys_w,
+                cap.phys_h,
+                cap.scale,
+            ))
+        } else {
+            None
+        };
+
+        // Shape-following alpha-silhouette `drop-shadow` rendered behind the filtered foreground.
+        if let Some(ds) = ds_opt {
+            let ds_rect = Rectangle {
+                x: x0 + ds.dx,
+                y: y0 + ds.dy,
+                width: log_w,
+                height: log_h,
+            };
+            let sigma_phys = ds.blur * cap.scale;
+            crate::gpu::draw_gpu_gaussian_blur(
+                renderer,
+                ds_rect,
+                cap.rgba.clone(),
+                cap.phys_w,
+                cap.phys_h,
+                cap.is_srgb,
+                sigma_phys,
+                Some([
+                    ds.color.r,
+                    ds.color.g,
+                    ds.color.b,
+                    (ds.color.a * opacity).clamp(0.0, 1.0),
+                ]),
+                false,
+            );
+        }
+
+        crate::gpu::draw_gpu_filter_chain(
+            renderer,
+            capture_vp,
+            cap.rgba,
+            cap.phys_w,
+            cap.phys_h,
+            cap.is_srgb,
+            [0.0, 0.0, 1.0, 1.0],
+            blur_sigma * cap.scale,
+            0,
+            color_matrix,
+            color_opacity,
+            opacity,
+            [0.0; 4],
+            mask_r8,
+        );
+        return true;
+    }
+
     #[cfg(feature = "tiny-skia")]
     {
         if crate::effects::downcast_skia_mut(renderer).is_none() {
@@ -1165,20 +1353,136 @@ pub(crate) fn draw_backdrop_filter<Renderer>(
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
+    #[cfg(feature = "wgpu")]
+    if crate::gpu::is_wgpu_renderer(renderer) {
+        let snap_opt = if crate::gpu::has_active_gpu_backdrop() {
+            if flush_before_read {
+                crate::gpu::flush_active_gpu_backdrop(renderer);
+            }
+            crate::gpu::current_gpu_backdrop_snapshot()
+        } else if crate::effects::is_in_overlay_draw() {
+            crate::gpu::capture_or_reuse_overlay_gpu_backdrop(
+                renderer,
+                bounds,
+                crate::effects::current_overlay_draw_bounds(),
+            )
+        } else {
+            None
+        };
+        let Some(snap) = snap_opt else {
+            return false;
+        };
+
+        let blur_sigma = filters.backdrop_blur().unwrap_or(0.0).max(0.0);
+        let sigma_phys = blur_sigma * snap.scale;
+        let margin_px = if sigma_phys >= 0.15 {
+            (sigma_phys * 3.0).ceil().min(192.0) as isize
+        } else {
+            0
+        };
+
+        let sw = snap.phys_w as isize;
+        let sh = snap.phys_h as isize;
+        let bx0 = ((bounds.x - snap.origin_x) * snap.scale)
+            .round()
+            .clamp(0.0, sw as f32) as isize;
+        let by0 = ((bounds.y - snap.origin_y) * snap.scale)
+            .round()
+            .clamp(0.0, sh as f32) as isize;
+        let bx1 = ((bounds.x + bounds.width - snap.origin_x) * snap.scale)
+            .round()
+            .clamp(bx0 as f32, sw as f32) as isize;
+        let by1 = ((bounds.y + bounds.height - snap.origin_y) * snap.scale)
+            .round()
+            .clamp(by0 as f32, sh as f32) as isize;
+
+        let out_w = (bx1 - bx0) as u32;
+        let out_h = (by1 - by0) as u32;
+        if out_w == 0 || out_h == 0 {
+            return true;
+        }
+
+        let ex0 = (bx0 - margin_px).max(0);
+        let ey0 = (by0 - margin_px).max(0);
+        let ex1 = (bx1 + margin_px).min(sw);
+        let ey1 = (by1 + margin_px).min(sh);
+        let ew = (ex1 - ex0) as u32;
+        let eh = (ey1 - ey0) as u32;
+        if ew == 0 || eh == 0 {
+            return true;
+        }
+
+        let mut crop_rgba = vec![0u8; (ew as usize) * (eh as usize) * 4];
+        let src_stride = (snap.phys_w as usize) * 4;
+        let dst_stride = (ew as usize) * 4;
+        for row in 0..(eh as usize) {
+            let src_off = ((ey0 as usize) + row) * src_stride + (ex0 as usize) * 4;
+            let dst_off = row * dst_stride;
+            if src_off + dst_stride <= snap.rgba.len() {
+                crop_rgba[dst_off..dst_off + dst_stride]
+                    .copy_from_slice(&snap.rgba[src_off..src_off + dst_stride]);
+            }
+        }
+
+        let crop_rect = [
+            ((bx0 - ex0) as f32) / (ew as f32),
+            ((by0 - ey0) as f32) / (eh as f32),
+            ((bx1 - ex0) as f32) / (ew as f32),
+            ((by1 - ey0) as f32) / (eh as f32),
+        ];
+        let color_params = ColorFilterParams {
+            brightness: filters.backdrop_brightness(),
+            contrast: filters.backdrop_contrast(),
+            grayscale: filters.backdrop_grayscale(),
+            hue_rotate_deg: filters.backdrop_hue_rotate(),
+            invert: filters.backdrop_invert(),
+            opacity: filters.backdrop_opacity(),
+            saturate: filters.backdrop_saturate(),
+            sepia: filters.backdrop_sepia(),
+        };
+        let (color_matrix, backdrop_opacity) = fold_color_filter_matrix(color_params);
+        let inv_scale = 1.0 / snap.scale;
+        let dst_bounds = Rectangle {
+            x: snap.origin_x + (bx0 as f32) * inv_scale,
+            y: snap.origin_y + (by0 as f32) * inv_scale,
+            width: (out_w as f32) * inv_scale,
+            height: (out_h as f32) * inv_scale,
+        };
+        crate::gpu::draw_gpu_filter_chain(
+            renderer,
+            dst_bounds,
+            Arc::from(crop_rgba),
+            ew,
+            eh,
+            snap.is_srgb,
+            crop_rect,
+            sigma_phys,
+            2, // Mirror-edge reflection (`SkTileMode::kMirror`)
+            color_matrix,
+            backdrop_opacity,
+            1.0,
+            eff_radius,
+            None,
+        );
+        return true;
+    }
+
     #[cfg(feature = "tiny-skia")]
     {
-        if !crate::effects::has_active_backdrop()
+        let active_in_tree = crate::effects::has_active_backdrop();
+        let active_overlay = !active_in_tree && crate::effects::is_in_overlay_draw();
+        if (!active_in_tree && !active_overlay)
             || crate::effects::downcast_skia_mut(renderer).is_none()
         {
             return false;
         }
-        if flush_before_read {
+        if active_in_tree && flush_before_read {
             crate::effects::flush_active_backdrop(renderer);
         }
 
         let blur_sigma = filters.backdrop_blur().unwrap_or(0.0).max(0.0);
 
-        let result = crate::effects::with_active_backdrop(|data, pm_w_u32, pm_h_u32, ox, oy, root_w, root_h| {
+        let process_backdrop = |data: &[u8], pm_w_u32: u32, pm_h_u32: u32, ox: i32, oy: i32, root_w: u32, root_h: u32| {
             let pm_w = pm_w_u32 as isize;
             let pm_h = pm_h_u32 as isize;
 
@@ -1643,8 +1947,19 @@ where
             });
 
             Some((bx0 as f32, by0 as f32, out_w as u32, out_h as u32, handle))
-        })
-        .flatten();
+        };
+
+        let result = if active_in_tree {
+            crate::effects::with_active_backdrop(process_backdrop).flatten()
+        } else {
+            crate::effects::with_overlay_skia_backdrop(
+                renderer,
+                bounds,
+                crate::effects::current_overlay_draw_bounds(),
+                process_backdrop,
+            )
+            .flatten()
+        };
 
         if let Some((x, y, w, h, handle)) = result {
             let scale = crate::effects::current_render_scale().clamp(1.0, 3.0);

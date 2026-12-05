@@ -16,9 +16,9 @@ use iced::Rectangle;
 
 use super::pool::{physical_size, GpuTexturePool, PoolStats, PooledTextureHandle};
 use super::shaders::{
-    BlitUniforms, GaussianBlurUniforms, MaskCompositeUniforms, MixBlendUniforms,
-    TransformWarpUniforms, BLIT_SDF_WGSL, GAUSSIAN_BLUR_WGSL, MASK_COMPOSITE_WGSL,
-    MIX_BLEND_WGSL, TRANSFORM_WARP_WGSL,
+    BlitUniforms, ColorFilterUniforms, GaussianBlurUniforms, MaskCompositeUniforms,
+    MixBlendUniforms, TransformWarpUniforms, BLIT_SDF_WGSL, COLOR_FILTER_WGSL, GAUSSIAN_BLUR_WGSL,
+    MASK_COMPOSITE_WGSL, MIX_BLEND_WGSL, TRANSFORM_WARP_WGSL,
 };
 
 static NEXT_PRIMITIVE_ID: AtomicU64 = AtomicU64::new(1);
@@ -38,6 +38,7 @@ enum PreparedKind {
     MaskComposite { dual_bg_idx: usize },
     MixBlend { dual_bg_idx: usize },
     GaussianBlurV,
+    ColorFilter { dual_bg_idx: usize },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -58,20 +59,24 @@ pub struct IssGpuPipeline {
     mix_blend_pipeline: wgpu::RenderPipeline,
     gaussian_blur_h_pipeline: wgpu::RenderPipeline,
     gaussian_blur_v_pipeline: wgpu::RenderPipeline,
+    color_filter_pipeline: wgpu::RenderPipeline,
     params_layout: wgpu::BindGroupLayout,
     warp_params_layout: wgpu::BindGroupLayout,
+    color_filter_params_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     dual_texture_layout: wgpu::BindGroupLayout,
     linear_sampler: wgpu::Sampler,
     nearest_sampler: wgpu::Sampler,
     _fallback_white_tex: wgpu::Texture,
-    _fallback_white_view: wgpu::TextureView,
+    fallback_white_view: wgpu::TextureView,
     fallback_white_bg: wgpu::BindGroup,
     pool: GpuTexturePool,
     uniform_pool: Vec<UniformSlot>,
     uniform_cursor: usize,
     warp_uniform_pool: Vec<UniformSlot>,
     warp_uniform_cursor: usize,
+    color_filter_uniform_pool: Vec<UniformSlot>,
+    color_filter_uniform_cursor: usize,
     dual_bind_groups: Vec<wgpu::BindGroup>,
     prepared: Vec<PreparedDraw>,
     pipeline_compiles: u32,
@@ -208,6 +213,53 @@ impl IssGpuPipeline {
         idx
     }
 
+    fn acquire_color_filter_uniform_slot(&mut self, device: &wgpu::Device) -> usize {
+        let idx = self.color_filter_uniform_cursor;
+        self.color_filter_uniform_cursor += 1;
+        if idx >= self.color_filter_uniform_pool.len() {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("iss::gpu color filter uniform buffer"),
+                size: ColorFilterUniforms::BYTE_SIZE as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bg_linear = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("iss::gpu color filter params bind group (linear)"),
+                layout: &self.color_filter_params_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                    },
+                ],
+            });
+            let bg_nearest = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("iss::gpu color filter params bind group (nearest)"),
+                layout: &self.color_filter_params_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.nearest_sampler),
+                    },
+                ],
+            });
+            self.color_filter_uniform_pool.push(UniformSlot {
+                buffer,
+                bg_linear,
+                bg_nearest,
+            });
+        }
+        idx
+    }
+
     fn create_blit_pipeline(
         device: &wgpu::Device,
         layout: &wgpu::PipelineLayout,
@@ -325,6 +377,31 @@ impl primitive::Pipeline for IssGpuPipeline {
                 ],
             });
 
+        let color_filter_params_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("iss::gpu color filter params bind group layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                ColorFilterUniforms::BYTE_SIZE as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+
         // Group 1: Source Texture
         let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("iss::gpu texture bind group layout"),
@@ -386,6 +463,13 @@ impl primitive::Pipeline for IssGpuPipeline {
             push_constant_ranges: &[],
         });
 
+        let color_filter_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("iss::gpu color filter pipeline layout"),
+                bind_group_layouts: &[&color_filter_params_layout, &dual_texture_layout],
+                push_constant_ranges: &[],
+            });
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("iss::gpu blit_sdf wgsl"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(BLIT_SDF_WGSL)),
@@ -409,6 +493,11 @@ impl primitive::Pipeline for IssGpuPipeline {
         let blur_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("iss::gpu gaussian_blur wgsl"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(GAUSSIAN_BLUR_WGSL)),
+        });
+
+        let color_filter_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("iss::gpu color_filter wgsl"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(COLOR_FILTER_WGSL)),
         });
 
         let straight_blend = wgpu::BlendState {
@@ -487,6 +576,15 @@ impl primitive::Pipeline for IssGpuPipeline {
             "iss::gpu gaussian blur V pipeline",
         );
 
+        let color_filter_pipeline = Self::create_blit_pipeline(
+            device,
+            &color_filter_pipeline_layout,
+            &color_filter_shader,
+            format,
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            "iss::gpu color filter pipeline",
+        );
+
         // 1x1 opaque white fallback texture so solid-SDF passes reuse the exact 2-group layout.
         let fallback_white_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("iss::gpu 1x1 white fallback texture"),
@@ -541,20 +639,24 @@ impl primitive::Pipeline for IssGpuPipeline {
             mix_blend_pipeline,
             gaussian_blur_h_pipeline,
             gaussian_blur_v_pipeline,
+            color_filter_pipeline,
             params_layout,
             warp_params_layout,
+            color_filter_params_layout,
             texture_layout,
             dual_texture_layout,
             linear_sampler,
             nearest_sampler,
             _fallback_white_tex: fallback_white_tex,
-            _fallback_white_view: fallback_white_view,
+            fallback_white_view,
             fallback_white_bg,
             pool: GpuTexturePool::default(),
             uniform_pool: Vec::new(),
             uniform_cursor: 0,
             warp_uniform_pool: Vec::new(),
             warp_uniform_cursor: 0,
+            color_filter_uniform_pool: Vec::new(),
+            color_filter_uniform_cursor: 0,
             dual_bind_groups: Vec::new(),
             prepared: Vec::new(),
             pipeline_compiles: 1,
@@ -566,6 +668,7 @@ impl primitive::Pipeline for IssGpuPipeline {
         self.dual_bind_groups.clear();
         self.uniform_cursor = 0;
         self.warp_uniform_cursor = 0;
+        self.color_filter_uniform_cursor = 0;
         self.pool.end_frame();
     }
 }
@@ -636,6 +739,25 @@ pub enum GpuOp {
         /// Optional shadow tint `[r, g, b, a]` in sRGB (`None` preserves blurred RGBA colors).
         tint_srgb: Option<[f32; 4]>,
         clamp_edge: bool,
+    },
+    /// Full W3C Filter Effects Level 1/2 chain: optional 2-pass separable GPU Gaussian blur
+    /// (zero or mirror-edge) followed by single-pass pre-folded sRGB color matrix, optional
+    /// `R8Unorm` mask, analytical rounded-rect SDF clip, and `opacity` / `backdrop-opacity`.
+    FilterChain {
+        src_rgba: Arc<[u8]>,
+        width: u32,
+        height: u32,
+        is_srgb: bool,
+        /// Normalized `[u0, v0, u1, v1]` crop sub-rect inside `(width, height)`.
+        crop_rect: [f32; 4],
+        blur_sigma: f32,
+        /// `0 = zero` (element filter), `1 = clamp`, `2 = mirror` (`backdrop-blur-*`).
+        blur_edge_mode: u8,
+        color_matrix: [f32; 12],
+        color_opacity: f32,
+        opacity: f32,
+        border_radius: [f32; 4],
+        mask_r8: Option<Arc<[u8]>>,
     },
 }
 
@@ -769,6 +891,40 @@ impl IssGpuPrimitive {
             sigma,
             tint_srgb,
             clamp_edge,
+        })
+    }
+
+    /// Constructs a full W3C filter / backdrop-filter chain primitive (optional H+V GPU Gaussian
+    /// blur + single-pass pre-folded sRGB color matrix + SDF rounded clip + optional mask).
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub fn filter_chain(
+        src_rgba: Arc<[u8]>,
+        width: u32,
+        height: u32,
+        is_srgb: bool,
+        crop_rect: [f32; 4],
+        blur_sigma: f32,
+        blur_edge_mode: u8,
+        color_matrix: [f32; 12],
+        color_opacity: f32,
+        opacity: f32,
+        border_radius: [f32; 4],
+        mask_r8: Option<Arc<[u8]>>,
+    ) -> Self {
+        Self::new(GpuOp::FilterChain {
+            src_rgba,
+            width,
+            height,
+            is_srgb,
+            crop_rect,
+            blur_sigma,
+            blur_edge_mode,
+            color_matrix,
+            color_opacity,
+            opacity,
+            border_radius,
+            mask_r8,
         })
     }
 
@@ -1306,8 +1462,19 @@ impl primitive::Primitive for IssGpuPrimitive {
                     );
                 }
 
-                let eff_sigma = sigma.clamp(0.1, 32.0);
-                let radius = (eff_sigma * 3.0).ceil().clamp(1.0, 64.0);
+                let raw_sigma = sigma.max(0.0);
+                let stride = if raw_sigma > 20.0 {
+                    (raw_sigma / 20.0).ceil().min(8.0)
+                } else {
+                    1.0
+                };
+                let sigma_shader = (raw_sigma / stride).max(0.05);
+                let radius = if raw_sigma <= 0.15 {
+                    0.0
+                } else {
+                    (sigma_shader * 3.0).ceil().clamp(1.0, 64.0)
+                };
+                let edge_mode = if *clamp_edge { 1u8 } else { 0u8 };
 
                 // Pass 1 (Horizontal blur): `src_handle` -> `mid_handle` offscreen inside `prepare()`.
                 let u_h = GaussianBlurUniforms {
@@ -1317,12 +1484,12 @@ impl primitive::Primitive for IssGpuPrimitive {
                         (w as f32) / (src_handle.bucket_w as f32),
                         (h as f32) / (src_handle.bucket_h as f32),
                     ],
-                    step_uv: [1.0 / (src_handle.bucket_w as f32), 0.0],
-                    sigma: eff_sigma,
+                    step_uv: [stride / (src_handle.bucket_w as f32), 0.0],
+                    sigma: sigma_shader,
                     radius_px: radius,
                     tint_color: [1.0, 1.0, 1.0, 1.0],
                     tint_mode: false,
-                    clamp_edge: *clamp_edge,
+                    edge_mode,
                 };
                 let slot_h = pipeline.acquire_uniform_slot(device);
                 queue.write_buffer(&pipeline.uniform_pool[slot_h].buffer, 0, &u_h.to_bytes());
@@ -1388,12 +1555,12 @@ impl primitive::Primitive for IssGpuPrimitive {
                         (w as f32) / (mid_handle.bucket_w as f32),
                         (h as f32) / (mid_handle.bucket_h as f32),
                     ],
-                    step_uv: [0.0, 1.0 / (mid_handle.bucket_h as f32)],
-                    sigma: eff_sigma,
+                    step_uv: [0.0, stride / (mid_handle.bucket_h as f32)],
+                    sigma: sigma_shader,
                     radius_px: radius,
                     tint_color,
                     tint_mode,
-                    clamp_edge: *clamp_edge,
+                    edge_mode,
                 };
                 let slot_v = pipeline.acquire_uniform_slot(device);
                 queue.write_buffer(&pipeline.uniform_pool[slot_v].buffer, 0, &u_v.to_bytes());
@@ -1402,6 +1569,291 @@ impl primitive::Primitive for IssGpuPrimitive {
                     uniform_slot: slot_v,
                     texture: Some(mid_handle),
                     kind: PreparedKind::GaussianBlurV,
+                });
+            }
+            GpuOp::FilterChain {
+                src_rgba,
+                width,
+                height,
+                is_srgb,
+                crop_rect,
+                blur_sigma,
+                blur_edge_mode,
+                color_matrix,
+                color_opacity,
+                opacity,
+                border_radius,
+                mask_r8,
+            } => {
+                let w = (*width).max(1);
+                let h = (*height).max(1);
+                let expected_len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+                if src_rgba.len() < expected_len {
+                    return;
+                }
+                let src_fmt = if *is_srgb {
+                    wgpu::TextureFormat::Rgba8UnormSrgb
+                } else {
+                    wgpu::TextureFormat::Rgba8Unorm
+                };
+                let src_handle =
+                    pipeline
+                        .pool
+                        .acquire(device, &pipeline.texture_layout, w, h, src_fmt);
+                if let Some(tex) = pipeline.pool.get(src_handle) {
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &tex.texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &src_rgba[..expected_len],
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(w * 4),
+                            rows_per_image: Some(h),
+                        },
+                        wgpu::Extent3d {
+                            width: w,
+                            height: h,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+
+                // Optional separable 2-pass GPU Gaussian blur (`src_handle` -> `mid_h` -> `blurred`).
+                let (active_handle, active_is_srgb) = if *blur_sigma >= 0.15 {
+                    let raw_sigma = blur_sigma.max(0.15);
+                    let stride = if raw_sigma > 20.0 {
+                        (raw_sigma / 20.0).ceil().min(8.0)
+                    } else {
+                        1.0
+                    };
+                    let sigma_shader = (raw_sigma / stride).max(0.1);
+                    let radius = (sigma_shader * 3.0).ceil().clamp(1.0, 64.0);
+
+                    let mid_h = pipeline.pool.acquire(
+                        device,
+                        &pipeline.texture_layout,
+                        w,
+                        h,
+                        pipeline.format,
+                    );
+                    let blurred = pipeline.pool.acquire(
+                        device,
+                        &pipeline.texture_layout,
+                        w,
+                        h,
+                        pipeline.format,
+                    );
+
+                    let u_h = GaussianBlurUniforms {
+                        uv_rect: [
+                            0.0,
+                            0.0,
+                            (w as f32) / (src_handle.bucket_w as f32),
+                            (h as f32) / (src_handle.bucket_h as f32),
+                        ],
+                        step_uv: [stride / (src_handle.bucket_w as f32), 0.0],
+                        sigma: sigma_shader,
+                        radius_px: radius,
+                        tint_color: [1.0, 1.0, 1.0, 1.0],
+                        tint_mode: false,
+                        edge_mode: *blur_edge_mode,
+                    };
+                    let slot_h = pipeline.acquire_uniform_slot(device);
+                    queue.write_buffer(&pipeline.uniform_pool[slot_h].buffer, 0, &u_h.to_bytes());
+
+                    let u_v = GaussianBlurUniforms {
+                        uv_rect: [
+                            0.0,
+                            0.0,
+                            (w as f32) / (mid_h.bucket_w as f32),
+                            (h as f32) / (mid_h.bucket_h as f32),
+                        ],
+                        step_uv: [0.0, stride / (mid_h.bucket_h as f32)],
+                        sigma: sigma_shader,
+                        radius_px: radius,
+                        tint_color: [1.0, 1.0, 1.0, 1.0],
+                        tint_mode: false,
+                        edge_mode: *blur_edge_mode,
+                    };
+                    let slot_v = pipeline.acquire_uniform_slot(device);
+                    queue.write_buffer(&pipeline.uniform_pool[slot_v].buffer, 0, &u_v.to_bytes());
+
+                    if let (
+                        Some(src_tex),
+                        Some(mid_tex),
+                        Some(blur_tex),
+                        Some(u_slot_h),
+                        Some(u_slot_v),
+                    ) = (
+                        pipeline.pool.get(src_handle),
+                        pipeline.pool.get(mid_h),
+                        pipeline.pool.get(blurred),
+                        pipeline.uniform_pool.get(slot_h),
+                        pipeline.uniform_pool.get(slot_v),
+                    ) {
+                        let mut encoder =
+                            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("iss::gpu filter_chain H+V blur encoder"),
+                            });
+                        {
+                            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                label: Some("iss::gpu filter_chain blur H pass"),
+                                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                    view: &mid_tex.view,
+                                    depth_slice: None,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                })],
+                                depth_stencil_attachment: None,
+                                timestamp_writes: None,
+                                occlusion_query_set: None,
+                            });
+                            pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+                            pass.set_scissor_rect(0, 0, w, h);
+                            pass.set_pipeline(&pipeline.gaussian_blur_h_pipeline);
+                            pass.set_bind_group(0, &u_slot_h.bg_linear, &[]);
+                            pass.set_bind_group(1, &src_tex.bind_group, &[]);
+                            pass.draw(0..6, 0..1);
+                        }
+                        {
+                            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                label: Some("iss::gpu filter_chain blur V pass"),
+                                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                    view: &blur_tex.view,
+                                    depth_slice: None,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                })],
+                                depth_stencil_attachment: None,
+                                timestamp_writes: None,
+                                occlusion_query_set: None,
+                            });
+                            pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+                            pass.set_scissor_rect(0, 0, w, h);
+                            pass.set_pipeline(&pipeline.gaussian_blur_h_pipeline);
+                            pass.set_bind_group(0, &u_slot_v.bg_linear, &[]);
+                            pass.set_bind_group(1, &mid_tex.bind_group, &[]);
+                            pass.draw(0..6, 0..1);
+                        }
+                        queue.submit([encoder.finish()]);
+                    }
+                    (blurred, pipeline.format.is_srgb())
+                } else {
+                    (src_handle, *is_srgb)
+                };
+
+                // Optional `R8Unorm` mask texture upload
+                let mask_handle = mask_r8.as_ref().and_then(|mask_bytes| {
+                    let mask_len = (w as usize).saturating_mul(h as usize);
+                    if mask_bytes.len() < mask_len {
+                        return None;
+                    }
+                    let mh = pipeline.pool.acquire(
+                        device,
+                        &pipeline.texture_layout,
+                        w,
+                        h,
+                        wgpu::TextureFormat::R8Unorm,
+                    );
+                    if let Some(mtex) = pipeline.pool.get(mh) {
+                        queue.write_texture(
+                            wgpu::TexelCopyTextureInfo {
+                                texture: &mtex.texture,
+                                mip_level: 0,
+                                origin: wgpu::Origin3d::ZERO,
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            &mask_bytes[..mask_len],
+                            wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(w),
+                                rows_per_image: Some(h),
+                            },
+                            wgpu::Extent3d {
+                                width: w,
+                                height: h,
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                    }
+                    Some(mh)
+                });
+
+                let Some(active_tex) = pipeline.pool.get(active_handle) else {
+                    return;
+                };
+                let (mask_view, has_mask, mask_uv_max) = match mask_handle
+                    .and_then(|mh| pipeline.pool.get(mh).map(|t| (mh, t)))
+                {
+                    Some((mh, mtex)) => (
+                        &mtex.view,
+                        true,
+                        [
+                            (w as f32) / (mh.bucket_w as f32),
+                            (h as f32) / (mh.bucket_h as f32),
+                        ],
+                    ),
+                    None => (&pipeline.fallback_white_view, false, [1.0, 1.0]),
+                };
+                let dual_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("iss::gpu color filter dual texture bind group"),
+                    layout: &pipeline.dual_texture_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&active_tex.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(mask_view),
+                        },
+                    ],
+                });
+                let dual_bg_idx = pipeline.dual_bind_groups.len();
+                pipeline.dual_bind_groups.push(dual_bg);
+
+                let tex_u_scale = (w as f32) / (active_handle.bucket_w as f32);
+                let tex_v_scale = (h as f32) / (active_handle.bucket_h as f32);
+                let uv_rect = [
+                    crop_rect[0] * tex_u_scale,
+                    crop_rect[1] * tex_v_scale,
+                    crop_rect[2] * tex_u_scale,
+                    crop_rect[3] * tex_v_scale,
+                ];
+                let scaled_radii = border_radius.map(|r| r * eff_scale);
+                let uniforms = ColorFilterUniforms {
+                    color_matrix: *color_matrix,
+                    uv_rect,
+                    border_radius: scaled_radii,
+                    phys_size: [phys_w as f32, phys_h as f32],
+                    opacity: *opacity,
+                    color_opacity: *color_opacity,
+                    src_is_srgb: active_is_srgb,
+                    target_is_srgb: pipeline.format.is_srgb(),
+                    has_mask,
+                    mask_uv_max,
+                };
+                let uniform_slot = pipeline.acquire_color_filter_uniform_slot(device);
+                queue.write_buffer(
+                    &pipeline.color_filter_uniform_pool[uniform_slot].buffer,
+                    0,
+                    &uniforms.to_bytes(),
+                );
+                pipeline.prepared.push(PreparedDraw {
+                    id: self.id,
+                    uniform_slot,
+                    texture: None,
+                    kind: PreparedKind::ColorFilter { dual_bg_idx },
                 });
             }
         }
@@ -1479,6 +1931,18 @@ impl primitive::Primitive for IssGpuPrimitive {
                 render_pass.set_pipeline(&pipeline.gaussian_blur_v_pipeline);
                 render_pass.set_bind_group(0, &u_slot.bg_linear, &[]);
                 render_pass.set_bind_group(1, tex_bg, &[]);
+                render_pass.draw(0..6, 0..1);
+            }
+            PreparedKind::ColorFilter { dual_bg_idx } => {
+                let (Some(u_slot), Some(dual_bg)) = (
+                    pipeline.color_filter_uniform_pool.get(entry.uniform_slot),
+                    pipeline.dual_bind_groups.get(dual_bg_idx),
+                ) else {
+                    return true;
+                };
+                render_pass.set_pipeline(&pipeline.color_filter_pipeline);
+                render_pass.set_bind_group(0, &u_slot.bg_linear, &[]);
+                render_pass.set_bind_group(1, dual_bg, &[]);
                 render_pass.draw(0..6, 0..1);
             }
         }

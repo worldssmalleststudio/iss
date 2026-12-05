@@ -1225,13 +1225,17 @@ where
                     )
                     .map(|inner| ScopedOverlay::wrap(inner, scope))
             }
-            None => self.content.as_widget_mut().overlay(
-                &mut tree.children[0],
-                content_layout,
-                renderer,
-                viewport,
-                next_translation,
-            ),
+            None => self
+                .content
+                .as_widget_mut()
+                .overlay(
+                    &mut tree.children[0],
+                    content_layout,
+                    renderer,
+                    viewport,
+                    next_translation,
+                )
+                .map(|inner| ScopedOverlay::wrap(inner, OverlayScope::Backdrop)),
         }
     }
 }
