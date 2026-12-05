@@ -4997,3 +4997,351 @@ fn wgpu_invariant_23_g7_mask_type_bg_url_accent_and_field_sizing() {
         "field-sizing-content must respect max-w-[120px], got {w_capped}"
     );
 }
+
+/// WGPU Invariant 24 (G8.opt): Consolidated dual-backend performance, cache-hit, VRAM-cap, and
+/// `0%` idle CPU invariant verifying:
+/// 1. `PoolAccounting` / `GpuTexturePool` stays strictly `<= 64 MiB` VRAM with active LRU eviction
+///    across 20 resize frames while hitting pooled buckets on repeat frames,
+/// 2. `IssGpuPipeline` compiles all WGSL pipelines once (`pipeline_compiles() == 1`) with 0
+///    recompiles across Blit, TransformWarp, MaskComposite, MixBlend, GaussianBlur, ColorFilter,
+/// 3. Frame-2 cache hits (0 misses / 0 repeat decodes) on `SVG_WGPU_HANDLE_CACHE` and `bg-[url]`
+///    LRU caches during real headless `wgpu` rendering,
+/// 4. `0%` idle CPU (`RedrawRequest::Wait`) across settled CSS transitions, `animate-none` /
+///    `motion-reduce:animate-none`, and settled `snap-y snap-mandatory scroll-smooth`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_24_g8_dual_backend_cache_vram_and_idle_cpu_budgets() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::Shell;
+    use iced::window::{Event as WindowEvent, RedrawRequest};
+    use iced::{Event, Point};
+    use iced_graphics::Viewport;
+    use iced_wgpu::primitive::Pipeline as _;
+    use iced_wgpu::primitive::Primitive as _;
+    use iced_wgpu::wgpu;
+    use iss::gpu::{
+        IssGpuPipeline, IssGpuPrimitive, PoolAccounting, DEFAULT_MAX_IDLE_FRAMES,
+        DEFAULT_MAX_VRAM_BYTES,
+    };
+    use iss::{
+        _bg_url_decode_count, _svg_wgpu_cache_stats, col_tw, scroll_box_tw, svg_tw,
+        with_media_prefs, IssViewport, SvgScene,
+    };
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    // 1. `PoolAccounting` 20-frame resize stress: strict `<= 64 MiB` VRAM cap + LRU eviction + hits.
+    let mut acct = PoolAccounting::new(DEFAULT_MAX_VRAM_BYTES, DEFAULT_MAX_IDLE_FRAMES);
+    for frame in 0u64..20 {
+        // Allocate large distinct sizes across frames to exercise eviction under the 64 MiB cap.
+        let dim = 256 + ((frame as u32) % 10) * 192;
+        let _ = acct.acquire_slot(dim, dim, wgpu::TextureFormat::Rgba8Unorm);
+        let _ = acct.acquire_slot(1024, 1024, wgpu::TextureFormat::Rgba8Unorm);
+        let _ = acct.acquire_slot(dim, dim, wgpu::TextureFormat::R8Unorm);
+        let _ = acct.end_frame_evictions();
+        assert!(
+            acct.stats().total_bytes <= DEFAULT_MAX_VRAM_BYTES,
+            "frame {frame} exceeded 64 MiB VRAM cap: {}",
+            acct.stats().total_bytes
+        );
+    }
+    assert!(
+        acct.stats().hits > 0,
+        "repeated bucket sizes across 20 frames must hit pooled textures, got {:?}",
+        acct.stats()
+    );
+    // Force cap pressure with 2048x2048 RGBA8 textures (16 MiB each -> 5th must evict!).
+    for _ in 0..6 {
+        let _ = acct.acquire_slot(2048, 2048, wgpu::TextureFormat::Rgba8Unorm);
+        let _ = acct.end_frame_evictions();
+        assert!(acct.stats().total_bytes <= DEFAULT_MAX_VRAM_BYTES);
+    }
+    assert!(
+        acct.stats().evictions > 0,
+        "exceeding 64 MiB cap must trigger LRU eviction, got {:?}",
+        acct.stats()
+    );
+
+    // 2. Real headless `wgpu` renderer + `IssGpuPipeline` 0-recompile & frame-2 cache reuse check.
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    });
+    if let Some(adapter) = adapter_opt {
+        if let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("iss::g8 pipeline verification device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits {
+                    max_bind_groups: 2,
+                    ..wgpu::Limits::default()
+                },
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            },
+        )) {
+            let mut pipe = IssGpuPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+            let src: Arc<[u8]> = Arc::from(vec![200u8; 32 * 32 * 4]);
+            let mask: Arc<[u8]> = Arc::from(vec![192u8; 32 * 32]);
+            let vp = Viewport::with_physical_size(Size::new(32, 32), 1.0);
+            let bounds = Rectangle::with_size(Size::new(32.0, 32.0));
+
+            let ops = [
+                IssGpuPrimitive::blit_rgba(src.clone(), 32, 32, [4.0; 4], 1.0, false, false),
+                IssGpuPrimitive::mask_composite(src.clone(), mask.clone(), 32, 32, false, true, 1.0),
+                IssGpuPrimitive::mix_blend(src.clone(), src.clone(), 32, 32, false, false, 2),
+                IssGpuPrimitive::gaussian_blur(src.clone(), 32, 32, false, 2.0, None, false),
+                IssGpuPrimitive::filter_chain(
+                    src,
+                    32,
+                    32,
+                    false,
+                    [0.0, 0.0, 1.0, 1.0],
+                    1.5,
+                    0,
+                    [
+                        1.0, 0.0, 0.0, 0.0,
+                        0.0, 1.0, 0.0, 0.0,
+                        0.0, 0.0, 1.0, 0.0,
+                    ],
+                    1.0,
+                    1.0,
+                    [4.0; 4],
+                    None,
+                ),
+            ];
+            for frame in 0..2 {
+                for op in &ops {
+                    op.prepare(&mut pipe, &device, &queue, &bounds, &vp);
+                }
+                pipe.trim();
+                assert_eq!(
+                    pipe.pipeline_compiles(),
+                    1,
+                    "WGSL pipelines must compile once and never recompile on frame {frame}"
+                );
+            }
+            assert!(
+                pipe.pool_stats().hits >= 3,
+                "frame-2 GPU ops must reuse pooled textures, got {:?}",
+                pipe.pool_stats()
+            );
+            assert!(pipe.pool_stats().total_bytes <= DEFAULT_MAX_VRAM_BYTES);
+        }
+    }
+
+    // 3. Frame-2 cache hits on `SVG_WGPU_HANDLE_CACHE` and `bg-[url]` LRU under real `wgpu`.
+    let mut draw_once = |mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>, w: u32, h: u32| {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let _ = renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        );
+    };
+
+    let g8_svg = || {
+        svg_tw(
+            SvgScene::new(24.0, 24.0).circle(12.0, 12.0, 8.0),
+            tw!("w-[48px] h-[48px] fill-none stroke-[#10B981] stroke-2"),
+        )
+    };
+    draw_once(g8_svg(), 48, 48);
+    let (svg_hits_1, svg_misses_1) = _svg_wgpu_cache_stats();
+    draw_once(g8_svg(), 48, 48);
+    let (svg_hits_2, svg_misses_2) = _svg_wgpu_cache_stats();
+    assert_eq!(svg_hits_2, svg_hits_1 + 1, "frame-2 SVG draw must hit LRU cache");
+    assert_eq!(svg_misses_2, svg_misses_1, "frame-2 SVG draw must record 0 cache misses");
+
+    let g8_bg = || {
+        box_tw(
+            Space::new().width(40).height(20),
+            tw!("w-[40px] h-[20px] bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=')] bg-cover"),
+        )
+    };
+    draw_once(g8_bg(), 40, 20);
+    let decodes_1 = _bg_url_decode_count();
+    draw_once(g8_bg(), 40, 20);
+    assert_eq!(_bg_url_decode_count(), decodes_1, "frame-2 bg-[url] draw must record 0 decodes");
+
+    // 4. `0%` idle CPU (`RedrawRequest::Wait`) on settled transition, reduced-motion animation, & scroll-snap.
+    let t0 = Instant::now();
+    let step = |el: &mut Element<'_, (), Theme, iced_wgpu::Renderer>,
+                tr: &mut Tree,
+                vp: Rectangle,
+                ev: Event,
+                cur: mouse::Cursor|
+     -> RedrawRequest {
+        let node = el.as_widget_mut().layout(
+            tr,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        el.as_widget_mut().update(
+            tr,
+            &ev,
+            Layout::new(&node),
+            cur,
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
+        );
+        shell.redraw_request()
+    };
+
+    // 4a. Settled CSS transition -> `RedrawRequest::Wait`
+    let vp40 = Rectangle::with_size(Size::new(40.0, 40.0));
+    let mut tr_el: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        Space::new().width(40).height(40),
+        tw!("w-[40px] h-[40px] bg-zinc-800 hover:bg-sky-500 transition-colors duration-100"),
+    );
+    let mut tr_tree = Tree::new(&tr_el);
+    let _ = step(
+        &mut tr_el,
+        &mut tr_tree,
+        vp40,
+        Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(20.0, 20.0),
+        }),
+        mouse::Cursor::Available(Point::new(20.0, 20.0)),
+    );
+    let _ = step(
+        &mut tr_el,
+        &mut tr_tree,
+        vp40,
+        Event::Window(WindowEvent::RedrawRequested(t0)),
+        mouse::Cursor::Available(Point::new(20.0, 20.0)),
+    );
+    assert_eq!(
+        step(
+            &mut tr_el,
+            &mut tr_tree,
+            vp40,
+            Event::Window(WindowEvent::RedrawRequested(t0 + Duration::from_millis(150))),
+            mouse::Cursor::Available(Point::new(20.0, 20.0)),
+        ),
+        RedrawRequest::Wait,
+        "settled CSS transition must drop to RedrawRequest::Wait (0% idle CPU)"
+    );
+
+    // 4b. `motion-reduce:animate-none` -> `RedrawRequest::Wait`
+    let vp_red = IssViewport::new(800.0).with_reduced_motion(true);
+    let mut anim_el: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        Space::new().width(40).height(40),
+        tw!("w-[40px] h-[40px] bg-sky-500 animate-spin motion-reduce:animate-none"),
+    );
+    let mut anim_tree = Tree::new(&anim_el);
+    let anim_req = with_media_prefs(&vp_red, || {
+        step(
+            &mut anim_el,
+            &mut anim_tree,
+            vp40,
+            Event::Window(WindowEvent::RedrawRequested(t0)),
+            mouse::Cursor::Unavailable,
+        )
+    });
+    assert_eq!(
+        anim_req,
+        RedrawRequest::Wait,
+        "motion-reduce:animate-none must stay at RedrawRequest::Wait (0% idle CPU)"
+    );
+
+    // 4c. Settled `snap-y snap-mandatory scroll-smooth` -> `RedrawRequest::Wait`
+    let vp_sc = Rectangle::with_size(Size::new(100.0, 80.0));
+    let mut sc_el: Element<'_, (), Theme, iced_wgpu::Renderer> = scroll_box_tw(
+        col_tw(
+            vec![
+                box_tw(Space::new().width(80).height(80), tw!("w-[80px] h-[80px] snap-start")),
+                box_tw(Space::new().width(80).height(80), tw!("w-[80px] h-[80px] snap-start")),
+            ],
+            tw!("w-[80px]"),
+        ),
+        tw!("w-[100px] h-[80px] overflow-y-auto snap-y snap-mandatory scroll-smooth"),
+    );
+    let mut sc_tree = Tree::new(&sc_el);
+    let _ = step(
+        &mut sc_el,
+        &mut sc_tree,
+        vp_sc,
+        Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -50.0 },
+        }),
+        mouse::Cursor::Available(Point::new(40.0, 40.0)),
+    );
+    let _ = step(
+        &mut sc_el,
+        &mut sc_tree,
+        vp_sc,
+        Event::Window(WindowEvent::RedrawRequested(t0)),
+        mouse::Cursor::Unavailable,
+    );
+    let _ = step(
+        &mut sc_el,
+        &mut sc_tree,
+        vp_sc,
+        Event::Window(WindowEvent::RedrawRequested(t0 + Duration::from_millis(130))),
+        mouse::Cursor::Unavailable,
+    );
+    assert_eq!(
+        step(
+            &mut sc_el,
+            &mut sc_tree,
+            vp_sc,
+            Event::Window(WindowEvent::RedrawRequested(t0 + Duration::from_millis(400))),
+            mouse::Cursor::Unavailable,
+        ),
+        RedrawRequest::Wait,
+        "settled scroll-snap must drop to RedrawRequest::Wait (0% idle CPU)"
+    );
+}

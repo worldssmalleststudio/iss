@@ -5,7 +5,7 @@
 //! native desktop renderers (`iced::Renderer` / `iced_wgpu::Renderer` / `iced_tiny_skia::Renderer`)
 //! and minimal headless test renderers implementing only `iced_core::Renderer`.
 //!
-//! All primitives store unified [`crate::iss_box::IssBoxTreeState`] metadata so `flex-1`,
+//! All primitives store unified `IssBoxTreeState` metadata so `flex-1`,
 //! `order-*`, `col-span-*`, `self-*`, `dark_scope`, `dir_rtl`, `theme_provider`, `group-*`,
 //! `peer-*`, `focus:*`, `focus-within:*`, `@container`, `data-[...]`, and `aria-*` work
 //! seamlessly across both `iss::surface::*` and full `iss::box_tw`/`row_tw`/`col_tw`.

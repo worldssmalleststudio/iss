@@ -606,7 +606,7 @@ impl<T: Copy> Axes<Option<T>> {
     }
 }
 
-/// Zero-parsing conversion of compiled/typed styles and optional conditional styles for [`iss::cn!`].
+/// Zero-parsing conversion of compiled/typed styles and optional conditional styles for `iss::cn!`.
 ///
 /// Deliberately NOT implemented for `&str` / `String` so `cn![...]` is guaranteed to perform zero
 /// runtime CSS class parsing.

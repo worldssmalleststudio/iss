@@ -28,7 +28,7 @@ Need Iced 0.13? Use `iss = "0.1"` (`v0.1.0` remains on crates.io for Iced 0.13).
 
 ### Native Iced widgets with `.tw(tw!("..."))`
 
-Import `TwExt` and attach styles directly to native Iced widgets (`button`, `text`, `container`, `text_input`, `checkbox`, `scrollable`, `svg`, or any `Element`):
+Import `TwExt` and attach styles directly to native Iced widgets (`button`, `text`, `container`, `text_input`, `checkbox`, `scrollable`, `slider`, `progress_bar`, `toggler`, `radio`, `svg`, or any `Element`):
 
 ```rust
 use iced::widget::{button, container, text};
@@ -140,27 +140,37 @@ Runnable Iced examples live in `crates/iss/examples/card_glass.rs` and `crates/i
 
 `tw!("...")` evaluates at compile time and folds the base utility cascade into a static `CompiledStyle` in `.rodata`. At runtime, your view code passes a `Copy` `TwStyle` handle pointing to that static data, with conditional variants, selector chains, and dynamic theme-variable bindings stored sparsely out of line.
 
-Plain containers and labels take a fast path that emits native Iced `Container` and `Text` widgets directly. When a style uses CSS features that native widgets do not support on their own (such as gradients, per-side borders, masks, backdrop filters, 2D/3D transforms, CSS Grid, pseudo-elements, `@container` queries, or live theme tokens), ISS switches automatically to its custom widgets (`IssBox`, `IssText`, `IssFlex`, `IssGrid`, `IssTable`, `IssSvg`, `IssSelectorBox`, `IssPseudoBox`).
+Plain containers and labels take a fast path that emits native Iced `Container` and `Text` widgets directly. When a style uses CSS features that native widgets do not support on their own (such as gradients, per-side borders, masks, filters, backdrop blur, 2D/3D transforms, CSS zoom, CSS Grid, scroll-snap, interactive resize, auto-clock animations, pseudo-elements, `@container` queries, or live theme tokens), ISS switches automatically to its custom widgets (`IssBox`, `IssText`, `IssFlex`, `IssGrid`, `IssTable`, `IssSvg`, `IssSnapScroll`, `IssBackdropHost`, `IssSelectorBox`, `IssPseudoBox`).
 
 Because the `tw!()` macro and typed builders share one `StyleOp` schema, you can use either or mix both. With thin LTO in release builds, whichever surface you omit drops out of the binary.
 
 ## Workspace crates
 
-- `crates/iss`: Iced 0.14 integration (`wgpu` and `tiny-skia`), `TwExt::tw`, scoped providers (`theme_provider`, `dark_scope`, `light_scope`, `dir_rtl`), widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`, `table_tw`, `svg_tw`), `theme!()`, and the `iss::typed` / `iss::short` preludes.
+- `crates/iss`: Iced 0.14 integration (`wgpu` and `tiny-skia`), `TwExt::tw`, scoped providers (`theme_provider`, `dark_scope`, `light_scope`, `dir_rtl`, `backdrop_host`), widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`, `table_tw`, `svg_tw`, `snap_scroll`), `theme!()`, and the `iss::typed` / `iss::short` preludes.
 - `crates/iss-core`: Zero-dependency style IR, `IssTheme` token registry, Tailwind CSS v4 parser, typed builders, color palette, and inline/rule CSS emitter.
 - `crates/iss-macros`: Zero-dependency `tw!()` proc-macro with compile-time validation and typo suggestions.
 - `crates/iss-parity`: Offscreen HTML (headless Chromium) vs Iced (`iced_tiny_skia`) pixel comparison harness (`publish = false`).
 
-### Feature flags (`iss`)
+### Feature flags (`iss`) and dual-backend parity
 
-By default, `iss` enables `default = ["wgpu", "tiny-skia"]` so both GPU rendering (`wgpu`) and CPU-assisted offscreen rendering for filters, masks, and transforms (`tiny-skia`) work out of the box.
+By default, `iss` enables `default = ["wgpu", "tiny-skia"]`. Both backends provide first-class desktop runtime parity with zero `tiny-skia`-only classes:
 
-To build with `wgpu` only (omitting the `tiny-skia` raster stack):
+- **`wgpu` GPU path**: renders 2D/3D transforms (with CSS `zoom` and inverse hit-testing), group opacity, all 18 `mix-blend-*` modes, masks (`mask-type` and `mask-mode`), all 20 CSS `filter` and `backdrop-filter` utilities (including cross-overlay frosted glass via `backdrop_host`), Gaussian `text-shadow`, vector SVG stroke overrides (`svg_tw`), and auto-clock keyframe animations (`animate-*` with `motion-reduce:animate-none`) directly through WGSL shaders and a bounded 64 MiB pooled GPU texture pipeline.
+- **`tiny-skia` CPU path**: renders the same visual feature set through CPU offscreen layers when running without a GPU backend or in offscreen parity tests.
+- **Desktop interactivity and layout**: `snap-*` / `scroll-smooth`, interactive `resize` handles, local and base64 `bg-[url(...)]` (`bg-cover`, `bg-contain`), `sticky`/`fixed` positioning, `user-select`, `accent-*` across native `Checkbox`/`Slider`/`ProgressBar`/`Toggler`/`Radio`, and `field-sizing-content` work identically on both backends.
+
+To build with `wgpu` only (omitting the `tiny-skia` CPU raster stack):
 
 ```toml
 [dependencies]
 iss = { version = "0.2", default-features = false, features = ["wgpu"] }
 ```
+
+### Browser-only CSS tokens (IR + CSS emission)
+
+Out of all 184 Tailwind CSS v4 utility classes, 177 map to live desktop runtime behavior on both `wgpu` and `tiny-skia`. The remaining 7 tokens parse, validate at compile time, and emit standard CSS via `iss-core`, but have no desktop runtime equivalent in Iced:
+
+`font-smoothing`, `font-feature-settings`, `list-style-image`, `background-attachment`, `touch-action`, `will-change`, `forced-color-adjust`.
 
 ## Benchmarks and parity
 

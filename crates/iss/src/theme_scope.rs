@@ -1274,7 +1274,7 @@ where
 }
 
 /// Transparent host wrapper ensuring every descendant Iced `Overlay` (`Dialog`, `Popover`,
-/// `Command`, `Sheet`, `Select`, `Tooltip`) automatically enters [`ScopedOverlay`] so
+/// `Command`, `Sheet`, `Select`, `Tooltip`) automatically enters `ScopedOverlay` so
 /// `backdrop-blur-*` / `backdrop-*` frosted-glass scrims sample the live rendered base scene
 /// across overlays on both `wgpu` and `tiny-skia` (UI SDK Gap 8).
 pub struct IssBackdropHost<'a, Message, Theme, Renderer> {
