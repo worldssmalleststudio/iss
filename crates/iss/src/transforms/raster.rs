@@ -5,11 +5,11 @@ use iced::widget::image as widget_image;
 use iced::Rectangle;
 
 use iss_core::{BackfaceVisibility, ColdTransforms};
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::TransformStyle;
 
 use super::matrix::{compose_screen_matrix, current_perspective};
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use super::matrix::{perspective_ctx_for_container, Mat3, PerspectiveGuard};
 
 /// Samples premultiplied BGRA8 source pixmap `(w, h)` at continuous pixel coordinate `(fx, fy)`
@@ -253,11 +253,11 @@ fn warp_pixmap_into_rgba(
 }
 
 /// Captures an element subtree and renders it through its composed 2D/3D projective transform
-/// matrix (with `backface-hidden` culling, division-free affine fast path + incremental projective
-/// warp, and 2x supersampling for rotated/scaled/3D elements).
+/// matrix (with `backface-hidden` culling, `wgpu`-first single-pass GPU projective homography
+/// shader, and `tiny-skia` fallback).
 ///
-/// Returns `true` when handled (either culled or rendered); returns `false` on non-`tiny-skia`
-/// (`wgpu`) backends when the caller should fall back to normal drawing.
+/// Returns `true` when handled (either culled or rendered); returns `false` only when neither
+/// the `wgpu` nor `tiny-skia` renderer matches the live backend.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_subtree_with_transform<Renderer>(
     renderer: &mut Renderer,
@@ -274,7 +274,7 @@ where
     let (m, local_det3) = compose_screen_matrix(tr, arbitrary_raw, bounds, parent_persp);
     let h = m.planar_homography();
 
-    // `backface-hidden` culling works on ALL backends (tiny-skia AND wgpu), matching Chromium
+    // `backface-hidden` culling works on ALL backends (wgpu AND tiny-skia), matching Chromium
     // for both 3D flips (`rotate-y-180` -> hidden) and 2D mirror scales (`-scale-x-100` -> visible).
     if tr.backface_visibility() == Some(BackfaceVisibility::Hidden)
         && h.is_backface_at(
@@ -287,7 +287,7 @@ where
     }
 
     // Pure 2D translation fast path (backend-agnostic: works on both `wgpu` and `tiny-skia`
-    // with zero offscreen bitmap overhead).
+    // with zero offscreen capture overhead).
     if let Some((dx, dy)) = h.pure_translation() {
         if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
             return false;
@@ -302,6 +302,134 @@ where
         renderer.with_translation(shift, |r| {
             draw_fn(r, &shifted_vp);
         });
+        return true;
+    }
+
+    #[cfg(feature = "wgpu")]
+    if crate::gpu::is_wgpu_renderer(renderer) {
+        let Some(h_inv) = h.inverse() else {
+            return true;
+        };
+
+        let pad = 4.0f32;
+        let src_x0 = (bounds.x - pad).floor();
+        let src_y0 = (bounds.y - pad).floor();
+        let src_x1 = (bounds.x + bounds.width + pad).ceil();
+        let src_y1 = (bounds.y + bounds.height + pad).ceil();
+        let src_w = (src_x1 - src_x0).clamp(0.0, 2048.0);
+        let src_h = (src_y1 - src_y0).clamp(0.0, 2048.0);
+        if src_w < 1.0 || src_h < 1.0 {
+            return true;
+        }
+
+        let corners = [
+            (src_x0, src_y0),
+            (src_x1, src_y0),
+            (src_x1, src_y1),
+            (src_x0, src_y1),
+        ];
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for (cx, cy) in corners {
+            if let Some((px, py, pw)) = h.project(cx, cy) {
+                if pw > 1e-3 {
+                    min_x = min_x.min(px);
+                    min_y = min_y.min(py);
+                    max_x = max_x.max(px);
+                    max_y = max_y.max(py);
+                }
+            }
+        }
+        if !min_x.is_finite() || !max_x.is_finite() {
+            return true;
+        }
+
+        let vp_x0 = viewport.x.floor();
+        let vp_y0 = viewport.y.floor();
+        let vp_x1 = (viewport.x + viewport.width).ceil();
+        let vp_y1 = (viewport.y + viewport.height).ceil();
+
+        let dst_x0 = (min_x.floor() - 1.0).max(vp_x0);
+        let dst_y0 = (min_y.floor() - 1.0).max(vp_y0);
+        let dst_x1 = (max_x.ceil() + 1.0).min(vp_x1);
+        let dst_y1 = (max_y.ceil() + 1.0).min(vp_y1);
+        let dst_log_w = (dst_x1 - dst_x0).max(0.0);
+        let dst_log_h = (dst_y1 - dst_y0).max(0.0);
+        if dst_log_w < 1.0 || dst_log_h < 1.0 {
+            return true;
+        }
+
+        let render_scale = crate::effects::current_render_scale().clamp(1.0, 3.0);
+        let ss = if (src_w * render_scale) <= 512.0 && (src_h * render_scale) <= 512.0 {
+            2.0
+        } else {
+            1.0
+        };
+        let src_scale = (render_scale * ss).min(4.0);
+        let child_vp = Rectangle {
+            x: src_x0,
+            y: src_y0,
+            width: src_w,
+            height: src_h,
+        };
+
+        let child_persp = perspective_ctx_for_container(tr, bounds).or_else(|| {
+            if tr.transform_style() == Some(TransformStyle::Preserve3d) {
+                parent_persp
+            } else {
+                None
+            }
+        });
+        let _p_guard = PerspectiveGuard::push(child_persp);
+
+        let Some(cap) = crate::gpu::GpuSubtreeCapture::capture_with_scale(
+            renderer,
+            src_x0,
+            src_y0,
+            src_w,
+            src_h,
+            src_scale,
+            child_vp,
+            draw_fn,
+        ) else {
+            return false;
+        };
+
+        // Pre-fold `M_inv = log_src_to_src_norm * h_inv * dst_uv_to_log` so the WGSL
+        // fragment shader evaluates one 3x3 inverse projective homography per fragment.
+        let dst_uv_to_log = Mat3([
+            dst_log_w, 0.0, dst_x0, //
+            0.0, dst_log_h, dst_y0, //
+            0.0, 0.0, 1.0,
+        ]);
+        let sx = cap.scale / (cap.phys_w as f32);
+        let sy = cap.scale / (cap.phys_h as f32);
+        let log_src_to_src_norm = Mat3([
+            sx, 0.0, -src_x0 * sx, //
+            0.0, sy, -src_y0 * sy, //
+            0.0, 0.0, 1.0,
+        ]);
+        let m_inv = log_src_to_src_norm.mul(h_inv).mul(dst_uv_to_log);
+
+        let dst_bounds = Rectangle {
+            x: dst_x0,
+            y: dst_y0,
+            width: dst_log_w,
+            height: dst_log_h,
+        };
+        crate::gpu::draw_gpu_transform_warp(
+            renderer,
+            dst_bounds,
+            cap.rgba,
+            cap.phys_w,
+            cap.phys_h,
+            cap.is_srgb,
+            true,
+            m_inv.0,
+            1.0,
+        );
         return true;
     }
 
@@ -459,8 +587,8 @@ where
 }
 
 /// Renders an element subtree scaled by CSS `zoom` (`zoom_factor != 1.0`) using crisp vector
-/// scale-factor rendering into an offscreen `tiny-skia` pixmap and blitting 1:1 into the zoomed
-/// layout rectangle `(dst_x, dst_y, unzoomed_w * zoom, unzoomed_h * zoom)`.
+/// scale-factor rendering (`wgpu`-first offscreen capture + GPU blit, with `tiny-skia` fallback)
+/// into the zoomed layout rectangle `(dst_x, dst_y, unzoomed_w * zoom, unzoomed_h * zoom)`.
 pub(crate) fn draw_subtree_with_zoom<Renderer>(
     renderer: &mut Renderer,
     unzoomed_bounds: Rectangle,
@@ -473,6 +601,65 @@ where
     if zoom <= 1e-4 {
         return true;
     }
+
+    #[cfg(feature = "wgpu")]
+    if crate::gpu::is_wgpu_renderer(renderer) {
+        let render_scale = crate::effects::current_render_scale().clamp(1.0, 3.0);
+        let draw_w = (unzoomed_bounds.width * zoom).round().clamp(0.0, 2048.0);
+        let draw_h = (unzoomed_bounds.height * zoom).round().clamp(0.0, 2048.0);
+        if draw_w < 1.0 || draw_h < 1.0 {
+            return true;
+        }
+
+        let log_w = unzoomed_bounds.width.ceil().max(1.0);
+        let log_h = unzoomed_bounds.height.ceil().max(1.0);
+        let child_vp = Rectangle {
+            x: unzoomed_bounds.x,
+            y: unzoomed_bounds.y,
+            width: log_w,
+            height: log_h,
+        };
+        let total_scale = (zoom * render_scale).clamp(0.05, 4.0);
+        let Some(cap) = crate::gpu::GpuSubtreeCapture::capture_with_scale(
+            renderer,
+            unzoomed_bounds.x,
+            unzoomed_bounds.y,
+            unzoomed_bounds.width,
+            unzoomed_bounds.height,
+            total_scale,
+            child_vp,
+            draw_fn,
+        ) else {
+            return false;
+        };
+
+        let u_max = ((unzoomed_bounds.width * cap.scale) / (cap.phys_w as f32)).clamp(0.0, 1.0);
+        let v_max = ((unzoomed_bounds.height * cap.scale) / (cap.phys_h as f32)).clamp(0.0, 1.0);
+        let inv_homography = [
+            u_max, 0.0, 0.0, //
+            0.0, v_max, 0.0, //
+            0.0, 0.0, 1.0,
+        ];
+        let dst_bounds = Rectangle {
+            x: unzoomed_bounds.x.round(),
+            y: unzoomed_bounds.y.round(),
+            width: draw_w,
+            height: draw_h,
+        };
+        crate::gpu::draw_gpu_transform_warp(
+            renderer,
+            dst_bounds,
+            cap.rgba,
+            cap.phys_w,
+            cap.phys_h,
+            cap.is_srgb,
+            true,
+            inv_homography,
+            1.0,
+        );
+        return true;
+    }
+
     #[cfg(feature = "tiny-skia")]
     {
         if crate::effects::downcast_skia_mut(renderer).is_none() {

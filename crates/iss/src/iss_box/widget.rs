@@ -27,9 +27,8 @@ use crate::selector_ctx::{AncestorScopeGuard, SuppressNativeChildSurfaceGuard};
 use crate::theme_scope::{OverlayScope, ScopedOverlay};
 
 use super::{
-    inverse_translate_cursor, is_focus_relevant_event, operate_box_content, shift_viewport,
-    sync_box_focus_state, FocusReportGuard, IssBox, IssBoxMode, IssBoxTreeState, IssDynamicBoxTag,
-    PosMode,
+    is_focus_relevant_event, operate_box_content, sync_box_focus_state, FocusReportGuard, IssBox,
+    IssBoxMode, IssBoxTreeState, IssDynamicBoxTag, PosMode,
 };
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -488,14 +487,16 @@ where
             _ => None,
         };
 
-        // Pre-compute pure 2D translation so hover/active hit-testing uses the visually shifted rect.
-        let pre_tx_shift = match &self.mode {
-            IssBoxMode::Static(cfg) => cfg.pure_2d_translation(surface_bounds),
-            IssBoxMode::Dynamic(dyn_state) => dyn_state.base_pure_2d_translation(surface_bounds),
+        // Inverse-map cursor through active 2D/3D transform & CSS zoom so hover/active hit-testing
+        // matches the visually transformed box across both backends.
+        let (pre_inv_cursor, pre_shifted_vp) = match &self.mode {
+            IssBoxMode::Static(cfg) => {
+                cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
+            }
+            IssBoxMode::Dynamic(dyn_state) => {
+                dyn_state.base_inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
+            }
         };
-        let pre_inv_cursor = pre_tx_shift
-            .map_or(cursor, |s| inverse_translate_cursor(cursor, s));
-        let pre_shifted_vp = pre_tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
         let pre_hit_bounds = surface_bounds
             .intersection(&pre_shifted_vp)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
@@ -561,10 +562,9 @@ where
             _ => unreachable!(),
         };
 
-        // Reconcile pure 2D translation & pointer-events suppression against resolved config.
-        let tx_shift = cfg_ref.pure_2d_translation(surface_bounds);
-        let tx_cursor = tx_shift.map_or(cursor, |s| inverse_translate_cursor(cursor, s));
-        let tx_viewport = tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
+        // Reconcile 2D/3D transform, CSS zoom & pointer-events suppression against resolved config.
+        let (tx_cursor, tx_viewport) =
+            cfg_ref.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds);
         let hit_bounds = surface_bounds
             .intersection(&tx_viewport)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
@@ -690,6 +690,7 @@ where
         let overscroll_x = cfg_ref.overscroll_x;
         let overscroll_y = cfg_ref.overscroll_y;
 
+        let _persp_guard = cfg_ref.push_child_perspective(surface_bounds);
         let focus_guard = FocusReportGuard::enter();
         self.content.as_widget_mut().update(
             &mut tree.children[0],
@@ -701,6 +702,7 @@ where
             shell,
             &child_viewport,
         );
+        drop(_persp_guard);
         let focus_report = focus_guard.finish();
         if self.is_dynamic() {
             let is_layout_delegate = matches!(
@@ -774,14 +776,15 @@ where
         let abs_after_layout = l_children.next();
         let surface_bounds = surface_layout.bounds();
 
-        // Inverse-transform cursor for pure 2D translation BEFORE live hover evaluation.
-        let pre_tx_shift = match &self.mode {
-            IssBoxMode::Static(cfg) => cfg.pure_2d_translation(surface_bounds),
-            IssBoxMode::Dynamic(dyn_state) => dyn_state.base_pure_2d_translation(surface_bounds),
+        // Inverse-transform cursor through active 2D/3D transform & CSS zoom BEFORE live hover evaluation.
+        let (pre_inv_cursor, pre_shifted_vp) = match &self.mode {
+            IssBoxMode::Static(cfg) => {
+                cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
+            }
+            IssBoxMode::Dynamic(dyn_state) => {
+                dyn_state.base_inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
+            }
         };
-        let pre_inv_cursor =
-            pre_tx_shift.map_or(cursor, |s| inverse_translate_cursor(cursor, s));
-        let pre_shifted_vp = pre_tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
         let pre_hit_bounds = surface_bounds
             .intersection(&pre_shifted_vp)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
@@ -794,9 +797,8 @@ where
             return;
         }
 
-        let tx_shift = cfg.pure_2d_translation(surface_bounds);
-        let eff_cursor = tx_shift.map_or(cursor, |s| inverse_translate_cursor(cursor, s));
-        let hit_vp = tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
+        let (eff_cursor, hit_vp) =
+            cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds);
 
         let (_anc_guard, _cq_guard, _suppress_guard) = match &self.mode {
             IssBoxMode::Static(_) => (None, ContainerQueryGuard::none(), None),
@@ -1012,13 +1014,14 @@ where
         };
         let surface_bounds = surface_layout.bounds();
 
-        let pre_tx_shift = match &self.mode {
-            IssBoxMode::Static(cfg) => cfg.pure_2d_translation(surface_bounds),
-            IssBoxMode::Dynamic(dyn_state) => dyn_state.base_pure_2d_translation(surface_bounds),
+        let (pre_inv_cursor, pre_shifted_vp) = match &self.mode {
+            IssBoxMode::Static(cfg) => {
+                cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
+            }
+            IssBoxMode::Dynamic(dyn_state) => {
+                dyn_state.base_inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds)
+            }
         };
-        let pre_inv_cursor =
-            pre_tx_shift.map_or(cursor, |s| inverse_translate_cursor(cursor, s));
-        let pre_shifted_vp = pre_tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
         let pre_hit_bounds = surface_bounds
             .intersection(&pre_shifted_vp)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
@@ -1030,9 +1033,8 @@ where
             return mouse::Interaction::None;
         }
 
-        let tx_shift = cfg.pure_2d_translation(surface_bounds);
-        let tx_cursor = tx_shift.map_or(cursor, |s| inverse_translate_cursor(cursor, s));
-        let tx_viewport = tx_shift.map_or(*viewport, |s| shift_viewport(viewport, s));
+        let (tx_cursor, tx_viewport) =
+            cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds);
 
         let (_pe_guard, suppressed, eff_cursor) =
             if cfg.pointer_events != Some(PointerEvents::None) && !is_pointer_events_suppressed() {
@@ -1087,6 +1089,7 @@ where
         } else {
             tx_viewport
         };
+        let _persp_guard = cfg.push_child_perspective(surface_bounds);
         let child_interaction = self.content.as_widget().mouse_interaction(
             &tree.children[0],
             content_layout,
@@ -1094,6 +1097,7 @@ where
             &child_viewport,
             renderer,
         );
+        drop(_persp_guard);
         if child_interaction != mouse::Interaction::None {
             return child_interaction;
         }

@@ -2184,3 +2184,519 @@ fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
         }
     }
 }
+
+/// WGPU Invariant 14 (G3): Real headless `wgpu` rendering for all 8 CSS Transform classes
+/// (`rotate`, `scale`, `skew`, `transform`, `transform-origin`, `perspective`,
+/// `perspective-origin`, `transform-style`) + `backface-hidden`, verifying actual GPU pixel
+/// readback, 80-byte `TransformWarpUniforms` alignment, `max_bind_groups <= 2`, and 0 per-frame
+/// pipeline recompiles.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_14_g3_gpu_transforms_rotate_scale_skew_and_3d_perspective() {
+    use iced_graphics::Viewport;
+    use iced_wgpu::primitive::{Pipeline as _, Primitive as _};
+    use iss::gpu::{wgpu, IssGpuPipeline, IssGpuPrimitive, TransformWarpUniforms, TRANSFORM_WARP_WGSL};
+
+    // 1. Static WGSL & uniform invariants
+    assert_eq!(TransformWarpUniforms::BYTE_SIZE, 80);
+    assert_eq!(TransformWarpUniforms::BYTE_SIZE % 16, 0);
+    let u = TransformWarpUniforms {
+        inv_homography: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
+        src_phys_size: [64.0, 64.0],
+        opacity: 1.0,
+        premultiplied: true,
+    };
+    assert_eq!(u.to_bytes().len(), 80);
+    assert!(TRANSFORM_WARP_WGSL.contains("@group(0)"));
+    assert!(TRANSFORM_WARP_WGSL.contains("@group(1)"));
+    assert!(!TRANSFORM_WARP_WGSL.contains("@group(2)"));
+    assert!(!TRANSFORM_WARP_WGSL.contains("@group(3)"));
+
+    // 2. Real headless `iced_wgpu::Renderer` widget rendering + pixel readback
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let mut render_shot = |mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                           w: u32,
+                           h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        )
+    };
+
+    let px_at = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    // Case A: `#153 rotate-45` on a 40x40 red box placed at (40, 40) -> center (60, 60)
+    // Half-diagonal is 20 * sqrt(2) = 28.28px: (60, 36) is INSIDE diamond (outside unrotated [40..80]),
+    // while (42, 42) is OUTSIDE diamond (inside unrotated [40..80]).
+    let rot_elem = box_tw(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#EF4444] rotate-45"),
+        ),
+        tw!("w-[120px] h-[120px] p-[40px]"),
+    );
+    let rot_shot = render_shot(rot_elem, 120, 120);
+    let rot_center = px_at(&rot_shot, 120, 60, 60);
+    let rot_tip = px_at(&rot_shot, 120, 60, 36);
+    let rot_corner = px_at(&rot_shot, 120, 42, 42);
+    assert!(
+        rot_center[0] >= 180 && rot_center[3] >= 240,
+        "rotate-45 center must be opaque red, got {rot_center:?}"
+    );
+    assert!(
+        rot_tip[0] >= 180 && rot_tip[3] >= 220,
+        "rotate-45 top diamond tip (60, 36) outside unrotated bounds must be lit red, got {rot_tip:?}"
+    );
+    assert!(
+        rot_corner[3] <= 20,
+        "rotate-45 unrotated corner (42, 42) outside diamond must be transparent, got {rot_corner:?}"
+    );
+
+    // Case B: `#154 scale-150` + `#157 origin-top-left` on a 40x40 green box at (20, 20)
+    // Expands from [20..60] to [20..80] anchored strictly at (20, 20).
+    let scale_elem = box_tw(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#22C55E] origin-top-left scale-150"),
+        ),
+        tw!("w-[120px] h-[120px] p-[20px]"),
+    );
+    let scale_shot = render_shot(scale_elem, 120, 120);
+    let sc_anchor = px_at(&scale_shot, 120, 24, 24);
+    let sc_before = px_at(&scale_shot, 120, 14, 14);
+    let sc_expanded = px_at(&scale_shot, 120, 72, 72);
+    assert!(
+        sc_anchor[1] >= 150 && sc_anchor[3] >= 240,
+        "origin-top-left scale-150 anchor interior must be green, got {sc_anchor:?}"
+    );
+    assert!(
+        sc_before[3] <= 10,
+        "origin-top-left scale-150 must not expand above/left of (20, 20), got {sc_before:?}"
+    );
+    assert!(
+        sc_expanded[1] >= 150 && sc_expanded[3] >= 240,
+        "origin-top-left scale-150 expanded region (72, 72) must be green, got {sc_expanded:?}"
+    );
+
+    // Case C: `#155 skew-x-12` on a 40x60 blue box at (40, 30)
+    // Top edge shifts left (x ~ [33.6..73.6]), bottom edge shifts right (x ~ [46.4..86.4]).
+    let skew_elem = box_tw(
+        box_tw(
+            Space::new().width(40).height(60),
+            tw!("w-[40px] h-[60px] bg-[#3B82F6] skew-x-12"),
+        ),
+        tw!("w-[120px] h-[120px] pt-[30px] pl-[40px]"),
+    );
+    let skew_shot = render_shot(skew_elem, 120, 120);
+    let sk_tl = px_at(&skew_shot, 120, 36, 34);
+    let sk_bl = px_at(&skew_shot, 120, 36, 86);
+    let sk_br = px_at(&skew_shot, 120, 84, 86);
+    let sk_tr = px_at(&skew_shot, 120, 84, 34);
+    assert!(
+        sk_tl[2] >= 180 && sk_tl[3] >= 220,
+        "skew-x-12 top-left shifted pixel (36, 34) must be blue, got {sk_tl:?}"
+    );
+    assert!(
+        sk_bl[3] <= 20,
+        "skew-x-12 bottom-left (36, 86) must be transparent, got {sk_bl:?}"
+    );
+    assert!(
+        sk_br[2] >= 180 && sk_br[3] >= 220,
+        "skew-x-12 bottom-right shifted pixel (84, 86) must be blue, got {sk_br:?}"
+    );
+    assert!(
+        sk_tr[3] <= 20,
+        "skew-x-12 top-right (84, 34) must be transparent, got {sk_tr:?}"
+    );
+
+    // Case D: `#151 perspective-midrange` + `#152 perspective-origin-center` + `#158 transform-3d`
+    // + `#156 transform` (`rotate-y-45`) foreshortens horizontally on GPU.
+    let persp_elem = box_tw(
+        box_tw(
+            Space::new().width(60).height(40),
+            tw!("w-[60px] h-[40px] bg-[#EF4444] rotate-y-45"),
+        ),
+        tw!("w-[120px] h-[100px] pt-[30px] pl-[30px] perspective-midrange perspective-origin-center transform-3d"),
+    );
+    let persp_shot = render_shot(persp_elem, 120, 100);
+    let p_center = px_at(&persp_shot, 120, 60, 50);
+    let p_outer_left = px_at(&persp_shot, 120, 32, 50);
+    assert!(
+        p_center[0] >= 180 && p_center[3] >= 240,
+        "perspective + rotate-y-45 center must be opaque red, got {p_center:?}"
+    );
+    assert!(
+        p_outer_left[3] <= 20,
+        "perspective + rotate-y-45 must foreshorten outer edge (32, 50) inward, got {p_outer_left:?}"
+    );
+
+    // Case E: `backface-hidden rotate-y-180` culls completely to 0 opaque pixels on wgpu.
+    let cull_elem = box_tw(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#EF4444] backface-hidden rotate-y-180"),
+        ),
+        tw!("w-[80px] h-[80px] p-[20px]"),
+    );
+    let cull_shot = render_shot(cull_elem, 80, 80);
+    let opaque_count = cull_shot.chunks_exact(4).filter(|p| p[3] > 0).count();
+    assert_eq!(
+        opaque_count, 0,
+        "backface-hidden rotate-y-180 must cull all pixels on wgpu"
+    );
+
+    // Case E2: Nested GPU transforms (`scale-125` parent containing `rotate-45` child) reuse
+    // the thread-local `SubtreeRendererPool` safely without panicking or corrupting pixels.
+    let nested_elem = box_tw(
+        box_tw(
+            box_tw(
+                Space::new().width(32).height(32),
+                tw!("w-[32px] h-[32px] bg-[#F59E0B] rotate-45"),
+            ),
+            tw!("w-[60px] h-[60px] p-[14px] scale-125"),
+        ),
+        tw!("w-[120px] h-[120px] p-[30px]"),
+    );
+    let nested_shot = render_shot(nested_elem, 120, 120);
+    let n_center = px_at(&nested_shot, 120, 60, 60);
+    let n_far = px_at(&nested_shot, 120, 4, 4);
+    assert!(
+        n_center[0] >= 200 && n_center[1] >= 120 && n_center[3] >= 240,
+        "nested scale-125 + rotate-45 center must be amber, got {n_center:?}"
+    );
+    assert!(
+        n_far[3] <= 10,
+        "nested transform outer corner must stay transparent, got {n_far:?}"
+    );
+
+    // Case F: Direct `IssGpuPrimitive::transform_warp` pipeline verification (0 recompiles + pool hit)
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    });
+    if let Some(adapter) = adapter_opt {
+        if let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("iss::g3 warp pipeline test"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits {
+                    max_bind_groups: 2,
+                    ..wgpu::Limits::default()
+                },
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            },
+        )) {
+            let mut pipe = IssGpuPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+            let src: Arc<[u8]> = Arc::from(vec![255u8; 32 * 32 * 4]);
+            let vp = Viewport::with_physical_size(Size::new(64, 64), 1.0);
+            let bounds = Rectangle::with_size(Size::new(64.0, 64.0));
+            let id_mat = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+
+            let p1 = IssGpuPrimitive::transform_warp(src.clone(), 32, 32, false, true, id_mat, 1.0);
+            p1.prepare(&mut pipe, &device, &queue, &bounds, &vp);
+            pipe.trim();
+            assert_eq!(pipe.pool_stats().misses, 1);
+
+            let p2 = IssGpuPrimitive::transform_warp(src, 32, 32, false, true, id_mat, 1.0);
+            p2.prepare(&mut pipe, &device, &queue, &bounds, &vp);
+            pipe.trim();
+            assert_eq!(pipe.pool_stats().hits, 1, "second TransformWarp frame must reuse pooled texture");
+            assert_eq!(pipe.pipeline_compiles(), 1, "TransformWarp must never recompile pipelines");
+        }
+    }
+}
+
+/// WGPU Invariant 15 (G3): CSS `zoom` (`#160`) GPU pixel rendering + generalized inverse-transformed
+/// pointer hit-testing for `rotate`, `scale`, `skew`, `zoom`, and `backface-hidden` across both
+/// `wgpu` and `tiny-skia` backends.
+#[test]
+fn wgpu_invariant_15_g3_gpu_zoom_and_inverse_transform_hit_testing() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Msg {
+        Pressed,
+    }
+
+    // Helper: click a widget at `(x, y)` on `MockWgpuRenderer` and return whether `Msg::Pressed` fired.
+    let click_at = |elem: &mut WgpuElem<'_, Msg>, x: f32, y: f32, vp_size: Size| -> bool {
+        let renderer = MockWgpuRenderer::default();
+        let vp = Rectangle::with_size(vp_size);
+        let mut tree = Tree::new(&*elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp_size),
+        );
+        let mut messages = Vec::new();
+        let mut clipboard = DummyClipboard;
+        let cursor = mouse::Cursor::Available(Point::new(x, y));
+        {
+            let mut shell = Shell::new(&mut messages);
+            elem.as_widget_mut().update(
+                &mut tree,
+                &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Layout::new(&node),
+                cursor,
+                &renderer,
+                &mut clipboard,
+                &mut shell,
+                &vp,
+            );
+        }
+        {
+            let mut shell = Shell::new(&mut messages);
+            elem.as_widget_mut().update(
+                &mut tree,
+                &Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                Layout::new(&node),
+                cursor,
+                &renderer,
+                &mut clipboard,
+                &mut shell,
+                &vp,
+            );
+        }
+        messages.contains(&Msg::Pressed)
+    };
+
+    // 1. `rotate-45` interactive button (40x40 at (40, 40), center (60, 60)):
+    //    (60, 36) is inside rotated diamond (outside unrotated [40..80]) -> HIT!
+    //    (42, 42) is outside rotated diamond (inside unrotated [40..80]) -> MISS!
+    let mut rot_btn: WgpuElem<'_, Msg> = box_tw(
+        box_tw(
+            button_tw(Space::new().width(40).height(40), tw!("w-[40px] h-[40px]")).on_press(Msg::Pressed),
+            tw!("w-[40px] h-[40px] rotate-45"),
+        ),
+        tw!("w-[120px] h-[120px] p-[40px]"),
+    );
+    assert!(
+        click_at(&mut rot_btn, 60.0, 36.0, Size::new(120.0, 120.0)),
+        "click on rotated diamond tip (60, 36) must hit rotated button"
+    );
+    assert!(
+        !click_at(&mut rot_btn, 42.0, 42.0, Size::new(120.0, 120.0)),
+        "click on unrotated corner (42, 42) outside diamond must miss rotated button"
+    );
+
+    // 2. `origin-top-left scale-150` interactive button (40x40 at (20, 20) -> visual [20..80] x [20..80]):
+    let mut scale_btn: WgpuElem<'_, Msg> = box_tw(
+        box_tw(
+            button_tw(Space::new().width(40).height(40), tw!("w-[40px] h-[40px]")).on_press(Msg::Pressed),
+            tw!("w-[40px] h-[40px] origin-top-left scale-150"),
+        ),
+        tw!("w-[120px] h-[120px] p-[20px]"),
+    );
+    assert!(
+        click_at(&mut scale_btn, 72.0, 72.0, Size::new(120.0, 120.0)),
+        "click at (72, 72) inside scale-150 region must hit scaled button"
+    );
+    assert!(
+        !click_at(&mut scale_btn, 86.0, 86.0, Size::new(120.0, 120.0)),
+        "click at (86, 86) outside scale-150 region must miss scaled button"
+    );
+
+    // 3. `skew-x-12` interactive button (40x60 at (40, 30)):
+    //    (36, 34) is inside skewed top-left -> HIT; (36, 86) is outside skewed bottom-left -> MISS!
+    let mut skew_btn: WgpuElem<'_, Msg> = box_tw(
+        box_tw(
+            button_tw(Space::new().width(40).height(60), tw!("w-[40px] h-[60px]")).on_press(Msg::Pressed),
+            tw!("w-[40px] h-[60px] skew-x-12"),
+        ),
+        tw!("w-[120px] h-[120px] pt-[30px] pl-[40px]"),
+    );
+    assert!(
+        click_at(&mut skew_btn, 36.0, 34.0, Size::new(120.0, 120.0)),
+        "click at skewed top-left (36, 34) must hit skew-x-12 button"
+    );
+    assert!(
+        !click_at(&mut skew_btn, 36.0, 86.0, Size::new(120.0, 120.0)),
+        "click at unskewed bottom-left (36, 86) must miss skew-x-12 button"
+    );
+
+    // 4. `zoom-150` interactive button (40x20 at (0, 0) -> zoomed layout 60x30):
+    let mut zoom_btn: WgpuElem<'_, Msg> = box_tw(
+        button_tw(Space::new().width(40).height(20), tw!("w-[40px] h-[20px]")).on_press(Msg::Pressed),
+        tw!("w-[40px] h-[20px] zoom-150"),
+    );
+    {
+        let rec = MockWgpuRenderer::default();
+        let mut zt = Tree::new(&zoom_btn);
+        let zn = zoom_btn.as_widget_mut().layout(
+            &mut zt,
+            &rec,
+            &layout::Limits::new(Size::ZERO, Size::new(100.0, 60.0)),
+        );
+        assert_eq!(zn.bounds().size(), Size::new(60.0, 30.0), "zoom-150 must scale layout to 60x30");
+    }
+    assert!(
+        click_at(&mut zoom_btn, 52.0, 24.0, Size::new(100.0, 60.0)),
+        "click at (52, 24) inside zoom-150 rect must hit zoomed button"
+    );
+    assert!(
+        !click_at(&mut zoom_btn, 66.0, 24.0, Size::new(100.0, 60.0)),
+        "click at (66, 24) outside zoom-150 rect must miss zoomed button"
+    );
+
+    // 5. `backface-hidden rotate-y-180` button must NOT accept clicks!
+    let mut culled_btn: WgpuElem<'_, Msg> = box_tw(
+        box_tw(
+            button_tw(Space::new().width(40).height(40), tw!("w-[40px] h-[40px]")).on_press(Msg::Pressed),
+            tw!("w-[40px] h-[40px] backface-hidden rotate-y-180"),
+        ),
+        tw!("w-[120px] h-[120px] p-[40px]"),
+    );
+    assert!(
+        !click_at(&mut culled_btn, 60.0, 60.0, Size::new(120.0, 120.0)),
+        "backface-hidden rotate-y-180 button must reject clicks"
+    );
+
+    // 5b. `mouse_interaction` honors inverse-transformed hit bounds (`cursor-pointer` on rotated box)
+    {
+        let mut cursor_box: WgpuElem<'_, Msg> = box_tw(
+            box_tw(
+                Space::new().width(40).height(40),
+                tw!("w-[40px] h-[40px] rotate-45 cursor-pointer"),
+            ),
+            tw!("w-[120px] h-[120px] p-[40px]"),
+        );
+        let rec = MockWgpuRenderer::default();
+        let vp = Rectangle::with_size(Size::new(120.0, 120.0));
+        let mut ct = Tree::new(&cursor_box);
+        let cn = cursor_box.as_widget_mut().layout(
+            &mut ct,
+            &rec,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let tip_inter = cursor_box.as_widget().mouse_interaction(
+            &ct,
+            Layout::new(&cn),
+            mouse::Cursor::Available(Point::new(60.0, 36.0)),
+            &vp,
+            &rec,
+        );
+        let corner_inter = cursor_box.as_widget().mouse_interaction(
+            &ct,
+            Layout::new(&cn),
+            mouse::Cursor::Available(Point::new(42.0, 42.0)),
+            &vp,
+            &rec,
+        );
+        assert_eq!(
+            tip_inter,
+            mouse::Interaction::Pointer,
+            "rotated diamond tip (60, 36) must report Pointer cursor"
+        );
+        assert_eq!(
+            corner_inter,
+            mouse::Interaction::None,
+            "unrotated corner (42, 42) outside diamond must report None cursor"
+        );
+    }
+
+    // 6. Real headless `wgpu` pixel readback for `#160 zoom-150`
+    #[cfg(feature = "wgpu")]
+    {
+        use iced_graphics::Viewport;
+        if let Some(mut renderer) = iced::futures::executor::block_on(
+            <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+                Font::DEFAULT,
+                Pixels(16.0),
+                Some("wgpu"),
+            ),
+        ) {
+            let mut zoom_box: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+                Space::new().width(40).height(20),
+                tw!("w-[40px] h-[20px] zoom-150 bg-[#A855F7]"),
+            );
+            let vp = Rectangle::with_size(Size::new(80.0, 40.0));
+            iced::advanced::Renderer::reset(&mut renderer, vp);
+            let mut tree = Tree::new(&zoom_box);
+            let node = zoom_box.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, vp.size()),
+            );
+            assert_eq!(node.bounds().size(), Size::new(60.0, 30.0));
+            zoom_box.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &Theme::Dark,
+                &renderer::Style {
+                    text_color: Color::WHITE,
+                },
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &vp,
+            );
+            let shot = renderer.screenshot(
+                &Viewport::with_physical_size(Size::new(80, 40), 1.0),
+                Color::TRANSPARENT,
+            );
+            let inside = ((24 * 80 + 52) * 4) as usize;
+            let outside = ((24 * 80 + 66) * 4) as usize;
+            assert!(
+                shot[inside] >= 120 && shot[inside + 2] >= 180 && shot[inside + 3] >= 240,
+                "zoom-150 wgpu pixel at (52, 24) must be purple, got {:?}",
+                &shot[inside..inside + 4]
+            );
+            assert!(
+                shot[outside + 3] <= 10,
+                "zoom-150 wgpu pixel at (66, 24) outside 60x30 must be transparent, got {:?}",
+                &shot[outside..outside + 4]
+            );
+        }
+    }
+}

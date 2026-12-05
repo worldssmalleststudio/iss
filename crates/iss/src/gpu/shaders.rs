@@ -101,6 +101,88 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// 4x4 projective transform warp WGSL shader for CSS Transforms Level 2 (`rotate`, `scale`,
+/// `skew`, `transform`, `transform-origin`, `perspective`, `perspective-origin`, `transform-3d`).
+///
+/// Strictly uses 2 bind groups (`@group(0)` 80-byte `TransformWarpUniforms` + linear sampler,
+/// `@group(1)` 64px-bucketed captured subtree texture). Uses exact per-fragment inverse homography
+/// (`u/w, v/w`) with `fwidth`-based analytical 1px edge antialiasing and premultiplied alpha output.
+pub const TRANSFORM_WARP_WGSL: &str = r#"
+struct TransformWarpUniforms {
+    // Row-major 3x3 inverse homography mapping dst_uv [0..1] -> src_norm [0..1] (xyz used, w = 0)
+    inv_row0: vec4<f32>,
+    inv_row1: vec4<f32>,
+    inv_row2: vec4<f32>,
+    // (u_min, v_min, u_max, v_max) active sub-rect inside 64px-bucketed texture
+    uv_rect: vec4<f32>,
+    // (src_phys_w, src_phys_h, opacity, premultiplied_flag)
+    src_size_opacity: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> params: TransformWarpUniforms;
+@group(0) @binding(1) var u_sampler: sampler;
+@group(1) @binding(0) var u_src: texture_2d<f32>;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) dst_uv: vec2<f32>,
+}
+
+fn quad_corner(vertex_index: u32) -> vec2<f32> {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
+    );
+    return corners[vertex_index];
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let corner = quad_corner(vertex_index);
+    let ndc = vec2<f32>(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0);
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.dst_uv = corner;
+    return out;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    let q = vec3<f32>(input.dst_uv.x, input.dst_uv.y, 1.0);
+    let u = dot(params.inv_row0.xyz, q);
+    let v = dot(params.inv_row1.xyz, q);
+    let w = dot(params.inv_row2.xyz, q);
+
+    let valid_w = w > 1e-5;
+    let safe_w = select(1.0, w, valid_w);
+    let src_norm = vec2<f32>(u / safe_w, v / safe_w);
+
+    let src_size = max(params.src_size_opacity.xy, vec2<f32>(1.0, 1.0));
+    let src_px = src_norm * src_size;
+    let fw = max(fwidth(src_px), vec2<f32>(1e-4));
+    let cov_min = clamp(src_px / fw + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
+    let cov_max = clamp((src_size - src_px) / fw + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
+    let edge_aa = cov_min.x * cov_min.y * cov_max.x * cov_max.y * f32(valid_w);
+
+    // Clamp sample coordinates to valid texel centers [0.5, src_size - 0.5] so bucket padding never bleeds in
+    let clamped_px = clamp(src_px, vec2<f32>(0.5), max(src_size - vec2<f32>(0.5), vec2<f32>(0.5)));
+    let safe_norm = clamped_px / src_size;
+    let tex_uv = mix(params.uv_rect.xy, params.uv_rect.zw, safe_norm);
+    let sampled = textureSample(u_src, u_sampler, tex_uv);
+
+    let opacity = clamp(params.src_size_opacity.z, 0.0, 1.0);
+    let factor = opacity * edge_aa;
+    if (params.src_size_opacity.w >= 0.5) {
+        return sampled * factor;
+    }
+    return vec4<f32>(sampled.rgb * (sampled.a * factor), sampled.a * factor);
+}
+"#;
+
 /// Blit shader mode selector packed into `BlitUniforms::mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlitMode {
@@ -210,6 +292,62 @@ impl BlitUniforms {
     }
 }
 
+/// 80-byte WGSL uniform block matching `struct TransformWarpUniforms` in [`TRANSFORM_WARP_WGSL`].
+///
+/// Layout (strictly 16-byte aligned, zero implicit padding):
+/// - `0..16`:  `inv_row0: [f32; 4]` (row 0 of inverse homography `M_inv`, `w = 0`)
+/// - `16..32`: `inv_row1: [f32; 4]` (row 1 of inverse homography `M_inv`, `w = 0`)
+/// - `32..48`: `inv_row2: [f32; 4]` (row 2 of inverse homography `M_inv`, `w = 0`)
+/// - `48..64`: `uv_rect: [f32; 4]` (`[u_min, v_min, u_max, v_max]` inside bucketed texture)
+/// - `64..80`: `src_size_opacity: [f32; 4]` (`[src_phys_w, src_phys_h, opacity, premultiplied]`)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TransformWarpUniforms {
+    pub inv_homography: [f32; 9],
+    pub uv_rect: [f32; 4],
+    pub src_phys_size: [f32; 2],
+    pub opacity: f32,
+    pub premultiplied: bool,
+}
+
+impl TransformWarpUniforms {
+    /// Exact byte size in WGSL `var<uniform>` layout (`5 * 16 = 80 B`).
+    pub const BYTE_SIZE: usize = 80;
+
+    /// Packs this uniform block into little-endian bytes with zero `unsafe`.
+    #[inline]
+    pub fn to_bytes(&self) -> [u8; Self::BYTE_SIZE] {
+        let h = self.inv_homography;
+        let words: [f32; 20] = [
+            h[0],
+            h[1],
+            h[2],
+            0.0,
+            h[3],
+            h[4],
+            h[5],
+            0.0,
+            h[6],
+            h[7],
+            h[8],
+            0.0,
+            self.uv_rect[0],
+            self.uv_rect[1],
+            self.uv_rect[2],
+            self.uv_rect[3],
+            self.src_phys_size[0],
+            self.src_phys_size[1],
+            self.opacity,
+            if self.premultiplied { 1.0 } else { 0.0 },
+        ];
+        let mut out = [0u8; Self::BYTE_SIZE];
+        for (i, w) in words.into_iter().enumerate() {
+            let base = i * 4;
+            out[base..base + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        out
+    }
+}
+
 /// 80-byte WGSL uniform block scaffold for Milestone G3 4x4 projective transforms & zoom.
 ///
 /// Layout (strictly 16-byte aligned):
@@ -265,4 +403,5 @@ fn pack_f32x16(words: [f32; 16]) -> [u8; 64] {
 }
 
 const _: () = assert!(BlitUniforms::BYTE_SIZE.is_multiple_of(16));
+const _: () = assert!(TransformWarpUniforms::BYTE_SIZE.is_multiple_of(16));
 const _: () = assert!(TransformUniforms::BYTE_SIZE.is_multiple_of(16));

@@ -14,6 +14,7 @@
 mod pipeline;
 mod pool;
 mod shaders;
+mod subtree;
 
 use std::any::{Any, TypeId};
 use std::sync::Arc;
@@ -28,7 +29,11 @@ pub use pool::{
     PooledGpuTexture, PooledTextureHandle, DEFAULT_MAX_IDLE_FRAMES, DEFAULT_MAX_VRAM_BYTES,
     MAX_TEXTURE_DIM, TEXTURE_BUCKET_QUANTUM,
 };
-pub use shaders::{BlitMode, BlitUniforms, TransformUniforms, BLIT_SDF_WGSL};
+pub use shaders::{
+    BlitMode, BlitUniforms, TransformUniforms, TransformWarpUniforms, BLIT_SDF_WGSL,
+    TRANSFORM_WARP_WGSL,
+};
+pub use subtree::{CapturedSubtree, GpuSubtreeCapture};
 
 /// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` using 100% safe `Any`.
 ///
@@ -106,6 +111,35 @@ pub fn draw_gpu_blit_rgba<Renderer: 'static>(
             opacity,
             premultiplied,
             nearest,
+        ),
+    )
+}
+
+/// Enqueues a 4x4 projective transform warp primitive onto a live `wgpu` renderer.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_transform_warp<Renderer: 'static>(
+    renderer: &mut Renderer,
+    dst_bounds: Rectangle,
+    rgba: Arc<[u8]>,
+    width: u32,
+    height: u32,
+    is_srgb: bool,
+    premultiplied: bool,
+    inv_homography: [f32; 9],
+    opacity: f32,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        dst_bounds,
+        IssGpuPrimitive::transform_warp(
+            rgba,
+            width,
+            height,
+            is_srgb,
+            premultiplied,
+            inv_homography,
+            opacity,
         ),
     )
 }

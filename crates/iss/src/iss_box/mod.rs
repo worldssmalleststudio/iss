@@ -496,6 +496,44 @@ impl IssBoxConfig {
         };
         crate::transforms::pure_2d_translation(tr, self.transform_arbitrary(), eff_bounds)
     }
+
+    /// Inverse-maps `(cursor, viewport)` through this box's active 2D/3D transform
+    /// (`translate`, `rotate`, `scale`, `skew`, `perspective`, `backface-hidden`) and CSS `zoom`.
+    #[inline]
+    pub(crate) fn inverse_map_cursor_and_viewport(
+        &self,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        bounds: Rectangle,
+    ) -> (mouse::Cursor, Rectangle) {
+        crate::transforms::inverse_map_cursor_and_viewport(
+            cursor,
+            viewport,
+            self.cold_transforms.as_ref(),
+            self.transform_arbitrary(),
+            self.active_zoom(),
+            bounds,
+        )
+    }
+
+    /// Pushes this box's child perspective context (if any) for nested 3D hit-testing.
+    #[inline]
+    pub(crate) fn push_child_perspective(
+        &self,
+        bounds: Rectangle,
+    ) -> Option<crate::transforms::PerspectiveGuard> {
+        let eff_bounds = match self.active_zoom() {
+            Some(z) => Rectangle {
+                x: bounds.x,
+                y: bounds.y,
+                width: (bounds.width * z).round(),
+                height: (bounds.height * z).round(),
+            },
+            None => bounds,
+        };
+        crate::transforms::child_perspective_update(self.cold_transforms.as_ref(), eff_bounds)
+            .map(crate::transforms::PerspectiveGuard::push)
+    }
 }
 
 /// Dynamic resolution parameters stored out-of-line for selector/theme/pseudo [`IssBox`] nodes.
@@ -514,19 +552,23 @@ pub(crate) struct DynamicBoxState {
 
 impl DynamicBoxState {
     #[inline]
-    pub(super) fn base_pure_2d_translation(&self, bounds: Rectangle) -> Option<Vector> {
+    pub(super) fn base_inverse_map_cursor_and_viewport(
+        &self,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        bounds: Rectangle,
+    ) -> (mouse::Cursor, Rectangle) {
         let sref = self.base_style.as_style_ref();
-        let tr = sref.cold_transforms()?;
-        let eff_bounds = match tr.zoom().filter(|&z| (z - 1.0).abs() > 1e-4) {
-            Some(z) => Rectangle {
-                x: bounds.x,
-                y: bounds.y,
-                width: (bounds.width * z).round(),
-                height: (bounds.height * z).round(),
-            },
-            None => bounds,
-        };
-        crate::transforms::pure_2d_translation(tr, sref.transform_arbitrary(), eff_bounds)
+        let tr = sref.cold_transforms();
+        let zoom = tr.and_then(ColdTransforms::zoom);
+        crate::transforms::inverse_map_cursor_and_viewport(
+            cursor,
+            viewport,
+            tr,
+            sref.transform_arbitrary(),
+            zoom,
+            bounds,
+        )
     }
 
     #[inline]

@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use iced::Rectangle;
 
-use iss_core::{BgCoord, ColdTransforms};
+use iss_core::{BackfaceVisibility, BgCoord, ColdTransforms, TransformStyle};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Mat4(pub [f32; 16]);
@@ -164,7 +164,6 @@ impl Mat4 {
 pub(crate) struct Mat3(pub [f32; 9]);
 
 impl Mat3 {
-    #[cfg(feature = "tiny-skia")]
     #[inline]
     pub fn mul(self, rhs: Self) -> Self {
         let a = self.0;
@@ -193,7 +192,6 @@ impl Mat3 {
         Some(((m[0] * x + m[1] * y + m[2]) * inv_w, (m[3] * x + m[4] * y + m[5]) * inv_w, w))
     }
 
-    #[cfg(feature = "tiny-skia")]
     #[inline]
     pub fn inverse(self) -> Option<Self> {
         let m = self.0;
@@ -670,4 +668,205 @@ pub(crate) fn pure_2d_translation(
     } else {
         Some(iced::Vector::new(dx, dy))
     }
+}
+
+/// Computes the child perspective context to push on `PERSPECTIVE_STACK` for a box with
+/// optional `tr` at `eff_bounds`:
+/// - `Some(Some(ctx))` when the box establishes its own `perspective-*` or preserves parent
+///   perspective via `transform-3d` across an active transform.
+/// - `Some(None)` when the box has an active transform without `transform-3d` (CSS `transform-flat`
+///   flattens ancestor perspective for descendants).
+/// - `None` when the stack does not need to change.
+#[inline]
+pub(crate) fn child_perspective_update(
+    tr: Option<&ColdTransforms>,
+    eff_bounds: Rectangle,
+) -> Option<Option<PerspectiveCtx>> {
+    let tr = tr?;
+    if let Some(own) = perspective_ctx_for_container(tr, eff_bounds) {
+        return Some(Some(own));
+    }
+    if tr.has_active_transform() {
+        if tr.transform_style() == Some(TransformStyle::Preserve3d) {
+            return Some(current_perspective());
+        }
+        return Some(None);
+    }
+    None
+}
+
+/// Inverse-maps `(cursor, viewport)` through this box's active 2D/3D transform (including
+/// ancestor perspective and `backface-hidden` culling) and CSS `zoom` into child unzoomed
+/// layout space.
+///
+/// Fast paths:
+/// - No active transform and no active zoom: returns `(cursor, *viewport)` in O(1).
+/// - Pure 2D translation without zoom: shifts cursor and viewport by `-(dx, dy)`.
+/// - General 2D/3D transform (`rotate`, `scale`, `skew`, `perspective`) and/or `zoom`:
+///   rejects screen clicks outside `*viewport`, inverse-projects through `H_inv` and `1 / zoom`,
+///   and computes the corresponding inverse-mapped viewport AABB for child hit-testing.
+pub(crate) fn inverse_map_cursor_and_viewport(
+    cursor: iced::mouse::Cursor,
+    viewport: &Rectangle,
+    tr: Option<&ColdTransforms>,
+    arbitrary_raw: Option<&str>,
+    zoom: Option<f32>,
+    unzoomed_bounds: Rectangle,
+) -> (iced::mouse::Cursor, Rectangle) {
+    let active_zoom = zoom.filter(|&z| (z - 1.0).abs() > 1e-4);
+    let has_tx = tr.is_some_and(ColdTransforms::has_active_transform);
+    if !has_tx && active_zoom.is_none() {
+        return (cursor, *viewport);
+    }
+
+    if let Some(z) = active_zoom {
+        if z <= 1e-4 {
+            return (
+                iced::mouse::Cursor::Unavailable,
+                Rectangle::with_size(iced::Size::ZERO),
+            );
+        }
+    }
+
+    let eff_bounds = match active_zoom {
+        Some(z) => Rectangle {
+            x: unzoomed_bounds.x,
+            y: unzoomed_bounds.y,
+            width: (unzoomed_bounds.width * z).round(),
+            height: (unzoomed_bounds.height * z).round(),
+        },
+        None => unzoomed_bounds,
+    };
+
+    let h_inv_opt = if has_tx {
+        let tr_ref = tr.expect("checked");
+        let parent_persp = current_perspective();
+        let (m, local_det3) = compose_screen_matrix(tr_ref, arbitrary_raw, eff_bounds, parent_persp);
+        let h = m.planar_homography();
+
+        if tr_ref.backface_visibility() == Some(BackfaceVisibility::Hidden)
+            && h.is_backface_at(
+                eff_bounds.x + eff_bounds.width * 0.5,
+                eff_bounds.y + eff_bounds.height * 0.5,
+                local_det3,
+            )
+        {
+            return (
+                iced::mouse::Cursor::Unavailable,
+                Rectangle::with_size(iced::Size::ZERO),
+            );
+        }
+
+        if active_zoom.is_none() {
+            if let Some((dx, dy)) = h.pure_translation() {
+                if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
+                    return (cursor, *viewport);
+                }
+                let shift = iced::Vector::new(dx, dy);
+                let shifted_cursor = match cursor {
+                    iced::mouse::Cursor::Available(p) => iced::mouse::Cursor::Available(p - shift),
+                    iced::mouse::Cursor::Levitating(p) => {
+                        iced::mouse::Cursor::Levitating(p - shift)
+                    }
+                    iced::mouse::Cursor::Unavailable => iced::mouse::Cursor::Unavailable,
+                };
+                let shifted_vp = Rectangle {
+                    x: viewport.x - dx,
+                    y: viewport.y - dy,
+                    width: viewport.width,
+                    height: viewport.height,
+                };
+                return (shifted_cursor, shifted_vp);
+            }
+        }
+
+        let Some(h_inv) = h.inverse() else {
+            return (
+                iced::mouse::Cursor::Unavailable,
+                Rectangle::with_size(iced::Size::ZERO),
+            );
+        };
+        Some(h_inv)
+    } else {
+        None
+    };
+
+    let map_point = |mut px: f32, mut py: f32| -> Option<iced::Point> {
+        if let Some(h_inv) = h_inv_opt {
+            let (ux, uy, uw) = h_inv.project(px, py)?;
+            if uw <= 1e-4 {
+                return None;
+            }
+            px = ux;
+            py = uy;
+        }
+        if let Some(z) = active_zoom {
+            let inv_z = 1.0 / z;
+            px = unzoomed_bounds.x + (px - unzoomed_bounds.x) * inv_z;
+            py = unzoomed_bounds.y + (py - unzoomed_bounds.y) * inv_z;
+        }
+        Some(iced::Point::new(px, py))
+    };
+
+    let mapped_cursor = match cursor {
+        iced::mouse::Cursor::Available(p) => {
+            if viewport.contains(p) {
+                map_point(p.x, p.y).map_or(
+                    iced::mouse::Cursor::Unavailable,
+                    iced::mouse::Cursor::Available,
+                )
+            } else {
+                iced::mouse::Cursor::Unavailable
+            }
+        }
+        iced::mouse::Cursor::Levitating(p) => {
+            if viewport.contains(p) {
+                map_point(p.x, p.y).map_or(
+                    iced::mouse::Cursor::Unavailable,
+                    iced::mouse::Cursor::Levitating,
+                )
+            } else {
+                iced::mouse::Cursor::Unavailable
+            }
+        }
+        iced::mouse::Cursor::Unavailable => iced::mouse::Cursor::Unavailable,
+    };
+
+    let corners = [
+        (viewport.x, viewport.y),
+        (viewport.x + viewport.width, viewport.y),
+        (viewport.x + viewport.width, viewport.y + viewport.height),
+        (viewport.x, viewport.y + viewport.height),
+    ];
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut all_valid = true;
+    for (cx, cy) in corners {
+        if let Some(p) = map_point(cx, cy) {
+            min_x = min_x.min(p.x);
+            min_y = min_y.min(p.y);
+            max_x = max_x.max(p.x);
+            max_y = max_y.max(p.y);
+        } else {
+            all_valid = false;
+            break;
+        }
+    }
+
+    let mapped_vp = if all_valid && min_x.is_finite() && max_x.is_finite() {
+        Rectangle {
+            x: min_x,
+            y: min_y,
+            width: (max_x - min_x).max(0.0),
+            height: (max_y - min_y).max(0.0),
+        }
+    } else {
+        // Perspective horizon crossed a viewport corner; `mapped_cursor` is already gated by
+        // `viewport.contains(p)`, so use `unzoomed_bounds` for child intersection.
+        unzoomed_bounds
+    };
+
+    (mapped_cursor, mapped_vp)
 }
