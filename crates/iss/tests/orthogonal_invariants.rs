@@ -3624,3 +3624,261 @@ fn g5_invariant_01_gap8_overlay_backdrop_blur_tiny_skia() {
         "base scene above overlay scrim right (63, 4) must remain sharp blue, got {sharp_r:?}"
     );
 }
+
+/// G7 Invariant 01 (`tiny-skia` dual-backend parity): verifies `mask-type-luminance` vs
+/// `mask-type-alpha`, `bg-[url(data:image/png;base64,...)] bg-cover`/`bg-contain`, `sticky`
+/// scroll clamping, `resize` drag + clamping, `columns_tw` `break-inside-avoid`, `accent-*` on
+/// `Slider`/`ProgressBar`/`Toggler`/`Radio`, and `field-sizing-content` on `iced_tiny_skia`.
+#[test]
+fn g7_invariant_01_tiny_skia_dual_backend_parity() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::widget::operation;
+    use iced::advanced::Shell;
+    use iced::widget::{progress_bar, radio, slider, toggler, Id};
+    use iss::{columns_tw, input_tw, scroll_box_tw_with, TwExt};
+
+    let render_skia = |mut elem: TestElem<'_>, w: u32, h: u32| -> Vec<u8> {
+        let mut renderer = new_renderer();
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        elem.as_widget_mut().update(
+            &mut tree,
+            &Event::Window(iced::window::Event::RedrawRequested(std::time::Instant::now())),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        rasterize_renderer(&mut renderer, w, h)
+    };
+
+    // 1. `mask-type-alpha` vs `mask-type-luminance` on `tiny-skia`
+    let a_buf = render_skia(
+        box_tw(
+            Space::new().width(60).height(60),
+            tw!("w-[60px] h-[60px] bg-[#EF4444] mask-b-from-[#404040] mask-b-from-0% mask-b-to-[#FFFFFF] mask-b-to-100% mask-type-alpha"),
+        ),
+        60,
+        60,
+    );
+    let l_buf = render_skia(
+        box_tw(
+            Space::new().width(60).height(60),
+            tw!("w-[60px] h-[60px] bg-[#EF4444] mask-b-from-[#404040] mask-b-from-0% mask-b-to-[#FFFFFF] mask-b-to-100% mask-type-luminance"),
+        ),
+        60,
+        60,
+    );
+    // `rasterize_renderer` returns tiny-skia BGRA8 over opaque black; use `pixel_rgb` for (r, g, b).
+    let a_top = pixel_rgb(&a_buf, 60, 30, 2);
+    let l_top = pixel_rgb(&l_buf, 60, 30, 2);
+    let l_bot = pixel_rgb(&l_buf, 60, 30, 57);
+    assert!(
+        a_top.0 >= 220,
+        "mask-type-alpha top must stay bright red, got {a_top:?}"
+    );
+    assert!(
+        l_top.0 <= 90,
+        "mask-type-luminance top (#404040 Y~0.25) must dim red to ~60 over black, got {l_top:?}"
+    );
+    assert!(
+        l_bot.0 >= 220,
+        "mask-type-luminance bottom (#FFFFFF Y=1.0) must stay bright red, got {l_bot:?}"
+    );
+
+    // 2. `bg-[url(data:image/png;base64,...)] bg-cover` on `tiny-skia`
+    let bg_buf = render_skia(
+        box_tw(
+            Space::new().width(80).height(40),
+            tw!("w-[80px] h-[40px] bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=')] bg-cover bg-no-repeat"),
+        ),
+        80,
+        40,
+    );
+    let bg_l = pixel_rgb(&bg_buf, 80, 10, 20);
+    let bg_r = pixel_rgb(&bg_buf, 80, 70, 20);
+    assert!(bg_l.0 >= 200 && bg_l.2 <= 60, "tiny-skia bg-cover left red: {bg_l:?}");
+    assert!(bg_r.2 >= 200 && bg_r.0 <= 60, "tiny-skia bg-cover right blue: {bg_r:?}");
+
+    // 3. `sticky top-[8px]` on `tiny-skia`
+    let sticky_id = Id::new("g7-skia-sticky");
+    let mut sticky_scroll: TestElem<'_> = scroll_box_tw_with(
+        col_tw(
+            vec![
+                box_tw(
+                    Space::new().width(100).height(20),
+                    tw!("w-[100px] h-[20px] bg-[#22C55E] sticky top-[8px]"),
+                ),
+                box_tw(
+                    Space::new().width(100).height(220),
+                    tw!("w-[100px] h-[220px] bg-[#18181B]"),
+                ),
+            ],
+            tw!("w-[100px]"),
+        ),
+        tw!("w-[100px] h-[80px] overflow-y-auto"),
+        Some(sticky_id.clone()),
+        None::<fn(iced::widget::scrollable::Viewport) -> ()>,
+    );
+    let mut renderer = new_renderer();
+    let vp_st = Rectangle::with_size(Size::new(100.0, 80.0));
+    let mut sticky_tree = Tree::new(&sticky_scroll);
+    let sticky_node = sticky_scroll.as_widget_mut().layout(
+        &mut sticky_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp_st.size()),
+    );
+    let mut scroll_op = operation::scrollable::scroll_to::<()>(
+        sticky_id,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(100.0),
+        },
+    );
+    sticky_scroll.as_widget_mut().operate(
+        &mut sticky_tree,
+        Layout::new(&sticky_node),
+        &renderer,
+        &mut scroll_op,
+    );
+    sticky_scroll.as_widget().draw(
+        &sticky_tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&sticky_node),
+        mouse::Cursor::Unavailable,
+        &vp_st,
+    );
+    let st_buf = rasterize_renderer(&mut renderer, 100, 80);
+    let st_hdr = pixel_rgb(&st_buf, 100, 50, 14);
+    assert!(
+        st_hdr.1 >= 170 && st_hdr.0 <= 90,
+        "tiny-skia sticky header must stay green at (50, 14) after 100px scroll, got {st_hdr:?}"
+    );
+
+    // 4. `resize` drag updates laid-out size on `tiny-skia`
+    let mut rbox: TestElem<'_> = box_tw(
+        Space::new().width(10).height(10),
+        tw!("w-[100px] h-[80px] resize max-w-[160px]"),
+    );
+    let rvp = Rectangle::with_size(Size::new(240.0, 240.0));
+    let mut rtree = Tree::new(&rbox);
+    let rnode0 = rbox.as_widget_mut().layout(
+        &mut rtree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, rvp.size()),
+    );
+    for (ev, pos) in [
+        (Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), Point::new(96.0, 76.0)),
+        (Event::Mouse(mouse::Event::CursorMoved { position: Point::new(146.0, 116.0) }), Point::new(146.0, 116.0)),
+        (Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), Point::new(146.0, 116.0)),
+    ] {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        rbox.as_widget_mut().update(
+            &mut rtree,
+            &ev,
+            Layout::new(&rnode0),
+            mouse::Cursor::Available(pos),
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &rvp,
+        );
+    }
+    let rnode1 = rbox.as_widget_mut().layout(
+        &mut rtree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, rvp.size()),
+    );
+    assert!((rnode1.size().width - 150.0).abs() < 1.0 && (rnode1.size().height - 120.0).abs() < 1.0);
+
+    // 5. `columns_tw` `break-inside-avoid` + `accent-*` controls + `field-sizing-content`
+    let mut cols: TestElem<'_> = columns_tw(
+        vec![
+            box_tw(Space::new().width(80).height(60), tw!("w-full h-[60px]")),
+            box_tw(Space::new().width(80).height(60), tw!("w-full h-[60px] break-inside-avoid")),
+        ],
+        tw!("w-[220px] h-[100px] columns-2 gap-[20px]"),
+    );
+    let mut ctree = Tree::new(&cols);
+    let cnode = cols.as_widget_mut().layout(
+        &mut ctree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(220.0, 200.0)),
+    );
+    let mut c_children = cnode.children();
+    while c_children.len() == 1 {
+        c_children = c_children[0].children();
+    }
+    assert!((c_children[1].bounds().x - 120.0).abs() < 1.0);
+
+    let has_red = |buf: &[u8]| {
+        // BGRA8 layout from tiny-skia: p[2] is red, p[1] is green, p[0] is blue.
+        buf.chunks_exact(4)
+            .any(|p| p[2] >= 200 && p[1] <= 100 && p[0] <= 100 && p[3] >= 200)
+    };
+    assert!(has_red(&render_skia(
+        progress_bar(0.0..=100.0, 70.0).tw(tw!("w-[100px] h-[16px] bg-[#27272A] accent-[#EF4444]")),
+        100,
+        16,
+    )));
+    assert!(has_red(&render_skia(
+        slider(0.0..=100.0, 70.0, |_| ()).tw(tw!("w-[100px] h-[20px] bg-[#27272A] accent-[#EF4444]")),
+        100,
+        24,
+    )));
+    assert!(has_red(&render_skia(
+        toggler(true).on_toggle(|_| ()).tw(tw!("h-[24px] bg-[#27272A] accent-[#EF4444]")),
+        60,
+        28,
+    )));
+    assert!(has_red(&render_skia(
+        radio("A", 1u8, Some(1u8), |_| ()).tw(tw!("w-[20px] accent-[#EF4444]")),
+        60,
+        28,
+    )));
+
+    let mut short_in: Element<'_, String, Theme, SkiaRenderer> =
+        input_tw("P", "Hi", tw!("field-sizing-content px-2")).into();
+    let mut long_in: Element<'_, String, Theme, SkiaRenderer> =
+        input_tw("P", "Hello Tailwind CSS v4 World", tw!("field-sizing-content px-2")).into();
+    let mut ts = Tree::new(&short_in);
+    let mut tl = Tree::new(&long_in);
+    let ws = short_in
+        .as_widget_mut()
+        .layout(&mut ts, &renderer, &layout::Limits::new(Size::ZERO, Size::new(500.0, 60.0)))
+        .size()
+        .width;
+    let wl = long_in
+        .as_widget_mut()
+        .layout(&mut tl, &renderer, &layout::Limits::new(Size::ZERO, Size::new(500.0, 60.0)))
+        .size()
+        .width;
+    assert!(wl > ws + 80.0);
+}

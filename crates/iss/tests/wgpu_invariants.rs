@@ -2228,6 +2228,8 @@ fn wgpu_invariant_14_g3_gpu_transforms_rotate_scale_skew_and_3d_perspective() {
                            w: u32,
                            h: u32|
      -> Vec<u8> {
+        use iced::advanced::clipboard::Null as NullClipboard;
+        use iced::advanced::Shell;
         let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
         iced::advanced::Renderer::reset(&mut renderer, vp);
         let mut tree = Tree::new(&elem);
@@ -2235,6 +2237,19 @@ fn wgpu_invariant_14_g3_gpu_transforms_rotate_scale_skew_and_3d_perspective() {
             &mut tree,
             &renderer,
             &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        elem.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(std::time::Instant::now())),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
         );
         elem.as_widget().draw(
             &tree,
@@ -2744,6 +2759,8 @@ fn wgpu_invariant_16_g4_gpu_group_opacity_and_masks() {
                            w: u32,
                            h: u32|
      -> Vec<u8> {
+        use iced::advanced::clipboard::Null as NullClipboard;
+        use iced::advanced::Shell;
         let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
         iced::advanced::Renderer::reset(&mut renderer, vp);
         let mut tree = Tree::new(&elem);
@@ -2751,6 +2768,19 @@ fn wgpu_invariant_16_g4_gpu_group_opacity_and_masks() {
             &mut tree,
             &renderer,
             &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        elem.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(std::time::Instant::now())),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
         );
         elem.as_widget().draw(
             &tree,
@@ -3000,6 +3030,8 @@ fn wgpu_invariant_17_g4_gpu_mix_blend_and_text_shadow() {
                            w: u32,
                            h: u32|
      -> Vec<u8> {
+        use iced::advanced::clipboard::Null as NullClipboard;
+        use iced::advanced::Shell;
         let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
         iced::advanced::Renderer::reset(&mut renderer, vp);
         let mut tree = Tree::new(&elem);
@@ -3007,6 +3039,19 @@ fn wgpu_invariant_17_g4_gpu_mix_blend_and_text_shadow() {
             &mut tree,
             &renderer,
             &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        elem.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(std::time::Instant::now())),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
         );
         elem.as_widget().draw(
             &tree,
@@ -3206,6 +3251,8 @@ fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
                            w: u32,
                            h: u32|
      -> Vec<u8> {
+        use iced::advanced::clipboard::Null as NullClipboard;
+        use iced::advanced::Shell;
         let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
         iced::advanced::Renderer::reset(&mut renderer, vp);
         let mut tree = Tree::new(&elem);
@@ -3213,6 +3260,19 @@ fn wgpu_invariant_18_g5_gpu_filters_and_drop_shadow() {
             &mut tree,
             &renderer,
             &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        elem.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(std::time::Instant::now())),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
         );
         elem.as_widget().draw(
             &tree,
@@ -3792,6 +3852,8 @@ fn wgpu_invariant_20_g6_gpu_vector_svg_fill_and_stroke() {
                            w: u32,
                            h: u32|
      -> Vec<u8> {
+        use iced::advanced::clipboard::Null as NullClipboard;
+        use iced::advanced::Shell;
         let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
         iced::advanced::Renderer::reset(&mut renderer, vp);
         let mut tree = Tree::new(&elem);
@@ -3799,6 +3861,19 @@ fn wgpu_invariant_20_g6_gpu_vector_svg_fill_and_stroke() {
             &mut tree,
             &renderer,
             &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        elem.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(std::time::Instant::now())),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
         );
         elem.as_widget().draw(
             &tree,
@@ -4236,5 +4311,689 @@ fn wgpu_invariant_21_g6_auto_clock_keyframe_animations_and_idle_cpu() {
     assert!(
         dpx0[3] >= 105 && dpx0[3] <= 150 && dpx0 == dpx1,
         "deterministic IssContext::with_animation_time(1.0) must stay pinned at ~50% alpha: {dpx0:?} vs {dpx1:?}"
+    );
+}
+
+/// WGPU Invariant 22 (G7): Runtime scroll-snap (`snap-y snap-mandatory snap-start`, `scroll-m-4`,
+/// `snap-always`, `scroll-smooth` settling to `RedrawRequest::Wait` at 0% idle CPU), interactive
+/// `resize` / `resize-x` / `resize-y` / `resize-none` drag clamping, `user-select` (`select-all`
+/// & `select-none`), `break-inside-avoid` in `columns_tw`, and `sticky top-[8px]` live scroll
+/// clamping verified on pure `wgpu`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_22_g7_scroll_snap_resize_select_columns_sticky() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::widget::operation;
+    use iced::advanced::Shell;
+    use iced::widget::{Id, TextInput};
+    use iced::window::{Event as WindowEvent, RedrawRequest};
+    use iced::{Event, Point, Vector};
+    use iced_graphics::Viewport;
+    use iss::{
+        col_tw, columns_tw, compute_snap_target, scroll_box_tw_with, IntoIss, ScrollSnapAlign,
+        ScrollSnapStrictness, SnapItem, StyleRef, TwExt,
+    };
+    use std::time::{Duration, Instant};
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    // 1. Scroll-snap target math (`scroll-m-*`, `snap-always`, `mandatory` vs `proximity`)
+    let items = [
+        SnapItem {
+            start: 0.0,
+            size: 100.0,
+            align: ScrollSnapAlign::Start,
+            stop_always: false,
+            margin_start: 0.0,
+            margin_end: 0.0,
+        },
+        SnapItem {
+            start: 100.0,
+            size: 100.0,
+            align: ScrollSnapAlign::Start,
+            stop_always: true,
+            margin_start: 16.0,
+            margin_end: 0.0,
+        },
+        SnapItem {
+            start: 200.0,
+            size: 100.0,
+            align: ScrollSnapAlign::Start,
+            stop_always: false,
+            margin_start: 0.0,
+            margin_end: 0.0,
+        },
+    ];
+    let snap_t = compute_snap_target(
+        175.0,
+        0.0,
+        &items,
+        100.0,
+        200.0,
+        0.0,
+        0.0,
+        ScrollSnapStrictness::Mandatory,
+    );
+    assert!(
+        (snap_t - 84.0).abs() < 0.5,
+        "snap-always + scroll-m-4 must stop at 100 - 16 = 84px instead of skipping to 200px, got {snap_t}"
+    );
+    let prox_far = compute_snap_target(
+        150.0,
+        150.0,
+        &[items[0], items[2]],
+        100.0,
+        200.0,
+        0.0,
+        0.0,
+        ScrollSnapStrictness::Proximity,
+    );
+    assert!(
+        (prox_far - 150.0).abs() < 0.5,
+        "snap-proximity outside 30% threshold must not snap, got {prox_far}"
+    );
+
+    // 1b. Live `scroll_box_tw_with` + `snap-y snap-mandatory scroll-smooth` runtime + 0% idle CPU!
+    let snap_id = Id::new("g7-wgpu-snap-scroll");
+    let mut snap_box: Element<'_, (), Theme, iced_wgpu::Renderer> = scroll_box_tw_with(
+        col_tw(
+            vec![
+                box_tw(Space::new().width(100).height(100), tw!("w-[100px] h-[100px] snap-start")),
+                box_tw(
+                    Space::new().width(100).height(100),
+                    tw!("w-[100px] h-[100px] snap-start snap-always scroll-mt-4"),
+                ),
+                box_tw(Space::new().width(100).height(100), tw!("w-[100px] h-[100px] snap-start")),
+            ],
+            tw!("w-[100px]"),
+        ),
+        tw!("w-[120px] h-[100px] overflow-y-auto snap-y snap-mandatory scroll-smooth"),
+        Some(snap_id.clone()),
+        None::<fn(iced::widget::scrollable::Viewport) -> ()>,
+    );
+    let vp_snap = Rectangle::with_size(Size::new(120.0, 100.0));
+    let mut snap_tree = Tree::new(&snap_box);
+    let snap_node = snap_box.as_widget_mut().layout(
+        &mut snap_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp_snap.size()),
+    );
+    let t0 = Instant::now();
+    let dispatch_snap = |w: &mut Element<'_, (), Theme, iced_wgpu::Renderer>,
+                         tr: &mut Tree,
+                         ev: Event,
+                         cur: mouse::Cursor|
+     -> RedrawRequest {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        w.as_widget_mut().update(
+            tr,
+            &ev,
+            Layout::new(&snap_node),
+            cur,
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp_snap,
+        );
+        shell.redraw_request()
+    };
+    // Wheel scroll down fast (~160px): should schedule settle debounce!
+    let r_wheel = dispatch_snap(
+        &mut snap_box,
+        &mut snap_tree,
+        Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -160.0 },
+        }),
+        mouse::Cursor::Available(Point::new(50.0, 50.0)),
+    );
+    assert_eq!(r_wheel, RedrawRequest::NextFrame, "wheel scroll on snap container must schedule settle");
+    // Anchor debounce at t0, trigger settle at t0 + 130ms, ease mid-frame at +220ms, finish at +400ms.
+    assert_eq!(
+        dispatch_snap(&mut snap_box, &mut snap_tree, Event::Window(WindowEvent::RedrawRequested(t0)), mouse::Cursor::Unavailable),
+        RedrawRequest::NextFrame
+    );
+    assert_eq!(
+        dispatch_snap(
+            &mut snap_box,
+            &mut snap_tree,
+            Event::Window(WindowEvent::RedrawRequested(t0 + Duration::from_millis(130))),
+            mouse::Cursor::Unavailable
+        ),
+        RedrawRequest::NextFrame
+    );
+    assert_eq!(
+        dispatch_snap(
+            &mut snap_box,
+            &mut snap_tree,
+            Event::Window(WindowEvent::RedrawRequested(t0 + Duration::from_millis(220))),
+            mouse::Cursor::Unavailable
+        ),
+        RedrawRequest::NextFrame
+    );
+    assert_eq!(
+        dispatch_snap(
+            &mut snap_box,
+            &mut snap_tree,
+            Event::Window(WindowEvent::RedrawRequested(t0 + Duration::from_millis(400))),
+            mouse::Cursor::Unavailable
+        ),
+        RedrawRequest::Wait,
+        "smooth scroll-snap must drop to RedrawRequest::Wait (0% idle CPU) once settled"
+    );
+    assert_eq!(
+        dispatch_snap(
+            &mut snap_box,
+            &mut snap_tree,
+            Event::Window(WindowEvent::RedrawRequested(t0 + Duration::from_millis(500))),
+            mouse::Cursor::Unavailable
+        ),
+        RedrawRequest::Wait
+    );
+
+    // 2. Interactive `resize`, `resize-x`, `resize-y`, `resize-none` with min/max clamping
+    let test_resize = |classes: StyleRef<'static>,
+                       start: Point,
+                       drag_to: Point|
+     -> (Size, mouse::Interaction) {
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            Space::new().width(10).height(10),
+            classes,
+        );
+        let vp = Rectangle::with_size(Size::new(300.0, 300.0));
+        let mut tree = Tree::new(&elem);
+        let node0 = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let inter = elem.as_widget().mouse_interaction(
+            &tree,
+            Layout::new(&node0),
+            mouse::Cursor::Available(start),
+            &vp,
+            &renderer,
+        );
+        for (ev, pos) in [
+            (Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), start),
+            (Event::Mouse(mouse::Event::CursorMoved { position: drag_to }), drag_to),
+            (Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), drag_to),
+        ] {
+            let mut msgs = Vec::new();
+            let mut shell = Shell::new(&mut msgs);
+            let mut cb = NullClipboard;
+            elem.as_widget_mut().update(
+                &mut tree,
+                &ev,
+                Layout::new(&node0),
+                mouse::Cursor::Available(pos),
+                &renderer,
+                &mut cb,
+                &mut shell,
+                &vp,
+            );
+        }
+        let node1 = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        (node1.size(), inter)
+    };
+
+    let (sz_both, inter_both) = test_resize(
+        tw!("w-[100px] h-[80px] resize min-w-[60px] max-w-[160px] min-h-[50px] max-h-[140px]").into_iss(),
+        Point::new(96.0, 76.0),
+        Point::new(136.0, 106.0),
+    );
+    assert_eq!(inter_both, mouse::Interaction::ResizingDiagonallyDown);
+    assert!((sz_both.width - 140.0).abs() < 1.0 && (sz_both.height - 110.0).abs() < 1.0, "resize both got {sz_both:?}");
+
+    let (sz_clamped, _) = test_resize(
+        tw!("w-[100px] h-[80px] resize min-w-[60px] max-w-[160px] min-h-[50px] max-h-[140px]").into_iss(),
+        Point::new(96.0, 76.0),
+        Point::new(290.0, 290.0),
+    );
+    assert!((sz_clamped.width - 160.0).abs() < 1.0 && (sz_clamped.height - 140.0).abs() < 1.0, "resize max clamp got {sz_clamped:?}");
+
+    let (sz_x, inter_x) = test_resize(
+        tw!("w-[100px] h-[80px] resize-x").into_iss(),
+        Point::new(96.0, 40.0),
+        Point::new(146.0, 120.0),
+    );
+    assert_eq!(inter_x, mouse::Interaction::ResizingHorizontally);
+    assert!((sz_x.width - 150.0).abs() < 1.0 && (sz_x.height - 80.0).abs() < 1.0, "resize-x got {sz_x:?}");
+
+    let (sz_y, inter_y) = test_resize(
+        tw!("w-[100px] h-[80px] resize-y").into_iss(),
+        Point::new(50.0, 76.0),
+        Point::new(146.0, 126.0),
+    );
+    assert_eq!(inter_y, mouse::Interaction::ResizingVertically);
+    assert!((sz_y.width - 100.0).abs() < 1.0 && (sz_y.height - 130.0).abs() < 1.0, "resize-y got {sz_y:?}");
+
+    let (sz_none, inter_none) = test_resize(
+        tw!("w-[100px] h-[80px] resize-none").into_iss(),
+        Point::new(96.0, 76.0),
+        Point::new(150.0, 150.0),
+    );
+    assert_eq!(inter_none, mouse::Interaction::None);
+    assert!((sz_none.width - 100.0).abs() < 1.0 && (sz_none.height - 80.0).abs() < 1.0, "resize-none must ignore drag, got {sz_none:?}");
+
+    // 3. `user-select`: `select-all` selects entire input text on click; `select-none` suppresses I-beam & selection
+    let mut sel_all: Element<'_, String, Theme, iced_wgpu::Renderer> =
+        TextInput::new("Name", "Hello World").tw(tw!("w-[160px] h-[36px] select-all"));
+    let vp_ti = Rectangle::with_size(Size::new(200.0, 50.0));
+    let mut sel_all_tree = Tree::new(&sel_all);
+    let sel_all_node = sel_all.as_widget_mut().layout(
+        &mut sel_all_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp_ti.size()),
+    );
+    {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        sel_all.as_widget_mut().update(
+            &mut sel_all_tree,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Layout::new(&sel_all_node),
+            mouse::Cursor::Available(Point::new(40.0, 18.0)),
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp_ti,
+        );
+    }
+    let ti_all_st = sel_all_tree.children[0]
+        .state
+        .downcast_ref::<iced::widget::text_input::State<<iced_wgpu::Renderer as iced::advanced::text::Renderer>::Paragraph>>();
+    assert!(ti_all_st.is_focused(), "select-all click must focus TextInput");
+    let cur_dbg = format!("{:?}", ti_all_st.cursor());
+    assert!(
+        cur_dbg.contains("Selection"),
+        "select-all click must select entire TextInput content, got {cur_dbg}"
+    );
+
+    let mut sel_none: Element<'_, String, Theme, iced_wgpu::Renderer> =
+        TextInput::new("Name", "Hello World").tw(tw!("w-[160px] h-[36px] select-none"));
+    let mut sel_none_tree = Tree::new(&sel_none);
+    let sel_none_node = sel_none.as_widget_mut().layout(
+        &mut sel_none_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp_ti.size()),
+    );
+    let inter_sn = sel_none.as_widget().mouse_interaction(
+        &sel_none_tree,
+        Layout::new(&sel_none_node),
+        mouse::Cursor::Available(Point::new(40.0, 18.0)),
+        &vp_ti,
+        &renderer,
+    );
+    assert_ne!(
+        inter_sn,
+        mouse::Interaction::Text,
+        "select-none must suppress I-beam text cursor"
+    );
+    for (ev, pos) in [
+        (Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), Point::new(20.0, 18.0)),
+        (Event::Mouse(mouse::Event::CursorMoved { position: Point::new(120.0, 18.0) }), Point::new(120.0, 18.0)),
+    ] {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        sel_none.as_widget_mut().update(
+            &mut sel_none_tree,
+            &ev,
+            Layout::new(&sel_none_node),
+            mouse::Cursor::Available(pos),
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp_ti,
+        );
+    }
+    let ti_none_st = sel_none_tree.children[0]
+        .state
+        .downcast_ref::<iced::widget::text_input::State<<iced_wgpu::Renderer as iced::advanced::text::Renderer>::Paragraph>>();
+    let none_dbg = format!("{:?}", ti_none_st.cursor());
+    assert!(
+        !none_dbg.contains("Selection"),
+        "select-none drag must not create a text selection, got {none_dbg}"
+    );
+
+    // 4. `break-inside-avoid` keeps overflowing child intact in next column of `columns_tw`
+    let mut cols: Element<'_, (), Theme, iced_wgpu::Renderer> = columns_tw(
+        vec![
+            box_tw(Space::new().width(80).height(60), tw!("w-full h-[60px]")),
+            box_tw(Space::new().width(80).height(60), tw!("w-full h-[60px] break-inside-avoid")),
+            box_tw(Space::new().width(80).height(30), tw!("w-full h-[30px]")),
+        ],
+        tw!("w-[220px] h-[100px] columns-2 gap-[20px]"),
+    );
+    let mut cols_tree = Tree::new(&cols);
+    let cols_node = cols.as_widget_mut().layout(
+        &mut cols_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(220.0, 200.0)),
+    );
+    let mut col_children = cols_node.children();
+    while col_children.len() == 1 {
+        col_children = col_children[0].children();
+    }
+    assert_eq!(col_children.len(), 3);
+    let b0 = col_children[0].bounds();
+    let b1 = col_children[1].bounds();
+    assert!(b0.x < 1.0 && b0.y < 1.0, "child 0 in col 1: {b0:?}");
+    assert!(
+        (b1.x - 120.0).abs() < 1.0 && b1.y < 1.0,
+        "break-inside-avoid child 1 must advance intact to col 2 (x=120, y=0), got {b1:?}"
+    );
+
+    // 5. `position: sticky` clamps visual pixel position & hit-testing against live scroll offset!
+    let sticky_id = Id::new("g7-wgpu-sticky");
+    let mut sticky_scroll: Element<'_, (), Theme, iced_wgpu::Renderer> = scroll_box_tw_with(
+        col_tw(
+            vec![
+                box_tw(
+                    Space::new().width(100).height(20),
+                    tw!("w-[100px] h-[20px] bg-[#22C55E] sticky top-[8px] cursor-pointer"),
+                ),
+                box_tw(
+                    Space::new().width(100).height(220),
+                    tw!("w-[100px] h-[220px] bg-[#18181B]"),
+                ),
+            ],
+            tw!("w-[100px]"),
+        ),
+        tw!("w-[100px] h-[80px] overflow-y-auto"),
+        Some(sticky_id.clone()),
+        None::<fn(iced::widget::scrollable::Viewport) -> ()>,
+    );
+    let vp_st = Rectangle::with_size(Size::new(100.0, 80.0));
+    let mut sticky_tree = Tree::new(&sticky_scroll);
+    let sticky_node = sticky_scroll.as_widget_mut().layout(
+        &mut sticky_tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp_st.size()),
+    );
+    let mut scroll_op = operation::scrollable::scroll_to::<()>(
+        sticky_id,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(100.0),
+        },
+    );
+    sticky_scroll.as_widget_mut().operate(
+        &mut sticky_tree,
+        Layout::new(&sticky_node),
+        &renderer,
+        &mut scroll_op,
+    );
+    let sticky_inter = sticky_scroll.as_widget().mouse_interaction(
+        &sticky_tree,
+        Layout::new(&sticky_node),
+        mouse::Cursor::Available(Point::new(50.0, 14.0)),
+        &vp_st,
+        &renderer,
+    );
+    assert_eq!(
+        sticky_inter,
+        mouse::Interaction::Pointer,
+        "sticky top-[8px] cursor-pointer header must hit-test at y=14 after scrolling 100px"
+    );
+
+    iced::advanced::Renderer::reset(&mut renderer, vp_st);
+    sticky_scroll.as_widget().draw(
+        &sticky_tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&sticky_node),
+        mouse::Cursor::Unavailable,
+        &vp_st,
+    );
+    let sticky_shot = renderer.screenshot(
+        &Viewport::with_physical_size(Size::new(100, 80), 1.0),
+        Color::TRANSPARENT,
+    );
+    let px = |x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * 100 + x) as usize) * 4;
+        [sticky_shot[i], sticky_shot[i + 1], sticky_shot[i + 2], sticky_shot[i + 3]]
+    };
+    let header_px = px(50, 14);
+    let body_px = px(50, 50);
+    let _ = Vector::ZERO;
+    assert!(
+        header_px[1] >= 170 && header_px[0] <= 90 && header_px[3] >= 240,
+        "sticky top-[8px] green header must remain visible at (50, 14) after 100px scroll, got {header_px:?}"
+    );
+    assert!(
+        body_px[0] <= 45 && body_px[1] <= 45 && body_px[2] <= 55,
+        "dark body below sticky header at (50, 50) must stay dark, got {body_px:?}"
+    );
+}
+
+/// WGPU Invariant 23 (G7): Real `mask-type-luminance` vs `mask-type-alpha` (`#119`),
+/// `bg-[url(data:image/png;base64,...)] bg-cover` / `bg-contain` with zero repeat decode (`#93`,
+/// `#97`), `accent-*` across `Slider`/`ProgressBar`/`Toggler`/`Radio` (`#161`), and
+/// `field-sizing-content` (`#166`) verified via real headless `wgpu` pixel readback.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_23_g7_mask_type_bg_url_accent_and_field_sizing() {
+    use iced::widget::{progress_bar, radio, slider, toggler};
+    use iced_graphics::Viewport;
+    use iss::{_bg_url_decode_count, input_tw, IntoIss, StyleRef, TwExt};
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let mut render_shot = |mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                           w: u32,
+                           h: u32|
+     -> Vec<u8> {
+        use iced::advanced::clipboard::Null as NullClipboard;
+        use iced::advanced::Shell;
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        elem.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(std::time::Instant::now())),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        )
+    };
+    let px_at = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    // 1. `mask-type-alpha` vs `mask-type-luminance`: dark gray #404040 (a=1.0, Y~0.25) -> white #FFFFFF
+    let alpha_shot = render_shot(
+        box_tw(
+            Space::new().width(60).height(60),
+            tw!("w-[60px] h-[60px] bg-[#EF4444] mask-b-from-[#404040] mask-b-from-0% mask-b-to-[#FFFFFF] mask-b-to-100% mask-type-alpha"),
+        ),
+        60,
+        60,
+    );
+    let lum_shot = render_shot(
+        box_tw(
+            Space::new().width(60).height(60),
+            tw!("w-[60px] h-[60px] bg-[#EF4444] mask-b-from-[#404040] mask-b-from-0% mask-b-to-[#FFFFFF] mask-b-to-100% mask-type-luminance"),
+        ),
+        60,
+        60,
+    );
+    let a_top = px_at(&alpha_shot, 60, 30, 2);
+    let l_top = px_at(&lum_shot, 60, 30, 2);
+    let l_bot = px_at(&lum_shot, 60, 30, 57);
+    assert!(
+        a_top[3] >= 235,
+        "mask-type-alpha top pixel must stay opaque (alpha=1.0), got {a_top:?}"
+    );
+    assert!(
+        l_top[3] <= 100,
+        "mask-type-luminance top pixel (#404040 Y~0.25) must dim alpha to ~64, got {l_top:?}"
+    );
+    assert!(
+        l_bot[3] >= 235,
+        "mask-type-luminance bottom pixel (#FFFFFF Y=1.0) must stay opaque, got {l_bot:?}"
+    );
+
+    // 2. `bg-[url(data:image/png;base64,...)]` + `bg-cover` / `bg-contain` + zero repeat decode!
+    let cover_shot = render_shot(
+        box_tw(
+            Space::new().width(80).height(40),
+            tw!("w-[80px] h-[40px] bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=')] bg-cover bg-no-repeat"),
+        ),
+        80,
+        40,
+    );
+    let cov_l = px_at(&cover_shot, 80, 10, 20);
+    let cov_r = px_at(&cover_shot, 80, 70, 20);
+    assert!(
+        cov_l[0] >= 200 && cov_l[2] <= 60 && cov_l[3] >= 240,
+        "bg-[url(data:image/png)] bg-cover left half must be red, got {cov_l:?}"
+    );
+    assert!(
+        cov_r[2] >= 200 && cov_r[0] <= 60 && cov_r[3] >= 240,
+        "bg-[url(data:image/png)] bg-cover right half must be blue, got {cov_r:?}"
+    );
+
+    let decodes_after_first = _bg_url_decode_count();
+    let contain_shot = render_shot(
+        box_tw(
+            Space::new().width(40).height(80),
+            tw!("w-[40px] h-[80px] bg-[#18181B] bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=')] bg-contain bg-center bg-no-repeat"),
+        ),
+        40,
+        80,
+    );
+    assert_eq!(
+        _bg_url_decode_count(),
+        decodes_after_first,
+        "second draw of same data:image/png URL must hit cache with 0 repeat decodes"
+    );
+    let cont_top = px_at(&contain_shot, 40, 20, 5);
+    let cont_ml = px_at(&contain_shot, 40, 8, 40);
+    let cont_mr = px_at(&contain_shot, 40, 32, 40);
+    assert!(
+        cont_top[0] <= 45 && cont_top[2] <= 55,
+        "bg-contain top letterbox must show dark #18181B bg, got {cont_top:?}"
+    );
+    assert!(
+        cont_ml[0] >= 200 && cont_ml[2] <= 60,
+        "bg-contain centered left band must be red, got {cont_ml:?}"
+    );
+    assert!(
+        cont_mr[2] >= 200 && cont_mr[0] <= 60,
+        "bg-contain centered right band must be blue, got {cont_mr:?}"
+    );
+
+    // 3. `accent-[#EF4444]` across `ProgressBar`, `Slider`, `Toggler`, and `Radio`!
+    let has_red_accent = |buf: &[u8]| -> bool {
+        buf.chunks_exact(4)
+            .any(|p| p[0] >= 200 && p[1] <= 100 && p[2] <= 100 && p[3] >= 200)
+    };
+    let pb_shot = render_shot(
+        progress_bar(0.0..=100.0, 70.0).tw(tw!("w-[100px] h-[16px] bg-[#27272A] accent-[#EF4444]")),
+        100,
+        16,
+    );
+    assert!(has_red_accent(&pb_shot), "ProgressBar::tw must render accent-[#EF4444]");
+
+    let sl_shot = render_shot(
+        slider(0.0..=100.0, 70.0, |_| ()).tw(tw!("w-[100px] h-[20px] bg-[#27272A] accent-[#EF4444]")),
+        100,
+        24,
+    );
+    assert!(has_red_accent(&sl_shot), "Slider::tw must render accent-[#EF4444]");
+
+    let tg_shot = render_shot(
+        toggler(true).on_toggle(|_| ()).tw(tw!("h-[24px] bg-[#27272A] accent-[#EF4444]")),
+        60,
+        28,
+    );
+    assert!(has_red_accent(&tg_shot), "Toggler::tw must render accent-[#EF4444]");
+
+    let rd_shot = render_shot(
+        radio("A", 1u8, Some(1u8), |_| ()).tw(tw!("w-[20px] accent-[#EF4444]")),
+        60,
+        28,
+    );
+    assert!(has_red_accent(&rd_shot), "Radio::tw must render accent-[#EF4444]");
+
+    // 4. `field-sizing-content` grows `input_tw` width as text lengthens and respects `max-w-*`!
+    let measure_input_w = |val: &str, classes: StyleRef<'static>| -> f32 {
+        let mut el: Element<'_, String, Theme, iced_wgpu::Renderer> =
+            input_tw("Placeholder", val, classes).into();
+        let mut tr = Tree::new(&el);
+        let node = el.as_widget_mut().layout(
+            &mut tr,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(500.0, 60.0)),
+        );
+        node.size().width
+    };
+    let w_short = measure_input_w("Hi", tw!("field-sizing-content px-2").into_iss());
+    let w_long = measure_input_w("Hello Tailwind CSS v4 World", tw!("field-sizing-content px-2").into_iss());
+    let w_capped = measure_input_w(
+        "Hello Tailwind CSS v4 World Super Long Input",
+        tw!("field-sizing-content px-2 max-w-[120px]").into_iss(),
+    );
+    assert!(
+        w_long > w_short + 80.0,
+        "field-sizing-content must grow input width with text length: short={w_short}, long={w_long}"
+    );
+    assert!(
+        w_capped <= 120.5,
+        "field-sizing-content must respect max-w-[120px], got {w_capped}"
     );
 }

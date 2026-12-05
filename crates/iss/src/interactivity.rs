@@ -875,7 +875,12 @@ where
     if let Some(on_scroll) = on_scroll {
         scroller = scroller.on_scroll(on_scroll);
     }
-    let scroller_elem: Element<'a, Message, Theme, Renderer> = scroller.into();
+    let scroller_elem: Element<'a, Message, Theme, Renderer> =
+        crate::snap_scroll::IssSnapScrollable::new(
+            scroller.into(),
+            crate::snap_scroll::SnapScrollConfig::from_style(&style),
+        )
+        .into();
 
     let outer = strip_scroll_overflow_for_outer(&style, true);
     crate::box_tw(scroller_elem, outer)

@@ -18,7 +18,7 @@ use super::shadows::{f32_q, fnv1a_u64, EFFECTS_SCRATCH, MAX_EFFECTS_CACHE_ENTRIE
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use iss_core::{
     BgCoord, BgSize, BgSizeDim, ColdEffects, IssColor, MaskClip, MaskComposite, MaskMode,
-    MaskOrigin, MaskRepeat, RadialExtent, RadialShape,
+    MaskOrigin, MaskRepeat, MaskType, RadialExtent, RadialShape,
 };
 
 // ============================================================================
@@ -243,7 +243,13 @@ pub(crate) fn eval_mask_field(
     let stride_x = tw + gap_x;
     let stride_y = th + gap_y;
 
-    let mode = effects.mask_mode().unwrap_or(MaskMode::MatchSource);
+    let mode = match effects.mask_mode().unwrap_or(MaskMode::MatchSource) {
+        MaskMode::MatchSource => match effects.mask_type() {
+            Some(MaskType::Luminance) => MaskMode::Luminance,
+            Some(MaskType::Alpha) | None => MaskMode::MatchSource,
+        },
+        explicit => explicit,
+    };
     let comp = effects.mask_composite().unwrap_or(MaskComposite::Intersect);
 
     // Build ordered active gradient mask layers (index 0 = topmost, matching `css.rs`).
@@ -542,6 +548,7 @@ fn hash_gpu_mask_key(
     fnv1a_u64(&mut h, &[effects.mask_origin().map_or(0, |v| v as u8)]);
     fnv1a_u64(&mut h, &[effects.mask_repeat().map_or(0, |v| v as u8)]);
     fnv1a_u64(&mut h, &[effects.mask_mode().map_or(0, |v| v as u8)]);
+    fnv1a_u64(&mut h, &[effects.mask_type().map_or(0, |v| v as u8)]);
     fnv1a_u64(&mut h, &[effects.mask_composite().map_or(0, |v| v as u8)]);
     fnv1a_u64(&mut h, &[effects.mask_radial_shape().map_or(0, |v| v as u8)]);
     fnv1a_u64(&mut h, &[effects.mask_radial_extent().map_or(0, |v| v as u8)]);

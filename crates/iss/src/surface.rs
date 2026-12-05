@@ -743,7 +743,7 @@ where
                 if cfg.visibility == Visibility::Collapse {
                     return Size::new(Length::Fixed(0.0), Length::Fixed(0.0));
                 }
-                if cfg.pos_mode == PosMode::Absolute {
+                if matches!(cfg.pos_mode, PosMode::Absolute | PosMode::Fixed) {
                     return Size::new(Length::Fill, Length::Fill);
                 }
                 Self::box_size_hint(cfg)
@@ -840,7 +840,7 @@ where
         };
 
         let (snode, outer_size) = match cfg_ref.pos_mode {
-            PosMode::None => {
+            PosMode::None | PosMode::Sticky => {
                 Self::layout_surface_with_margin(content, cfg_ref, &mut tree.children[0], renderer, limits)
             }
             PosMode::Relative => {
@@ -871,7 +871,7 @@ where
                 let pos = snode.bounds().position();
                 (snode.move_to(Point::new(pos.x + dx, pos.y + dy)), outer_size)
             }
-            PosMode::Absolute => {
+            PosMode::Absolute | PosMode::Fixed => {
                 let stack_size = limits.max();
                 let child_hint = Self::box_size_hint(cfg_ref);
                 let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));

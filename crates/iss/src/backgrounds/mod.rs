@@ -3,8 +3,10 @@
 
 mod color_interp;
 mod raster;
+mod url_image;
 
 pub(crate) use color_interp::sample_bg_gradient_color;
+pub use url_image::_bg_url_decode_count;
 
 use std::cell::RefCell;
 
@@ -173,6 +175,7 @@ pub(crate) fn draw_background<Renderer>(
     bg_color: Option<Color>,
     shadow: Shadow,
     cold_bg: Option<&ColdBackground>,
+    bg_arbitrary_image: Option<&str>,
     bg_blend: Option<BgBlendMode>,
     opacity: f32,
 ) where
@@ -182,11 +185,13 @@ pub(crate) fn draw_background<Renderer>(
     let clip_mode = cold_bg.and_then(|b| b.clip).unwrap_or(BgClip::Border);
     let blend_mode = bg_blend.filter(|&m| m != BgBlendMode::Normal);
     let has_grad = cold_bg.is_some_and(ColdBackground::has_gradient);
+    let has_url_img = bg_arbitrary_image.is_some();
     let blend_solid_with_grad = blend_mode.is_some() && bg_color.is_some() && has_grad;
 
     // Shadow is always cast from the border box regardless of background-clip.
     if has_shadow {
-        let paint_solid_together = clip_mode == BgClip::Border && bg_color.is_some() && !has_grad;
+        let paint_solid_together =
+            clip_mode == BgClip::Border && bg_color.is_some() && !has_grad && !has_url_img;
         if paint_solid_together {
             renderer.fill_quad(
                 renderer::Quad {
@@ -257,14 +262,7 @@ pub(crate) fn draw_background<Renderer>(
         }
     }
 
-    let Some(cb) = cold_bg else {
-        return;
-    };
-    if !cb.has_gradient() {
-        return;
-    }
-
-    let origin_mode = cb.origin.unwrap_or(BgOrigin::Padding);
+    let origin_mode = cold_bg.and_then(|b| b.origin).unwrap_or(BgOrigin::Padding);
     let (origin_rect, _) = box_for_area(
         bounds,
         eff_radius,
@@ -273,6 +271,27 @@ pub(crate) fn draw_background<Renderer>(
         origin_mode == BgOrigin::Padding,
         origin_mode == BgOrigin::Content,
     );
+
+    if let Some(raw_img) = bg_arbitrary_image {
+        if url_image::draw_url_background(
+            renderer,
+            raw_img,
+            cold_bg,
+            clip_rect,
+            clip_radii,
+            origin_rect,
+            opacity,
+        ) {
+            return;
+        }
+    }
+
+    let Some(cb) = cold_bg else {
+        return;
+    };
+    if !cb.has_gradient() {
+        return;
+    }
 
     // Fast path: cardinal linear gradient filling the exact clip box with no tiling/offset/blending.
     if !blend_solid_with_grad {

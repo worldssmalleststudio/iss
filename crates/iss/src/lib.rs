@@ -52,6 +52,7 @@ mod layout_widgets;
 mod pseudo;
 mod selector_box;
 mod selector_ctx;
+mod snap_scroll;
 pub mod surface;
 mod svg;
 mod tables;
@@ -83,6 +84,7 @@ pub use crate::interactivity::{
     scroll_box_tw, scroll_box_tw_with, scrollbar_gutter_insets, snap_offset_for_items,
     IssScrollBox, ScrollbarStyleSnapshot,
 };
+pub use crate::snap_scroll::{compute_snap_target, SnapItem};
 pub use crate::iss_box::{report_focus_visible, report_focused, IssBox, IssNode};
 pub use crate::layout_m5::{IssFloatFlow, IssHidden, IssImage, IssScrollable, IssVisibility};
 pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
@@ -102,6 +104,8 @@ pub use crate::svg::{
 #[cfg(feature = "wgpu")]
 #[doc(hidden)]
 pub use crate::svg::_svg_wgpu_cache_stats;
+#[doc(hidden)]
+pub use crate::backgrounds::_bg_url_decode_count;
 pub use crate::tables::{
     table_caption_tw, table_cell_tw, table_header_cell_tw, table_row_tw, table_tw,
     table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,

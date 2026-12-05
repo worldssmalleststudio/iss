@@ -314,7 +314,7 @@ pub const fn compute_features_hot_layout(hot: &HotStyle, cold: Option<&ColdLayou
     }
 
     let has_pos = match hot.flags.position() {
-        Some(Position::Absolute | Position::Fixed) => true,
+        Some(Position::Absolute | Position::Fixed | Position::Sticky) => true,
         Some(Position::Relative) => match cold {
             Some(c) => {
                 c.pos_top.is_some()
@@ -527,7 +527,7 @@ pub const fn compute_features_all(
     }
 
     let has_pos = match hot.flags.position() {
-        Some(Position::Absolute | Position::Fixed) => true,
+        Some(Position::Absolute | Position::Fixed | Position::Sticky) => true,
         Some(Position::Relative) => match cold {
             Some(c) => {
                 c.pos_top.is_some()

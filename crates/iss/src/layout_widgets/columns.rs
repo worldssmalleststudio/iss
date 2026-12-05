@@ -226,7 +226,10 @@ where
             hi += g.total_height;
         }
 
-        let (assigned_cols, balanced_min_h) = if budget_cols <= min_cols {
+        let (assigned_cols, balanced_min_h) = if let Length::Fixed(fixed_h) = self.height {
+            let cap_h = fixed_h.max(1.0);
+            (pack_groups_into_columns(&groups, cap_h), cap_h)
+        } else if budget_cols <= min_cols {
             (pack_groups_into_columns(&groups, hi + 1.0), 0.0)
         } else {
             // Match CSS Multi-column Layout / Blink `CalculateBalancedColumnBlockSize`:
@@ -254,26 +257,50 @@ where
         let mut node_slots: Vec<Option<layout::Node>> = nodes.into_iter().map(Some).collect();
 
         let num_cols = assigned_cols.len();
+        let mut col_y: Vec<f32> = vec![0.0; num_cols.max(budget_cols)];
+        let mut col_last_mb: Vec<f32> = vec![0.0; num_cols.max(budget_cols)];
+        let mut max_used_col: usize = 0;
+
         for (c_idx, col_groups) in assigned_cols.iter().enumerate() {
-            let col_x = (c_idx as f32) * (col_w + self.col_gap);
-            let mut y: f32 = 0.0;
-            let mut last_mb: f32 = 0.0;
+            let mut cur_col = c_idx;
             for &gi in col_groups {
                 for &child_idx in &groups[gi].indices {
-                    let _keep_intact = metas[child_idx].avoids_break_inside();
+                    let keep_intact = metas[child_idx].avoids_break_inside();
                     let node = node_slots[child_idx].take().unwrap();
                     let h = node.size().height;
-                    placed[child_idx] = Some(node.move_to(Point::new(col_x, y)));
-                    y += h;
-                    last_mb = metas[child_idx].margin_bottom;
+                    let mb = metas[child_idx].margin_bottom;
+                    let vis_h = (h - mb).max(0.0);
+                    // Honor `break-inside-avoid` / `break-inside-avoid-column`: if this child
+                    // would overflow the current column's target height and at least one prior
+                    // item is already placed in this column, advance it intact to the next column.
+                    if keep_intact
+                        && col_y[cur_col] > 0.0
+                        && balanced_min_h > 0.0
+                        && col_y[cur_col] + vis_h > balanced_min_h + 0.05
+                    {
+                        cur_col += 1;
+                        if cur_col >= col_y.len() {
+                            col_y.push(0.0);
+                            col_last_mb.push(0.0);
+                        }
+                    }
+                    let col_x = (cur_col as f32) * (col_w + self.col_gap);
+                    placed[child_idx] = Some(node.move_to(Point::new(col_x, col_y[cur_col])));
+                    col_y[cur_col] += h;
+                    col_last_mb[cur_col] = mb;
+                    max_used_col = max_used_col.max(cur_col);
                 }
             }
+        }
+
+        let used_cols = max_used_col + 1;
+        for c_idx in 0..used_cols {
             // CSS Fragmentation Level 3: trailing margin-bottom is truncated at unforced
             // inter-column breaks, but preserved on the final column of the container.
-            let col_h = if c_idx + 1 == num_cols {
-                y
+            let col_h = if c_idx + 1 == used_cols {
+                col_y[c_idx]
             } else {
-                (y - last_mb).max(0.0)
+                (col_y[c_idx] - col_last_mb[c_idx]).max(0.0)
             };
             max_col_h = max_col_h.max(col_h);
         }

@@ -10,7 +10,7 @@ use iced::font::Font;
 use iced::widget::image as widget_image;
 use iced::{Length, Padding, Point, Rectangle, Size};
 
-use iss_core::{AlignItems, IssLength, IssStyle, OverscrollBehavior};
+use iss_core::{AlignItems, IssLength, IssStyle, OverscrollBehavior, Resize};
 
 use crate::pseudo::{build_pseudo_box, resolve_offset_px};
 
@@ -318,6 +318,59 @@ where
             .collect()
     }
 
+    /// Clamps a user-resized `Size` strictly to the box's `min-w`/`max-w`/`min-h`/`max-h`
+    /// constraints with a `24x24` logical floor.
+    pub(super) fn clamp_user_resize(
+        cfg: &IssBoxConfig,
+        raw: Size,
+        parent_max: Size,
+    ) -> Size {
+        let mut min_w = 24.0_f32;
+        let mut max_w = if parent_max.width.is_finite() {
+            parent_max.width.max(min_w)
+        } else {
+            f32::INFINITY
+        };
+        let mut min_h = 24.0_f32;
+        let mut max_h = if parent_max.height.is_finite() {
+            parent_max.height.max(min_h)
+        } else {
+            f32::INFINITY
+        };
+        if let Some(mw) =
+            Self::resolve_axis(cfg.min_width, parent_max.width, cfg.content_extra.width)
+        {
+            min_w = min_w.max(mw);
+        }
+        if let Some(mw) =
+            Self::resolve_axis(cfg.max_width_len, parent_max.width, cfg.content_extra.width)
+        {
+            max_w = max_w.min(mw);
+        }
+        if cfg.max_width.is_finite() {
+            max_w = max_w.min(cfg.max_width);
+        }
+        min_w = min_w.min(max_w);
+
+        if let Some(mh) =
+            Self::resolve_axis(cfg.min_height, parent_max.height, cfg.content_extra.height)
+        {
+            min_h = min_h.max(mh);
+        }
+        if let Some(mh) =
+            Self::resolve_axis(cfg.max_height_len, parent_max.height, cfg.content_extra.height)
+        {
+            max_h = max_h.min(mh);
+        }
+        if cfg.max_height.is_finite() {
+            max_h = max_h.min(cfg.max_height);
+        }
+        min_h = min_h.min(max_h);
+
+        Size::new(raw.width.clamp(min_w, max_w), raw.height.clamp(min_h, max_h))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn layout_surface_parts(
         content: &mut iced::Element<'a, Message, Theme, Renderer>,
         has_wrapped_scrollable: bool,
@@ -326,9 +379,38 @@ where
         renderer: &Renderer,
         box_limits: &layout::Limits,
         inflow: Option<&InflowPseudos>,
+        user_resized: Option<Size>,
     ) -> layout::Node {
-        // Step A: Aspect ratio or fractional/min/max sizing constraints
-        let sized_limits = if let Some(ratio) = cfg.aspect_ratio {
+        // Step A: Interactive user `resize` override (clamped to min/max constraints),
+        // aspect ratio, or fractional/min/max sizing constraints.
+        let resize_mode = cfg.resize.filter(|&r| r != Resize::None);
+        let sized_limits = if let (Some(mode), Some(rsz)) = (resize_mode, user_resized) {
+            let parent_max = box_limits.max();
+            let clamped = Self::clamp_user_resize(cfg, rsz, parent_max);
+            let mut min_w = box_limits.min().width;
+            let mut max_w = parent_max.width;
+            let mut min_h = box_limits.min().height;
+            let mut max_h = parent_max.height;
+            if matches!(mode, Resize::Both | Resize::Horizontal) {
+                min_w = clamped.width;
+                max_w = clamped.width;
+            } else if let Some(w) =
+                Self::resolve_axis(cfg.style_width, parent_max.width, cfg.content_extra.width)
+            {
+                min_w = w.clamp(min_w, max_w);
+                max_w = min_w;
+            }
+            if matches!(mode, Resize::Both | Resize::Vertical) {
+                min_h = clamped.height;
+                max_h = clamped.height;
+            } else if let Some(h) =
+                Self::resolve_axis(cfg.style_height, parent_max.height, cfg.content_extra.height)
+            {
+                min_h = h.clamp(min_h, max_h);
+                max_h = min_h;
+            }
+            layout::Limits::new(Size::new(min_w, min_h), Size::new(max_w, max_h))
+        } else if let Some(ratio) = cfg.aspect_ratio {
             let parent_max = box_limits.max();
             let mut min_w = box_limits.min().width;
             let mut max_w = parent_max.width;
@@ -793,6 +875,7 @@ where
         layout::Node::with_children(size, vec![content_node])
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn layout_with_margin_parts(
         content: &mut iced::Element<'a, Message, Theme, Renderer>,
         has_wrapped_scrollable: bool,
@@ -801,6 +884,7 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
         inflow: Option<&InflowPseudos>,
+        user_resized: Option<Size>,
     ) -> (layout::Node, Size) {
         if !cfg.has_margin && cfg.margin_auto_mask == 0 {
             let snode = Self::layout_surface_parts(
@@ -811,6 +895,7 @@ where
                 renderer,
                 limits,
                 inflow,
+                user_resized,
             );
             let sz = snode.size();
             return (snode, sz);
@@ -859,6 +944,7 @@ where
                 renderer,
                 &loose,
                 inflow,
+                user_resized,
             );
             let ssz = snode.size();
 
@@ -958,6 +1044,7 @@ where
                 renderer,
                 &inner_limits,
                 inflow,
+                user_resized,
             );
             let ssz = snode.size();
             let outer_size = outer_limits.resolve(

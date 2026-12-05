@@ -307,6 +307,30 @@ where
     )
 }
 
+#[inline]
+fn style_is_scrollable_host(style: &StyleRef<'_>) -> bool {
+    style.is_scrollable()
+        || matches!(
+            style.scroll_snap_type(),
+            Some(
+                iss_core::ScrollSnapType::X
+                    | iss_core::ScrollSnapType::Y
+                    | iss_core::ScrollSnapType::Both
+            )
+        )
+}
+
+#[inline]
+pub(crate) fn style_needs_iss_box_g7(style: &StyleRef<'_>) -> bool {
+    style.bg_arbitrary_image().is_some()
+        || style.resize().is_some_and(|r| r != iss_core::Resize::None)
+        || style.user_select().is_some()
+        || style.scroll_snap_align().is_some()
+        || style.scroll_snap_type().is_some()
+        || style.scroll_behavior() == Some(iss_core::ScrollBehavior::Smooth)
+        || matches!(style.position(), Some(Position::Sticky | Position::Fixed))
+}
+
 /// Single unified helper wrapping scrollable box content in `Scrollable(Container(content).padding(u_pad))`
 /// for BOTH static and dynamic/selector/pseudo [`IssBox`] nodes so `overflow-y-auto` + `p-*`
 /// never drops scrolling or padding under `dark:*`/`hover:*`/`group`/`before:`.
@@ -327,7 +351,7 @@ where
         + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
         + 'static,
 {
-    if !style.is_scrollable() {
+    if !style_is_scrollable_host(style) {
         return (content, false);
     }
     let u_pad = if skip_user_padding {
@@ -335,8 +359,7 @@ where
     } else {
         user_padding(style)
     };
-    let scroll_x = matches!(style.overflow_x(), Some(Overflow::Auto | Overflow::Scroll));
-    let scroll_y = matches!(style.overflow_y(), Some(Overflow::Auto | Overflow::Scroll));
+    let (scroll_x, scroll_y, _) = crate::interactivity::scrollable_axes(style);
     let sb_snap = crate::interactivity::ScrollbarStyleSnapshot::from_style(style);
     let bar = sb_snap.scrollbar();
     let dir = match (scroll_x, scroll_y) {
@@ -370,12 +393,17 @@ where
     if let Some(ay) = align_y_override {
         padded_inner = padded_inner.align_y(ay);
     }
-    let scroller = Scrollable::new(padded_inner)
+    let raw_scroller: Element<'a, Message, Theme, Renderer> = Scrollable::new(padded_inner)
         .direction(dir)
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_theme: &Theme, status| sb_snap.to_iced_style(status))
         .into();
+    let scroller = crate::snap_scroll::IssSnapScrollable::new(
+        raw_scroller,
+        crate::snap_scroll::SnapScrollConfig::from_style(style),
+    )
+    .into();
     (scroller, true)
 }
 
@@ -866,6 +894,8 @@ where
     if style.features().is_none()
         && style.variants().is_empty()
         && style.cold_motion().is_none()
+        && style.cold_interactivity().is_none()
+        && style.bg_arbitrary_image().is_none()
         && forced_state.is_empty()
         && align_x_override.is_none()
         && align_y_override.is_none()
@@ -945,6 +975,7 @@ where
         && !skip_user_padding
         && eff_features.is_none()
         && hover_state.is_none()
+        && !style_needs_iss_box_g7(style)
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), style.cold_effects())
         && !child_may_need_backdrop(&content)
     {
@@ -1065,7 +1096,7 @@ pub(crate) fn build_iss_box_config_and_inner(
         user_padding(style)
     };
     let b_pad = border_padding(style);
-    let is_scrollable = style.is_scrollable();
+    let is_scrollable = style_is_scrollable_host(style);
     let is_clipped = !is_scrollable && style.is_clipped();
     let (clip_x, clip_y, clip_rounded) = if is_scrollable {
         (true, true, has_radius)
@@ -1095,7 +1126,9 @@ pub(crate) fn build_iss_box_config_and_inner(
         && style.pos_top().is_some_and(IssOffset::is_definite)
         && style.pos_bottom().is_some_and(IssOffset::is_definite);
     let (pos_mode, has_position, is_relative) = match pos {
-        Some(Position::Absolute | Position::Fixed) => (PosMode::Absolute, true, false),
+        Some(Position::Absolute) => (PosMode::Absolute, true, false),
+        Some(Position::Fixed) => (PosMode::Fixed, true, false),
+        Some(Position::Sticky) => (PosMode::Sticky, true, false),
         Some(Position::Relative)
             if style.pos_top().is_some()
                 || style.pos_right().is_some()
@@ -1109,7 +1142,13 @@ pub(crate) fn build_iss_box_config_and_inner(
     };
     let (z_index, z_explicit) = match style.z_index() {
         Some(ZIndex::Value(v)) => (v, true),
-        Some(ZIndex::Auto) | None => (0, false),
+        Some(ZIndex::Auto) | None => {
+            if matches!(pos_mode, PosMode::Sticky | PosMode::Fixed) {
+                (1, true)
+            } else {
+                (0, false)
+            }
+        }
     };
     let ring_width = style.ring_width().filter(|&w| w > 0.0).unwrap_or(0.0);
     let ring_inset = style.ring_inset();
@@ -1251,8 +1290,11 @@ pub(crate) fn build_iss_box_config_and_inner(
         pos_left: style.pos_left(),
         cursor: style.cursor(),
         pointer_events: style.pointer_events(),
+        resize: style.resize(),
+        user_select: style.user_select(),
         extras: IssBoxExtras::pack(
             transform_arbitrary,
+            style.bg_arbitrary_image().map(str::to_owned),
             style.cursor_custom().map(str::to_owned),
             hover_state.and_then(|hs| hs.cursor),
             hover_state,
@@ -1274,6 +1316,17 @@ pub(crate) fn build_iss_box_config_and_inner(
             margin_bottom: margin[2],
             has_flex_grid,
             flex_grid,
+            scroll_snap_align: style.scroll_snap_align(),
+            scroll_snap_stop: style.scroll_snap_stop(),
+            scroll_margin: {
+                let sm = style.scroll_margin();
+                [
+                    sm[0].unwrap_or(0.0),
+                    sm[1].unwrap_or(0.0),
+                    sm[2].unwrap_or(0.0),
+                    sm[3].unwrap_or(0.0),
+                ]
+            },
         },
     }
 }
@@ -1299,6 +1352,8 @@ where
     if style.features().is_none()
         && style.variants().is_empty()
         && style.cold_motion().is_none()
+        && style.cold_interactivity().is_none()
+        && style.bg_arbitrary_image().is_none()
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
         && !child_may_need_backdrop(&content_el)
     {
@@ -1329,6 +1384,8 @@ where
     if style.features().is_none()
         && style.variants().is_empty()
         && style.cold_motion().is_none()
+        && style.cold_interactivity().is_none()
+        && style.bg_arbitrary_image().is_none()
         && state.is_empty()
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), None)
         && !child_may_need_backdrop(&content_el)

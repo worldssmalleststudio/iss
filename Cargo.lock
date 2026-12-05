@@ -1236,6 +1236,7 @@ dependencies = [
  "iced_wgpu",
  "iss-core",
  "iss-macros",
+ "png",
  "tiny-skia",
 ]
 

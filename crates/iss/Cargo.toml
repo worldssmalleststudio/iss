@@ -25,6 +25,7 @@ iced_wgpu = { version = "0.14", default-features = false, features = ["svg"], op
 iced_tiny_skia = { version = "0.14", default-features = false, features = ["image", "svg"], optional = true }
 iced_graphics = { version = "0.14", optional = true }
 tiny-skia = { version = "0.11", optional = true }
+png = "0.17"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 iced = { version = "0.14", default-features = false, features = ["thread-pool", "x11", "wayland"] }

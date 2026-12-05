@@ -12,7 +12,7 @@ use iced::font::Font;
 use iced::widget::image as widget_image;
 use iced::{mouse, Event, Length, Point, Rectangle, Size, Vector};
 
-use iss_core::{PointerEvents, Visibility};
+use iss_core::{PointerEvents, Resize, UserSelect, Visibility};
 
 use crate::container_query::{
     compute_container_content_width, ContainerQueryGuard, PendingLayoutOverrideGuard,
@@ -27,9 +27,18 @@ use crate::selector_ctx::{AncestorScopeGuard, SuppressNativeChildSurfaceGuard};
 use crate::theme_scope::{OverlayScope, ScopedOverlay};
 
 use super::{
-    is_focus_relevant_event, operate_box_content, sync_box_focus_state, FocusReportGuard, IssBox,
-    IssBoxMode, IssBoxTreeState, IssDynamicBoxTag, PosMode,
+    inverse_translate_cursor, is_focus_relevant_event, operate_box_content, shift_viewport,
+    sync_box_focus_state, FocusReportGuard, IssBox, IssBoxConfig, IssBoxMode, IssBoxTreeState,
+    IssDynamicBoxTag, PosMode, ResizeDragState,
 };
+
+#[inline]
+fn suppressed_pre_check(cfg: &IssBoxConfig, is_hidden: bool) -> bool {
+    is_hidden
+        || cfg.visibility != Visibility::Visible
+        || cfg.pointer_events == Some(PointerEvents::None)
+        || is_pointer_events_suppressed()
+}
 
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssBox<'a, Message, Theme, Renderer>
@@ -116,7 +125,7 @@ where
                 if cfg.visibility == Visibility::Collapse {
                     return Size::new(Length::Fixed(0.0), Length::Fixed(0.0));
                 }
-                if cfg.pos_mode == PosMode::Absolute {
+                if matches!(cfg.pos_mode, PosMode::Absolute | PosMode::Fixed) {
                     return Size::new(Length::Fill, Length::Fill);
                 }
                 Self::box_size_hint(cfg)
@@ -237,6 +246,13 @@ where
             _ => unreachable!(),
         };
 
+        let user_resized = tree
+            .state
+            .downcast_ref::<IssBoxTreeState>()
+            .resize_state
+            .as_deref()
+            .and_then(|r| r.size);
+
         // Helper closure to call `layout_with_margin_parts` without borrowing `self.mode` mutably.
         let mut layout_surface_outer =
             |child_trees: &mut [Tree], lim: &layout::Limits| -> (layout::Node, Size) {
@@ -248,6 +264,7 @@ where
                     renderer,
                     lim,
                     inflow_pseudos.as_ref(),
+                    user_resized,
                 )
             };
 
@@ -271,7 +288,7 @@ where
             (shifted, zoomed_outer)
         } else {
             match cfg_ref.pos_mode {
-                PosMode::None => layout_surface_outer(&mut tree.children, limits),
+                PosMode::None | PosMode::Sticky => layout_surface_outer(&mut tree.children, limits),
                 PosMode::Relative => {
                     let ref_size = limits.max();
                     let (snode, outer_size) = layout_surface_outer(&mut tree.children, limits);
@@ -295,7 +312,7 @@ where
                     let shifted = snode.move_to(Point::new(pos.x + dx, pos.y + dy));
                     (shifted, outer_size)
                 }
-                PosMode::Absolute => {
+                PosMode::Absolute | PosMode::Fixed => {
                     let stack_size = limits.max();
                     let child_hint = Self::box_size_hint(cfg_ref);
                     let left_px = cfg_ref.pos_left.and_then(|o| o.resolve(stack_size.width));
@@ -575,12 +592,94 @@ where
             _ => unreachable!(),
         };
 
-        // Reconcile 2D/3D transform, CSS zoom & pointer-events suppression against resolved config.
+        // Reconcile 2D/3D transform, CSS zoom, sticky/fixed scroll clamp, & pointer-events suppression.
+        let sticky_shift = cfg_ref.active_sticky_or_fixed_shift(surface_bounds);
+        let (base_cursor, base_viewport) = match sticky_shift {
+            Some(shift) => (
+                inverse_translate_cursor(cursor, shift),
+                shift_viewport(viewport, shift),
+            ),
+            None => (cursor, *viewport),
+        };
         let (tx_cursor, tx_viewport) =
-            cfg_ref.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds);
+            cfg_ref.inverse_map_cursor_and_viewport(base_cursor, &base_viewport, surface_bounds);
         let hit_bounds = surface_bounds
             .intersection(&tx_viewport)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+
+        // Interactive CSS `resize` handle (`resize`, `resize-x`, `resize-y`): intercepts drag on
+        // the grip zone and stores clamped live `Size` in `IssBoxTreeState::resize_state`.
+        if let Some(resize_mode) = cfg_ref.resize.filter(|&r| r != Resize::None) {
+            let is_dragging = tree
+                .state
+                .downcast_ref::<IssBoxTreeState>()
+                .resize_state
+                .as_deref()
+                .is_some_and(|r| r.dragging);
+            match event {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !suppressed_pre_check(cfg_ref, is_hidden) => {
+                    if let Some(grip) = IssBoxConfig::resize_grip_rect(surface_bounds, resize_mode) {
+                        if let Some(pos) = tx_cursor.position() {
+                            if grip.contains(pos) {
+                                let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                                let cur_size = st
+                                    .resize_state
+                                    .as_deref()
+                                    .and_then(|r| r.size)
+                                    .unwrap_or_else(|| surface_bounds.size());
+                                st.resize_state = Some(Box::new(ResizeDragState {
+                                    size: Some(cur_size),
+                                    dragging: true,
+                                    grab_origin: pos,
+                                    start_size: cur_size,
+                                }));
+                                shell.capture_event();
+                                shell.request_redraw();
+                                return;
+                            }
+                        }
+                    }
+                }
+                Event::Mouse(mouse::Event::CursorMoved { .. }) if is_dragging => {
+                    if let Some(pos) = tx_cursor.position() {
+                        let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                        if let Some(rs) = st.resize_state.as_deref_mut() {
+                            let dx = pos.x - rs.grab_origin.x;
+                            let dy = pos.y - rs.grab_origin.y;
+                            let raw_w = if matches!(resize_mode, Resize::Both | Resize::Horizontal) {
+                                rs.start_size.width + dx
+                            } else {
+                                rs.start_size.width
+                            };
+                            let raw_h = if matches!(resize_mode, Resize::Both | Resize::Vertical) {
+                                rs.start_size.height + dy
+                            } else {
+                                rs.start_size.height
+                            };
+                            let clamped = Self::clamp_user_resize(
+                                cfg_ref,
+                                Size::new(raw_w, raw_h),
+                                Size::new(f32::INFINITY, f32::INFINITY),
+                            );
+                            rs.size = Some(clamped);
+                            shell.capture_event();
+                            shell.request_redraw();
+                            return;
+                        }
+                    }
+                }
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if is_dragging => {
+                    let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                    if let Some(rs) = st.resize_state.as_deref_mut() {
+                        rs.dragging = false;
+                    }
+                    shell.capture_event();
+                    shell.request_redraw();
+                    return;
+                }
+                _ => {}
+            }
+        }
 
         let (_pe_guard, suppressed, eff_cursor) =
             if cfg_ref.pointer_events != Some(PointerEvents::None)
@@ -712,20 +811,62 @@ where
         let overscroll_x = cfg_ref.overscroll_x;
         let overscroll_y = cfg_ref.overscroll_y;
 
+        let ti_tag = tree::Tag::of::<iced::widget::text_input::State<Renderer::Paragraph>>();
+        let was_ti_focused = tree.children[0].tag == ti_tag
+            && tree.children[0]
+                .state
+                .downcast_ref::<iced::widget::text_input::State<Renderer::Paragraph>>()
+                .is_focused();
+        let is_left_press_over = matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+        ) && final_is_over;
+        let is_select_none_drag = cfg_ref.user_select == Some(UserSelect::None)
+            && tree.children[0].tag == ti_tag
+            && matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }))
+            && tree.state.downcast_ref::<IssBoxTreeState>().live_pressed;
+
         let _persp_guard = cfg_ref.push_child_perspective(surface_bounds);
         let focus_guard = FocusReportGuard::enter();
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
-            event,
-            content_layout,
-            eff_cursor,
-            renderer,
-            clipboard,
-            shell,
-            &child_viewport,
-        );
+        if !is_select_none_drag {
+            self.content.as_widget_mut().update(
+                &mut tree.children[0],
+                event,
+                content_layout,
+                eff_cursor,
+                renderer,
+                clipboard,
+                shell,
+                &child_viewport,
+            );
+        }
         drop(_persp_guard);
         let focus_report = focus_guard.finish();
+
+        // Runtime `user-select` (`select-all` / `select-none`) for wrapped `TextInput`.
+        if tree.children[0].tag == ti_tag {
+            match cfg_ref.user_select {
+                Some(UserSelect::All) => {
+                    let ti_st = tree.children[0]
+                        .state
+                        .downcast_mut::<iced::widget::text_input::State<Renderer::Paragraph>>();
+                    if is_left_press_over || (!was_ti_focused && ti_st.is_focused()) {
+                        if !ti_st.is_focused() {
+                            ti_st.focus();
+                        }
+                        ti_st.select_all();
+                        shell.request_redraw();
+                    }
+                }
+                Some(UserSelect::None) if is_left_press_over || is_select_none_drag => {
+                    let ti_st = tree.children[0]
+                        .state
+                        .downcast_mut::<iced::widget::text_input::State<Renderer::Paragraph>>();
+                    ti_st.move_cursor_to_end();
+                }
+                _ => {}
+            }
+        }
         if self.is_dynamic() {
             let is_layout_delegate = matches!(
                 &self.mode,
@@ -821,8 +962,15 @@ where
             return;
         }
 
-        let (eff_cursor, hit_vp) =
-            cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds);
+        let sticky_shift = cfg.active_sticky_or_fixed_shift(surface_bounds);
+        let (eff_cursor, hit_vp) = match sticky_shift {
+            Some(shift) => cfg.inverse_map_cursor_and_viewport(
+                inverse_translate_cursor(cursor, shift),
+                &shift_viewport(viewport, shift),
+                surface_bounds,
+            ),
+            None => cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds),
+        };
 
         let (_anc_guard, _cq_guard, _suppress_guard) = match &self.mode {
             IssBoxMode::Static(_) => (None, ContainerQueryGuard::none(), None),
@@ -885,18 +1033,36 @@ where
                     return;
                 }
                 let _guard = ZPassGuard::set(None);
-                self.draw_surface_and_ring(
-                    cfg,
-                    tree,
-                    inflow,
-                    renderer,
-                    theme,
-                    style,
-                    surface_layout,
-                    eff_cursor,
-                    &hit_vp,
-                    viewport,
-                );
+                if let Some(shift) = sticky_shift {
+                    let shifted_vp = shift_viewport(viewport, shift);
+                    renderer.with_translation(shift, |renderer| {
+                        self.draw_surface_and_ring(
+                            cfg,
+                            tree,
+                            inflow,
+                            renderer,
+                            theme,
+                            style,
+                            surface_layout,
+                            eff_cursor,
+                            &hit_vp,
+                            &shifted_vp,
+                        );
+                    });
+                } else {
+                    self.draw_surface_and_ring(
+                        cfg,
+                        tree,
+                        inflow,
+                        renderer,
+                        theme,
+                        style,
+                        surface_layout,
+                        eff_cursor,
+                        &hit_vp,
+                        viewport,
+                    );
+                }
                 if let Some(ref abs) = resolved.abs_pseudos {
                     Self::draw_abs_pseudos_above(
                         cfg,
@@ -919,18 +1085,36 @@ where
                     return;
                 }
                 let _guard = ZPassGuard::set(None);
-                self.draw_surface_and_ring(
-                    cfg,
-                    tree,
-                    inflow,
-                    renderer,
-                    theme,
-                    style,
-                    surface_layout,
-                    eff_cursor,
-                    &hit_vp,
-                    viewport,
-                );
+                if let Some(shift) = sticky_shift {
+                    let shifted_vp = shift_viewport(viewport, shift);
+                    renderer.with_translation(shift, |renderer| {
+                        self.draw_surface_and_ring(
+                            cfg,
+                            tree,
+                            inflow,
+                            renderer,
+                            theme,
+                            style,
+                            surface_layout,
+                            eff_cursor,
+                            &hit_vp,
+                            &shifted_vp,
+                        );
+                    });
+                } else {
+                    self.draw_surface_and_ring(
+                        cfg,
+                        tree,
+                        inflow,
+                        renderer,
+                        theme,
+                        style,
+                        surface_layout,
+                        eff_cursor,
+                        &hit_vp,
+                        viewport,
+                    );
+                }
                 if let Some(ref abs) = resolved.abs_pseudos {
                     Self::draw_abs_pseudos_above(
                         cfg,
@@ -991,18 +1175,36 @@ where
         } else {
             None
         };
-        self.draw_surface_and_ring(
-            cfg,
-            tree,
-            inflow,
-            renderer,
-            theme,
-            style,
-            surface_layout,
-            eff_cursor,
-            &hit_vp,
-            viewport,
-        );
+        if let Some(shift) = sticky_shift {
+            let shifted_vp = shift_viewport(viewport, shift);
+            renderer.with_translation(shift, |renderer| {
+                self.draw_surface_and_ring(
+                    cfg,
+                    tree,
+                    inflow,
+                    renderer,
+                    theme,
+                    style,
+                    surface_layout,
+                    eff_cursor,
+                    &hit_vp,
+                    &shifted_vp,
+                );
+            });
+        } else {
+            self.draw_surface_and_ring(
+                cfg,
+                tree,
+                inflow,
+                renderer,
+                theme,
+                style,
+                surface_layout,
+                eff_cursor,
+                &hit_vp,
+                viewport,
+            );
+        }
 
         // Non-negative z-index absolute pseudos above host.
         if let Some(ref abs) = resolved.abs_pseudos {
@@ -1057,8 +1259,35 @@ where
             return mouse::Interaction::None;
         }
 
+        let sticky_shift = cfg.active_sticky_or_fixed_shift(surface_bounds);
+        let (base_cursor, base_viewport) = match sticky_shift {
+            Some(shift) => (
+                inverse_translate_cursor(cursor, shift),
+                shift_viewport(viewport, shift),
+            ),
+            None => (cursor, *viewport),
+        };
         let (tx_cursor, tx_viewport) =
-            cfg.inverse_map_cursor_and_viewport(cursor, viewport, surface_bounds);
+            cfg.inverse_map_cursor_and_viewport(base_cursor, &base_viewport, surface_bounds);
+
+        if let Some(resize_mode) = cfg.resize.filter(|&r| r != Resize::None) {
+            let is_dragging = tree
+                .state
+                .downcast_ref::<IssBoxTreeState>()
+                .resize_state
+                .as_deref()
+                .is_some_and(|r| r.dragging);
+            if is_dragging {
+                return IssBoxConfig::resize_interaction(resize_mode);
+            }
+            if let Some(grip) = IssBoxConfig::resize_grip_rect(surface_bounds, resize_mode) {
+                if let Some(pos) = tx_cursor.position() {
+                    if grip.contains(pos) {
+                        return IssBoxConfig::resize_interaction(resize_mode);
+                    }
+                }
+            }
+        }
 
         let (_pe_guard, suppressed, eff_cursor) =
             if cfg.pointer_events != Some(PointerEvents::None) && !is_pointer_events_suppressed() {
@@ -1123,6 +1352,11 @@ where
         );
         drop(_persp_guard);
         if child_interaction != mouse::Interaction::None {
+            if cfg.user_select == Some(UserSelect::None)
+                && child_interaction == mouse::Interaction::Text
+            {
+                return mouse::Interaction::None;
+            }
             return child_interaction;
         }
         if !suppressed {

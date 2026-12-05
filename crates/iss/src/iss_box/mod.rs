@@ -34,7 +34,8 @@ use iss_core::{
     AlignItems, BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects,
     ColdFilters, ColdTransforms, Cursor, Float, InlineStr, IssLength, IssOffset, IssStyle,
     NodeAttr, NodeStateFlags, OutlineStyle, OverscrollBehavior, PointerEvents, PseudoElement,
-    SelectorMarkers, ShadowPreset, StateStyle, StyleOp, Visibility,
+    Resize, ScrollSnapAlign, ScrollSnapStop, SelectorMarkers, ShadowPreset, StateStyle, StyleOp,
+    UserSelect, Visibility,
 };
 
 use crate::container_query::DynamicLayoutOverride;
@@ -66,6 +67,9 @@ pub(crate) struct IssItemMeta {
     pub(crate) margin_bottom: f32,
     pub(crate) has_flex_grid: bool,
     pub(crate) flex_grid: FlexGridItemMeta,
+    pub(crate) scroll_snap_align: Option<ScrollSnapAlign>,
+    pub(crate) scroll_snap_stop: Option<ScrollSnapStop>,
+    pub(crate) scroll_margin: [f32; 4],
 }
 
 /// Marker `Tree` tag for dynamic [`IssBox`] nodes (storing [`IssBoxTreeState`]) so `*:*` parent
@@ -113,6 +117,16 @@ impl AnimationClock {
     }
 }
 
+/// Out-of-line interactive `resize` drag state stored ONLY on [`IssBox`] nodes whose style
+/// configures `resize`, `resize-x`, or `resize-y` (zero allocation otherwise).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ResizeDragState {
+    pub(crate) size: Option<Size>,
+    pub(crate) dragging: bool,
+    pub(crate) grab_origin: iced::Point,
+    pub(crate) start_size: Size,
+}
+
 /// Unified `Tree::state` stored by every [`IssBox`] (both static and dynamic).
 #[derive(Debug, Clone)]
 pub(crate) struct IssBoxTreeState {
@@ -125,6 +139,7 @@ pub(crate) struct IssBoxTreeState {
     pub(crate) selector: Option<Box<IssSelectorTreeState>>,
     pub(crate) transition: Option<Box<TransitionState>>,
     pub(crate) animation: Option<Box<AnimationClock>>,
+    pub(crate) resize_state: Option<Box<ResizeDragState>>,
 }
 
 impl IssBoxTreeState {
@@ -140,6 +155,7 @@ impl IssBoxTreeState {
             selector: None,
             transition: None,
             animation: None,
+            resize_state: None,
         }
     }
 
@@ -155,6 +171,7 @@ impl IssBoxTreeState {
             selector: Some(Box::new(selector)),
             transition: None,
             animation: None,
+            resize_state: None,
         }
     }
 
@@ -381,6 +398,8 @@ pub(crate) enum PosMode {
     None,
     Relative,
     Absolute,
+    Sticky,
+    Fixed,
 }
 
 /// Out-of-line storage for rare string/hover fields on [`IssBoxConfig`].
@@ -389,6 +408,7 @@ pub(crate) enum PosMode {
 /// 48+ bytes smaller and reduces `Drop` glue to a single null check on the common path.
 pub(crate) struct IssBoxExtras {
     pub(crate) transform_arbitrary: Option<String>,
+    pub(crate) bg_arbitrary_image: Option<String>,
     pub(crate) cursor_custom: Option<String>,
     pub(crate) hover_cursor: Option<Cursor>,
     pub(crate) hover_state: Option<StateStyle>,
@@ -398,11 +418,13 @@ impl IssBoxExtras {
     #[inline]
     pub(crate) fn pack(
         transform_arbitrary: Option<String>,
+        bg_arbitrary_image: Option<String>,
         cursor_custom: Option<String>,
         hover_cursor: Option<Cursor>,
         hover_state: Option<StateStyle>,
     ) -> Option<Box<Self>> {
         if transform_arbitrary.is_none()
+            && bg_arbitrary_image.is_none()
             && cursor_custom.is_none()
             && hover_cursor.is_none()
             && hover_state.is_none()
@@ -411,6 +433,7 @@ impl IssBoxExtras {
         } else {
             Some(Box::new(Self {
                 transform_arbitrary,
+                bg_arbitrary_image,
                 cursor_custom,
                 hover_cursor,
                 hover_state,
@@ -494,9 +517,11 @@ pub(crate) struct IssBoxConfig {
     pub(crate) pos_bottom: Option<IssOffset>,
     pub(crate) pos_left: Option<IssOffset>,
 
-    // Section 13: Interactivity (#165 cursor, #167 pointer-events) & boxed rare extras
+    // Section 13: Interactivity (#165 cursor, #167 pointer-events, #168 resize, #179 user-select)
     pub(crate) cursor: Option<Cursor>,
     pub(crate) pointer_events: Option<PointerEvents>,
+    pub(crate) resize: Option<Resize>,
+    pub(crate) user_select: Option<UserSelect>,
     pub(crate) extras: Option<Box<IssBoxExtras>>,
 
     // Unified child metadata for parent containers
@@ -509,6 +534,124 @@ impl IssBoxConfig {
         self.extras
             .as_deref()
             .and_then(|e| e.transform_arbitrary.as_deref())
+    }
+
+    #[inline]
+    pub(super) fn bg_arbitrary_image(&self) -> Option<&str> {
+        self.extras
+            .as_deref()
+            .and_then(|e| e.bg_arbitrary_image.as_deref())
+    }
+
+    /// Returns the interactive drag grip rect for `resize`, `resize-x`, or `resize-y`,
+    /// or `None` when `resize` is unset or `resize-none`.
+    #[inline]
+    pub(crate) fn resize_grip_rect(bounds: Rectangle, mode: Resize) -> Option<Rectangle> {
+        let grip = 12.0_f32;
+        match mode {
+            Resize::None => None,
+            Resize::Both => {
+                let w = grip.min(bounds.width);
+                let h = grip.min(bounds.height);
+                Some(Rectangle {
+                    x: bounds.x + bounds.width - w,
+                    y: bounds.y + bounds.height - h,
+                    width: w,
+                    height: h,
+                })
+            }
+            Resize::Horizontal => {
+                let w = grip.min(bounds.width);
+                Some(Rectangle {
+                    x: bounds.x + bounds.width - w,
+                    y: bounds.y,
+                    width: w,
+                    height: bounds.height,
+                })
+            }
+            Resize::Vertical => {
+                let h = grip.min(bounds.height);
+                Some(Rectangle {
+                    x: bounds.x,
+                    y: bounds.y + bounds.height - h,
+                    width: bounds.width,
+                    height: h,
+                })
+            }
+        }
+    }
+
+    /// Returns the mouse interaction cursor for an active `resize` mode.
+    #[inline]
+    pub(crate) fn resize_interaction(mode: Resize) -> mouse::Interaction {
+        match mode {
+            Resize::Both => mouse::Interaction::ResizingDiagonallyDown,
+            Resize::Horizontal => mouse::Interaction::ResizingHorizontally,
+            Resize::Vertical => mouse::Interaction::ResizingVertically,
+            Resize::None => mouse::Interaction::None,
+        }
+    }
+
+    /// Computes live visual/hit-test translation for `position: sticky` (clamped inside the
+    /// active scroll container bounds) and `position: fixed` (anchored to the viewport across
+    /// scroll offsets). Returns `None` when zero shift is active.
+    #[inline]
+    pub(crate) fn active_sticky_or_fixed_shift(&self, surface_bounds: Rectangle) -> Option<Vector> {
+        match self.pos_mode {
+            PosMode::Sticky => {
+                let sc = crate::snap_scroll::current_scroll_context()?;
+                let mut dx = 0.0_f32;
+                let mut dy = 0.0_f32;
+                if let Some(top_px) = self.pos_top.and_then(|o| o.resolve(sc.viewport.height)) {
+                    let min_y = sc.viewport.y + sc.scroll_offset.y + top_px;
+                    let max_y = (sc.content_bounds.y + sc.content_bounds.height
+                        - surface_bounds.height)
+                        .max(surface_bounds.y);
+                    let clamped_y = surface_bounds.y.max(min_y).min(max_y);
+                    dy = clamped_y - surface_bounds.y;
+                } else if let Some(bot_px) =
+                    self.pos_bottom.and_then(|o| o.resolve(sc.viewport.height))
+                {
+                    let max_y = sc.viewport.y + sc.viewport.height + sc.scroll_offset.y
+                        - bot_px
+                        - surface_bounds.height;
+                    let min_y = sc.content_bounds.y.min(surface_bounds.y);
+                    let clamped_y = surface_bounds.y.min(max_y).max(min_y);
+                    dy = clamped_y - surface_bounds.y;
+                }
+                if let Some(left_px) = self.pos_left.and_then(|o| o.resolve(sc.viewport.width)) {
+                    let min_x = sc.viewport.x + sc.scroll_offset.x + left_px;
+                    let max_x = (sc.content_bounds.x + sc.content_bounds.width
+                        - surface_bounds.width)
+                        .max(surface_bounds.x);
+                    let clamped_x = surface_bounds.x.max(min_x).min(max_x);
+                    dx = clamped_x - surface_bounds.x;
+                } else if let Some(right_px) =
+                    self.pos_right.and_then(|o| o.resolve(sc.viewport.width))
+                {
+                    let max_x = sc.viewport.x + sc.viewport.width + sc.scroll_offset.x
+                        - right_px
+                        - surface_bounds.width;
+                    let min_x = sc.content_bounds.x.min(surface_bounds.x);
+                    let clamped_x = surface_bounds.x.min(max_x).max(min_x);
+                    dx = clamped_x - surface_bounds.x;
+                }
+                if dx.abs() > 0.01 || dy.abs() > 0.01 {
+                    Some(Vector::new(dx, dy))
+                } else {
+                    None
+                }
+            }
+            PosMode::Fixed => {
+                let sc = crate::snap_scroll::current_scroll_context()?;
+                if sc.scroll_offset.x.abs() > 0.01 || sc.scroll_offset.y.abs() > 0.01 {
+                    Some(sc.scroll_offset)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
     }
 
     #[inline]

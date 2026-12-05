@@ -962,6 +962,8 @@ where
         pos_left: style.pos_left(),
         cursor: style.cursor(),
         pointer_events: style.pointer_events(),
+        resize: style.resize(),
+        user_select: style.user_select(),
         extras: {
             let hs = (!style.variants().is_empty()
                 && style
@@ -972,6 +974,7 @@ where
             .filter(|hs| !hs.is_empty());
             IssBoxExtras::pack(
                 style.transform_arbitrary().map(str::to_owned),
+                style.bg_arbitrary_image().map(str::to_owned),
                 style.cursor_custom().map(str::to_owned),
                 hs.and_then(|s| s.cursor),
                 hs,
@@ -999,6 +1002,17 @@ where
                 build_flex_grid_meta(&style)
             } else {
                 FlexGridItemMeta::default()
+            },
+            scroll_snap_align: style.scroll_snap_align(),
+            scroll_snap_stop: style.scroll_snap_stop(),
+            scroll_margin: {
+                let sm = style.scroll_margin();
+                [
+                    sm[0].unwrap_or(0.0),
+                    sm[1].unwrap_or(0.0),
+                    sm[2].unwrap_or(0.0),
+                    sm[3].unwrap_or(0.0),
+                ]
             },
         },
     };

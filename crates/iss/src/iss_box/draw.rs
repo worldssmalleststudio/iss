@@ -795,7 +795,7 @@ where
             }
         };
 
-        let has_custom_bg = cfg.cold_bg.is_some();
+        let has_custom_bg = cfg.cold_bg.is_some() || cfg.bg_arbitrary_image().is_some();
         let uniform_solid_border =
             Self::has_uniform_solid_border_eff(cfg, eff_border_widths, border_colors);
 
@@ -869,6 +869,7 @@ where
                 bg_color,
                 quad_shadow,
                 cfg.cold_bg.as_ref(),
+                cfg.bg_arbitrary_image(),
                 bg_blend,
                 fallback_opacity,
             );
@@ -1008,6 +1009,49 @@ where
                 ooffset,
                 viewport,
             );
+        }
+
+        // 8. Interactive `resize` corner grip ticks (`resize`, `resize-x`, `resize-y`).
+        if let Some(mode) = cfg.resize.filter(|&r| r != iss_core::Resize::None) {
+            let tick_col = scale_color_alpha(
+                Color::from_rgba(0.62, 0.62, 0.66, 0.55),
+                fallback_opacity,
+            );
+            if tick_col.a > 0.001 && bounds.width >= 14.0 && bounds.height >= 14.0 {
+                let draw_tick = |r: &mut Renderer, x: f32, y: f32, w: f32, h: f32| {
+                    r.fill_quad(
+                        renderer::Quad {
+                            bounds: Rectangle { x, y, width: w, height: h },
+                            border: Border::default(),
+                            shadow: Shadow::default(),
+                            snap: true,
+                        },
+                        Background::Color(tick_col),
+                    );
+                };
+                let rx = bounds.x + bounds.width;
+                let by = bounds.y + bounds.height;
+                match mode {
+                    iss_core::Resize::Both => {
+                        for step in [3.0_f32, 6.0, 9.0] {
+                            let mut k = 0.0;
+                            while k < step {
+                                draw_tick(renderer, rx - 3.0 - k, by - 3.0 - (step - k), 1.5, 1.5);
+                                k += 2.0;
+                            }
+                        }
+                    }
+                    iss_core::Resize::Horizontal => {
+                        draw_tick(renderer, rx - 4.0, bounds.y + bounds.height * 0.5 - 6.0, 1.5, 12.0);
+                        draw_tick(renderer, rx - 7.0, bounds.y + bounds.height * 0.5 - 4.0, 1.5, 8.0);
+                    }
+                    iss_core::Resize::Vertical => {
+                        draw_tick(renderer, bounds.x + bounds.width * 0.5 - 6.0, by - 4.0, 12.0, 1.5);
+                        draw_tick(renderer, bounds.x + bounds.width * 0.5 - 4.0, by - 7.0, 8.0, 1.5);
+                    }
+                    iss_core::Resize::None => {}
+                }
+            }
         }
     }
 

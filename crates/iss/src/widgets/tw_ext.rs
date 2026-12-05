@@ -34,11 +34,15 @@ use iced::advanced::{Clipboard, Shell, Widget};
 use iced::alignment;
 use iced::font::Font;
 use iced::widget::{
-    button, checkbox, container, image as iced_widget_image, scrollable, svg as iced_svg, text,
-    text_input, Button, Checkbox, Column, Container, Row, Scrollable, Space, Stack, Svg, Text,
-    TextInput,
+    button, checkbox, container, image as iced_widget_image, progress_bar, radio, scrollable,
+    slider, svg as iced_svg, text, text_input, toggler, Button, Checkbox, Column, Container,
+    ProgressBar, Radio, Row, Scrollable, Slider, Space, Stack, Svg, Text, TextInput, Toggler,
 };
-use iced::{mouse, ContentFit, Element, Event, Length, Padding, Point, Rectangle, Size, Vector};
+use iced::border::Border;
+use iced::{
+    mouse, Background, Color, ContentFit, Element, Event, Length, Padding, Point, Rectangle, Size,
+    Vector,
+};
 
 use iss_core::*;
 
@@ -103,6 +107,8 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bo
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
         || style.has_before_or_after()
+        || style.user_select().is_some()
+        || style.resize().is_some_and(|r| r != Resize::None)
         || super::style_has_active_animation(style)
     {
         return true;
@@ -298,6 +304,8 @@ fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> b
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
         || style.has_before_or_after()
+        || style.user_select().is_some()
+        || style.resize().is_some_and(|r| r != Resize::None)
         || super::style_has_active_animation(style)
     {
         return true;
@@ -859,6 +867,7 @@ where
         style,
         &state,
         state.flags().contains(NodeStateFlags::PLACEHOLDER_SHOWN),
+        None,
     );
 
     let (_, _, needs_sized) = resolve_box_lengths(style);
@@ -988,6 +997,7 @@ where
         && !has_interactive_variants
         && !super::style_has_transition(style)
         && !super::style_has_active_animation(style)
+        && !super::container::style_needs_iss_box_g7(style)
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), style.cold_effects())
     {
         return apply_native_container_fast(
@@ -1078,17 +1088,34 @@ where
             & !FeatureFlags::HAS_CLIP_OR_SCROLL.0
             & !FeatureFlags::HAS_INTERACTIVITY.0)
             != 0;
+    let (w, h, _) = resolve_box_lengths(style);
     if needs_outer {
-        let outer = strip_scroll_overflow_for_outer(style, false);
-        let (w, h, _) = resolve_box_lengths(style);
         if !matches!(w, Length::Shrink) {
             scroller = scroller.width(Length::Fill);
         }
         if !matches!(h, Length::Shrink) {
             scroller = scroller.height(Length::Fill);
         }
-        wrap_in_styled_container_with_state(
+    } else {
+        if style.effective_width().is_some() {
+            scroller = scroller.width(w);
+        }
+        if style.effective_height().is_some() {
+            scroller = scroller.height(h);
+        }
+    }
+
+    let scroller_wrapped: Element<'a, Message, Theme, Renderer> =
+        crate::snap_scroll::IssSnapScrollable::new(
             scroller.into(),
+            crate::snap_scroll::SnapScrollConfig::from_style(style),
+        )
+        .into();
+
+    if needs_outer {
+        let outer = strip_scroll_overflow_for_outer(style, false);
+        wrap_in_styled_container_with_state(
+            scroller_wrapped,
             &outer.as_style_ref(),
             None,
             None,
@@ -1098,14 +1125,7 @@ where
             true,
         )
     } else {
-        let (w, h, _) = resolve_box_lengths(style);
-        if style.effective_width().is_some() {
-            scroller = scroller.width(w);
-        }
-        if style.effective_height().is_some() {
-            scroller = scroller.height(h);
-        }
-        scroller.into()
+        scroller_wrapped
     }
 }
 
@@ -1311,5 +1331,476 @@ where
         state: IssNodeState,
     ) -> Element<'a, Message, Theme, Renderer> {
         box_tw_state(self, classes, state)
+    }
+}
+
+#[inline]
+fn resolve_control_accent(style: &StyleRef<'_>, fallback: Color) -> Color {
+    match style.accent_color() {
+        Some(AccentColor::Color(c)) => to_iced_color(c),
+        Some(AccentColor::Current) => style
+            .resolved_text_color(None)
+            .map(to_iced_color)
+            .unwrap_or(fallback),
+        _ => fallback,
+    }
+}
+
+#[inline]
+fn control_is_dark_scheme(style: &StyleRef<'_>) -> bool {
+    matches!(
+        style.color_scheme(),
+        Some(ColorScheme::Dark | ColorScheme::OnlyDark)
+    ) || crate::theme_scope::current_theme_scope().unwrap_or(false)
+}
+
+impl<'a, T, Message, Theme, Renderer> TwExt<'a, Message, Theme, Renderer>
+    for Slider<'a, T, Message, Theme>
+where
+    T: Copy + From<u8> + PartialOrd + 'a,
+    Self: Into<Element<'a, Message, Theme, Renderer>>,
+    Message: Clone + 'a,
+    Theme: slider::Catalog + container::Catalog + scrollable::Catalog + 'a,
+    <Theme as slider::Catalog>::Class<'a>: From<slider::StyleFn<'a, Theme>>,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
+        self.tw_state(classes, IssNodeState::NONE)
+    }
+
+    fn tw_state<'s>(
+        mut self,
+        classes: impl IntoIss<'s>,
+        state: IssNodeState,
+    ) -> Element<'a, Message, Theme, Renderer> {
+        let style = classes.into_iss();
+        if style.is_hidden() || style.is_sr_only() {
+            return IssHidden::new().into();
+        }
+        let (w, _, _) = resolve_box_lengths(&style);
+        if style.effective_width().is_some() {
+            self = self.width(w);
+        }
+        if let Some(IssLength::Px(h)) = style.effective_height() {
+            self = self.height(h.max(4.0));
+        }
+
+        let owned = style.clone().into_owned();
+        let closure_state = state.clone();
+        self = self.style(move |_theme: &Theme, status| {
+            let mut self_f = closure_state.flags();
+            match status {
+                slider::Status::Active => {}
+                slider::Status::Hovered => self_f = self_f.union(NodeStateFlags::HOVER),
+                slider::Status::Dragged => {
+                    self_f = self_f
+                        .union(NodeStateFlags::HOVER)
+                        .union(NodeStateFlags::ACTIVE);
+                }
+            }
+            let (ctx, desc_ops, direct_ops) =
+                crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                    self_f,
+                    closure_state.attrs(),
+                    NodeStateFlags::NONE,
+                    &[],
+                    false,
+                    closure_state.theme_scope_raw(),
+                );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
+            let er = eff.as_style_ref();
+            let op = er.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
+            let scale_a = |mut c: Color| {
+                c.a = (c.a * op).clamp(0.0, 1.0);
+                c
+            };
+            let dark = control_is_dark_scheme(&er);
+            let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
+            let accent = scale_a(resolve_control_accent(&er, default_accent));
+            let track_bg = scale_a(er.resolved_bg(None).map(to_iced_color).unwrap_or_else(|| {
+                if dark {
+                    to_iced_color(IssColor::hex(0x3f3f46))
+                } else {
+                    to_iced_color(IssColor::hex(0xd4d4d8))
+                }
+            }));
+            let border_col = scale_a(
+                er.resolved_border_color(None)
+                    .map(to_iced_color)
+                    .unwrap_or(accent),
+            );
+            let bw = er.uniform_border_width().unwrap_or(1.0);
+            let rad = if er.has_border_radius() {
+                crate::decorators::corners_to_radius(er.resolved_border_radius())
+            } else {
+                iced::border::Radius::from(4.0)
+            };
+            let rail_w = match er.effective_height() {
+                Some(IssLength::Px(h)) => (h * 0.35).clamp(2.0, 12.0),
+                _ => 4.0,
+            };
+            let handle_r = match status {
+                slider::Status::Dragged => 9.0,
+                slider::Status::Hovered => 8.0,
+                slider::Status::Active => 7.0,
+            };
+            slider::Style {
+                rail: slider::Rail {
+                    backgrounds: (Background::Color(accent), Background::Color(track_bg)),
+                    width: rail_w,
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: rad,
+                    },
+                },
+                handle: slider::Handle {
+                    shape: slider::HandleShape::Circle { radius: handle_r },
+                    background: Background::Color(accent),
+                    border_width: bw,
+                    border_color: border_col,
+                },
+            }
+        });
+
+        if control_needs_outer_wrapper(&style, &state) || style.has_padding() {
+            wrap_control_outer(self.into(), &style, state, true, false, false)
+        } else {
+            self.into()
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> TwExt<'a, Message, Theme, Renderer> for ProgressBar<'a, Theme>
+where
+    Message: 'a,
+    Theme: progress_bar::Catalog + container::Catalog + scrollable::Catalog + 'a,
+    <Theme as progress_bar::Catalog>::Class<'a>: From<progress_bar::StyleFn<'a, Theme>>,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
+        self.tw_state(classes, IssNodeState::NONE)
+    }
+
+    fn tw_state<'s>(
+        mut self,
+        classes: impl IntoIss<'s>,
+        state: IssNodeState,
+    ) -> Element<'a, Message, Theme, Renderer> {
+        let style = classes.into_iss();
+        if style.is_hidden() || style.is_sr_only() {
+            return IssHidden::new().into();
+        }
+        let (w, h, _) = resolve_box_lengths(&style);
+        if style.effective_width().is_some() {
+            self = self.length(w);
+        }
+        if style.effective_height().is_some() {
+            self = self.girth(h);
+        }
+
+        let owned = style.clone().into_owned();
+        let closure_state = state.clone();
+        self = self.style(move |_theme: &Theme| {
+            let (ctx, desc_ops, direct_ops) =
+                crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                    closure_state.flags(),
+                    closure_state.attrs(),
+                    NodeStateFlags::NONE,
+                    &[],
+                    false,
+                    closure_state.theme_scope_raw(),
+                );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
+            let er = eff.as_style_ref();
+            let op = er.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
+            let scale_a = |mut c: Color| {
+                c.a = (c.a * op).clamp(0.0, 1.0);
+                c
+            };
+            let dark = control_is_dark_scheme(&er);
+            let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
+            let bar_col = scale_a(resolve_control_accent(
+                &er,
+                er.resolved_text_color(None)
+                    .map(to_iced_color)
+                    .unwrap_or(default_accent),
+            ));
+            let bg_col = scale_a(er.resolved_bg(None).map(to_iced_color).unwrap_or_else(|| {
+                if dark {
+                    to_iced_color(IssColor::hex(0x27272a))
+                } else {
+                    to_iced_color(IssColor::hex(0xe4e4e7))
+                }
+            }));
+            let bcol = scale_a(
+                er.resolved_border_color(None)
+                    .map(to_iced_color)
+                    .unwrap_or(Color::TRANSPARENT),
+            );
+            let bw = er.uniform_border_width().unwrap_or(0.0);
+            let rad = if er.has_border_radius() {
+                crate::decorators::corners_to_radius(er.resolved_border_radius())
+            } else {
+                iced::border::Radius::from(4.0)
+            };
+            progress_bar::Style {
+                background: Background::Color(bg_col),
+                bar: Background::Color(bar_col),
+                border: Border {
+                    color: bcol,
+                    width: bw,
+                    radius: rad,
+                },
+            }
+        });
+
+        if control_needs_outer_wrapper(&style, &state) || style.has_padding() {
+            wrap_control_outer(self.into(), &style, state, true, false, false)
+        } else {
+            self.into()
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> TwExt<'a, Message, Theme, Renderer>
+    for Toggler<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: toggler::Catalog + container::Catalog + scrollable::Catalog + 'a,
+    <Theme as toggler::Catalog>::Class<'a>: From<toggler::StyleFn<'a, Theme>>,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
+        self.tw_state(classes, IssNodeState::NONE)
+    }
+
+    fn tw_state<'s>(
+        mut self,
+        classes: impl IntoIss<'s>,
+        state: IssNodeState,
+    ) -> Element<'a, Message, Theme, Renderer> {
+        let style = classes.into_iss();
+        if style.is_hidden() || style.is_sr_only() {
+            return IssHidden::new().into();
+        }
+        if let Some(IssLength::Px(h)) = style.effective_height() {
+            self = self.size(h.max(12.0));
+        }
+        if let Some(sz) = style.font_size() {
+            self = self.text_size(sz);
+        }
+        if let Some(font) = resolve_iced_font(&style) {
+            self = self.font(font);
+        }
+        if let Some(gap) = style.gap_x() {
+            self = self.spacing(gap);
+        }
+
+        let owned = style.clone().into_owned();
+        let closure_state = state.clone();
+        self = self.style(move |_theme: &Theme, status| {
+            let (toggled, hovered, disabled) = match status {
+                toggler::Status::Active { is_toggled } => (is_toggled, false, false),
+                toggler::Status::Hovered { is_toggled } => (is_toggled, true, false),
+                toggler::Status::Disabled { is_toggled } => (is_toggled, false, true),
+            };
+            let mut self_f = closure_state.flags();
+            if toggled {
+                self_f = self_f.union(NodeStateFlags::CHECKED);
+            }
+            if hovered {
+                self_f = self_f.union(NodeStateFlags::HOVER);
+            }
+            if disabled {
+                self_f = self_f.union(NodeStateFlags::DISABLED);
+            }
+            let (ctx, desc_ops, direct_ops) =
+                crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                    self_f,
+                    closure_state.attrs(),
+                    NodeStateFlags::NONE,
+                    &[],
+                    false,
+                    closure_state.theme_scope_raw(),
+                );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
+            let er = eff.as_style_ref();
+            let op = er.opacity().unwrap_or(if disabled { 0.5 } else { 1.0 }).clamp(0.0, 1.0);
+            let scale_a = |mut c: Color| {
+                c.a = (c.a * op).clamp(0.0, 1.0);
+                c
+            };
+            let dark = control_is_dark_scheme(&er);
+            let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
+            let accent = scale_a(resolve_control_accent(&er, default_accent));
+            let off_bg = scale_a(er.resolved_bg(None).map(to_iced_color).unwrap_or_else(|| {
+                if dark {
+                    to_iced_color(IssColor::hex(0x3f3f46))
+                } else {
+                    to_iced_color(IssColor::hex(0xd4d4d8))
+                }
+            }));
+            let bg = if toggled { accent } else { off_bg };
+            let bcol = scale_a(
+                er.resolved_border_color(None)
+                    .map(to_iced_color)
+                    .unwrap_or(Color::TRANSPARENT),
+            );
+            let bw = er.uniform_border_width().unwrap_or(0.0);
+            let border_radius = er
+                .has_border_radius()
+                .then(|| crate::decorators::corners_to_radius(er.resolved_border_radius()));
+            let tc = er
+                .resolved_text_color(None)
+                .map(to_iced_color)
+                .map(scale_a);
+            toggler::Style {
+                background: Background::Color(bg),
+                background_border_width: bw,
+                background_border_color: bcol,
+                foreground: Background::Color(scale_a(Color::WHITE)),
+                foreground_border_width: 0.0,
+                foreground_border_color: Color::TRANSPARENT,
+                text_color: tc,
+                border_radius,
+                padding_ratio: 0.1,
+            }
+        });
+
+        if control_needs_outer_wrapper(&style, &state) || style.has_padding() {
+            wrap_control_outer(self.into(), &style, state, true, false, false)
+        } else {
+            self.into()
+        }
+    }
+}
+
+impl<'a, Message, Theme, Renderer> TwExt<'a, Message, Theme, Renderer>
+    for Radio<'a, Message, Theme, Renderer>
+where
+    Message: Clone + 'a,
+    Theme: radio::Catalog + container::Catalog + scrollable::Catalog + 'a,
+    <Theme as radio::Catalog>::Class<'a>: From<radio::StyleFn<'a, Theme>>,
+    <Theme as container::Catalog>::Class<'a>: From<container::StyleFn<'a, Theme>>,
+    <Theme as scrollable::Catalog>::Class<'a>: From<scrollable::StyleFn<'a, Theme>>,
+    Renderer: iced::advanced::text::Renderer<Font = Font>
+        + iced::advanced::image::Renderer<Handle = iced_widget_image::Handle>
+        + 'static,
+{
+    fn tw<'s>(self, classes: impl IntoIss<'s>) -> Element<'a, Message, Theme, Renderer> {
+        self.tw_state(classes, IssNodeState::NONE)
+    }
+
+    fn tw_state<'s>(
+        mut self,
+        classes: impl IntoIss<'s>,
+        state: IssNodeState,
+    ) -> Element<'a, Message, Theme, Renderer> {
+        let style = classes.into_iss();
+        if style.is_hidden() || style.is_sr_only() {
+            return IssHidden::new().into();
+        }
+        if let Some(IssLength::Px(sz)) = style.effective_width() {
+            self = self.size(sz.max(10.0));
+        }
+        if let Some(sz) = style.font_size() {
+            self = self.text_size(sz);
+        }
+        if let Some(font) = resolve_iced_font(&style) {
+            self = self.font(font);
+        }
+        if let Some(gap) = style.gap_x() {
+            self = self.spacing(gap);
+        }
+
+        let owned = style.clone().into_owned();
+        let closure_state = state.clone();
+        self = self.style(move |_theme: &Theme, status| {
+            let (selected, hovered) = match status {
+                radio::Status::Active { is_selected } => (is_selected, false),
+                radio::Status::Hovered { is_selected } => (is_selected, true),
+            };
+            let mut self_f = closure_state.flags();
+            if selected {
+                self_f = self_f.union(NodeStateFlags::CHECKED);
+            }
+            if hovered {
+                self_f = self_f.union(NodeStateFlags::HOVER);
+            }
+            let (ctx, desc_ops, direct_ops) =
+                crate::selector_ctx::snapshot_current_selector_env_with_theme(
+                    self_f,
+                    closure_state.attrs(),
+                    NodeStateFlags::NONE,
+                    &[],
+                    false,
+                    closure_state.theme_scope_raw(),
+                );
+            let eff =
+                crate::selector_ctx::resolve_cascaded_style(&owned, &ctx, &desc_ops, &direct_ops);
+            let er = eff.as_style_ref();
+            let op = er.opacity().unwrap_or(1.0).clamp(0.0, 1.0);
+            let scale_a = |mut c: Color| {
+                c.a = (c.a * op).clamp(0.0, 1.0);
+                c
+            };
+            let dark = control_is_dark_scheme(&er);
+            let default_accent = to_iced_color(IssColor::hex(0x0ea5e9));
+            let accent = scale_a(resolve_control_accent(&er, default_accent));
+            let bg = scale_a(er.resolved_bg(None).map(to_iced_color).unwrap_or_else(|| {
+                if dark {
+                    to_iced_color(IssColor::hex(0x18181b))
+                } else {
+                    Color::WHITE
+                }
+            }));
+            let bcol = scale_a(
+                er.resolved_border_color(None)
+                    .map(to_iced_color)
+                    .unwrap_or_else(|| {
+                        if selected {
+                            accent
+                        } else if dark {
+                            to_iced_color(IssColor::hex(0x52525b))
+                        } else {
+                            to_iced_color(DEFAULT_BORDER_COLOR)
+                        }
+                    }),
+            );
+            let bw = er.uniform_border_width().unwrap_or(1.5);
+            let tc = er
+                .resolved_text_color(None)
+                .map(to_iced_color)
+                .map(scale_a);
+            radio::Style {
+                background: Background::Color(bg),
+                dot_color: accent,
+                border_width: bw,
+                border_color: bcol,
+                text_color: tc,
+            }
+        });
+
+        if control_needs_outer_wrapper(&style, &state) || style.has_padding() {
+            wrap_control_outer(self.into(), &style, state, true, false, false)
+        } else {
+            self.into()
+        }
     }
 }

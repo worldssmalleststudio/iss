@@ -271,7 +271,9 @@ impl InteractiveSnapshot {
         } else {
             None
         };
-        let selection_bg = if style.has_pseudo_element(PseudoElement::Selection) {
+        let selection_bg = if style.user_select() == Some(UserSelect::None) {
+            Some(IssColor::TRANSPARENT)
+        } else if style.has_pseudo_element(PseudoElement::Selection) {
             style
                 .resolve_pseudo_style(PseudoElement::Selection, ctx)
                 .and_then(|ss| ss.as_style_ref().resolved_bg(None))
@@ -584,12 +586,73 @@ where
     }
 }
 
+/// Estimates content-fitted pixel width for `field-sizing-content` (`#166`) from the active
+/// `value` / `placeholder` string, font size, letter spacing, horizontal padding, and border,
+/// clamped strictly to `min-w-*` and `max-w-*`.
+pub(crate) fn measure_field_content_width(
+    text: &str,
+    style: &StyleRef<'_>,
+    pad: iced::Padding,
+) -> f32 {
+    let font_sz = style.font_size().unwrap_or(16.0).max(8.0);
+    let tracking = match style.letter_spacing() {
+        Some(LetterSpacing::Px(px)) => px,
+        Some(LetterSpacing::Em(em)) => em * font_sz,
+        None => 0.0,
+    };
+    let mut text_w = 0.0_f32;
+    let mut count = 0usize;
+    for ch in text.chars() {
+        let factor = match ch {
+            ' ' => 0.30,
+            'i' | 'l' | 'I' | 'j' | '!' | '.' | ',' | ':' | ';' | '|' | '\'' | '`' => 0.32,
+            'f' | 'r' | 't' | '(' | ')' | '[' | ']' | '/' | '\\' | '-' => 0.42,
+            'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.85,
+            c if c.is_ascii_uppercase() => 0.66,
+            c if !c.is_ascii() => 1.00,
+            _ => 0.56,
+        };
+        text_w += font_sz * factor;
+        count += 1;
+    }
+    if count > 1 {
+        text_w += tracking * ((count - 1) as f32);
+    }
+    let bw = style.resolved_border_widths();
+    let chrome = pad.left + pad.right + bw[1] + bw[3];
+    let min_floor = (font_sz * 1.2 + chrome).max(24.0);
+    let mut w = (text_w + chrome + 8.0).max(min_floor);
+
+    if let Some(min_len) = style.effective_min_width() {
+        let min_px = match min_len {
+            IssLength::Px(px) => Some(px),
+            IssLength::Ch(c) => Some(c * font_sz * 0.56 + chrome),
+            _ => None,
+        };
+        if let Some(m) = min_px {
+            w = w.max(m);
+        }
+    }
+    if let Some(max_len) = style.effective_max_width() {
+        let max_px = match max_len {
+            IssLength::Px(px) => Some(px),
+            IssLength::Ch(c) => Some(c * font_sz * 0.56 + chrome),
+            _ => None,
+        };
+        if let Some(m) = max_px {
+            w = w.min(m);
+        }
+    }
+    w.ceil()
+}
+
 /// Shared text-input styling helper used by both [`input_tw`] and `TextInput::tw(...)`.
 pub(crate) fn apply_input_style<'a, Message, Theme, Renderer>(
     input: TextInput<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,
     state: &IssNodeState,
     use_placeholder_font: bool,
+    content_text: Option<&str>,
 ) -> TextInput<'a, Message, Theme, Renderer>
 where
     Message: Clone + 'a,
@@ -598,11 +661,13 @@ where
     Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
 {
     let (mut width, _, _) = resolve_box_lengths(style);
-    if style.effective_width().is_none() && style.field_sizing() == Some(FieldSizing::Content) {
-        width = Length::Shrink;
-    }
-
     let mut pad = effective_padding(style);
+    if style.effective_width().is_none() && style.field_sizing() == Some(FieldSizing::Content) {
+        width = match content_text {
+            Some(txt) => Length::Fixed(measure_field_content_width(txt, style, pad)),
+            None => Length::Shrink,
+        };
+    }
     if let Some(IssLength::Px(target_h)) = style.effective_height() {
         let font_sz = style.font_size().unwrap_or(16.0);
         let line_h = match style.resolved_line_height() {
@@ -742,10 +807,12 @@ where
     Renderer: iced::advanced::text::Renderer<Font = Font> + 'a,
 {
     let style = classes.into_iss();
+    let displayed = if value.is_empty() { placeholder } else { value };
     apply_input_style(
         TextInput::new(placeholder, value),
         &style,
         &state,
         value.is_empty(),
+        Some(displayed),
     )
 }
