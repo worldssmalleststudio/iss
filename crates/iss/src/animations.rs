@@ -250,9 +250,9 @@ pub(crate) fn apply_animation_time_in_place(style: &mut IssStyle, t_secs: f32) {
     }
     let base_op = style.hot.opacity.unwrap_or(1.0);
     let frame = eval_animation_frame(preset, t_secs, base_op);
-    if frame.is_identity() {
-        return;
-    }
+    // Clear the live preset once evaluated so deterministic `IssContext::with_animation_time`
+    // and `eval_animation` snapshots do not re-trigger auto-clock playback inside `IssBox`.
+    style.cold.make_mut_motion().set_animation(None);
 
     if let Some(op) = frame.opacity {
         style.hot.opacity = OptF32::some(op);

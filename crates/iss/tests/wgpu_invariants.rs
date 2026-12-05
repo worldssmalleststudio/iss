@@ -3767,3 +3767,474 @@ fn wgpu_invariant_19_g5_gpu_backdrop_blur_and_overlay_gap8() {
         "base scene above overlay scrim right (63, 4) must remain sharp blue, got {ov_sharp_r:?}"
     );
 }
+
+/// WGPU Invariant 20 (G6): First-class `wgpu` vector SVG (`svg_tw` / `IssSvg`) renders crisp
+/// paths/circles with independent `fill-*` (`#181`), `stroke-*` (`#182`), `stroke-<n>` (`#183`),
+/// `dark:stroke-*`, and bounded 64-entry handle LRU caching via real headless `wgpu` pixel
+/// readback (zero `tiny-skia` dependency!).
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_20_g6_gpu_vector_svg_fill_and_stroke() {
+    use iced_graphics::Viewport;
+    use iss::{_svg_wgpu_cache_stats, dark_scope, svg_tw, SvgLineCap, SvgLineJoin, SvgScene};
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let mut render_shot = |mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                           w: u32,
+                           h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        )
+    };
+
+    let px_at = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    let circle_scene = || {
+        SvgScene::new(24.0, 24.0)
+            .line_cap(SvgLineCap::Round)
+            .line_join(SvgLineJoin::Round)
+            .circle(12.0, 12.0, 9.0)
+    };
+
+    // 1. `fill-none stroke-[#EF4444] stroke-2`: crisp hollow vector circle (NOT a bounding quad!).
+    let thin_shot = render_shot(
+        svg_tw(
+            circle_scene(),
+            tw!("w-[96px] h-[96px] fill-none stroke-[#EF4444] stroke-2"),
+        ),
+        96,
+        96,
+    );
+    let thin_center = px_at(&thin_shot, 96, 48, 48);
+    let thin_corner = px_at(&thin_shot, 96, 2, 2);
+    let thin_rim = px_at(&thin_shot, 96, 48, 12);
+    assert!(
+        thin_center[3] <= 5,
+        "fill-none vector circle interior (48, 48) must be transparent, got {thin_center:?}"
+    );
+    assert!(
+        thin_corner[3] <= 5,
+        "vector circle outer corner (2, 2) must be transparent (not a border quad!), got {thin_corner:?}"
+    );
+    assert!(
+        thin_rim[0] >= 210 && thin_rim[1] <= 90 && thin_rim[2] <= 90 && thin_rim[3] >= 210,
+        "stroke-[#EF4444] stroke-2 circle rim (48, 12) must be red, got {thin_rim:?}"
+    );
+
+    // 2. `stroke-4` must paint visibly thicker stroke than `stroke-2` while keeping center empty.
+    let thick_shot = render_shot(
+        svg_tw(
+            circle_scene(),
+            tw!("w-[96px] h-[96px] fill-none stroke-[#EF4444] stroke-4"),
+        ),
+        96,
+        96,
+    );
+    let count_red = |buf: &[u8]| -> usize {
+        buf.chunks_exact(4)
+            .filter(|px| px[0] >= 180 && px[2] <= 100 && px[3] >= 180)
+            .count()
+    };
+    let thin_red = count_red(&thin_shot);
+    let thick_red = count_red(&thick_shot);
+    assert!(
+        thick_red > (thin_red * 3) / 2,
+        "stroke-4 ({thick_red} px) must be visibly thicker than stroke-2 ({thin_red} px)"
+    );
+    assert!(
+        px_at(&thick_shot, 96, 48, 48)[3] <= 5,
+        "stroke-4 fill-none center must remain transparent"
+    );
+
+    // 3. Simultaneous `fill-[#3B82F6]` + `stroke-[#EF4444] stroke-2`: blue interior AND red stroke!
+    let both_shot = render_shot(
+        svg_tw(
+            circle_scene(),
+            tw!("w-[96px] h-[96px] fill-[#3B82F6] stroke-[#EF4444] stroke-2"),
+        ),
+        96,
+        96,
+    );
+    let both_center = px_at(&both_shot, 96, 48, 48);
+    let both_rim = px_at(&both_shot, 96, 48, 12);
+    let both_corner = px_at(&both_shot, 96, 2, 2);
+    assert!(
+        both_center[2] >= 210 && both_center[0] <= 90 && both_center[3] >= 240,
+        "simultaneous fill+stroke center (48, 48) must be blue #3B82F6, got {both_center:?}"
+    );
+    assert!(
+        both_rim[0] >= 210 && both_rim[2] <= 90 && both_rim[3] >= 210,
+        "simultaneous fill+stroke rim (48, 12) must be red #EF4444, got {both_rim:?}"
+    );
+    assert!(
+        both_corner[3] <= 5,
+        "simultaneous fill+stroke outer corner (2, 2) must remain transparent, got {both_corner:?}"
+    );
+
+    // 4. Frame-2 cache hit on identical scene + paint (0 re-serialization / 0 new handle).
+    let (hits_before, misses_before) = _svg_wgpu_cache_stats();
+    let _both_shot_2 = render_shot(
+        svg_tw(
+            circle_scene(),
+            tw!("w-[96px] h-[96px] fill-[#3B82F6] stroke-[#EF4444] stroke-2"),
+        ),
+        96,
+        96,
+    );
+    let (hits_after, misses_after) = _svg_wgpu_cache_stats();
+    assert_eq!(
+        hits_after,
+        hits_before + 1,
+        "second draw of identical SVG scene+paint must hit wgpu handle LRU cache"
+    );
+    assert_eq!(
+        misses_after, misses_before,
+        "second draw of identical SVG scene+paint must record 0 cache misses"
+    );
+
+    // 5. Dynamic `dark:stroke-[#38BDF8]` resolves live inside `dark_scope` on pure wgpu.
+    let dark_shot = render_shot(
+        dark_scope(svg_tw(
+            circle_scene(),
+            tw!("w-[96px] h-[96px] fill-none stroke-[#EF4444] dark:stroke-[#38BDF8] stroke-2"),
+        )),
+        96,
+        96,
+    );
+    let dark_rim = px_at(&dark_shot, 96, 48, 12);
+    let dark_center = px_at(&dark_shot, 96, 48, 48);
+    assert!(
+        dark_rim[0] <= 90 && dark_rim[1] >= 165 && dark_rim[2] >= 220 && dark_rim[3] >= 210,
+        "dark:stroke-[#38BDF8] rim (48, 12) must render sky blue, got {dark_rim:?}"
+    );
+    assert!(
+        dark_center[3] <= 5,
+        "dark:stroke fill-none interior (48, 48) must remain transparent, got {dark_center:?}"
+    );
+}
+
+/// WGPU Invariant 21 (G6): Automatic `RedrawRequested` keyframe animation playback (`#149`:
+/// `animate-pulse`, `animate-spin`, `animate-bounce`, `animate-ping`) inside unified `IssBox`,
+/// `0%` idle CPU (`RedrawRequest::Wait`) for `animate-none` and `motion-reduce:animate-none`,
+/// and 100% backwards compatibility with deterministic `IssContext::with_animation_time(t)`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_21_g6_auto_clock_keyframe_animations_and_idle_cpu() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::Shell;
+    use iced::window::{Event as WindowEvent, RedrawRequest};
+    use iced::Event;
+    use iced_graphics::Viewport;
+    use iss::{with_media_prefs, IssContext, IssViewport};
+    use std::time::{Duration, Instant};
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let px_at = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    let step_and_shot = |renderer: &mut iced_wgpu::Renderer,
+                         elem: &mut Element<'_, (), Theme, iced_wgpu::Renderer>,
+                         tree: &mut Tree,
+                         w: u32,
+                         h: u32,
+                         now: Instant|
+     -> (RedrawRequest, Vec<u8>) {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        let node = elem.as_widget_mut().layout(
+            tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        let mut clipboard = NullClipboard;
+        let ev = Event::Window(WindowEvent::RedrawRequested(now));
+        elem.as_widget_mut().update(
+            tree,
+            &ev,
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            renderer,
+            &mut clipboard,
+            &mut shell,
+            &vp,
+        );
+        let req = shell.redraw_request();
+
+        iced::advanced::Renderer::reset(renderer, vp);
+        let draw_node = elem.as_widget_mut().layout(
+            tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&draw_node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let shot = renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        );
+        (req, shot)
+    };
+
+    let t0 = Instant::now();
+
+    // 1. `animate-pulse`: opacity 1.0 at t=0s -> 0.5 at t=1.0s, requesting NextFrame throughout.
+    let mut pulse_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        Space::new().width(40).height(40),
+        tw!("w-[40px] h-[40px] bg-[#3B82F6] animate-pulse"),
+    );
+    let mut pulse_tree = Tree::new(&pulse_elem);
+    let (req0, shot0) = step_and_shot(&mut renderer, &mut pulse_elem, &mut pulse_tree, 40, 40, t0);
+    assert_eq!(req0, RedrawRequest::NextFrame, "animate-pulse must request NextFrame at t=0");
+    assert!(
+        px_at(&shot0, 40, 20, 20)[3] >= 245,
+        "animate-pulse at t=0s must be opaque, got {:?}",
+        px_at(&shot0, 40, 20, 20)
+    );
+    let (req1, shot1) = step_and_shot(
+        &mut renderer,
+        &mut pulse_elem,
+        &mut pulse_tree,
+        40,
+        40,
+        t0 + Duration::from_millis(1000),
+    );
+    assert_eq!(req1, RedrawRequest::NextFrame, "animate-pulse must keep requesting NextFrame");
+    let pulse_mid = px_at(&shot1, 40, 20, 20);
+    assert!(
+        pulse_mid[3] >= 105 && pulse_mid[3] <= 150,
+        "animate-pulse at t=1.0s must fade to ~50% alpha (~128), got {pulse_mid:?}"
+    );
+
+    // 2. `animate-spin`: red-left / blue-right split rotates 90 deg clockwise at t=250ms!
+    let mut spin_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        box_tw(
+            row_tw(
+                vec![
+                    box_tw(
+                        Space::new().width(20).height(40),
+                        tw!("w-[20px] h-[40px] bg-[#EF4444]"),
+                    ),
+                    box_tw(
+                        Space::new().width(20).height(40),
+                        tw!("w-[20px] h-[40px] bg-[#3B82F6]"),
+                    ),
+                ],
+                tw!("w-[40px] h-[40px]"),
+            ),
+            tw!("w-[40px] h-[40px] animate-spin"),
+        ),
+        tw!("w-[80px] h-[80px] p-[20px]"),
+    );
+    let mut spin_tree = Tree::new(&spin_elem);
+    let (sreq0, sshot0) = step_and_shot(&mut renderer, &mut spin_elem, &mut spin_tree, 80, 80, t0);
+    assert_eq!(sreq0, RedrawRequest::NextFrame);
+    let left0 = px_at(&sshot0, 80, 26, 40);
+    let right0 = px_at(&sshot0, 80, 54, 40);
+    assert!(
+        left0[0] >= 200 && left0[2] <= 90 && right0[2] >= 200 && right0[0] <= 90,
+        "animate-spin at t=0s must have red left and blue right: L={left0:?} R={right0:?}"
+    );
+    let (sreq1, sshot1) = step_and_shot(
+        &mut renderer,
+        &mut spin_elem,
+        &mut spin_tree,
+        80,
+        80,
+        t0 + Duration::from_millis(250),
+    );
+    assert_eq!(sreq1, RedrawRequest::NextFrame);
+    let top1 = px_at(&sshot1, 80, 40, 26);
+    let bot1 = px_at(&sshot1, 80, 40, 54);
+    assert!(
+        top1[0] >= 200 && top1[2] <= 90 && bot1[2] >= 200 && bot1[0] <= 90,
+        "animate-spin at t=250ms (90 deg CW) must rotate red to top and blue to bottom: T={top1:?} B={bot1:?}"
+    );
+
+    // 3. `animate-bounce`: translates -25% (-10px) at t=0s -> 0% at t=500ms!
+    let mut bounce_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        box_tw(
+            Space::new().width(40).height(40),
+            tw!("w-[40px] h-[40px] bg-[#22C55E] animate-bounce"),
+        ),
+        tw!("w-[80px] h-[80px] pt-[20px] pl-[20px]"),
+    );
+    let mut bounce_tree = Tree::new(&bounce_elem);
+    let (breq0, bshot0) = step_and_shot(&mut renderer, &mut bounce_elem, &mut bounce_tree, 80, 80, t0);
+    assert_eq!(breq0, RedrawRequest::NextFrame);
+    assert!(
+        px_at(&bshot0, 80, 40, 14)[1] >= 170 && px_at(&bshot0, 80, 40, 55)[3] <= 15,
+        "animate-bounce at t=0s (-25% Y) must shift box upward: top={:?} bot={:?}",
+        px_at(&bshot0, 80, 40, 14),
+        px_at(&bshot0, 80, 40, 55)
+    );
+    let (breq1, bshot1) = step_and_shot(
+        &mut renderer,
+        &mut bounce_elem,
+        &mut bounce_tree,
+        80,
+        80,
+        t0 + Duration::from_millis(500),
+    );
+    assert_eq!(breq1, RedrawRequest::NextFrame);
+    assert!(
+        px_at(&bshot1, 80, 40, 14)[3] <= 15 && px_at(&bshot1, 80, 40, 55)[1] >= 170,
+        "animate-bounce at t=500ms (0% Y) must return to baseline: top={:?} bot={:?}",
+        px_at(&bshot1, 80, 40, 14),
+        px_at(&bshot1, 80, 40, 55)
+    );
+
+    // 4. `animate-ping`: scales up and fades to transparent at t=750ms.
+    let mut ping_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        box_tw(
+            Space::new().width(20).height(20),
+            tw!("w-[20px] h-[20px] bg-[#F59E0B] animate-ping"),
+        ),
+        tw!("w-[80px] h-[80px] p-[30px]"),
+    );
+    let mut ping_tree = Tree::new(&ping_elem);
+    let (preq0, pshot0) = step_and_shot(&mut renderer, &mut ping_elem, &mut ping_tree, 80, 80, t0);
+    assert_eq!(preq0, RedrawRequest::NextFrame);
+    assert!(px_at(&pshot0, 80, 40, 40)[3] >= 245);
+    let (preq1, pshot1) = step_and_shot(
+        &mut renderer,
+        &mut ping_elem,
+        &mut ping_tree,
+        80,
+        80,
+        t0 + Duration::from_millis(750),
+    );
+    assert_eq!(preq1, RedrawRequest::NextFrame);
+    assert!(
+        px_at(&pshot1, 80, 40, 40)[3] <= 15,
+        "animate-ping at t=750ms must fade to transparent, got {:?}",
+        px_at(&pshot1, 80, 40, 40)
+    );
+
+    // 5. `0%` idle CPU (`RedrawRequest::Wait`) on `animate-none` AND `motion-reduce:animate-none`.
+    let mut none_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        Space::new().width(40).height(40),
+        tw!("w-[40px] h-[40px] bg-[#3B82F6] animate-none"),
+    );
+    let mut none_tree = Tree::new(&none_elem);
+    let (nreq, _) = step_and_shot(&mut renderer, &mut none_elem, &mut none_tree, 40, 40, t0);
+    assert_eq!(nreq, RedrawRequest::Wait, "animate-none must stay at RedrawRequest::Wait (0% CPU)");
+
+    let vp_reduced = IssViewport::new(800.0).with_reduced_motion(true);
+    let mut reduced_elem: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+        Space::new().width(40).height(40),
+        tw!("w-[40px] h-[40px] bg-[#3B82F6] animate-pulse motion-reduce:animate-none"),
+    );
+    let mut reduced_tree = Tree::new(&reduced_elem);
+    let (rreq0, rreq1, rshot1) = with_media_prefs(&vp_reduced, || {
+        let (r0, _) =
+            step_and_shot(&mut renderer, &mut reduced_elem, &mut reduced_tree, 40, 40, t0);
+        let (r1, s1) = step_and_shot(
+            &mut renderer,
+            &mut reduced_elem,
+            &mut reduced_tree,
+            40,
+            40,
+            t0 + Duration::from_millis(1000),
+        );
+        (r0, r1, s1)
+    });
+    assert_eq!(
+        rreq0,
+        RedrawRequest::Wait,
+        "motion-reduce:animate-none must drop to RedrawRequest::Wait at t=0"
+    );
+    assert_eq!(
+        rreq1,
+        RedrawRequest::Wait,
+        "motion-reduce:animate-none must remain RedrawRequest::Wait at t=1s"
+    );
+    assert!(
+        px_at(&rshot1, 40, 20, 20)[3] >= 245,
+        "motion-reduce:animate-none must keep full opacity, got {:?}",
+        px_at(&rshot1, 40, 20, 20)
+    );
+
+    // 6. Backwards-compatible deterministic `IssContext::with_animation_time(1.0)` does not spin
+    //    or double-apply animation when mounted inside `IssBox`.
+    let det_style = IssContext::new(800.0)
+        .with_animation_time(1.0)
+        .resolve(tw!("w-[40px] h-[40px] bg-[#3B82F6] animate-pulse"));
+    let mut det_elem: Element<'_, (), Theme, iced_wgpu::Renderer> =
+        box_tw(Space::new().width(40).height(40), det_style);
+    let mut det_tree = Tree::new(&det_elem);
+    let (dreq0, dshot0) = step_and_shot(&mut renderer, &mut det_elem, &mut det_tree, 40, 40, t0);
+    let (dreq1, dshot1) = step_and_shot(
+        &mut renderer,
+        &mut det_elem,
+        &mut det_tree,
+        40,
+        40,
+        t0 + Duration::from_millis(500),
+    );
+    assert_eq!(
+        dreq0,
+        RedrawRequest::Wait,
+        "deterministic IssContext::with_animation_time snapshot must not spin redraws"
+    );
+    assert_eq!(dreq1, RedrawRequest::Wait);
+    let dpx0 = px_at(&dshot0, 40, 20, 20);
+    let dpx1 = px_at(&dshot1, 40, 20, 20);
+    assert!(
+        dpx0[3] >= 105 && dpx0[3] <= 150 && dpx0 == dpx1,
+        "deterministic IssContext::with_animation_time(1.0) must stay pinned at ~50% alpha: {dpx0:?} vs {dpx1:?}"
+    );
+}

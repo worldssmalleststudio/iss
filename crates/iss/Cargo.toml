@@ -21,7 +21,7 @@ tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:iced_graphics", "dep:t
 iss-core = { version = "0.2.0", path = "../iss-core" }
 iss-macros = { version = "0.2.0", path = "../iss-macros" }
 iced = { version = "0.14", default-features = false, features = ["advanced", "image-without-codecs", "svg"] }
-iced_wgpu = { version = "0.14", default-features = false, optional = true }
+iced_wgpu = { version = "0.14", default-features = false, features = ["svg"], optional = true }
 iced_tiny_skia = { version = "0.14", default-features = false, features = ["image", "svg"], optional = true }
 iced_graphics = { version = "0.14", optional = true }
 tiny-skia = { version = "0.11", optional = true }

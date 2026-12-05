@@ -91,6 +91,28 @@ pub(crate) struct TransitionState {
     pub(crate) last_now: Option<std::time::Instant>,
 }
 
+/// Out-of-line automatic keyframe animation clock stored ONLY on [`IssBox`] nodes whose style
+/// configures a live Tailwind keyframe animation (`animate-spin`, `animate-ping`, `animate-pulse`,
+/// or `animate-bounce`). Zero allocation and zero overhead for non-animated boxes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AnimationClock {
+    pub(crate) preset: iss_core::AnimationPreset,
+    /// Anchor timestamp captured on the first `Event::Window(window::Event::RedrawRequested(now))`.
+    pub(crate) started_at: Option<std::time::Instant>,
+    /// Most recent `RedrawRequested(now)` timestamp observed by `Widget::update`.
+    pub(crate) last_now: Option<std::time::Instant>,
+}
+
+impl AnimationClock {
+    #[inline]
+    pub(crate) fn elapsed_secs(&self) -> f32 {
+        match (self.started_at, self.last_now) {
+            (Some(start), Some(now)) => now.saturating_duration_since(start).as_secs_f32(),
+            _ => 0.0,
+        }
+    }
+}
+
 /// Unified `Tree::state` stored by every [`IssBox`] (both static and dynamic).
 #[derive(Debug, Clone)]
 pub(crate) struct IssBoxTreeState {
@@ -102,6 +124,7 @@ pub(crate) struct IssBoxTreeState {
     pub(crate) live_focus_within: bool,
     pub(crate) selector: Option<Box<IssSelectorTreeState>>,
     pub(crate) transition: Option<Box<TransitionState>>,
+    pub(crate) animation: Option<Box<AnimationClock>>,
 }
 
 impl IssBoxTreeState {
@@ -116,6 +139,7 @@ impl IssBoxTreeState {
             live_focus_within: false,
             selector: None,
             transition: None,
+            animation: None,
         }
     }
 
@@ -130,6 +154,7 @@ impl IssBoxTreeState {
             live_focus_within: false,
             selector: Some(Box::new(selector)),
             transition: None,
+            animation: None,
         }
     }
 
@@ -198,6 +223,41 @@ impl IssBoxTreeState {
         }
 
         need_redraw
+    }
+
+    /// Reconciles live Tailwind keyframe animation playback (`animate-spin`, `animate-ping`,
+    /// `animate-pulse`, `animate-bounce`) against the newly resolved `active_preset` and optional
+    /// `RedrawRequested(now)` timestamp.
+    ///
+    /// Returns `true` when another frame must be requested (`RedrawRequest::NextFrame`);
+    /// returns `false` when `active_preset` is `None` (e.g. `animate-none`,
+    /// `motion-reduce:animate-none`, or inactive hover variant) so idle widgets consume `0%` CPU.
+    pub(crate) fn reconcile_animation(
+        &mut self,
+        active_preset: Option<iss_core::AnimationPreset>,
+        redraw_now: Option<std::time::Instant>,
+    ) -> bool {
+        let Some(preset) = active_preset else {
+            self.animation = None;
+            return false;
+        };
+
+        match self.animation.as_deref_mut() {
+            Some(clock) if clock.preset == preset => {
+                if let Some(now) = redraw_now {
+                    clock.started_at.get_or_insert(now);
+                    clock.last_now = Some(now);
+                }
+            }
+            _ => {
+                self.animation = Some(Box::new(AnimationClock {
+                    preset,
+                    started_at: redraw_now,
+                    last_now: redraw_now,
+                }));
+            }
+        }
+        true
     }
 
     /// Effective self states for passes without a live cursor (`layout`, `operate`, `overlay`,
@@ -548,6 +608,7 @@ pub(crate) struct DynamicBoxState {
     pub(crate) is_direct_child_host: bool,
     pub(crate) has_pseudo: bool,
     pub(crate) has_transition: bool,
+    pub(crate) has_animation: bool,
 }
 
 impl DynamicBoxState {
@@ -655,6 +716,9 @@ pub(super) struct ResolvedBox<'c> {
     pub(super) suppress_native_child: bool,
     /// Un-interpolated resolved target `IssStyle` (populated ONLY when `has_transition == true`).
     pub(super) transition_target: Option<Box<IssStyle>>,
+    /// Active live keyframe animation preset (`Spin | Ping | Pulse | Bounce`), or `None` when
+    /// `animate-none` / `motion-reduce:animate-none` / inactive.
+    pub(super) active_animation: Option<iss_core::AnimationPreset>,
 }
 
 #[inline]
@@ -800,6 +864,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         has_wrapped_scrollable: bool,
     ) -> Self {
         let has_transition = crate::widgets::style_has_transition(&base_style.as_style_ref());
+        let has_animation = crate::widgets::style_has_active_animation(&base_style.as_style_ref());
         Self {
             content,
             mode: IssBoxMode::Dynamic(Box::new(DynamicBoxState {
@@ -813,6 +878,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 is_direct_child_host: false,
                 has_pseudo,
                 has_transition,
+                has_animation,
             })),
             has_wrapped_scrollable,
         }
@@ -833,6 +899,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 is_direct_child_host: true,
                 has_pseudo: false,
                 has_transition: false,
+                has_animation: false,
             })),
             has_wrapped_scrollable: false,
         }
@@ -851,6 +918,11 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     #[inline]
     pub(super) fn has_transition(&self) -> bool {
         matches!(self.mode, IssBoxMode::Dynamic(ref d) if d.has_transition)
+    }
+
+    #[inline]
+    pub(super) fn has_animation(&self) -> bool {
+        matches!(self.mode, IssBoxMode::Dynamic(ref d) if d.has_animation)
     }
 
     /// Single unified resolution pass for static and dynamic boxes.
@@ -883,6 +955,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 desc_attrs: Vec::new(),
                 suppress_native_child: false,
                 transition_target: None,
+                active_animation: None,
             },
             IssBoxMode::Dynamic(dyn_state) => {
                 let child_tree = &tree.children[0];
@@ -960,6 +1033,29 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                         }
                     }
                     Some(Box::new(target_snapshot))
+                } else {
+                    None
+                };
+
+                // Live Tailwind keyframe animations (`animate-spin`, `animate-ping`,
+                // `animate-pulse`, `animate-bounce`) advancing on `RedrawRequested(now)` while
+                // honoring `motion-reduce:animate-none` and `animate-none` with zero idle CPU.
+                let active_animation = if dyn_state.has_animation {
+                    let preset = effective
+                        .get_animation()
+                        .filter(|&p| crate::widgets::is_live_animation_preset(p));
+                    if let Some(p) = preset {
+                        let elapsed_secs = box_st
+                            .animation
+                            .as_deref()
+                            .filter(|c| c.preset == p)
+                            .map_or(0.0, AnimationClock::elapsed_secs);
+                        crate::animations::apply_animation_time_in_place(
+                            &mut effective,
+                            elapsed_secs,
+                        );
+                    }
+                    preset
                 } else {
                     None
                 };
@@ -1060,6 +1156,7 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                     desc_attrs,
                     suppress_native_child: child_hint.is_some(),
                     transition_target,
+                    active_animation,
                 }
             }
         }

@@ -67,11 +67,15 @@ where
                 st.meta = cfg.meta;
                 st.selector = None;
                 st.transition = None;
+                st.animation = None;
             }
             IssBoxMode::Dynamic(dyn_state) => {
                 st.meta = dyn_state.initial_meta();
                 if !dyn_state.has_transition {
                     st.transition = None;
+                }
+                if !dyn_state.has_animation {
+                    st.animation = None;
                 }
                 let attrs = if dyn_state.forced_state.attrs().is_empty() {
                     None
@@ -153,6 +157,13 @@ where
             }
             if let Some(target) = resolved.transition_target {
                 st.reconcile_transition(*target, None);
+            }
+            if self.has_animation() {
+                let active_anim = (!resolved.is_hidden
+                    && resolved.cfg.as_ref().visibility == Visibility::Visible)
+                    .then_some(resolved.active_animation)
+                    .flatten();
+                st.reconcile_animation(active_anim, None);
             }
             if resolved.is_hidden || resolved.cfg.as_ref().visibility == Visibility::Collapse {
                 return layout::Node::new(Size::ZERO);
@@ -538,6 +549,7 @@ where
             desc_states,
             desc_attrs,
             mut pre_transition_target,
+            pre_active_animation,
         ) = {
             let resolved = self.resolve(tree, None, false, false);
             let owned = match resolved.cfg {
@@ -553,6 +565,7 @@ where
                 resolved.desc_states,
                 resolved.desc_attrs,
                 resolved.transition_target,
+                resolved.active_animation,
             )
         };
 
@@ -620,23 +633,32 @@ where
                     }
                 }
             }
+            if self.has_animation() {
+                tree.state.downcast_mut::<IssBoxTreeState>().animation = None;
+            }
             return;
         }
         if suppressed
             && matches!(event, Event::Mouse(_) | Event::Touch(_))
             && !subtree_has_pointer_events_auto(&tree.children[0])
         {
-            if self.has_transition() {
-                let target = if final_is_over != pre_is_over {
-                    self.resolve(tree, None, false, false).transition_target
+            if self.has_transition() || self.has_animation() {
+                let (target, active_anim) = if final_is_over != pre_is_over {
+                    let r = self.resolve(tree, None, false, false);
+                    (r.transition_target, r.active_animation)
                 } else {
-                    pre_transition_target.take()
+                    (pre_transition_target.take(), pre_active_animation)
                 };
-                if let Some(t) = target {
-                    let st = tree.state.downcast_mut::<IssBoxTreeState>();
-                    if st.reconcile_transition(*t, redraw_now) {
-                        shell.request_redraw();
+                let st = tree.state.downcast_mut::<IssBoxTreeState>();
+                if self.has_transition() {
+                    if let Some(t) = target {
+                        if st.reconcile_transition(*t, redraw_now) {
+                            shell.request_redraw();
+                        }
                     }
+                }
+                if self.has_animation() && st.reconcile_animation(active_anim, redraw_now) {
+                    shell.request_redraw();
                 }
             }
             return;
@@ -723,19 +745,21 @@ where
             }
         }
 
-        // Reconcile live CSS `transition-*` AFTER child update so both self hover/active/focus
-        // AND child focus (e.g. `TextInput` inside `input_tw`) trigger smooth transitions and
-        // advance cleanly on `RedrawRequested(now)` until settled (`0%` idle CPU at rest).
-        if self.has_transition() {
-            let target = self
-                .resolve(tree, None, false, false)
-                .transition_target
-                .or(pre_transition_target);
-            if let Some(t) = target {
-                let st = tree.state.downcast_mut::<IssBoxTreeState>();
-                if st.reconcile_transition(*t, redraw_now) {
-                    shell.request_redraw();
+        // Reconcile live CSS `transition-*` and `animate-*` AFTER child update so self
+        // hover/active/focus, child focus, and `motion-reduce:animate-none` drive smooth frames
+        // on `RedrawRequested(now)` while dropping to `0%` idle CPU (`RedrawRequest::Wait`) at rest.
+        if self.has_transition() || self.has_animation() {
+            let post = self.resolve(tree, None, false, false);
+            let st = tree.state.downcast_mut::<IssBoxTreeState>();
+            if self.has_transition() {
+                if let Some(t) = post.transition_target.or(pre_transition_target) {
+                    if st.reconcile_transition(*t, redraw_now) {
+                        shell.request_redraw();
+                    }
                 }
+            }
+            if self.has_animation() && st.reconcile_animation(post.active_animation, redraw_now) {
+                shell.request_redraw();
             }
         }
 

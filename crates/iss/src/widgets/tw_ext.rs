@@ -103,6 +103,7 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bo
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
         || style.has_before_or_after()
+        || super::style_has_active_animation(style)
     {
         return true;
     }
@@ -297,6 +298,7 @@ fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> b
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
         || style.has_before_or_after()
+        || super::style_has_active_animation(style)
     {
         return true;
     }
@@ -985,6 +987,7 @@ where
         && eff_features.is_none()
         && !has_interactive_variants
         && !super::style_has_transition(style)
+        && !super::style_has_active_animation(style)
         && !crate::effects::needs_custom_outer_shadow(style.shadow(), style.cold_effects())
     {
         return apply_native_container_fast(

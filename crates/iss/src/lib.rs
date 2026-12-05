@@ -99,6 +99,9 @@ pub use crate::surface::{
 pub use crate::svg::{
     svg_handle_tw, svg_tw, IssSvg, SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape,
 };
+#[cfg(feature = "wgpu")]
+#[doc(hidden)]
+pub use crate::svg::_svg_wgpu_cache_stats;
 pub use crate::tables::{
     table_caption_tw, table_cell_tw, table_header_cell_tw, table_row_tw, table_tw,
     table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,

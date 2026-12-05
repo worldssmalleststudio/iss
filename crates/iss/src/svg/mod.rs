@@ -5,8 +5,10 @@ mod path;
 #[cfg(feature = "tiny-skia")]
 mod raster;
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 use std::cell::RefCell;
+#[cfg(feature = "wgpu")]
+use std::cell::Cell;
 
 use iced::advanced::image as adv_image;
 use iced::advanced::layout::{self, Layout};
@@ -268,7 +270,7 @@ impl ResolvedPaint {
 /// inherited `renderer::Style::text_color` (`currentColor`).
 pub struct IssSvg {
     pub(super) scene: SvgScene,
-    #[cfg(feature = "tiny-skia")]
+    #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
     pub(super) scene_hash: u64,
     pub(super) width: Length,
     pub(super) height: Length,
@@ -288,11 +290,11 @@ impl IssSvg {
         stroke_width: f32,
         dynamic_style: Option<Box<iss_core::IssStyle>>,
     ) -> Self {
-        #[cfg(feature = "tiny-skia")]
+        #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
         let scene_hash = hash_svg_scene(&scene);
         Self {
             scene,
-            #[cfg(feature = "tiny-skia")]
+            #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
             scene_hash,
             width,
             height,
@@ -304,8 +306,148 @@ impl IssSvg {
     }
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(super) const MAX_SVG_CACHE_ENTRIES: usize = 64;
+
+#[cfg(feature = "wgpu")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SvgWgpuCacheKey {
+    fill_rgba: Option<[u8; 4]>,
+    stroke_rgba: Option<[u8; 4]>,
+    stroke_width_bits: u32,
+    scene_hash: u64,
+}
+
+#[cfg(feature = "wgpu")]
+struct CachedSvgWgpuEntry {
+    key: SvgWgpuCacheKey,
+    handle: widget_svg::Handle,
+}
+
+#[cfg(feature = "wgpu")]
+thread_local! {
+    static SVG_WGPU_HANDLE_CACHE: RefCell<Vec<CachedSvgWgpuEntry>> = const { RefCell::new(Vec::new()) };
+    static SVG_WGPU_CACHE_HITS: Cell<u64> = const { Cell::new(0) };
+    static SVG_WGPU_CACHE_MISSES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Returns `(hits, misses)` for the thread-local `wgpu` SVG vector handle LRU cache.
+#[cfg(feature = "wgpu")]
+#[doc(hidden)]
+pub fn _svg_wgpu_cache_stats() -> (u64, u64) {
+    (
+        SVG_WGPU_CACHE_HITS.with(Cell::get),
+        SVG_WGPU_CACHE_MISSES.with(Cell::get),
+    )
+}
+
+#[cfg(feature = "wgpu")]
+fn format_svg_color_attrs(prefix: &str, color: Option<Color>, out: &mut String) {
+    use std::fmt::Write as _;
+    match color {
+        None => {
+            let _ = write!(out, r#" {prefix}="none""#);
+        }
+        Some(c) => {
+            let [r, g, b, a] = color_to_rgba8(c);
+            let _ = write!(out, r##" {prefix}="#{r:02x}{g:02x}{b:02x}""##);
+            if a < 255 {
+                let op = f32::from(a) / 255.0;
+                let _ = write!(out, r#" {prefix}-opacity="{op:.4}""#);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "wgpu")]
+fn build_svg_wgpu_document(
+    scene: &SvgScene,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    stroke_width: f32,
+) -> Vec<u8> {
+    use std::fmt::Write as _;
+    let (vx, vy, vw, vh) = scene.view_box;
+    let line_cap = match scene.line_cap {
+        SvgLineCap::Butt => "butt",
+        SvgLineCap::Round => "round",
+        SvgLineCap::Square => "square",
+    };
+    let line_join = match scene.line_join {
+        SvgLineJoin::Miter => "miter",
+        SvgLineJoin::Round => "round",
+        SvgLineJoin::Bevel => "bevel",
+    };
+    let fill_rule = match scene.fill_rule {
+        SvgFillRule::NonZero => "nonzero",
+        SvgFillRule::EvenOdd => "evenodd",
+    };
+    let eff_stroke = stroke.filter(|_| stroke_width > 0.0);
+
+    let mut doc = String::with_capacity(256);
+    let _ = write!(
+        doc,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{vw}" height="{vh}" viewBox="{vx} {vy} {vw} {vh}" stroke-linecap="{line_cap}" stroke-linejoin="{line_join}" fill-rule="{fill_rule}""#
+    );
+    format_svg_color_attrs("fill", fill, &mut doc);
+    format_svg_color_attrs("stroke", eff_stroke, &mut doc);
+    if eff_stroke.is_some() {
+        let _ = write!(doc, r#" stroke-width="{stroke_width}""#);
+    }
+    doc.push('>');
+    doc.push_str(&scene.shapes_html());
+    doc.push_str("</svg>");
+    doc.into_bytes()
+}
+
+#[cfg(feature = "wgpu")]
+fn build_svg_wgpu_handle_cached(
+    scene: &SvgScene,
+    scene_hash: u64,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    stroke_width: f32,
+) -> Option<widget_svg::Handle> {
+    let (_, _, vw, vh) = scene.view_box;
+    if vw <= 1e-6 || vh <= 1e-6 {
+        return None;
+    }
+    let eff_sw = if stroke.is_some() && stroke_width > 0.0 {
+        stroke_width
+    } else {
+        0.0
+    };
+    let key = SvgWgpuCacheKey {
+        fill_rgba: fill.map(color_to_rgba8),
+        stroke_rgba: stroke.filter(|_| eff_sw > 0.0).map(color_to_rgba8),
+        stroke_width_bits: if eff_sw == 0.0 { 0 } else { eff_sw.to_bits() },
+        scene_hash,
+    };
+
+    SVG_WGPU_HANDLE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(pos) = cache.iter().position(|e| e.key == key) {
+            let last = cache.len() - 1;
+            if pos != last {
+                cache[pos..].rotate_left(1);
+            }
+            SVG_WGPU_CACHE_HITS.with(|c| c.set(c.get() + 1));
+            return Some(cache[last].handle.clone());
+        }
+
+        SVG_WGPU_CACHE_MISSES.with(|c| c.set(c.get() + 1));
+        let bytes = build_svg_wgpu_document(scene, fill, stroke, eff_sw);
+        let handle = widget_svg::Handle::from_memory(bytes);
+        if cache.len() >= MAX_SVG_CACHE_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push(CachedSvgWgpuEntry {
+            key,
+            handle: handle.clone(),
+        });
+        Some(handle)
+    })
+}
 
 #[cfg(feature = "tiny-skia")]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -329,7 +471,7 @@ thread_local! {
     pub(super) static SVG_RASTER_CACHE: RefCell<Vec<CachedSvgEntry>> = const { RefCell::new(Vec::new()) };
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 fn fnv1a_bytes(hash: &mut u64, bytes: &[u8]) {
     for &b in bytes {
@@ -338,7 +480,7 @@ fn fnv1a_bytes(hash: &mut u64, bytes: &[u8]) {
     }
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 fn fnv1a_f32(hash: &mut u64, v: f32) {
     // Normalize -0.0 to +0.0 for deterministic cache keys.
@@ -346,7 +488,7 @@ fn fnv1a_f32(hash: &mut u64, v: f32) {
     fnv1a_bytes(hash, &bits.to_le_bytes());
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(super) fn hash_svg_scene(scene: &SvgScene) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     fnv1a_f32(&mut h, scene.view_box.0);
@@ -415,7 +557,7 @@ pub(super) fn hash_svg_scene(scene: &SvgScene) -> u64 {
     h
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 pub(super) fn color_to_rgba8(c: Color) -> [u8; 4] {
     [
@@ -465,7 +607,7 @@ where
         style: &renderer::Style,
         layout: Layout<'_>,
         _cursor: iced::mouse::Cursor,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
         if bounds.width < 0.5 || bounds.height < 0.5 {
@@ -504,8 +646,55 @@ where
             )
         };
 
+        if fill.is_none() && !(stroke.is_some() && stroke_width > 0.0) {
+            return;
+        }
+
+        // First-class `wgpu` vector SVG rendering via `iced_wgpu`'s native `adv_svg::Renderer`
+        // (crisp HiDPI `resvg` vector atlas upload + 64-entry resolution-independent handle LRU,
+        // supporting simultaneous `fill`, `stroke`, `stroke-width`, line caps/joins, and fill-rule
+        // with zero `tiny-skia` dependency in `iss`).
+        #[cfg(feature = "wgpu")]
+        if let Some(wgpu_r) = crate::gpu::downcast_wgpu_mut(renderer) {
+            let (_, _, vw, vh) = self.scene.view_box;
+            if vw > 1e-6 && vh > 1e-6 {
+                if let Some(handle) = build_svg_wgpu_handle_cached(
+                    &self.scene,
+                    self.scene_hash,
+                    fill,
+                    stroke,
+                    stroke_width,
+                ) {
+                    let scale = (bounds.width / vw).min(bounds.height / vh);
+                    let draw_w = vw * scale;
+                    let draw_h = vh * scale;
+                    let draw_bounds = Rectangle {
+                        x: bounds.x + (bounds.width - draw_w) * 0.5,
+                        y: bounds.y + (bounds.height - draw_h) * 0.5,
+                        width: draw_w,
+                        height: draw_h,
+                    };
+                    if let Some(clip) = bounds.intersection(viewport) {
+                        use iced::advanced::svg::Renderer as _;
+                        wgpu_r.draw_svg(
+                            adv_svg::Svg {
+                                handle,
+                                color: None,
+                                rotation: iced::Radians(0.0),
+                                opacity: 1.0,
+                            },
+                            draw_bounds,
+                            clip,
+                        );
+                    }
+                }
+            }
+            return;
+        }
+
         #[cfg(feature = "tiny-skia")]
         {
+            let _ = viewport;
             let dpr = crate::effects::current_render_scale().clamp(1.0, 3.0);
             let w_px = (bounds.width * dpr).round().max(1.0) as u32;
             let h_px = (bounds.height * dpr).round().max(1.0) as u32;
@@ -545,30 +734,30 @@ where
 
         #[cfg(not(feature = "tiny-skia"))]
         {
-            // Graceful zero-warning wgpu-only vector fallback: draw bounding silhouette quad.
-            if fill.is_some() || (stroke.is_some() && stroke_width > 0.0) {
-                let (vx, vy, vw, vh) = self.scene.view_box;
-                let scale = (bounds.width / vw.max(1e-3)).min(bounds.height / vh.max(1e-3));
-                let _ = (vx, vy);
-                let bw = if stroke.is_some() {
-                    (stroke_width * scale).max(0.0)
-                } else {
-                    0.0
-                };
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds,
-                        border: Border {
-                            color: stroke.unwrap_or(Color::TRANSPARENT),
-                            width: bw,
-                            radius: 0.0.into(),
-                        },
-                        shadow: Shadow::default(),
-                        snap: false,
+            let _ = viewport;
+            // Graceful zero-warning fallback for non-`iced_wgpu` custom/mock renderers when
+            // `tiny-skia` is disabled.
+            let (vx, vy, vw, vh) = self.scene.view_box;
+            let scale = (bounds.width / vw.max(1e-3)).min(bounds.height / vh.max(1e-3));
+            let _ = (vx, vy);
+            let bw = if stroke.is_some() {
+                (stroke_width * scale).max(0.0)
+            } else {
+                0.0
+            };
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds,
+                    border: Border {
+                        color: stroke.unwrap_or(Color::TRANSPARENT),
+                        width: bw,
+                        radius: 0.0.into(),
                     },
-                    Background::Color(fill.unwrap_or(Color::TRANSPARENT)),
-                );
-            }
+                    shadow: Shadow::default(),
+                    snap: false,
+                },
+                Background::Color(fill.unwrap_or(Color::TRANSPARENT)),
+            );
         }
     }
 }
@@ -625,7 +814,8 @@ where
         || style.cold_filters().is_some()
         || style.cold_effects().is_some()
         || style.position().is_some()
-        || style.has_flex_grid_item_meta();
+        || style.has_flex_grid_item_meta()
+        || crate::widgets::style_has_active_animation(&style);
 
     let w = if needs_box && style.effective_width().is_some() {
         Length::Fill
@@ -840,7 +1030,8 @@ where
         || style.cold_filters().is_some()
         || style.cold_effects().is_some()
         || style.position().is_some()
-        || style.has_flex_grid_item_meta();
+        || style.has_flex_grid_item_meta()
+        || crate::widgets::style_has_active_animation(&style);
 
     if needs_box {
         wrap_in_styled_container(svg_elem, &style, None, None, false, false)
@@ -937,5 +1128,56 @@ mod tests {
         )
         .expect("rasterize 3");
         assert_ne!(h1.id(), h3.id(), "different fill color must produce distinct cached handle");
+    }
+}
+
+#[cfg(all(test, feature = "wgpu"))]
+mod wgpu_svg_tests {
+    use super::*;
+
+    #[test]
+    fn svg_wgpu_lru_handle_cache_reuses_handle_and_differentiates_paint() {
+        let scene = SvgScene::new(24.0, 24.0)
+            .line_cap(SvgLineCap::Round)
+            .line_join(SvgLineJoin::Round)
+            .circle(12.0, 12.0, 9.0);
+        let hash = hash_svg_scene(&scene);
+
+        let h1 = build_svg_wgpu_handle_cached(
+            &scene,
+            hash,
+            None,
+            Some(Color::from_rgb(0.93, 0.27, 0.27)),
+            2.0,
+        )
+        .expect("wgpu svg handle 1");
+        let (hits_before, misses_before) = _svg_wgpu_cache_stats();
+        let h2 = build_svg_wgpu_handle_cached(
+            &scene,
+            hash,
+            None,
+            Some(Color::from_rgb(0.93, 0.27, 0.27)),
+            2.0,
+        )
+        .expect("wgpu svg handle 2");
+        let (hits_after, misses_after) = _svg_wgpu_cache_stats();
+
+        assert_eq!(h1.id(), h2.id(), "identical wgpu SVG key must reuse cached Handle");
+        assert_eq!(hits_after, hits_before + 1);
+        assert_eq!(misses_after, misses_before);
+
+        let h_thick = build_svg_wgpu_handle_cached(
+            &scene,
+            hash,
+            None,
+            Some(Color::from_rgb(0.93, 0.27, 0.27)),
+            4.0,
+        )
+        .expect("wgpu svg handle thick");
+        assert_ne!(
+            h1.id(),
+            h_thick.id(),
+            "different stroke-width must produce distinct cached Handle"
+        );
     }
 }

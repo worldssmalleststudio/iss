@@ -729,6 +729,40 @@ where
     c.into()
 }
 
+/// Returns `true` if `preset` is one of Tailwind's built-in live keyframe animations
+/// (`animate-spin`, `animate-ping`, `animate-pulse`, or `animate-bounce`).
+#[inline]
+pub(crate) fn is_live_animation_preset(preset: iss_core::AnimationPreset) -> bool {
+    matches!(
+        preset,
+        iss_core::AnimationPreset::Spin
+            | iss_core::AnimationPreset::Ping
+            | iss_core::AnimationPreset::Pulse
+            | iss_core::AnimationPreset::Bounce
+    )
+}
+
+/// Returns `true` if `style` configures an active Tailwind keyframe animation (`animate-spin`,
+/// `animate-ping`, `animate-pulse`, or `animate-bounce`) either at the base level or in any
+/// variant/selector rule.
+#[inline]
+pub(crate) fn style_has_active_animation(style: &StyleRef<'_>) -> bool {
+    if style.animation().is_some_and(is_live_animation_preset) {
+        return true;
+    }
+    if style
+        .variants()
+        .iter()
+        .any(|v| matches!(v.op, StyleOp::Animation(p) if is_live_animation_preset(p)))
+    {
+        return true;
+    }
+    style
+        .extended_variants()
+        .iter()
+        .any(|e| matches!(e.op, StyleOp::Animation(p) if is_live_animation_preset(p)))
+}
+
 /// Returns `true` if `style` configures an active CSS transition (`transition-*` other than
 /// `transition-none`, or `duration-* > 0`), either at the base level or in any variant.
 #[inline]
@@ -865,6 +899,7 @@ where
         || !forced_state.is_empty()
         || has_dynamic_box_variants(style)
         || style_has_transition(style)
+        || style_has_active_animation(style)
         || (style.features().contains(FeatureFlags::HAS_LOGICAL_PROPS) && !style.rtl_flipped())
     {
         return wrap_in_dynamic_iss_box(
