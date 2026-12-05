@@ -184,6 +184,12 @@ struct StackState {
     isolated: bool,
 }
 
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn is_stack_tree(tree: &Tree) -> bool {
+    tree.tag == tree::Tag::of::<StackState>()
+}
+
 #[derive(Debug, Clone, Copy)]
 struct PositionedInfo {
     z_index: i16,

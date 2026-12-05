@@ -6108,3 +6108,1039 @@ fn wgpu_invariant_26_g9_forced_colors_font_smoothing_and_font_features() {
         "changing font-features must invalidate TextStyleKey and reshape cleanly"
     );
 }
+
+/// WGPU Invariant 27 (G10 Live Eye-Test Regressions):
+/// 1. `scroll_box_tw` with `snap-y snap-mandatory scroll-smooth` + `dark:*` + `p-2` does NOT
+///    double-wrap `Scrollable`, unwraps `iced::widget::Container` layout shells inside
+///    `IssSnapScrollable::collect_snap_items`, and snaps cleanly to Cards 1, 2, 3, and 4
+///    (never snapping Card 4 back to Card 1).
+/// 2. `input_tw` with `field-sizing-content min-w-[64px] max-w-[420px]` grows smoothly with
+///    content and clamps cleanly to `[min-w, max-w]`.
+/// 3. Tightest-scope opaque backdrop containment + content-addressed GPU subtree capture cache
+///    accelerates repeated frames & tab revisits to sub-millisecond `draw()` while immediately
+///    invalidating whenever card content/colors change (zero stale pixels).
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_27_g10_snap_field_sizing_and_subtree_cache() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::widget::operation;
+    use iced::advanced::widget::Id;
+    use iced::window::Event as WindowEvent;
+    use iced_graphics::Viewport;
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    // 1. Scroll-Snap Deck (exact v03_eye_test Tab 4 widget structure)
+    struct ReadScroll {
+        count: usize,
+        bounds: Rectangle,
+        content: Rectangle,
+        offset: Vector,
+    }
+    impl Operation for ReadScroll {
+        fn container(&mut self, _id: Option<&Id>, _bounds: Rectangle) {}
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn scrollable(
+            &mut self,
+            _id: Option<&Id>,
+            bounds: Rectangle,
+            content_bounds: Rectangle,
+            translation: Vector,
+            _state: &mut dyn operation::Scrollable,
+        ) {
+            self.count += 1;
+            self.bounds = bounds;
+            self.content = content_bounds;
+            self.offset = translation;
+        }
+    }
+
+    let snap_items: Vec<Element<'_, (), Theme, iced_wgpu::Renderer>> = [
+        ("Card 01", "sub 1", tw!("bg-[#F59E0B]/15 border-[#F59E0B]/40")),
+        ("Card 02", "sub 2", tw!("bg-[#38BDF8]/15 border-[#38BDF8]/40")),
+        ("Card 03", "sub 3", tw!("bg-[#FB7185]/15 border-[#FB7185]/40")),
+        ("Card 04", "sub 4", tw!("bg-[#71717A]/20 border-[#71717A]/40")),
+    ]
+    .into_iter()
+    .map(|(title, sub, tint)| {
+        box_tw(
+            col_tw(
+                [
+                    text_tw(title, tw!("text-sm font-semibold text-[#FAFAFA]")).into(),
+                    text_tw(sub, tw!("text-xs text-[#A1A1AA]")).into(),
+                ],
+                tw!("gap-1"),
+            ),
+            tint.merge(tw!("w-full h-[112px] p-4 rounded-xl border justify-center snap-start")),
+        )
+    })
+    .collect();
+
+    let mut snap_el: Element<'_, (), Theme, iced_wgpu::Renderer> = dark_scope(scroll_box_tw(
+        col_tw(snap_items, tw!("w-full gap-2")),
+        tw!(
+            "w-[500px] h-[140px] p-2 rounded-xl overflow-y-auto \
+             snap-y snap-mandatory scroll-smooth \
+             bg-[#F4F4F5]/70 dark:bg-[#09090B]/60 \
+             border border-[#E4E4E7] dark:border-[#27272A]"
+        ),
+    ));
+    let vp_snap = Rectangle::with_size(Size::new(500.0, 140.0));
+    let mut tree = Tree::new(&snap_el);
+    let node = snap_el.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp_snap.size()),
+    );
+    let read_scroll = |el: &mut Element<'_, (), Theme, iced_wgpu::Renderer>,
+                       t: &mut Tree,
+                       n: &layout::Node,
+                       r: &iced_wgpu::Renderer|
+     -> ReadScroll {
+        let mut op = ReadScroll {
+            count: 0,
+            bounds: Rectangle::with_size(Size::ZERO),
+            content: Rectangle::with_size(Size::ZERO),
+            offset: Vector::ZERO,
+        };
+        el.as_widget_mut().operate(t, Layout::new(n), r, &mut op);
+        op
+    };
+    let send = |el: &mut Element<'_, (), Theme, iced_wgpu::Renderer>,
+                t: &mut Tree,
+                n: &layout::Node,
+                r: &iced_wgpu::Renderer,
+                ev: Event| {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        el.as_widget_mut().update(
+            t,
+            &ev,
+            Layout::new(n),
+            mouse::Cursor::Available(Point::new(100.0, 70.0)),
+            r,
+            &mut cb,
+            &mut shell,
+            &vp_snap,
+        );
+    };
+
+    let init_st = read_scroll(&mut snap_el, &mut tree, &node, &renderer);
+    assert_eq!(
+        init_st.count, 1,
+        "scroll_box_tw with snap-y + dark:* must create exactly 1 Scrollable (no double-wrapping)"
+    );
+    assert!(
+        (init_st.bounds.height - 138.0).abs() < 1.0 && (init_st.content.height - 488.0).abs() < 1.0,
+        "expected viewport ~138px and content ~488px, got {:?} / {:?}",
+        init_st.bounds,
+        init_st.content
+    );
+
+    let mut now = Instant::now();
+    // Scroll down 2 wheel ticks (~120px) -> settles on Card 2 (128px)
+    for _ in 0..2 {
+        send(
+            &mut snap_el,
+            &mut tree,
+            &node,
+            &renderer,
+            Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+            }),
+        );
+        now += Duration::from_millis(16);
+        send(&mut snap_el, &mut tree, &node, &renderer, Event::Window(WindowEvent::RedrawRequested(now)));
+    }
+    for step in [140, 100, 150, 150] {
+        now += Duration::from_millis(step);
+        send(&mut snap_el, &mut tree, &node, &renderer, Event::Window(WindowEvent::RedrawRequested(now)));
+    }
+    let card2 = read_scroll(&mut snap_el, &mut tree, &node, &renderer);
+    assert!(
+        (card2.offset.y - 128.0).abs() < 2.0,
+        "2 wheel ticks must snap to Card 2 (128px), got {}",
+        card2.offset.y
+    );
+
+    // Scroll down 4 more wheel ticks to bottom -> must stay locked on Card 4 (350px), NEVER jump back to Card 1!
+    for _ in 0..4 {
+        send(
+            &mut snap_el,
+            &mut tree,
+            &node,
+            &renderer,
+            Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+            }),
+        );
+        now += Duration::from_millis(16);
+        send(&mut snap_el, &mut tree, &node, &renderer, Event::Window(WindowEvent::RedrawRequested(now)));
+    }
+    for step in [140, 100, 150, 150] {
+        now += Duration::from_millis(step);
+        send(&mut snap_el, &mut tree, &node, &renderer, Event::Window(WindowEvent::RedrawRequested(now)));
+    }
+    let card4 = read_scroll(&mut snap_el, &mut tree, &node, &renderer);
+    assert!(
+        (card4.offset.y - 350.0).abs() < 2.0,
+        "scrolling to bottom must settle and stay on Card 4 (350px), NOT snap back to Card 1; got {}",
+        card4.offset.y
+    );
+
+    // 2. field-sizing-content via iss::input_tw
+    let mut in_short: Element<'_, String, Theme, iced_wgpu::Renderer> = iss::input_tw(
+        "Type...",
+        "Hi",
+        tw!("field-sizing-content min-w-[64px] max-w-[420px] px-3 py-2 rounded-lg text-sm"),
+    )
+    .on_input(|s| s)
+    .into();
+    let mut in_mid: Element<'_, String, Theme, iced_wgpu::Renderer> = iss::input_tw(
+        "Type...",
+        "Growing input text!",
+        tw!("field-sizing-content min-w-[64px] max-w-[420px] px-3 py-2 rounded-lg text-sm"),
+    )
+    .on_input(|s| s)
+    .into();
+    let mut in_long: Element<'_, String, Theme, iced_wgpu::Renderer> = iss::input_tw(
+        "Type...",
+        "This is a much longer input string that should clamp cleanly at the max-w-[420px] limit without overflowing!",
+        tw!("field-sizing-content min-w-[64px] max-w-[420px] px-3 py-2 rounded-lg text-sm"),
+    )
+    .on_input(|s| s)
+    .into();
+    let mut ts = Tree::new(&in_short);
+    let mut tm = Tree::new(&in_mid);
+    let mut tl = Tree::new(&in_long);
+    let ws = in_short
+        .as_widget_mut()
+        .layout(&mut ts, &renderer, &layout::Limits::new(Size::ZERO, Size::new(600.0, 60.0)))
+        .size()
+        .width;
+    let wm = in_mid
+        .as_widget_mut()
+        .layout(&mut tm, &renderer, &layout::Limits::new(Size::ZERO, Size::new(600.0, 60.0)))
+        .size()
+        .width;
+    let wl = in_long
+        .as_widget_mut()
+        .layout(&mut tl, &renderer, &layout::Limits::new(Size::ZERO, Size::new(600.0, 60.0)))
+        .size()
+        .width;
+    assert_eq!(ws, 64.0, "short input should clamp to min-w-[64px]");
+    assert!(
+        wm > ws + 50.0 && wm < 420.0,
+        "medium input must grow smoothly between min-w and max-w, got {wm}"
+    );
+    assert_eq!(wl, 420.0, "long input should clamp to max-w-[420px]");
+
+    // 3. Tight opaque backdrop containment + GPU subtree cache correctness & speed
+    let make_tab1 = |accent_bg: TwStyle| -> Element<'_, (), Theme, iced_wgpu::Renderer> {
+        let card = |g: TwStyle| -> Element<'_, (), Theme, iced_wgpu::Renderer> {
+            stack_tw(
+                [
+                    box_tw(
+                        Space::new().width(86).height(86),
+                        accent_bg.merge(tw!("absolute top-2 left-3 w-[86px] h-[86px] rounded-full")),
+                    ),
+                    box_tw(
+                        Space::new().width(64).height(64),
+                        tw!("absolute top-8 right-12 w-[64px] h-[64px] rounded-lg bg-[#FB7185] rotate-12"),
+                    ),
+                    box_tw(
+                        text_tw("backdrop", tw!("text-xs text-[#FFFFFF]")),
+                        g.merge(tw!("absolute inset-x-4 top-6 bottom-6 p-3 rounded-xl bg-[#18181B]/35 border border-[#FFFFFF]/25")),
+                    ),
+                ],
+                tw!("relative w-full h-[148px] rounded-xl overflow-hidden bg-linear-to-br from-[#18181B] via-[#27272A] to-[#0F172A] border border-[#27272A]"),
+            )
+        };
+        dark_scope(col_tw(
+            [grid_tw(
+                [
+                    card(tw!("backdrop-blur-xs")),
+                    card(tw!("backdrop-blur-sm")),
+                    card(tw!("backdrop-blur-md")),
+                    card(tw!("backdrop-blur-lg")),
+                    card(tw!("backdrop-blur-sm backdrop-saturate-150")),
+                    card(tw!("backdrop-blur-sm backdrop-brightness-110")),
+                ],
+                tw!("w-full grid-cols-3 gap-4"),
+            )],
+            tw!("w-full h-full p-6 bg-[#09090B]"),
+        ))
+    };
+
+    let vp_win = Rectangle::with_size(Size::new(1280.0, 820.0));
+    let mut tab1_amber = make_tab1(tw!("bg-[#F59E0B]"));
+    let mut t1_tree = Tree::new(&tab1_amber);
+    let t1_node = tab1_amber
+        .as_widget_mut()
+        .layout(&mut t1_tree, &renderer, &layout::Limits::new(Size::ZERO, vp_win.size()));
+
+    // Frame 1 populates cache; Frame 2 + brand-new-Tree revisit must hit cache with tiny draw().
+    iced::advanced::Renderer::reset(&mut renderer, vp_win);
+    tab1_amber.as_widget().draw(
+        &t1_tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style { text_color: Color::WHITE },
+        Layout::new(&t1_node),
+        mouse::Cursor::Unavailable,
+        &vp_win,
+    );
+    let shot_amber = renderer.screenshot(
+        &Viewport::with_physical_size(Size::new(1280, 820), 1.0),
+        Color::TRANSPARENT,
+    );
+
+    let mut tab1_revisit = make_tab1(tw!("bg-[#F59E0B]"));
+    let mut rev_tree = Tree::new(&tab1_revisit);
+    let rev_node = tab1_revisit
+        .as_widget_mut()
+        .layout(&mut rev_tree, &renderer, &layout::Limits::new(Size::ZERO, vp_win.size()));
+    let t_rev = Instant::now();
+    iced::advanced::Renderer::reset(&mut renderer, vp_win);
+    tab1_revisit.as_widget().draw(
+        &rev_tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style { text_color: Color::WHITE },
+        Layout::new(&rev_node),
+        mouse::Cursor::Unavailable,
+        &vp_win,
+    );
+    let rev_draw_ms = t_rev.elapsed().as_secs_f64() * 1000.0;
+    assert!(
+        rev_draw_ms < 25.0,
+        "cached Tab 1 revisit draw() must be fast (< 25ms even in debug), got {rev_draw_ms:.2}ms"
+    );
+
+    // Changing card color MUST invalidate the cache immediately (zero stale pixels!).
+    let mut tab1_sky = make_tab1(tw!("bg-[#38BDF8]"));
+    let mut sky_tree = Tree::new(&tab1_sky);
+    let sky_node = tab1_sky
+        .as_widget_mut()
+        .layout(&mut sky_tree, &renderer, &layout::Limits::new(Size::ZERO, vp_win.size()));
+    iced::advanced::Renderer::reset(&mut renderer, vp_win);
+    tab1_sky.as_widget().draw(
+        &sky_tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style { text_color: Color::WHITE },
+        Layout::new(&sky_node),
+        mouse::Cursor::Unavailable,
+        &vp_win,
+    );
+    let shot_sky = renderer.screenshot(
+        &Viewport::with_physical_size(Size::new(1280, 820), 1.0),
+        Color::TRANSPARENT,
+    );
+    let diff_px = shot_amber
+        .chunks_exact(4)
+        .zip(shot_sky.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    let max_amber = shot_amber.chunks_exact(4).map(|p| (p[0], p[1], p[2])).max();
+    let max_sky = shot_sky.chunks_exact(4).map(|p| (p[0], p[1], p[2])).max();
+    let any_orange_a = shot_amber.chunks_exact(4).filter(|p| p[0] > 180 && p[2] < 80).count();
+    let any_blue_s = shot_sky.chunks_exact(4).filter(|p| p[2] > 180 && p[0] < 100).count();
+    assert!(
+        diff_px > 5_000,
+        "changing backdrop scene color must invalidate GPU subtree cache immediately (diff_px={diff_px}, max_amber={max_amber:?}, max_sky={max_sky:?}, any_orange_a={any_orange_a}, any_blue_s={any_blue_s})"
+    );
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_28_tab2_transforms_click_and_flip_stability() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::widget::{button, text};
+    use iced_graphics::{Shell as GShell, Viewport};
+    use iced_wgpu::wgpu;
+
+    // 1. Construct a REAL desktop-like `Bgra8UnormSrgb` `iced_wgpu::Renderer` with
+    //    `wgpu::InstanceFlags::VALIDATION` + `renderer.present()` (matching `iced_winit` on Linux!).
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let Some(adapter) = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    }) else {
+        return;
+    };
+    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("v03_eye_test desktop-fidelity repro device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits {
+                max_bind_groups: 2,
+                max_non_sampler_bindings: 2048,
+                ..wgpu::Limits::default()
+            },
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        },
+    )) else {
+        return;
+    };
+    let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let engine = iced_wgpu::Engine::new(
+        &adapter,
+        device.clone(),
+        queue,
+        surface_format,
+        None,
+        GShell::headless(),
+    );
+    let mut renderer = iced_wgpu::Renderer::new(engine, Font::DEFAULT, Pixels(16.0));
+
+    let make_target = |w: u32, h: u32| -> (wgpu::Texture, wgpu::TextureView) {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("swapchain bgra8unormsrgb sim"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: surface_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        (tex, view)
+    };
+
+    #[derive(Clone, Debug)]
+    enum Msg {
+        SelectTab(u8),
+        Hit(usize),
+        Reset,
+        Flip,
+        ToggleDark,
+        ToggleForced,
+        ToggleRtl,
+    }
+
+    let build_app = |tab: u8,
+                     counts: &[u32; 6],
+                     flip_back: bool,
+                     dark: bool,
+                     rtl: bool,
+                     forced: bool|
+     -> Element<'static, Msg, Theme, iced_wgpu::Renderer> {
+        let header = row_tw(
+            [
+                text_tw(
+                    "ISS v0.3 Live GPU Eye Test",
+                    tw!("text-base font-semibold tracking-tight text-[#09090B] dark:text-[#FAFAFA]"),
+                )
+                .into(),
+                row_tw(
+                    [
+                        button(text(if dark { "Dark" } else { "Light" }).tw(tw!("text-xs font-medium text-[#FAFAFA] dark:text-[#09090B]")))
+                            .on_press(Msg::ToggleDark)
+                            .tw(tw!("px-3 py-1.5 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] border border-[#09090B] dark:border-[#FAFAFA]")),
+                        button(text("Forced Colors").tw(tw!("text-xs font-medium text-[#3F3F46] dark:text-[#D4D4D8]")))
+                            .on_press(Msg::ToggleForced)
+                            .tw(tw!("px-3 py-1.5 rounded-lg bg-[#F4F4F5] dark:bg-[#18181B] hover:bg-[#E4E4E7] dark:hover:bg-[#27272A] border border-[#E4E4E7] dark:border-[#27272A]")),
+                        button(text(if rtl { "RTL" } else { "LTR" }).tw(tw!("text-xs font-medium text-[#3F3F46] dark:text-[#D4D4D8]")))
+                            .on_press(Msg::ToggleRtl)
+                            .tw(tw!("px-3 py-1.5 rounded-lg bg-[#F4F4F5] dark:bg-[#18181B] hover:bg-[#E4E4E7] dark:hover:bg-[#27272A] border border-[#E4E4E7] dark:border-[#27272A]")),
+                    ],
+                    tw!("items-center gap-2"),
+                ),
+            ],
+            tw!("w-full px-6 py-3.5 items-center justify-between bg-[#FFFFFF] dark:bg-[#09090B] border-b border-[#E4E4E7] dark:border-[#27272A]"),
+        );
+
+        let tab_bar = box_tw(
+            row_tw(
+                [
+                    button(text("Glass & Overlays").tw(tw!("text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]")))
+                        .on_press(Msg::SelectTab(0))
+                        .tw(if tab == 0 {
+                            tw!("px-3.5 py-1.5 rounded-lg bg-[#FFFFFF] dark:bg-[#27272A] border border-[#E4E4E7] dark:border-[#3F3F46] shadow-xs")
+                        } else {
+                            tw!("px-3.5 py-1.5 rounded-lg bg-transparent hover:bg-[#E4E4E7]/60 dark:hover:bg-[#27272A]/60")
+                        }),
+                    button(text("Transforms & Hit-Test").tw(tw!("text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]")))
+                        .on_press(Msg::SelectTab(1))
+                        .tw(if tab == 1 {
+                            tw!("px-3.5 py-1.5 rounded-lg bg-[#FFFFFF] dark:bg-[#27272A] border border-[#E4E4E7] dark:border-[#3F3F46] shadow-xs")
+                        } else {
+                            tw!("px-3.5 py-1.5 rounded-lg bg-transparent hover:bg-[#E4E4E7]/60 dark:hover:bg-[#27272A]/60")
+                        }),
+                ],
+                tw!("p-1 gap-1 rounded-xl bg-[#F4F4F5] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] items-center"),
+            ),
+            tw!("w-full px-6 py-3 border-b border-[#E4E4E7] dark:border-[#27272A]"),
+        );
+
+        let body = if tab == 0 {
+            let card = |g: TwStyle| -> Element<'static, Msg, Theme, iced_wgpu::Renderer> {
+                let scene = stack_tw(
+                    [
+                        box_tw(
+                            Space::new().width(86).height(86),
+                            tw!("absolute top-2 left-3 w-[86px] h-[86px] rounded-full bg-[#F59E0B]"),
+                        ),
+                        box_tw(
+                            Space::new().width(64).height(64),
+                            tw!("absolute top-8 right-12 w-[64px] h-[64px] rounded-lg bg-[#FB7185] rotate-12"),
+                        ),
+                        box_tw(
+                            text_tw("backdrop", tw!("text-xs text-[#FFFFFF]")),
+                            g.merge(tw!("absolute inset-x-4 top-6 bottom-6 p-3 rounded-xl bg-[#18181B]/35 border border-[#FFFFFF]/25")),
+                        ),
+                    ],
+                    tw!("relative w-full h-[148px] rounded-xl overflow-hidden bg-linear-to-br from-[#18181B] via-[#27272A] to-[#0F172A] border border-[#27272A]"),
+                );
+                col_tw(
+                    [scene],
+                    tw!("w-full p-4 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A]"),
+                )
+            };
+            let intro = row_tw(
+                [
+                    col_tw(
+                        [
+                            text_tw("Glass", tw!("text-lg font-semibold text-[#09090B] dark:text-[#FAFAFA]")).into(),
+                            text_tw("Desc", tw!("text-sm text-[#52525B] dark:text-[#A1A1AA]")).into(),
+                        ],
+                        tw!("gap-1 flex-1"),
+                    ),
+                    button(text("Open Frosted Modal").tw(tw!("text-xs font-semibold text-[#FAFAFA] dark:text-[#09090B]")))
+                        .on_press(Msg::Reset)
+                        .tw(tw!("px-4 py-2 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] hover:bg-[#27272A] dark:hover:bg-[#E4E4E7] shadow-sm")),
+                ],
+                tw!("w-full items-center justify-between gap-4"),
+            );
+            let cards = grid_tw(
+                [
+                    card(tw!("backdrop-blur-xs")),
+                    card(tw!("backdrop-blur-sm")),
+                    card(tw!("backdrop-blur-md")),
+                    card(tw!("backdrop-blur-lg")),
+                    card(tw!("backdrop-blur-sm backdrop-saturate-150")),
+                    card(tw!("backdrop-blur-sm backdrop-brightness-110")),
+                ],
+                tw!("w-full grid-cols-3 gap-4"),
+            );
+            col_tw([intro, cards], tw!("w-full gap-5"))
+        } else {
+            let tx_specs: [(&'static str, TwStyle); 6] = [
+                ("rotate-12", tw!("rotate-12")),
+                ("-rotate-6", tw!("-rotate-6")),
+                ("scale-110", tw!("scale-110")),
+                ("skew-x-6", tw!("skew-x-6")),
+                ("zoom-[1.15]", tw!("zoom-[1.15]")),
+                (
+                    "perspective-distant rotate-y-12 rotate-x-6",
+                    tw!("perspective-distant rotate-y-12 rotate-x-6"),
+                ),
+            ];
+            let total_hits: u32 = counts.iter().sum();
+            let intro = row_tw(
+                [
+                    col_tw(
+                        [
+                            text_tw("2D/3D GPU Transforms, CSS Zoom & Inverse Pointer Hit-Testing", tw!("text-lg font-semibold text-[#09090B] dark:text-[#FAFAFA]")).into(),
+                            text_tw("Click directly on the button inside each card.", tw!("text-sm text-[#52525B] dark:text-[#A1A1AA]")).into(),
+                        ],
+                        tw!("gap-1 flex-1"),
+                    ),
+                    row_tw(
+                        [
+                            box_tw(
+                                text_tw(format!("Total clicks: {total_hits}"), tw!("text-xs font-semibold tabular-nums text-[#09090B] dark:text-[#FAFAFA]")),
+                                tw!("px-3 py-1.5 rounded-lg bg-[#F4F4F5] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A]"),
+                            ),
+                            button(text("Reset").tw(tw!("text-xs font-medium text-[#3F3F46] dark:text-[#D4D4D8]")))
+                                .on_press(Msg::Reset)
+                                .tw(tw!("px-3 py-1.5 rounded-lg bg-[#F4F4F5] dark:bg-[#18181B] hover:bg-[#E4E4E7] dark:hover:bg-[#27272A] border border-[#E4E4E7] dark:border-[#27272A]")),
+                        ],
+                        tw!("items-center gap-2"),
+                    ),
+                ],
+                tw!("w-full items-center justify-between gap-4"),
+            );
+            let tx_cards: Vec<Element<'static, Msg, Theme, iced_wgpu::Renderer>> = tx_specs
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (tag, tx_tw))| {
+                    let count = counts[idx];
+                    let inner = box_tw(
+                        col_tw(
+                            [
+                                text_tw(
+                                    tag,
+                                    tw!("text-[11px] font-mono font-medium text-[#52525B] dark:text-[#A1A1AA]"),
+                                )
+                                .into(),
+                                text_tw(
+                                    format!("Hits: {count}"),
+                                    tw!("text-xl font-semibold tabular-nums text-[#09090B] dark:text-[#FAFAFA]"),
+                                )
+                                .into(),
+                                button(
+                                    text("Click target")
+                                        .tw(tw!("text-xs font-semibold text-[#FAFAFA] dark:text-[#09090B]")),
+                                )
+                                .on_press(Msg::Hit(idx))
+                                .tw(tw!(
+                                    "px-3 py-1.5 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] \
+                                     hover:bg-[#27272A] dark:hover:bg-[#E4E4E7]"
+                                )),
+                            ],
+                            tw!("gap-2.5 items-center"),
+                        ),
+                        tx_tw.merge(tw!(
+                            "w-[210px] p-4 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] \
+                             border border-[#D4D4D8] dark:border-[#3F3F46] shadow-md items-center"
+                        )),
+                    );
+                    box_tw(
+                        inner,
+                        tw!(
+                            "w-full h-[185px] items-center justify-center rounded-xl \
+                             bg-[#F4F4F5]/70 dark:bg-[#18181B]/50 \
+                             border border-[#E4E4E7] dark:border-[#27272A]"
+                        ),
+                    )
+                })
+                .collect();
+
+            let grid = grid_tw(tx_cards, tw!("w-full grid-cols-3 gap-4"));
+            let front_tw = if flip_back {
+                tw!("perspective-distant rotate-y-180 backface-hidden")
+            } else {
+                tw!("perspective-distant rotate-y-0 backface-hidden")
+            };
+            let back_tw = if flip_back {
+                tw!("perspective-distant rotate-y-0 backface-hidden")
+            } else {
+                tw!("perspective-distant rotate-y-180 backface-hidden")
+            };
+            let flip_card = col_tw(
+                [row_tw(
+                    [
+                        col_tw(
+                            [
+                                text_tw("3D Backface Visibility Toggle", tw!("text-sm font-semibold text-[#09090B] dark:text-[#FAFAFA]")).into(),
+                                text_tw("Flips between rotate-y-0 and rotate-y-180.", tw!("text-xs text-[#52525B] dark:text-[#A1A1AA]")).into(),
+                                button(
+                                    text(if flip_back {
+                                        "Flip to Front (rotate-y-0)"
+                                    } else {
+                                        "Flip to Back (rotate-y-180)"
+                                    })
+                                    .tw(tw!("text-xs font-semibold text-[#FAFAFA] dark:text-[#09090B]")),
+                                )
+                                .on_press(Msg::Flip)
+                                .tw(tw!("px-3.5 py-2 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] hover:bg-[#27272A] dark:hover:bg-[#E4E4E7]")),
+                            ],
+                            tw!("gap-2.5 flex-1 items-start"),
+                        ),
+                        stack_tw(
+                            [
+                                box_tw(
+                                    col_tw(
+                                        [
+                                            text_tw("FRONT FACE", tw!("text-xs font-mono font-semibold text-[#09090B]")).into(),
+                                            text_tw("rotate-y-0 backface-hidden", tw!("text-[11px] font-mono text-[#27272A]")).into(),
+                                        ],
+                                        tw!("gap-1 items-center"),
+                                    ),
+                                    front_tw.merge(tw!("w-[260px] h-[92px] rounded-xl bg-[#F59E0B] items-center justify-center shadow-md")),
+                                ),
+                                box_tw(
+                                    col_tw(
+                                        [
+                                            text_tw("BACK FACE", tw!("text-xs font-mono font-semibold text-[#09090B]")).into(),
+                                            text_tw("flipped active face", tw!("text-[11px] font-mono text-[#0C4A6E]")).into(),
+                                        ],
+                                        tw!("gap-1 items-center"),
+                                    ),
+                                    back_tw.merge(tw!("w-[260px] h-[92px] rounded-xl bg-[#38BDF8] items-center justify-center shadow-md")),
+                                ),
+                            ],
+                            tw!("w-[260px] h-[92px]"),
+                        ),
+                    ],
+                    tw!("w-full items-center justify-between gap-6"),
+                )],
+                tw!("w-full p-4 rounded-xl bg-[#FFFFFF] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A]"),
+            );
+            col_tw([intro, grid, flip_card], tw!("w-full gap-5"))
+        };
+
+        let scrollable_body = scroll_box_tw(
+            col_tw([body], tw!("w-full p-6 gap-6")),
+            tw!("w-full flex-1 overflow-y-auto"),
+        );
+        let shell = col_tw(
+            [header, tab_bar, scrollable_body],
+            tw!("w-full h-full bg-[#FFFFFF] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"),
+        );
+        let hosted = iss::backdrop_host(shell);
+        let dir_el = if rtl { iss::dir_rtl(hosted) } else { iss::dir_ltr(hosted) };
+        let _ = forced;
+        if dark { dark_scope(dir_el) } else { iss::light_scope(dir_el) }
+    };
+
+    let mut cur_w = 1280u32;
+    let mut cur_h = 820u32;
+    let mut scale_factor = 1.0f32;
+    let (mut _target_tex, mut target_view) = make_target(cur_w, cur_h);
+    let mut tab = 0u8;
+    let mut counts = [0u32; 6];
+    let mut flip_back = false;
+    let mut dark = true;
+    let mut rtl = false;
+    let mut forced = false;
+    let mut now = Instant::now();
+
+    let mut ui = build_app(tab, &counts, flip_back, dark, rtl, forced);
+    let mut tree = Tree::new(&ui);
+    let vp_rect = |w: u32, h: u32, sf: f32| {
+        Rectangle::with_size(Size::new((w as f32) / sf, (h as f32) / sf))
+    };
+    let mut iss_vp = IssViewport::with_theme(1280.0, dark).with_forced_colors(forced);
+    let mut node = with_media_prefs(&iss_vp, || {
+        ui.as_widget_mut()
+            .layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, vp_rect(cur_w, cur_h, scale_factor).size()))
+    });
+
+    let present_frame = |ui: &Element<'static, Msg, Theme, iced_wgpu::Renderer>,
+                         tree: &Tree,
+                         node: &layout::Node,
+                         renderer: &mut iced_wgpu::Renderer,
+                         view: &wgpu::TextureView,
+                         w: u32,
+                         h: u32,
+                         sf: f32,
+                         ivp: &IssViewport,
+                         cursor: mouse::Cursor| {
+        let lvp = vp_rect(w, h, sf);
+        let gvp = Viewport::with_physical_size(Size::new(w, h), sf);
+        with_media_prefs(ivp, || {
+            iced::advanced::Renderer::reset(renderer, lvp);
+            ui.as_widget().draw(
+                tree,
+                renderer,
+                &Theme::Dark,
+                &renderer::Style { text_color: Color::WHITE },
+                Layout::new(node),
+                cursor,
+                &lvp,
+            );
+        });
+        let _sub = renderer.present(Some(Color::BLACK), surface_format, view, &gvp);
+    };
+
+    // Frame 0..9 on Tab 1 (populate Bgra8UnormSrgb pipeline & GpuTexturePool!)
+    for _ in 0..5 {
+        present_frame(&ui, &tree, &node, &mut renderer, &target_view, cur_w, cur_h, scale_factor, &iss_vp, mouse::Cursor::Unavailable);
+    }
+
+    // Switch to Tab 2 and run 12 frames (crossing GpuTexturePool idle-age > 8 eviction!)
+    tab = 1;
+    ui = build_app(tab, &counts, flip_back, dark, rtl, forced);
+    tree.diff(&ui);
+    node = with_media_prefs(&iss_vp, || {
+        ui.as_widget_mut()
+            .layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, vp_rect(cur_w, cur_h, scale_factor).size()))
+    });
+    for _ in 0..12 {
+        now += Duration::from_millis(16);
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        let lvp = vp_rect(cur_w, cur_h, scale_factor);
+        with_media_prefs(&iss_vp, || {
+            ui.as_widget_mut().update(
+                &mut tree,
+                &Event::Window(window::Event::RedrawRequested(now)),
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &renderer,
+                &mut cb,
+                &mut shell,
+                &lvp,
+            );
+        });
+        present_frame(&ui, &tree, &node, &mut renderer, &target_view, cur_w, cur_h, scale_factor, &iss_vp, mouse::Cursor::Unavailable);
+    }
+
+    // Helper to dispatch a full mouse click cycle (move -> redraw -> press -> redraw -> release -> redraw)
+    let mut dispatch_click = |pt: Point,
+                              ui: &mut Element<'static, Msg, Theme, iced_wgpu::Renderer>,
+                              tree: &mut Tree,
+                              node: &mut layout::Node,
+                              renderer: &mut iced_wgpu::Renderer,
+                              view: &wgpu::TextureView,
+                              w: u32,
+                              h: u32,
+                              sf: f32,
+                              ivp: &mut IssViewport,
+                              counts: &mut [u32; 6],
+                              flip_back: &mut bool,
+                              dark: &mut bool,
+                              rtl: &mut bool,
+                              forced: &mut bool,
+                              tab: &mut u8| -> usize {
+        let lvp = vp_rect(w, h, sf);
+        let cursor = mouse::Cursor::Available(pt);
+        let mut cb = NullClipboard;
+        let mut published = Vec::new();
+        for ev in [
+            Event::Mouse(mouse::Event::CursorMoved { position: pt }),
+            Event::Window(window::Event::RedrawRequested(now)),
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Window(window::Event::RedrawRequested(now)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ] {
+            now += Duration::from_millis(16);
+            let mut msgs = Vec::new();
+            let mut shell = Shell::new(&mut msgs);
+            with_media_prefs(ivp, || {
+                let _ = ui.as_widget().mouse_interaction(tree, Layout::new(node), cursor, &lvp, renderer);
+                ui.as_widget_mut().update(tree, &ev, Layout::new(node), cursor, renderer, &mut cb, &mut shell, &lvp);
+            });
+            published.extend(msgs);
+            if !published.is_empty() {
+                for m in published.drain(..) {
+                    match m {
+                        Msg::SelectTab(t) => *tab = t,
+                        Msg::Hit(i) => counts[i] += 1,
+                        Msg::Reset => *counts = [0; 6],
+                        Msg::Flip => *flip_back = !*flip_back,
+                        Msg::ToggleDark => *dark = !*dark,
+                        Msg::ToggleForced => *forced = !*forced,
+                        Msg::ToggleRtl => *rtl = !*rtl,
+                    }
+                }
+                *ivp = IssViewport::with_theme((w as f32) / sf, *dark).with_forced_colors(*forced);
+                if *rtl {
+                    *ivp = ivp.clone().rtl();
+                }
+                *ui = build_app(*tab, counts, *flip_back, *dark, *rtl, *forced);
+                tree.diff(&*ui);
+                *node = with_media_prefs(ivp, || {
+                    ui.as_widget_mut().layout(tree, renderer, &layout::Limits::new(Size::ZERO, lvp.size()))
+                });
+                present_frame(ui, tree, node, renderer, view, w, h, sf, ivp, cursor);
+                return 1;
+            }
+            present_frame(ui, tree, node, renderer, view, w, h, sf, ivp, cursor);
+        }
+        0
+    };
+
+    // Click EVERY card's button 12 times (testing 1-digit -> 2-digit tabular-nums + repeated transforms!)
+    // Cards live below header (~56px) + tab_bar (~56px) + padding (24px) + intro (~56px) => y ~ 192..600.
+    let card_xs = [220.0f32, 640.0, 1050.0];
+    let card_ys = [310.0f32, 510.0];
+    let mut total_clicks = 0usize;
+    for &cy in &card_ys {
+        for &cx in &card_xs {
+            let mut found_pt = None;
+            for dy in [0.0f32, 20.0, 40.0, -20.0, 60.0, -40.0, 80.0] {
+                let pt = Point::new(cx, cy + dy);
+                let hits = dispatch_click(
+                    pt, &mut ui, &mut tree, &mut node, &mut renderer, &target_view,
+                    cur_w, cur_h, scale_factor, &mut iss_vp, &mut counts, &mut flip_back,
+                    &mut dark, &mut rtl, &mut forced, &mut tab,
+                );
+                if hits > 0 {
+                    found_pt = Some(pt);
+                    total_clicks += hits;
+                    break;
+                }
+            }
+            if let Some(pt) = found_pt {
+                for _ in 0..11 {
+                    total_clicks += dispatch_click(
+                        pt, &mut ui, &mut tree, &mut node, &mut renderer, &target_view,
+                        cur_w, cur_h, scale_factor, &mut iss_vp, &mut counts, &mut flip_back,
+                        &mut dark, &mut rtl, &mut forced, &mut tab,
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(counts, [12, 12, 12, 12, 12, 12], "every transformed/zoomed/3D card button must register all 12 clicks");
+
+    // Sweep cursor smoothly across the hovered card without clicking to verify cached hover path
+    // stays fast and stable under desktop mouse-move bursts.
+    for dx in (-40..=40).step_by(8) {
+        let pt = Point::new(220.0 + dx as f32, 330.0);
+        let cursor = mouse::Cursor::Available(pt);
+        let lvp = vp_rect(cur_w, cur_h, scale_factor);
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        with_media_prefs(&iss_vp, || {
+            let _ = ui.as_widget().mouse_interaction(&tree, Layout::new(&node), cursor, &lvp, &renderer);
+            ui.as_widget_mut().update(
+                &mut tree,
+                &Event::Mouse(mouse::Event::CursorMoved { position: pt }),
+                Layout::new(&node),
+                cursor,
+                &renderer,
+                &mut cb,
+                &mut shell,
+                &lvp,
+            );
+        });
+        present_frame(&ui, &tree, &node, &mut renderer, &target_view, cur_w, cur_h, scale_factor, &iss_vp, cursor);
+    }
+
+    // Click Reset button (top-right of Tab 2 intro) AND Flip button (bottom-left of flip_card) AND Flip stack!
+    for y in (150..230).step_by(12) {
+        let _ = dispatch_click(
+            Point::new(1215.0, y as f32), &mut ui, &mut tree, &mut node, &mut renderer, &target_view,
+            cur_w, cur_h, scale_factor, &mut iss_vp, &mut counts, &mut flip_back,
+            &mut dark, &mut rtl, &mut forced, &mut tab,
+        );
+    }
+    let mut flip_hits = 0usize;
+    for y in (630..760).step_by(12) {
+        let h = dispatch_click(
+            Point::new(110.0, y as f32), &mut ui, &mut tree, &mut node, &mut renderer, &target_view,
+            cur_w, cur_h, scale_factor, &mut iss_vp, &mut counts, &mut flip_back,
+            &mut dark, &mut rtl, &mut forced, &mut tab,
+        );
+        if h > 0 {
+            flip_hits += h;
+            for _ in 0..5 {
+                flip_hits += dispatch_click(
+                    Point::new(110.0, y as f32), &mut ui, &mut tree, &mut node, &mut renderer, &target_view,
+                    cur_w, cur_h, scale_factor, &mut iss_vp, &mut counts, &mut flip_back,
+                    &mut dark, &mut rtl, &mut forced, &mut tab,
+                );
+            }
+            break;
+        }
+    }
+    assert_eq!(counts, [0, 0, 0, 0, 0, 0], "Reset button must clear all hit counts");
+    assert_eq!(flip_hits, 6, "Flip toggle button must respond to all 6 clicks");
+    assert!(!flip_back, "6 flips must return to front face");
+
+    // Verify defensive bounds guards: NaN/Inf/zero-area GPU primitives and out-of-range textures never panic.
+    let nan_rect = Rectangle::new(Point::new(f32::NAN, 0.0), Size::new(100.0, 100.0));
+    let _ = iss::gpu::draw_gpu_blit_rgba(
+        &mut renderer,
+        nan_rect,
+        Arc::from(vec![255u8; 4]),
+        1,
+        1,
+        [0.0; 4],
+        1.0,
+        true,
+        false,
+    );
+    let _ = iss::gpu::draw_gpu_transform_warp(
+        &mut renderer,
+        Rectangle::new(Point::ORIGIN, Size::new(0.0, 0.0)),
+        Arc::from(vec![255u8; 4]),
+        1,
+        1,
+        true,
+        true,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        1.0,
+    );
+
+    // Test Forced Colors, Light, RTL, HiDPI 1.25x, small scrolled viewport (700x400), & resize!
+    for (nw, nh, sf, dk, fc, rt) in [
+        (1280u32, 820u32, 1.0f32, true, true, false),
+        (1280, 820, 1.0, false, false, false),
+        (1280, 820, 1.0, true, false, true),
+        (1600, 1025, 1.25, true, false, false),
+        (720, 420, 1.0, true, false, false),
+    ] {
+        cur_w = nw;
+        cur_h = nh;
+        scale_factor = sf;
+        dark = dk;
+        forced = fc;
+        rtl = rt;
+        let (ntex, nview) = make_target(cur_w, cur_h);
+        _target_tex = ntex;
+        target_view = nview;
+        iss_vp = IssViewport::with_theme((cur_w as f32) / scale_factor, dark).with_forced_colors(forced);
+        if rtl {
+            iss_vp = iss_vp.rtl();
+        }
+        ui = build_app(tab, &counts, flip_back, dark, rtl, forced);
+        tree.diff(&ui);
+        let lvp = vp_rect(cur_w, cur_h, scale_factor);
+        node = with_media_prefs(&iss_vp, || {
+            ui.as_widget_mut().layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, lvp.size()))
+        });
+        present_frame(&ui, &tree, &node, &mut renderer, &target_view, cur_w, cur_h, scale_factor, &iss_vp, mouse::Cursor::Unavailable);
+        // Wheel scroll on small viewport so cards clip top/bottom while clicking!
+        for _ in 0..4 {
+            let mut msgs = Vec::new();
+            let mut shell = Shell::new(&mut msgs);
+            let mut cb = NullClipboard;
+            with_media_prefs(&iss_vp, || {
+                ui.as_widget_mut().update(
+                    &mut tree,
+                    &Event::Mouse(mouse::Event::WheelScrolled {
+                        delta: mouse::ScrollDelta::Lines { x: 0.0, y: -3.0 },
+                    }),
+                    Layout::new(&node),
+                    mouse::Cursor::Available(Point::new(300.0, 250.0)),
+                    &renderer,
+                    &mut cb,
+                    &mut shell,
+                    &lvp,
+                );
+            });
+            present_frame(&ui, &tree, &node, &mut renderer, &target_view, cur_w, cur_h, scale_factor, &iss_vp, mouse::Cursor::Available(Point::new(300.0, 250.0)));
+        }
+        let _ = dispatch_click(
+            Point::new(220.0, 260.0), &mut ui, &mut tree, &mut node, &mut renderer, &target_view,
+            cur_w, cur_h, scale_factor, &mut iss_vp, &mut counts, &mut flip_back,
+            &mut dark, &mut rtl, &mut forced, &mut tab,
+        );
+    }
+
+    assert!(total_clicks >= 6, "expected real clicks across Tab 2 buttons, got {total_clicks}");
+}

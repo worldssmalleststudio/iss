@@ -805,6 +805,9 @@ pub(crate) fn inverse_map_cursor_and_viewport(
             px = unzoomed_bounds.x + (px - unzoomed_bounds.x) * inv_z;
             py = unzoomed_bounds.y + (py - unzoomed_bounds.y) * inv_z;
         }
+        if !px.is_finite() || !py.is_finite() {
+            return None;
+        }
         Some(iced::Point::new(px, py))
     };
 
@@ -855,7 +858,12 @@ pub(crate) fn inverse_map_cursor_and_viewport(
         }
     }
 
-    let mapped_vp = if all_valid && min_x.is_finite() && max_x.is_finite() {
+    let mapped_vp = if all_valid
+        && min_x.is_finite()
+        && max_x.is_finite()
+        && min_y.is_finite()
+        && max_y.is_finite()
+    {
         Rectangle {
             x: min_x,
             y: min_y,

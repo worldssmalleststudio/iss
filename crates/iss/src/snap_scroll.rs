@@ -353,6 +353,12 @@ struct SnapScrollState {
     touch_state: Option<Box<crate::interactivity::TouchTrackState>>,
 }
 
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn is_snap_scroll_tree(tree: &Tree) -> bool {
+    tree.tag == tree::Tag::of::<SnapScrollState>()
+}
+
 /// Lightweight wrapper around Iced [`Scrollable`] providing:
 /// - Runtime CSS Scroll Snap (`snap-x`, `snap-y`, `snap-both`, `snap-mandatory`, `snap-proximity`,
 ///   child `snap-start`/`snap-center`/`snap-end`, `snap-always`, and `scroll-m-*`),
@@ -382,6 +388,21 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
     ) {
         if !is_root && tree.tag == tree::Tag::of::<SnapScrollState>() {
             return;
+        }
+        // `iced::widget::Container` delegates `Tree::children()` / `tag()` directly to its inner
+        // widget (0 Tree wrapper levels) while wrapping `Layout` in 1 extra `layout::Node`.
+        // Unwrap transparent `Container` layout shells around multi-child containers (`IssFlex`,
+        // `Column`, `Row`, `IssGrid`, `IssStack`) so `tree.children` and `layout.children()` stay
+        // 1:1 aligned instead of zipping only the first child against the container layout.
+        let mut layout = layout;
+        if crate::iss_box::downcast_box_tree_state(tree).is_none() {
+            while tree.children.len() > 1 && layout.children().count() == 1 {
+                if let Some(next_l) = layout.children().next() {
+                    layout = next_l;
+                } else {
+                    break;
+                }
+            }
         }
         if let Some(meta) = read_iss_item_meta(tree) {
             if let Some(align) = meta.scroll_snap_align {
@@ -451,10 +472,14 @@ impl<'a, Message, Theme, Renderer> IssSnapScrollable<'a, Message, Theme, Rendere
         let mut items_y = Vec::new();
         if let Some(content_layout) = layout.children().next() {
             let origin = content_layout.bounds().position();
+            // `scroll_box_tw` and `wrap_scrollable_if_needed` wrap user content in an
+            // `iced::widget::Container` (1 extra `Layout` node, 0 extra `Tree` nodes). Step into
+            // the container's child layout so `inner_tree` and `inner_layout` stay 1:1 aligned.
+            let inner_layout = content_layout.children().next().unwrap_or(content_layout);
             if let Some(inner_tree) = child_tree.children.first() {
                 Self::collect_snap_items(
                     inner_tree,
-                    content_layout,
+                    inner_layout,
                     origin,
                     &mut items_x,
                     &mut items_y,
@@ -663,8 +688,14 @@ where
 
         let moved = (cur_offset.x - prev_offset.x).abs() > 0.01
             || (cur_offset.y - prev_offset.y).abs() > 0.01;
+        let over_self = cursor.is_over(
+            layout
+                .bounds()
+                .intersection(viewport)
+                .unwrap_or_else(|| Rectangle::with_size(Size::ZERO)),
+        );
 
-        if self.config.has_snap() && (is_wheel || moved) {
+        if self.config.has_snap() && (moved || (is_wheel && over_self)) {
             let st = tree.state.downcast_mut::<SnapScrollState>();
             if st.gesture_start_offset.is_none() {
                 st.gesture_start_offset = Some(prev_offset);

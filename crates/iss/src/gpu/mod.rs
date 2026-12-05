@@ -37,8 +37,8 @@ pub use shaders::{
 pub use subtree::{
     capture_or_reuse_overlay_gpu_backdrop, clear_overlay_gpu_backdrop_cache,
     current_gpu_backdrop_snapshot, draw_gpu_with_mix_blend, flush_active_gpu_backdrop,
-    has_active_gpu_backdrop, run_gpu_backdrop_group_clipped, CapturedSubtree, GpuBackdropSnapshot,
-    GpuSubtreeCapture,
+    has_active_gpu_backdrop, run_gpu_backdrop_group_clipped, CaptureCacheKeyGuard, CapturedSubtree,
+    GpuBackdropSnapshot, GpuSubtreeCapture,
 };
 
 /// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` using 100% safe `Any`.
@@ -85,7 +85,15 @@ pub fn draw_gpu_primitive<Renderer: 'static>(
     primitive: IssGpuPrimitive,
 ) -> bool {
     if let Some(wgpu_r) = downcast_wgpu_mut(renderer) {
-        wgpu_r.draw_primitive(bounds, primitive);
+        if bounds.x.is_finite()
+            && bounds.y.is_finite()
+            && bounds.width.is_finite()
+            && bounds.height.is_finite()
+            && bounds.width > 0.0
+            && bounds.height > 0.0
+        {
+            wgpu_r.draw_primitive(bounds, primitive);
+        }
         true
     } else {
         false

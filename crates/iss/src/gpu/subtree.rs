@@ -5,7 +5,7 @@
 //! `tiny-skia` dependency, `#![forbid(unsafe_code)]`) into crisp HiDPI premultiplied RGBA8 pixels
 //! ready for upload into the main [`super::IssGpuPipeline`]'s 64px-bucketed [`super::GpuTexturePool`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use iced::advanced::renderer::Renderer as _;
@@ -20,6 +20,82 @@ use super::pool::MAX_TEXTURE_DIM;
 use super::{downcast_wgpu_mut, draw_gpu_blit_captured, draw_gpu_mix_blend};
 
 const MAX_POOLED_SUB_RENDERERS: usize = 4;
+const MAX_CACHED_SUBTREES: usize = 64;
+const MAX_CACHE_BYTES: usize = 24 * 1024 * 1024;
+
+struct SubtreeCaptureCache {
+    entries: Vec<(u64, CapturedSubtree)>,
+    total_bytes: usize,
+}
+
+impl SubtreeCaptureCache {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn get(&mut self, key: u64) -> Option<CapturedSubtree> {
+        let pos = self.entries.iter().position(|(k, _)| *k == key)?;
+        let entry = self.entries.remove(pos);
+        let out = entry.1.clone();
+        self.entries.push(entry);
+        Some(out)
+    }
+
+    fn insert(&mut self, key: u64, val: CapturedSubtree) {
+        let sz = val.rgba.len();
+        if sz > MAX_CACHE_BYTES / 2 {
+            return;
+        }
+        if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
+            let old = self.entries.remove(pos);
+            self.total_bytes = self.total_bytes.saturating_sub(old.1.rgba.len());
+        }
+        while !self.entries.is_empty()
+            && (self.entries.len() >= MAX_CACHED_SUBTREES
+                || self.total_bytes.saturating_add(sz) > MAX_CACHE_BYTES)
+        {
+            let evicted = self.entries.remove(0);
+            self.total_bytes = self.total_bytes.saturating_sub(evicted.1.rgba.len());
+        }
+        self.total_bytes = self.total_bytes.saturating_add(sz);
+        self.entries.push((key, val));
+    }
+}
+
+/// Scoped RAII hint supplying a content-addressed cache key to the immediately following
+/// [`GpuSubtreeCapture::capture_with_scale`] or [`run_gpu_backdrop_group_clipped`] call.
+pub struct CaptureCacheKeyGuard {
+    prev: Option<u64>,
+}
+
+impl CaptureCacheKeyGuard {
+    #[inline]
+    pub fn enter(key: Option<u64>) -> Self {
+        let prev = PENDING_CAPTURE_CACHE_KEY.with(|c| c.replace(key));
+        Self { prev }
+    }
+}
+
+impl Drop for CaptureCacheKeyGuard {
+    #[inline]
+    fn drop(&mut self) {
+        PENDING_CAPTURE_CACHE_KEY.with(|c| c.set(self.prev));
+    }
+}
+
+#[inline]
+fn take_pending_cache_key() -> Option<u64> {
+    PENDING_CAPTURE_CACHE_KEY.with(Cell::take)
+}
+
+#[inline]
+fn mix_cache_key(mut h: u64, v: u64) -> u64 {
+    h ^= v;
+    h.wrapping_mul(0x0000_0100_0000_01b3)
+}
 
 /// Captured HiDPI offscreen GPU subtree bitmap (premultiplied RGBA8).
 #[derive(Debug, Clone)]
@@ -74,6 +150,8 @@ impl SubtreeRendererPool {
 
 thread_local! {
     static SUBTREE_POOL: RefCell<SubtreeRendererPool> = const { RefCell::new(SubtreeRendererPool::new()) };
+    static SUBTREE_CAPTURE_CACHE: RefCell<SubtreeCaptureCache> = const { RefCell::new(SubtreeCaptureCache::new()) };
+    static PENDING_CAPTURE_CACHE_KEY: Cell<Option<u64>> = const { Cell::new(None) };
     static GPU_BACKDROP_STACK: RefCell<Vec<GpuBackdropFrame>> = const { RefCell::new(Vec::new()) };
     static OVERLAY_GPU_BACKDROP_CACHE: RefCell<Option<GpuBackdropSnapshot>> = const { RefCell::new(None) };
 }
@@ -195,6 +273,16 @@ impl GpuSubtreeCapture {
     where
         Renderer: iced::advanced::Renderer + 'static,
     {
+        let pending_key = take_pending_cache_key();
+        if !origin_x.is_finite()
+            || !origin_y.is_finite()
+            || !logical_w.is_finite()
+            || !logical_h.is_finite()
+            || logical_w <= 0.0
+            || logical_h <= 0.0
+        {
+            return None;
+        }
         let log_w = logical_w.max(1.0);
         let log_h = logical_h.max(1.0);
         let max_dim = MAX_TEXTURE_DIM as f32;
@@ -213,6 +301,20 @@ impl GpuSubtreeCapture {
             let wgpu_r = downcast_wgpu_mut(renderer)?;
             (wgpu_r.default_font(), wgpu_r.default_size())
         };
+        let is_srgb = iced_graphics::color::GAMMA_CORRECTION;
+        let full_cache_key = pending_key.map(|k| {
+            let mut h = mix_cache_key(k, 0x5355_4254_5245_4501);
+            h = mix_cache_key(h, u64::from(phys_w));
+            h = mix_cache_key(h, u64::from(phys_h));
+            h = mix_cache_key(h, u64::from(eff_scale.to_bits()));
+            h = mix_cache_key(h, u64::from(is_srgb));
+            h
+        });
+        if let Some(ck) = full_cache_key {
+            if let Some(hit) = SUBTREE_CAPTURE_CACHE.with(|c| c.borrow_mut().get(ck)) {
+                return Some(hit);
+            }
+        }
 
         let mut sub = SUBTREE_POOL.with(|pool| pool.borrow_mut().acquire(default_font, default_size))?;
         sub.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
@@ -266,13 +368,17 @@ impl GpuSubtreeCapture {
                 .release(default_font, default_size, captured_renderer);
         });
 
-        Some(CapturedSubtree {
+        let captured = CapturedSubtree {
             rgba: Arc::from(rgba),
             phys_w,
             phys_h,
             scale: eff_scale,
-            is_srgb: iced_graphics::color::GAMMA_CORRECTION,
-        })
+            is_srgb,
+        };
+        if let Some(ck) = full_cache_key {
+            SUBTREE_CAPTURE_CACHE.with(|c| c.borrow_mut().insert(ck, captured.clone()));
+        }
+        Some(captured)
     }
 }
 
@@ -348,6 +454,9 @@ pub fn capture_or_reuse_overlay_gpu_backdrop<Renderer: 'static>(
     let union = needed_bounds.union(&overlay_bounds);
     let req_w = (union.x + union.width + 64.0).ceil().max(1.0);
     let req_h = (union.y + union.height + 64.0).ceil().max(1.0);
+    if !req_w.is_finite() || !req_h.is_finite() {
+        return None;
+    }
     if let Some(existing) = OVERLAY_GPU_BACKDROP_CACHE.with(|c| {
         let guard = c.borrow();
         guard.as_ref().and_then(|snap| {
@@ -400,12 +509,24 @@ pub fn run_gpu_backdrop_group_clipped<Renderer>(
 where
     Renderer: iced::advanced::Renderer + 'static,
 {
+    let pending_key = take_pending_cache_key();
     let (default_font, default_size) = {
         let Some(wgpu_r) = downcast_wgpu_mut(renderer) else {
             return false;
         };
         (wgpu_r.default_font(), wgpu_r.default_size())
     };
+    if !bounds.x.is_finite()
+        || !bounds.y.is_finite()
+        || !bounds.width.is_finite()
+        || !bounds.height.is_finite()
+        || !viewport.x.is_finite()
+        || !viewport.y.is_finite()
+        || !viewport.width.is_finite()
+        || !viewport.height.is_finite()
+    {
+        return true;
+    }
 
     let ox = bounds.x.floor().max(viewport.x.floor());
     let oy = bounds.y.floor().max(viewport.y.floor());
@@ -429,6 +550,42 @@ where
     let phys_w = (log_w * eff_scale).ceil().clamp(1.0, max_dim) as u32;
     let phys_h = (log_h * eff_scale).ceil().clamp(1.0, max_dim) as u32;
     let is_srgb = iced_graphics::color::GAMMA_CORRECTION;
+    let dst_rect = Rectangle {
+        x: ox,
+        y: oy,
+        width: log_w,
+        height: log_h,
+    };
+    let full_cache_key = if !has_active_gpu_backdrop() {
+        pending_key.map(|k| {
+            let mut h = mix_cache_key(k, 0x4241_434B_4452_4F50);
+            h = mix_cache_key(h, u64::from(phys_w));
+            h = mix_cache_key(h, u64::from(phys_h));
+            h = mix_cache_key(h, u64::from(eff_scale.to_bits()));
+            h = mix_cache_key(h, u64::from(is_srgb));
+            h = mix_cache_key(h, u64::from((bounds.x - ox).to_bits()));
+            h = mix_cache_key(h, u64::from((bounds.y - oy).to_bits()));
+            h
+        })
+    } else {
+        None
+    };
+    if let Some(ck) = full_cache_key {
+        if let Some(hit) = SUBTREE_CAPTURE_CACHE.with(|c| c.borrow_mut().get(ck)) {
+            draw_gpu_blit_captured(
+                renderer,
+                dst_rect,
+                hit.rgba,
+                phys_w,
+                phys_h,
+                clip_radii.unwrap_or([0.0; 4]),
+                1.0,
+                true,
+                is_srgb,
+            );
+            return true;
+        }
+    }
 
     let Some(mut group_r) =
         SUBTREE_POOL.with(|pool| pool.borrow_mut().acquire(default_font, default_size))
@@ -498,13 +655,21 @@ where
         pool.borrow_mut()
             .release(default_font, default_size, final_r);
     });
+    if let Some(ck) = full_cache_key {
+        SUBTREE_CAPTURE_CACHE.with(|c| {
+            c.borrow_mut().insert(
+                ck,
+                CapturedSubtree {
+                    rgba: final_rgba.clone(),
+                    phys_w,
+                    phys_h,
+                    scale: eff_scale,
+                    is_srgb,
+                },
+            );
+        });
+    }
 
-    let dst_rect = Rectangle {
-        x: ox,
-        y: oy,
-        width: log_w,
-        height: log_h,
-    };
     draw_gpu_blit_captured(
         renderer,
         dst_rect,
@@ -563,7 +728,33 @@ where
     elem_r.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
     elem_r.start_transformation(Transformation::translate(-ox, -oy));
 
-    // 1. Swap out current group renderer (holds prior siblings) and install fresh `elem_r`.
+    // 1. Swap out current group renderer (holds prior siblings) and install fresh `elem_r`
+    //    inside an RAII guard so even an unwinding panic restores `prior_r` cleanly.
+    struct BlendSwapGuard<'a, R: 'static> {
+        renderer: &'a mut R,
+        saved: Option<iced_wgpu::Renderer>,
+        ox: f32,
+        oy: f32,
+    }
+    impl<R: 'static> Drop for BlendSwapGuard<'_, R> {
+        fn drop(&mut self) {
+            if let (Some(wgpu_r), Some(mut orig)) =
+                (downcast_wgpu_mut(self.renderer), self.saved.take())
+            {
+                orig.start_transformation(Transformation::translate(-self.ox, -self.oy));
+                std::mem::swap(wgpu_r, &mut orig);
+            }
+        }
+    }
+    impl<R: 'static> BlendSwapGuard<'_, R> {
+        fn finish(mut self) -> iced_wgpu::Renderer {
+            let mut orig = self.saved.take().expect("saved prior wgpu renderer");
+            let wgpu_r = downcast_wgpu_mut(self.renderer).expect("checked wgpu renderer");
+            std::mem::swap(wgpu_r, &mut orig);
+            orig
+        }
+    }
+
     let mut prior_r = {
         let wgpu_r = downcast_wgpu_mut(renderer).expect("checked wgpu renderer");
         std::mem::replace(wgpu_r, elem_r)
@@ -571,16 +762,20 @@ where
     prior_r.end_transformation();
     let vp = Viewport::with_physical_size(Size::new(phys_w, phys_h), scale);
     let dst_rgba: Arc<[u8]> = Arc::from(prior_r.screenshot(&vp, Color::TRANSPARENT));
-
-    // 2. Render blended child into `renderer` (`elem_r`).
-    draw_fn(renderer, viewport);
-
-    // 3. Reuse `prior_r` as clean `next_r`, swap out `elem_r`, and snapshot blended child.
     prior_r.reset(Rectangle::new(Point::ORIGIN, Size::new(log_w, log_h)));
-    let mut captured_elem = {
-        let wgpu_r = downcast_wgpu_mut(renderer).expect("checked wgpu renderer");
-        std::mem::replace(wgpu_r, prior_r)
+
+    let guard = BlendSwapGuard {
+        renderer,
+        saved: Some(prior_r),
+        ox,
+        oy,
     };
+
+    // 2. Render blended child into `guard.renderer` (`elem_r`).
+    draw_fn(guard.renderer, viewport);
+
+    // 3. Restore clean `prior_r` as `next_r`, extract `elem_r`, and snapshot blended child.
+    let mut captured_elem = guard.finish();
     captured_elem.end_transformation();
     let src_rgba: Arc<[u8]> = Arc::from(captured_elem.screenshot(&vp, Color::TRANSPARENT));
     SUBTREE_POOL.with(|pool| {

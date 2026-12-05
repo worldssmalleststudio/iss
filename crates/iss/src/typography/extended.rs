@@ -359,6 +359,19 @@ impl<P: Paragraph> Default for IssTextState<P> {
     }
 }
 
+/// Returns the cached text+style fingerprint hash for an [`IssText`] tree node, if applicable.
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn iss_text_cached_hash<P: Paragraph + 'static>(tree: &iced::advanced::widget::tree::Tree) -> Option<u64> {
+    if tree.tag == iced::advanced::widget::tree::Tag::of::<IssTextState<P>>() {
+        let st = tree.state.downcast_ref::<IssTextState<P>>();
+        if st.cached_key.is_some() {
+            return Some(st.cached_hash);
+        }
+    }
+    None
+}
+
 impl<P: Paragraph> IssTextState<P> {
     #[inline]
     pub(super) fn matches_key(&self, content: &str, props: TextStylePropsKey) -> bool {

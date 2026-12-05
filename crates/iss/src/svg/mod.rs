@@ -569,22 +569,90 @@ pub(super) fn color_to_rgba8(c: Color) -> [u8; 4] {
 }
 
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct IssSvgTreeState {
+    pub(crate) visual_hash: u64,
+}
+
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn iss_svg_visual_hash(tree: &Tree) -> Option<u64> {
+    if tree.tag == iced::advanced::widget::tree::Tag::of::<IssSvgTreeState>() {
+        Some(tree.state.downcast_ref::<IssSvgTreeState>().visual_hash)
+    } else {
+        None
+    }
+}
+
+struct IssSvgHandleTreeTag;
+
+impl IssSvg {
+    fn compute_visual_hash(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mix = |h: &mut u64, v: u64| {
+            *h ^= v;
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+        mix(&mut h, self.scene_hash);
+        let mix_paint = |h: &mut u64, p: ResolvedPaint| match p {
+            ResolvedPaint::None => mix(h, 2),
+            ResolvedPaint::Current => mix(h, 3),
+            ResolvedPaint::Color(c) => {
+                mix(h, 4);
+                mix(h, u64::from(c.r.to_bits()));
+                mix(h, u64::from(c.g.to_bits()));
+                mix(h, u64::from(c.b.to_bits()));
+                mix(h, u64::from(c.a.to_bits()));
+            }
+        };
+        mix_paint(&mut h, self.fill);
+        mix_paint(&mut h, self.stroke);
+        mix(&mut h, u64::from(self.stroke_width.to_bits()));
+        if self.dynamic_style.is_some() {
+            mix(&mut h, 0x9e37_79b9_7f4a_7c15);
+            let tc: u64 = match crate::theme_scope::current_theme_scope() {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            };
+            mix(&mut h, tc);
+        }
+        h
+    }
+}
+
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for IssSvg
 where
     Renderer: iced::advanced::text::Renderer<Font = iced::font::Font>
         + adv_image::Renderer<Handle = widget_image::Handle>
         + 'static,
 {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        iced::advanced::widget::tree::Tag::of::<IssSvgTreeState>()
+    }
+
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        iced::advanced::widget::tree::State::new(IssSvgTreeState {
+            visual_hash: self.compute_visual_hash(),
+        })
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.state.downcast_mut::<IssSvgTreeState>().visual_hash = self.compute_visual_hash();
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(self.width, self.height)
     }
 
     fn layout(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         _renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        tree.state.downcast_mut::<IssSvgTreeState>().visual_hash = self.compute_visual_hash();
         let intrinsic = Size::new(self.scene.view_box.2, self.scene.view_box.3);
         // Never stretch an explicitly sized (`Length::Fixed`) SVG upward to a parent's tight
         // minimum constraint (e.g. a `w-10 h-10` button or box): clamp only to `limits.max()`.
@@ -886,6 +954,10 @@ impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for IssSvgHandle
 where
     Renderer: adv_svg::Renderer + 'static,
 {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        iced::advanced::widget::tree::Tag::of::<IssSvgHandleTreeTag>()
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(self.width, self.height)
     }

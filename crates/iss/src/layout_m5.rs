@@ -917,10 +917,16 @@ impl IssImage {
     }
 }
 
+struct IssImageTreeTag;
+
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for IssImage
 where
     Renderer: iced_image::Renderer<Handle = iced_image::Handle>,
 {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        iced::advanced::widget::tree::Tag::of::<IssImageTreeTag>()
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(self.width, self.height)
     }

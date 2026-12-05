@@ -4,6 +4,8 @@ mod flex;
 mod grid;
 
 pub use flex::IssFlex;
+#[cfg(feature = "wgpu")]
+pub(crate) use flex::is_flex_grid_tree;
 pub use grid::IssGrid;
 
 use iced::advanced::widget::tree::Tree;

@@ -1014,6 +1014,15 @@ pub(crate) fn strip_scroll_overflow_for_outer(
     }
     outer.hot.flags.set_overflow_x(Some(Overflow::Hidden));
     outer.hot.flags.set_overflow_y(Some(Overflow::Hidden));
+    // Clear scroll-snap, smooth-scroll, and touch-action on the outer container so `box_tw`
+    // never double-wraps `scroll_box_tw`'s `IssSnapScrollable` in a second `Scrollable`.
+    if outer.cold.interactivity_ref().is_some() {
+        let ia = outer.cold.make_mut_interactivity();
+        ia.set_scroll_snap_type(None);
+        ia.set_scroll_snap_strictness(None);
+        ia.set_scroll_behavior(None);
+        ia.flags &= !(0x7F_u64 << 52);
+    }
     outer.recompute_features();
     outer
 }

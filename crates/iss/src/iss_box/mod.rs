@@ -18,6 +18,9 @@ mod layout;
 mod widget;
 
 use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_BOX_NODE_ID: AtomicU64 = AtomicU64::new(1);
 
 use iced::advanced::image as adv_image;
 use iced::advanced::layout::Layout;
@@ -58,6 +61,8 @@ pub(crate) struct IssItemMeta {
     pub(crate) isolated: bool,
     pub(crate) has_mix_blend: bool,
     pub(crate) has_backdrop_filter: bool,
+    pub(crate) opaque_surface: bool,
+    pub(crate) is_clipped: bool,
     pub(crate) has_pointer_events_auto: bool,
     pub(crate) float: Option<Float>,
     pub(crate) clear: Option<Clear>,
@@ -131,6 +136,12 @@ pub(crate) struct ResizeDragState {
 #[derive(Debug, Clone)]
 pub(crate) struct IssBoxTreeState {
     pub(crate) meta: IssItemMeta,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    pub(crate) node_id: u64,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    pub(crate) diff_epoch: u64,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+    pub(crate) visual_hash: u64,
     pub(crate) live_hover: bool,
     pub(crate) live_pressed: bool,
     pub(crate) live_focused: bool,
@@ -148,6 +159,9 @@ impl IssBoxTreeState {
     pub(crate) fn new_static(meta: IssItemMeta) -> Self {
         Self {
             meta,
+            node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
+            diff_epoch: 0,
+            visual_hash: 0,
             live_hover: false,
             live_pressed: false,
             live_focused: false,
@@ -165,6 +179,9 @@ impl IssBoxTreeState {
     pub(crate) fn new_dynamic(meta: IssItemMeta, selector: IssSelectorTreeState) -> Self {
         Self {
             meta,
+            node_id: NEXT_BOX_NODE_ID.fetch_add(1, Ordering::Relaxed),
+            diff_epoch: 0,
+            visual_hash: 0,
             live_hover: false,
             live_pressed: false,
             live_focused: false,
@@ -550,6 +567,129 @@ impl IssBoxConfig {
             .and_then(|e| e.bg_arbitrary_image.as_deref())
     }
 
+    /// Computes a zero-allocation deterministic FNV-1a visual fingerprint of this box's
+    /// rendered appearance for GPU offscreen subtree caching.
+    pub(crate) fn visual_hash(
+        &self,
+        include_transform: bool,
+        include_opacity: bool,
+        include_filters: bool,
+    ) -> u64 {
+        use std::fmt::Write as _;
+
+        struct Fnv(u64);
+        impl Fnv {
+            #[inline]
+            fn u64(&mut self, v: u64) {
+                self.0 ^= v;
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            #[inline]
+            fn f32(&mut self, v: f32) {
+                self.u64(u64::from(v.to_bits()));
+            }
+            #[inline]
+            fn color(&mut self, c: Color) {
+                self.f32(c.r);
+                self.f32(c.g);
+                self.f32(c.b);
+                self.f32(c.a);
+            }
+        }
+        impl std::fmt::Write for Fnv {
+            fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                for &b in s.as_bytes() {
+                    self.0 ^= u64::from(b);
+                    self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                Ok(())
+            }
+        }
+
+        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        if let Some(bg) = self.background {
+            h.u64(1);
+            h.color(bg);
+        } else {
+            h.u64(0);
+        }
+        if include_opacity {
+            h.f32(self.opacity);
+        }
+        for w in self.border_widths {
+            h.f32(w);
+        }
+        for c in self.border_colors {
+            h.color(c);
+        }
+        h.u64(self.border_style as u64);
+        for r in self.border_radius {
+            h.f32(r);
+        }
+        h.color(self.shadow.color);
+        h.f32(self.shadow.offset.x);
+        h.f32(self.shadow.offset.y);
+        h.f32(self.shadow.blur_radius);
+        if let Some(sp) = self.shadow_preset {
+            h.u64(sp as u64 + 1);
+        }
+        if let Some(tc) = self.text_color {
+            h.u64(1);
+            h.color(tc);
+        }
+        if let Some((ow, os, oc, oo)) = self.outline {
+            h.u64(1);
+            h.f32(ow);
+            h.u64(os as u64);
+            h.color(oc);
+            h.f32(oo);
+        }
+        h.f32(self.ring_width);
+        h.color(self.ring_color);
+        h.u64(u64::from(self.ring_inset));
+        h.f32(self.inset_ring_width);
+        if let Some(irc) = self.inset_ring_color {
+            h.color(irc);
+        }
+        h.u64(self.visibility as u64);
+        h.u64(
+            u64::from(self.is_clipped)
+                | (u64::from(self.clip_x) << 1)
+                | (u64::from(self.clip_y) << 2)
+                | (u64::from(self.clip_rounded) << 3)
+                | (u64::from(self.meta.isolated) << 4),
+        );
+        if let Some(fca) = self.forced_color_adjust {
+            h.u64(fca as u64 + 1);
+        }
+        if let Some(ref bg) = self.cold_bg {
+            let _ = write!(h, "{bg:?}");
+        }
+        if let Some(ref eff) = self.cold_effects {
+            let _ = write!(h, "{eff:?}");
+        }
+        if include_filters {
+            if let Some(ref flt) = self.cold_filters {
+                let _ = write!(h, "{flt:?}");
+            }
+        } else if let Some(ref flt) = self.cold_filters {
+            // Even when outer element filters are excluded, preserve backdrop-filter hash!
+            h.u64(u64::from(flt.backdrop_flags));
+        }
+        if include_transform {
+            if let Some(ref tr) = self.cold_transforms {
+                let _ = write!(h, "{tr:?}");
+            }
+            if let Some(raw) = self.transform_arbitrary() {
+                let _ = h.write_str(raw);
+            }
+        }
+        if let Some(img) = self.bg_arbitrary_image() {
+            let _ = h.write_str(img);
+        }
+        h.0
+    }
+
     /// Returns the interactive drag grip rect for `resize`, `resize-x`, or `resize-y`,
     /// or `None` when `resize` is unset or `resize-none`.
     #[inline]
@@ -898,8 +1038,73 @@ fn scale_color_alpha(mut c: Color, opacity: f32) -> Color {
     c
 }
 
-/// Returns `true` if any descendant within the current isolation boundary uses `mix-blend-mode != normal`
-/// or an active `backdrop-filter`.
+/// Returns `true` if any descendant within `tree` uses `backdrop-filter` or `mix-blend-mode`
+/// WITHOUT being enclosed inside an `overflow-hidden` (`is_clipped`) container.
+fn subtree_has_unclipped_backdrop(tree: &Tree) -> bool {
+    for child in &tree.children {
+        if let Some(st) = downcast_box_tree_state(child) {
+            let meta = st.meta;
+            if meta.has_backdrop_filter || meta.has_mix_blend {
+                return true;
+            }
+            if meta.is_clipped {
+                continue;
+            }
+        }
+        if subtree_has_unclipped_backdrop(child) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` if an `IssBox` has a 100% opaque surface (solid or all-opaque gradient,
+/// full opacity, normal blend, no backdrop-filter, non-text background clip).
+#[inline]
+pub(crate) fn is_opaque_box_surface(
+    raw_bg: Option<Color>,
+    cold_bg: Option<&ColdBackground>,
+    opacity: f32,
+    has_mix_blend: bool,
+    has_backdrop_filter: bool,
+) -> bool {
+    if opacity < 0.999 || has_mix_blend || has_backdrop_filter {
+        return false;
+    }
+    if cold_bg.is_some_and(|b| b.clip == Some(iss_core::BgClip::Text)) {
+        return false;
+    }
+    if raw_bg.is_some_and(|c| c.a >= 0.999) {
+        return true;
+    }
+    if let Some(bg) = cold_bg {
+        if matches!(
+            bg.image_kind,
+            Some(
+                iss_core::BgImageKind::LinearDir
+                    | iss_core::BgImageKind::LinearAngle
+                    | iss_core::BgImageKind::Radial
+                    | iss_core::BgImageKind::Conic
+            )
+        ) {
+            let has_from = (bg.color_mask & 1) != 0;
+            let has_via = (bg.color_mask & 2) != 0 && (bg.color_mask & 8) == 0;
+            let has_to = (bg.color_mask & 4) != 0;
+            if has_from && has_to {
+                let from_ok = bg.from_color_raw.a == 255;
+                let via_ok = !has_via || bg.via_color_raw.a == 255;
+                let to_ok = bg.to_color_raw.a == 255;
+                if from_ok && via_ok && to_ok {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Returns `true` if any descendant within the current isolation / opaque backdrop boundary
+/// uses `mix-blend-mode != normal` or an active `backdrop-filter`.
 pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
     if let Some(st) = downcast_box_tree_state(tree) {
         let meta = st.meta;
@@ -908,6 +1113,13 @@ pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
         }
         if meta.has_mix_blend {
             return true;
+        }
+        // An opaque box that either clips its own children (`overflow-hidden`) or only contains
+        // backdrop/blend descendants inside clipped subtrees completely occludes everything behind
+        // it, so it owns its own tight backdrop group instead of forcing an ancestor (e.g. a
+        // full-window root container) to rasterize the entire window offscreen.
+        if meta.opaque_surface && (meta.is_clipped || !subtree_has_unclipped_backdrop(tree)) {
+            return false;
         }
         // Per CSS Filter Effects 2 & Compositing 1, `isolation: isolate` isolates `mix-blend-mode`
         // descendants, NOT `backdrop-filter` descendants (which still sample the enclosing backdrop).
@@ -925,8 +1137,15 @@ pub(crate) fn subtree_needs_backdrop(tree: &Tree) -> bool {
 
 pub(crate) fn subtree_needs_backdrop_filter(tree: &Tree) -> bool {
     for child in &tree.children {
-        if downcast_box_tree_state(child).is_some_and(|st| st.meta.has_backdrop_filter) {
-            return true;
+        if let Some(st) = downcast_box_tree_state(child) {
+            if st.meta.has_backdrop_filter {
+                return true;
+            }
+            if st.meta.opaque_surface
+                && (st.meta.is_clipped || !subtree_has_unclipped_backdrop(child))
+            {
+                continue;
+            }
         }
         if subtree_needs_backdrop_filter(child) {
             return true;
@@ -942,6 +1161,9 @@ pub(crate) fn subtree_needs_mix_blend(tree: &Tree) -> bool {
             return true;
         }
         if meta.isolated {
+            return false;
+        }
+        if meta.opaque_surface && (meta.is_clipped || !subtree_has_unclipped_backdrop(tree)) {
             return false;
         }
     }

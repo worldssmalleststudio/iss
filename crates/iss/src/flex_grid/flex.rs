@@ -79,6 +79,12 @@ pub(super) struct FlexPaintOrderState {
     pub(super) ordered_indices: Vec<usize>,
 }
 
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn is_flex_grid_tree(tree: &Tree) -> bool {
+    tree.tag == tree::Tag::of::<FlexPaintOrderState>()
+}
+
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssFlex<'a, Message, Theme, Renderer>
 where

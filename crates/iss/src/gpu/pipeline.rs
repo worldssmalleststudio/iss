@@ -1017,6 +1017,9 @@ impl primitive::Primitive for IssGpuPrimitive {
             } => {
                 let w = (*width).max(1);
                 let h = (*height).max(1);
+                if w > super::pool::MAX_TEXTURE_DIM || h > super::pool::MAX_TEXTURE_DIM {
+                    return;
+                }
                 let expected_len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
                 if rgba.len() < expected_len {
                     return;
@@ -1113,6 +1116,9 @@ impl primitive::Primitive for IssGpuPrimitive {
             } => {
                 let w = (*width).max(1);
                 let h = (*height).max(1);
+                if w > super::pool::MAX_TEXTURE_DIM || h > super::pool::MAX_TEXTURE_DIM {
+                    return;
+                }
                 let expected_len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
                 if rgba.len() < expected_len {
                     return;
@@ -1184,6 +1190,9 @@ impl primitive::Primitive for IssGpuPrimitive {
             } => {
                 let w = (*width).max(1);
                 let h = (*height).max(1);
+                if w > super::pool::MAX_TEXTURE_DIM || h > super::pool::MAX_TEXTURE_DIM {
+                    return;
+                }
                 let rgba_len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
                 let mask_len = (w as usize).saturating_mul(h as usize);
                 if src_rgba.len() < rgba_len || mask_r8.len() < mask_len {
@@ -1314,6 +1323,9 @@ impl primitive::Primitive for IssGpuPrimitive {
             } => {
                 let w = (*width).max(1);
                 let h = (*height).max(1);
+                if w > super::pool::MAX_TEXTURE_DIM || h > super::pool::MAX_TEXTURE_DIM {
+                    return;
+                }
                 let expected_len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
                 if src_rgba.len() < expected_len || dst_rgba.len() < expected_len {
                     return;
@@ -1447,6 +1459,9 @@ impl primitive::Primitive for IssGpuPrimitive {
             } => {
                 let w = (*width).max(1);
                 let h = (*height).max(1);
+                if w > super::pool::MAX_TEXTURE_DIM || h > super::pool::MAX_TEXTURE_DIM {
+                    return;
+                }
                 let expected_len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
                 if src_rgba.len() < expected_len {
                     return;
@@ -1618,6 +1633,9 @@ impl primitive::Primitive for IssGpuPrimitive {
             } => {
                 let w = (*width).max(1);
                 let h = (*height).max(1);
+                if w > super::pool::MAX_TEXTURE_DIM || h > super::pool::MAX_TEXTURE_DIM {
+                    return;
+                }
                 let expected_len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
                 if src_rgba.len() < expected_len {
                     return;

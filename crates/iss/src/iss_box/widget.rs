@@ -71,9 +71,11 @@ where
 
     fn diff(&self, tree: &mut Tree) {
         let st = tree.state.downcast_mut::<IssBoxTreeState>();
+        st.diff_epoch = st.diff_epoch.wrapping_add(1);
         match &self.mode {
             IssBoxMode::Static(cfg) => {
                 st.meta = cfg.meta;
+                st.visual_hash = cfg.visual_hash(true, true, true);
                 st.selector = None;
                 st.transition = None;
                 st.animation = None;
@@ -159,8 +161,10 @@ where
         ) = {
             let resolved = self.resolve(tree, None, true, true);
             let meta = resolved.cfg.as_ref().meta;
+            let vhash = resolved.cfg.as_ref().visual_hash(true, true, true);
             let st = tree.state.downcast_mut::<IssBoxTreeState>();
             st.meta = meta;
+            st.visual_hash = vhash;
             if let Some(sel) = st.selector.as_deref_mut() {
                 sel.last_hidden = resolved.is_hidden;
             }
@@ -1034,7 +1038,9 @@ where
             }
         };
 
-        let child_tree = &tree.children[0];
+        let Some(child_tree) = tree.children.first() else {
+            return;
+        };
         let inflow = resolved.inflow_pseudos.as_ref();
 
         // Negative z-index absolute pseudos behind host.
@@ -1162,7 +1168,9 @@ where
                     let child_style = renderer::Style {
                         text_color: cfg.text_color.unwrap_or(style.text_color),
                     };
-                    let content_layout = surface_layout.children().next().unwrap();
+                    let Some(content_layout) = surface_layout.children().next() else {
+                        return;
+                    };
                     if cfg.clip_x || cfg.clip_y {
                         if let Some(clip_bounds) =
                             Self::axis_clip_bounds(cfg, surface_bounds, viewport)

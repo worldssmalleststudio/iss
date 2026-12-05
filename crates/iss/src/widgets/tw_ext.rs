@@ -856,6 +856,10 @@ where
 }
 
 /// Applies ISS styling directly onto a native `iced::widget::TextInput` preserving `.on_input(...)` etc.
+///
+/// Note: because `iced::widget::TextInput` keeps its value string private, callers using
+/// `field-sizing-content` should use [`crate::input_tw`] (which receives `placeholder` and `value`
+/// directly and measures exact content-fitted width on every keystroke).
 fn style_native_text_input<'a, Message, Theme, Renderer>(
     input: TextInput<'a, Message, Theme, Renderer>,
     style: &StyleRef<'_>,

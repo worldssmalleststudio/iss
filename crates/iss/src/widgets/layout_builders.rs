@@ -993,6 +993,8 @@ where
             has_backdrop_filter: style
                 .cold_filters()
                 .is_some_and(ColdFilters::has_active_backdrop_filter),
+            opaque_surface: false,
+            is_clipped: false,
             has_pointer_events_auto: style.pointer_events() == Some(PointerEvents::Auto),
             float: style.float(),
             clear: style.clear(),

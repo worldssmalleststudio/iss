@@ -9,6 +9,8 @@ mod wrap;
 pub use decorations::{
     iss_text_digit_measure_count, iss_text_resolved_font, iss_text_shape_count, IssText,
 };
+#[cfg(feature = "wgpu")]
+pub(crate) use extended::iss_text_cached_hash;
 pub use list::IssList;
 
 use std::borrow::Cow;

@@ -342,7 +342,15 @@ where
                 }
             }
         }
-        if !min_x.is_finite() || !max_x.is_finite() {
+        if !min_x.is_finite()
+            || !max_x.is_finite()
+            || !min_y.is_finite()
+            || !max_y.is_finite()
+            || !viewport.x.is_finite()
+            || !viewport.y.is_finite()
+            || !viewport.width.is_finite()
+            || !viewport.height.is_finite()
+        {
             return true;
         }
 
@@ -412,6 +420,9 @@ where
             0.0, 0.0, 1.0,
         ]);
         let m_inv = log_src_to_src_norm.mul(h_inv).mul(dst_uv_to_log);
+        if !m_inv.0.iter().all(|v| v.is_finite()) {
+            return true;
+        }
 
         let dst_bounds = Rectangle {
             x: dst_x0,
@@ -476,7 +487,15 @@ where
                 }
             }
         }
-        if !min_x.is_finite() || !max_x.is_finite() {
+        if !min_x.is_finite()
+            || !max_x.is_finite()
+            || !min_y.is_finite()
+            || !max_y.is_finite()
+            || !viewport.x.is_finite()
+            || !viewport.y.is_finite()
+            || !viewport.width.is_finite()
+            || !viewport.height.is_finite()
+        {
             return true;
         }
 
@@ -497,6 +516,7 @@ where
 
         // Render & warp at true physical HiDPI scale via unified `OffscreenBuffer` so rotated/
         // skewed/scaled elements (e.g. `rotate-45` Popover arrows) have zero 2x2 Nearest pixelation.
+        let _ = viewport;
         let render_scale = crate::effects::OffscreenBuffer::effective_scale();
         let dst_w = (dst_log_w * render_scale).ceil().clamp(0.0, 2048.0) as u32;
         let dst_h = (dst_log_h * render_scale).ceil().clamp(0.0, 2048.0) as u32;
@@ -593,12 +613,21 @@ pub(crate) fn draw_subtree_with_zoom<Renderer>(
     renderer: &mut Renderer,
     unzoomed_bounds: Rectangle,
     zoom: f32,
+    viewport: &Rectangle,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
 where
     Renderer: adv_image::Renderer<Handle = widget_image::Handle> + 'static,
 {
-    if zoom <= 1e-4 {
+    if !zoom.is_finite()
+        || zoom <= 1e-4
+        || !unzoomed_bounds.x.is_finite()
+        || !unzoomed_bounds.y.is_finite()
+        || !unzoomed_bounds.width.is_finite()
+        || !unzoomed_bounds.height.is_finite()
+        || unzoomed_bounds.width <= 0.0
+        || unzoomed_bounds.height <= 0.0
+    {
         return true;
     }
 
@@ -608,6 +637,15 @@ where
         let draw_w = (unzoomed_bounds.width * zoom).round().clamp(0.0, 2048.0);
         let draw_h = (unzoomed_bounds.height * zoom).round().clamp(0.0, 2048.0);
         if draw_w < 1.0 || draw_h < 1.0 {
+            return true;
+        }
+        let dst_bounds = Rectangle {
+            x: unzoomed_bounds.x.round(),
+            y: unzoomed_bounds.y.round(),
+            width: draw_w,
+            height: draw_h,
+        };
+        if dst_bounds.intersection(viewport).is_none() {
             return true;
         }
 
@@ -640,12 +678,6 @@ where
             0.0, v_max, 0.0, //
             0.0, 0.0, 1.0,
         ];
-        let dst_bounds = Rectangle {
-            x: unzoomed_bounds.x.round(),
-            y: unzoomed_bounds.y.round(),
-            width: draw_w,
-            height: draw_h,
-        };
         crate::gpu::draw_gpu_transform_warp(
             renderer,
             dst_bounds,
@@ -665,6 +697,7 @@ where
         if crate::effects::downcast_skia_mut(renderer).is_none() {
             return false;
         }
+        let _ = viewport;
         let render_scale = crate::effects::OffscreenBuffer::effective_scale();
         let draw_w = (unzoomed_bounds.width * zoom).round().clamp(0.0, 2048.0);
         let draw_h = (unzoomed_bounds.height * zoom).round().clamp(0.0, 2048.0);
