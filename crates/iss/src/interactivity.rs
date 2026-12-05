@@ -17,12 +17,12 @@ use iced::widget::{
     checkbox, container, image as iced_widget_image, scrollable, text, Checkbox, Container,
     Scrollable,
 };
-use iced::{mouse, Background, Color, Element, Length, Padding};
+use iced::{mouse, touch, Background, Color, Element, Event, Length, Padding, Point};
 
 use iss_core::{
     AccentColor, Appearance, ColorScheme, Cursor, IssColor, IssStyle, LineHeight, NodeStateFlags,
     Overflow, PointerEvents, ScrollSnapAlign, ScrollSnapStrictness, ScrollbarColorPart,
-    ScrollbarGutter, ScrollbarWidth, StyleRef, DEFAULT_BORDER_COLOR,
+    ScrollbarGutter, ScrollbarWidth, StyleRef, TouchAction, DEFAULT_BORDER_COLOR,
 };
 
 use crate::decorators::corners_to_radius;
@@ -174,6 +174,216 @@ impl Drop for PointerEventsGuard {
     fn drop(&mut self) {
         PE_SUPPRESSED.with(|c| c.set(self.prev_suppressed));
         PE_SAVED_CURSOR.with(|c| c.set(self.prev_cursor));
+    }
+}
+
+// ============================================================================
+// CSS `touch-action` (`#178`) Runtime Gesture Filter (Dual-Backend)
+// ============================================================================
+
+/// Out-of-line active finger tracking state (allocated ONLY on elements with non-default
+/// `touch-action`, keeping zero heap cost for `touch-auto` / unset nodes).
+#[derive(Debug, Clone)]
+pub(crate) struct TouchTrackState {
+    fingers: [(touch::Finger, Point); 4],
+    count: u8,
+}
+
+impl Default for TouchTrackState {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            fingers: [(touch::Finger(0), Point::ORIGIN); 4],
+            count: 0,
+        }
+    }
+}
+
+impl TouchTrackState {
+    #[inline]
+    fn record_down(&mut self, id: touch::Finger, pos: Point) {
+        for slot in &mut self.fingers[..self.count as usize] {
+            if slot.0 == id {
+                slot.1 = pos;
+                return;
+            }
+        }
+        if (self.count as usize) < self.fingers.len() {
+            self.fingers[self.count as usize] = (id, pos);
+            self.count += 1;
+        }
+    }
+
+    #[inline]
+    fn update_move(&mut self, id: touch::Finger, pos: Point) -> Option<Point> {
+        for slot in &mut self.fingers[..self.count as usize] {
+            if slot.0 == id {
+                let prev = slot.1;
+                slot.1 = pos;
+                return Some(prev);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn remove(&mut self, id: touch::Finger) {
+        for i in 0..self.count as usize {
+            if self.fingers[i].0 == id {
+                let last = (self.count as usize) - 1;
+                self.fingers[i] = self.fingers[last];
+                self.count -= 1;
+                return;
+            }
+        }
+    }
+}
+
+/// Evaluates whether CSS `touch-action` permits a pan/scroll gesture with delta `(dx, dy)`.
+///
+/// Sign convention matches both Iced finger drag (`new_pos - prev_pos`) and `mouse::ScrollDelta`:
+/// - `dx > 0`: pan-left (finger moves right / viewport scrolls left)
+/// - `dx < 0`: pan-right (finger moves left / viewport scrolls right)
+/// - `dy > 0`: pan-up (finger moves down / viewport scrolls up)
+/// - `dy < 0`: pan-down (finger moves up / viewport scrolls down)
+#[inline]
+pub fn touch_action_allows_scroll(ta: TouchAction, dx: f32, dy: f32) -> bool {
+    if ta.is_empty() || ta == TouchAction::AUTO || ta == TouchAction::MANIPULATION {
+        return true;
+    }
+    if ta == TouchAction::NONE {
+        return false;
+    }
+    let ax = dx.abs();
+    let ay = dy.abs();
+    if ax <= 1e-4 && ay <= 1e-4 {
+        return true;
+    }
+    let pan_x_code = ta.0 & 0b000_0011;
+    let pan_y_code = (ta.0 & 0b000_1100) >> 2;
+    let allow_x = match pan_x_code {
+        1 => true,          // pan-x
+        2 => dx > 0.0,      // pan-left
+        3 => dx < 0.0,      // pan-right
+        _ => false,
+    };
+    let allow_y = match pan_y_code {
+        1 => true,          // pan-y
+        2 => dy > 0.0,      // pan-up
+        3 => dy < 0.0,      // pan-down
+        _ => false,
+    };
+    if ax >= ay {
+        allow_x
+    } else {
+        allow_y
+    }
+}
+
+/// Evaluates whether CSS `touch-action` permits a 2-finger pinch-zoom gesture.
+#[inline]
+pub fn touch_action_allows_pinch(ta: TouchAction) -> bool {
+    if ta.is_empty() || ta == TouchAction::AUTO {
+        return true;
+    }
+    if ta == TouchAction::NONE || ta == TouchAction::MANIPULATION {
+        return false;
+    }
+    ta.has_pinch_zoom()
+}
+
+/// Applies CSS `touch-action` (`#178`) filtering to an incoming Iced [`Event`].
+///
+/// Returns `true` when the gesture is disallowed and must be captured/blocked from reaching
+/// underlying scrollables or children; returns `false` when permitted.
+pub(crate) fn filter_touch_action_event(
+    ta: TouchAction,
+    state: &mut Option<Box<TouchTrackState>>,
+    event: &Event,
+    is_over: bool,
+) -> bool {
+    if ta.is_empty() || ta == TouchAction::AUTO {
+        return false;
+    }
+    match event {
+        Event::Touch(touch::Event::FingerPressed { id, position }) => {
+            if is_over {
+                let ts = state.get_or_insert_with(|| Box::new(TouchTrackState::default()));
+                ts.record_down(*id, *position);
+                if ta == TouchAction::NONE {
+                    return true;
+                }
+            }
+            false
+        }
+        Event::Touch(
+            touch::Event::FingerLifted { id, .. } | touch::Event::FingerLost { id, .. },
+        ) => {
+            if let Some(ts) = state.as_deref_mut() {
+                ts.remove(*id);
+            }
+            false
+        }
+        Event::Touch(touch::Event::FingerMoved { id, position }) => {
+            if ta == TouchAction::NONE && is_over {
+                return true;
+            }
+            let Some(ts) = state.as_deref_mut() else {
+                return false;
+            };
+            let Some(prev) = ts.update_move(*id, *position) else {
+                return false;
+            };
+            if ts.count >= 2 {
+                return !touch_action_allows_pinch(ta);
+            }
+            let dx = position.x - prev.x;
+            let dy = position.y - prev.y;
+            !touch_action_allows_scroll(ta, dx, dy)
+        }
+        Event::Mouse(mouse::Event::WheelScrolled { delta }) if is_over => {
+            let (dx, dy) = match *delta {
+                mouse::ScrollDelta::Lines { x, y } => (x, y),
+                mouse::ScrollDelta::Pixels { x, y } => (x, y),
+            };
+            !touch_action_allows_scroll(ta, dx, dy)
+        }
+        _ => false,
+    }
+}
+
+// ============================================================================
+// CSS `will-change` (`#180`) Ambient GPU Texture Pin Scope (Dual-Backend Safe)
+// ============================================================================
+
+thread_local! {
+    static WILL_CHANGE_PIN_KEY: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Returns the active `will-change` compositor surface pin key, if inside a promoted layer.
+#[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+#[inline]
+pub(crate) fn current_will_change_pin_key() -> Option<u64> {
+    WILL_CHANGE_PIN_KEY.with(Cell::get)
+}
+
+/// Zero-`unsafe` RAII guard scoping a `will-change` texture pool pin key during `draw()`.
+pub(crate) struct WillChangePinGuard {
+    prev: Option<u64>,
+}
+
+impl WillChangePinGuard {
+    #[inline]
+    pub(crate) fn enter(pin_key: Option<u64>) -> Self {
+        let prev = WILL_CHANGE_PIN_KEY.with(|c| c.replace(pin_key));
+        Self { prev }
+    }
+}
+
+impl Drop for WillChangePinGuard {
+    #[inline]
+    fn drop(&mut self) {
+        WILL_CHANGE_PIN_KEY.with(|c| c.set(self.prev));
     }
 }
 

@@ -7,7 +7,7 @@ use iced::{Pixels, Size};
 
 use iss_core::TextAlign;
 
-use super::extended::PlacedSpan;
+use super::extended::{PlacedSpan, SpanExtra};
 
 /// Bundled line-wrapping and glyph-measurement parameters for [`wrap_paragraph`],
 /// [`truncate_line_with_ellipsis`], and [`measure_str_width`].
@@ -377,6 +377,7 @@ fn push_tracked_spans<P: Paragraph<Font = Font>>(
             para: char_para,
             color_override: None,
             bg_box: None,
+            extra: SpanExtra::None,
         });
         *cx += adv;
         if idx + 1 < total_chars {
@@ -423,6 +424,7 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
                     para: wp,
                     color_override: None,
                     bg_box: None,
+                    extra: SpanExtra::None,
                 });
                 cx += ww + gap;
             }
@@ -439,6 +441,7 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
             para: p,
             color_override: None,
             bg_box: None,
+            extra: SpanExtra::None,
         }];
     }
 
@@ -459,6 +462,7 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
                     para: rp,
                     color_override: None,
                     bg_box: None,
+                    extra: SpanExtra::None,
                 });
                 *cx += rw;
             } else {
@@ -481,6 +485,7 @@ pub(super) fn build_line_spans<P: Paragraph<Font = Font>>(
                     para: dp,
                     color_override: None,
                     bg_box: None,
+                    extra: SpanExtra::None,
                 });
                 cx += cfg.max_digit_w;
                 if idx + 1 < chars.len() {

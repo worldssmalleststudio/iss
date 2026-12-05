@@ -1,5 +1,6 @@
 //! CSS list layout and marker rendering ([`IssList`]).
 
+use iced::advanced::image as adv_image;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::{self as adv_text, Paragraph};
@@ -7,18 +8,22 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::Widget;
 use iced::border::{Border, Radius};
 use iced::font::Font;
+use iced::widget::image as widget_image;
 use iced::{mouse, Background, Color, Element, Length, Pixels, Point, Rectangle, Shadow, Size};
 
 use iss_core::{ListStylePosition, ListStyleType};
 
+use crate::backgrounds::{load_url_image_cached, CachedUrlImage};
 use super::wrap::measure_str_plain;
 use super::ListInsideIndentGuard;
 
-/// in both `list-outside` and `list-inside` positions matching Chromium.
+/// CSS list container supporting `list-disc`, `list-decimal`, `list-[...]`, `list-image-[url(...)]`,
+/// `list-image-none`, `list-outside`, `list-inside`, and RTL marker mirroring on both `wgpu` and `tiny-skia`.
 pub struct IssList<'a, Message, Theme, Renderer> {
     items: Vec<Element<'a, Message, Theme, Renderer>>,
     list_type: ListStyleType,
     custom_marker: String,
+    list_image_url: Option<String>,
     position: ListStylePosition,
     font: Font,
     font_size: f32,
@@ -35,6 +40,7 @@ impl<'a, Message, Theme, Renderer> IssList<'a, Message, Theme, Renderer> {
         items: Vec<Element<'a, Message, Theme, Renderer>>,
         list_type: ListStyleType,
         custom_marker: String,
+        list_image_url: Option<String>,
         position: ListStylePosition,
         font: Font,
         font_size: f32,
@@ -48,6 +54,7 @@ impl<'a, Message, Theme, Renderer> IssList<'a, Message, Theme, Renderer> {
             items,
             list_type,
             custom_marker,
+            list_image_url,
             position,
             font,
             font_size,
@@ -112,12 +119,16 @@ fn to_roman(mut n: usize) -> String {
 
 struct IssListState<P: Paragraph> {
     markers: Vec<Option<(f32, P)>>,
+    marker_image: Option<CachedUrlImage>,
+    marker_image_size: (f32, f32),
 }
 
 impl<P: Paragraph> Default for IssListState<P> {
     fn default() -> Self {
         Self {
             markers: Vec::new(),
+            marker_image: None,
+            marker_image_size: (0.0, 0.0),
         }
     }
 }
@@ -125,7 +136,8 @@ impl<P: Paragraph> Default for IssListState<P> {
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssList<'a, Message, Theme, Renderer>
 where
-    Renderer: adv_text::Renderer<Font = Font>,
+    Renderer: adv_text::Renderer<Font = Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<IssListState<Renderer::Paragraph>>()
@@ -158,13 +170,29 @@ where
         let child_limits = layout::Limits::new(Size::ZERO, Size::new(max_w, f32::INFINITY));
         let lh = adv_text::LineHeight::Absolute(Pixels(self.line_height));
 
-        // Pre-shape and cache decimal/custom list marker paragraphs once in layout
-        // so `draw()` performs zero allocations and zero `font_system` locks.
+        // Pre-shape and cache decimal/custom list marker paragraphs and `list-image-[url(...)]`
+        // handles once in layout so `draw()` performs zero allocations, zero disk I/O, and zero
+        // `font_system` locks.
         let list_state = tree
             .state
             .downcast_mut::<IssListState<Renderer::Paragraph>>();
         list_state.markers.clear();
         list_state.markers.reserve(self.items.len());
+        list_state.marker_image = self
+            .list_image_url
+            .as_deref()
+            .and_then(load_url_image_cached);
+        list_state.marker_image_size = if let Some(ref img) = list_state.marker_image {
+            let side = (self.font_size * 0.85).clamp(6.0, self.line_height.max(6.0)).round();
+            let iw = (img.width as f32).max(1.0);
+            let ih = (img.height as f32).max(1.0);
+            let scale = (side / iw).min(side / ih);
+            ((iw * scale).max(1.0).round(), (ih * scale).max(1.0).round())
+        } else {
+            (0.0, 0.0)
+        };
+        let has_img_marker = list_state.marker_image.is_some();
+        let img_marker_w = list_state.marker_image_size.0;
 
         let mut nodes: Vec<layout::Node> = Vec::with_capacity(self.items.len());
         let mut cur_y: f32 = 0.0;
@@ -185,19 +213,27 @@ where
                     peers,
                 )
             });
-            let shaped_marker = match self.list_type {
-                ListStyleType::Decimal | ListStyleType::Custom => self.marker_text(i).map(|m| {
-                    measure_str_plain::<Renderer::Paragraph>(&m, self.font, self.font_size, lh)
-                }),
-                _ => None,
+            let shaped_marker = if has_img_marker {
+                None
+            } else {
+                match self.list_type {
+                    ListStyleType::Decimal | ListStyleType::Custom => self.marker_text(i).map(|m| {
+                        measure_str_plain::<Renderer::Paragraph>(&m, self.font, self.font_size, lh)
+                    }),
+                    _ => None,
+                }
             };
             let inside_ind = if self.position == ListStylePosition::Inside {
-                match self.list_type {
-                    ListStyleType::None => 0.0,
-                    ListStyleType::Disc => (self.font_size * 1.45).round(),
-                    ListStyleType::Decimal | ListStyleType::Custom => shaped_marker
-                        .as_ref()
-                        .map_or(0.0, |(mw, _)| (*mw + self.font_size * 0.35).ceil()),
+                if has_img_marker {
+                    (img_marker_w + self.font_size * 0.35).ceil()
+                } else {
+                    match self.list_type {
+                        ListStyleType::None => 0.0,
+                        ListStyleType::Disc => (self.font_size * 1.45).round(),
+                        ListStyleType::Decimal | ListStyleType::Custom => shaped_marker
+                            .as_ref()
+                            .map_or(0.0, |(mw, _)| (*mw + self.font_size * 0.35).ceil()),
+                    }
                 }
             } else {
                 0.0
@@ -262,48 +298,93 @@ where
                 )
             });
             let cb = child_layout.bounds();
+            let is_rtl = crate::selector_ctx::is_current_direction_rtl();
 
-            // Draw list marker (`disc`, `decimal`, or custom string) with zero per-frame allocations
-            match self.list_type {
-                ListStyleType::None => {}
-                ListStyleType::Disc => {
-                    let d = (self.font_size * 0.30).clamp(3.0, 6.0).round();
-                    let cy = cb.y + (self.line_height * 0.5).round() - (d * 0.5).floor();
-                    let mx = match self.position {
-                        ListStylePosition::Outside => (cb.x - self.font_size * 1.25).round(),
-                        ListStylePosition::Inside => (cb.x + self.font_size * 0.15).round(),
-                    };
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds: Rectangle {
-                                x: mx,
-                                y: cy,
-                                width: d,
-                                height: d,
-                            },
-                            border: Border {
-                                color: Color::TRANSPARENT,
-                                width: 0.0,
-                                radius: Radius::from(d * 0.5),
-                            },
-                            shadow: Shadow::default(),
-                            snap: false,
-                        },
-                        Background::Color(marker_col),
-                    );
-                }
-                ListStyleType::Decimal | ListStyleType::Custom => {
-                    if let Some(Some((mw, ref para))) = list_state.markers.get(i) {
-                        let mx = match self.position {
-                            ListStylePosition::Outside => (cb.x - *mw - self.font_size * 0.30).round(),
-                            ListStylePosition::Inside => cb.x,
+            // Draw list marker (`list-image-[url(...)]` takes CSS precedence over `list-style-type`,
+            // while `list-image-none` falls back cleanly to `disc`/`decimal`/custom).
+            if let Some(ref img) = list_state.marker_image {
+                let (mw, mh) = list_state.marker_image_size;
+                let my = cb.y + ((self.line_height - mh) * 0.5).round();
+                let mx = match (self.position, is_rtl) {
+                    (ListStylePosition::Outside, false) => {
+                        (cb.x - mw - self.font_size * 0.35).round()
+                    }
+                    (ListStylePosition::Inside, false) => cb.x.round(),
+                    (ListStylePosition::Outside, true) => {
+                        (cb.x + cb.width + self.font_size * 0.35).round()
+                    }
+                    (ListStylePosition::Inside, true) => (cb.x + cb.width - mw).round(),
+                };
+                renderer.draw_image(
+                    adv_image::Image::new(img.handle.clone())
+                        .filter_method(adv_image::FilterMethod::Linear)
+                        .snap(true),
+                    Rectangle {
+                        x: mx,
+                        y: my,
+                        width: mw,
+                        height: mh,
+                    },
+                    *viewport,
+                );
+            } else {
+                match self.list_type {
+                    ListStyleType::None => {}
+                    ListStyleType::Disc => {
+                        let d = (self.font_size * 0.30).clamp(3.0, 6.0).round();
+                        let cy = cb.y + (self.line_height * 0.5).round() - (d * 0.5).floor();
+                        let mx = match (self.position, is_rtl) {
+                            (ListStylePosition::Outside, false) => {
+                                (cb.x - self.font_size * 1.25).round()
+                            }
+                            (ListStylePosition::Inside, false) => {
+                                (cb.x + self.font_size * 0.15).round()
+                            }
+                            (ListStylePosition::Outside, true) => {
+                                (cb.x + cb.width + self.font_size * 0.95).round()
+                            }
+                            (ListStylePosition::Inside, true) => {
+                                (cb.x + cb.width - self.font_size * 0.15 - d).round()
+                            }
                         };
-                        renderer.fill_paragraph(
-                            para,
-                            Point::new(mx, cb.y),
-                            marker_col,
-                            *viewport,
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds: Rectangle {
+                                    x: mx,
+                                    y: cy,
+                                    width: d,
+                                    height: d,
+                                },
+                                border: Border {
+                                    color: Color::TRANSPARENT,
+                                    width: 0.0,
+                                    radius: Radius::from(d * 0.5),
+                                },
+                                shadow: Shadow::default(),
+                                snap: false,
+                            },
+                            Background::Color(marker_col),
                         );
+                    }
+                    ListStyleType::Decimal | ListStyleType::Custom => {
+                        if let Some(Some((mw, ref para))) = list_state.markers.get(i) {
+                            let mx = match (self.position, is_rtl) {
+                                (ListStylePosition::Outside, false) => {
+                                    (cb.x - *mw - self.font_size * 0.30).round()
+                                }
+                                (ListStylePosition::Inside, false) => cb.x,
+                                (ListStylePosition::Outside, true) => {
+                                    (cb.x + cb.width + self.font_size * 0.30).round()
+                                }
+                                (ListStylePosition::Inside, true) => (cb.x + cb.width - *mw).round(),
+                            };
+                            renderer.fill_paragraph(
+                                para,
+                                Point::new(mx, cb.y),
+                                marker_col,
+                                *viewport,
+                            );
+                        }
                     }
                 }
             }
@@ -326,7 +407,9 @@ impl<'a, Message, Theme, Renderer> From<IssList<'a, Message, Theme, Renderer>>
 where
     Message: 'a,
     Theme: 'a,
-    Renderer: adv_text::Renderer<Font = Font> + 'a,
+    Renderer: adv_text::Renderer<Font = Font>
+        + adv_image::Renderer<Handle = widget_image::Handle>
+        + 'a,
 {
     fn from(list: IssList<'a, Message, Theme, Renderer>) -> Self {
         Element::new(list)

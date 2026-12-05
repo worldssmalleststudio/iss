@@ -153,11 +153,11 @@ Because the `tw!()` macro and typed builders share one `StyleOp` schema, you can
 
 ### Feature flags (`iss`) and dual-backend parity
 
-By default, `iss` enables `default = ["wgpu", "tiny-skia"]`. Both backends provide first-class desktop runtime parity with zero `tiny-skia`-only classes:
+By default, `iss` enables `default = ["wgpu", "tiny-skia"]`. All **184 / 184** Tailwind CSS v4 utility classes execute at desktop runtime across both backends with **0 `tiny-skia`-only classes** and **0 no-op classes**:
 
-- **`wgpu` GPU path**: renders 2D/3D transforms (with CSS `zoom` and inverse hit-testing), group opacity, all 18 `mix-blend-*` modes, masks (`mask-type` and `mask-mode`), all 20 CSS `filter` and `backdrop-filter` utilities (including cross-overlay frosted glass via `backdrop_host`), Gaussian `text-shadow`, vector SVG stroke overrides (`svg_tw`), and auto-clock keyframe animations (`animate-*` with `motion-reduce:animate-none`) directly through WGSL shaders and a bounded 64 MiB pooled GPU texture pipeline.
+- **`wgpu` GPU path**: renders 2D/3D transforms (with CSS `zoom` and inverse hit-testing), group opacity, all 18 `mix-blend-*` modes, masks (`mask-type` and `mask-mode`), all 20 CSS `filter` and `backdrop-filter` utilities (including cross-overlay frosted glass via `backdrop_host`), Gaussian `text-shadow`, vector SVG stroke overrides (`svg_tw`), auto-clock keyframe animations (`animate-*` with `motion-reduce:animate-none`), and `will-change` pooled GPU texture pinning directly through WGSL shaders and a bounded 64 MiB GPU texture pool.
 - **`tiny-skia` CPU path**: renders the same visual feature set through CPU offscreen layers when running without a GPU backend or in offscreen parity tests.
-- **Desktop interactivity and layout**: `snap-*` / `scroll-smooth`, interactive `resize` handles, local and base64 `bg-[url(...)]` (`bg-cover`, `bg-contain`), `sticky`/`fixed` positioning, `user-select`, `accent-*` across native `Checkbox`/`Slider`/`ProgressBar`/`Toggler`/`Radio`, and `field-sizing-content` work identically on both backends.
+- **Desktop typography, backgrounds, interactivity, and accessibility**: `list-image-[url(...)]` / `list-image-none`, `bg-fixed` / `bg-local` / `bg-scroll`, `touch-action` directional pan and pinch filtering, `forced-color-adjust` W3C Forced Colors Mode remapping, `antialiased` / `subpixel-antialiased` (`swash` `DISABLE_HINTING` + optical contrast), OpenType `font-features-[...]` (`cosmic-text 0.15` `harfrust` tags + universal `IssText` shaping for `tnum`/`smcp`/`c2sc`/`sups`/`subs`/`zero`/`frac`/`afrc`/`ordn`), `snap-*` / `scroll-smooth`, interactive `resize` handles, local and base64 `bg-[url(...)]` (`bg-cover`, `bg-contain`), `sticky`/`fixed` positioning, `user-select`, `accent-*` across native `Checkbox`/`Slider`/`ProgressBar`/`Toggler`/`Radio`, and `field-sizing-content` work identically on both backends.
 
 To build with `wgpu` only (omitting the `tiny-skia` CPU raster stack):
 
@@ -165,12 +165,6 @@ To build with `wgpu` only (omitting the `tiny-skia` CPU raster stack):
 [dependencies]
 iss = { version = "0.2", default-features = false, features = ["wgpu"] }
 ```
-
-### Browser-only CSS tokens (IR + CSS emission)
-
-Out of all 184 Tailwind CSS v4 utility classes, 177 map to live desktop runtime behavior on both `wgpu` and `tiny-skia`. The remaining 7 tokens parse, validate at compile time, and emit standard CSS via `iss-core`, but have no desktop runtime equivalent in Iced:
-
-`font-smoothing`, `font-feature-settings`, `list-style-image`, `background-attachment`, `touch-action`, `will-change`, `forced-color-adjust`.
 
 ## Benchmarks and parity
 

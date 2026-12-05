@@ -82,7 +82,7 @@ pub use crate::flex_grid::{IssFlex, IssGrid};
 pub use crate::interactivity::{
     checkbox_tw, cursor_to_iced_interaction, cursor_with_custom_to_iced_interaction,
     scroll_box_tw, scroll_box_tw_with, scrollbar_gutter_insets, snap_offset_for_items,
-    IssScrollBox, ScrollbarStyleSnapshot,
+    touch_action_allows_pinch, touch_action_allows_scroll, IssScrollBox, ScrollbarStyleSnapshot,
 };
 pub use crate::snap_scroll::{compute_snap_target, SnapItem};
 pub use crate::iss_box::{report_focus_visible, report_focused, IssBox, IssNode};
@@ -91,8 +91,9 @@ pub use crate::layout_widgets::{IssAspectRatio, IssBoxDecoration, IssColumns};
 pub use crate::pseudo::IssPseudoBox;
 pub use crate::selector_box::IssSelectorBox;
 pub use crate::selector_ctx::{
-    current_direction, is_current_direction_rtl, resolve_style_in_scope, with_direction,
-    with_group_state, with_media_prefs, IssGroupState, IssNodeState,
+    current_direction, effective_forced_colors_palette, is_current_direction_rtl,
+    is_current_forced_colors, resolve_style_in_scope, with_direction, with_group_state,
+    with_media_prefs, ForcedColorsPalette, IssGroupState, IssNodeState,
 };
 pub use crate::surface::{
     flex_col_tw, flex_col_tw_state, flex_grid_tw, flex_grid_tw_state, flex_row_tw,

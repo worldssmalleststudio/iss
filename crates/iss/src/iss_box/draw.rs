@@ -128,6 +128,22 @@ where
             return;
         }
 
+        let _will_change_guard = cfg.will_change.and_then(|wc| match wc {
+            iss_core::WillChange::Auto => None,
+            iss_core::WillChange::Transform
+            | iss_core::WillChange::Contents
+            | iss_core::WillChange::Scroll
+            | iss_core::WillChange::Custom => {
+                let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                crate::effects::fnv1a_u64(&mut h, &[wc as u8]);
+                crate::effects::fnv1a_u64(&mut h, &bounds.x.round().to_bits().to_le_bytes());
+                crate::effects::fnv1a_u64(&mut h, &bounds.y.round().to_bits().to_le_bytes());
+                crate::effects::fnv1a_u64(&mut h, &bounds.width.round().to_bits().to_le_bytes());
+                crate::effects::fnv1a_u64(&mut h, &bounds.height.round().to_bits().to_le_bytes());
+                Some(crate::interactivity::WillChangePinGuard::enter(Some(h)))
+            }
+        });
+
         let tr_opt = cfg.cold_transforms.as_ref();
         let zoom_opt = cfg.active_zoom();
         let has_transform = tr_opt.is_some_and(ColdTransforms::has_active_transform);
@@ -626,7 +642,18 @@ where
         let before_inflow_layout = s_children.next();
         let after_inflow_layout = s_children.next();
 
-        let child_style = *child_style;
+        let _fca_guard =
+            crate::selector_ctx::ForcedColorAdjustGuard::enter(cfg.forced_color_adjust);
+        let forced_pal =
+            crate::selector_ctx::effective_forced_colors_palette(cfg.forced_color_adjust);
+
+        let mut child_style = *child_style;
+        let resolved_text_color = if let Some(pal) = forced_pal {
+            child_style.text_color = pal.canvas_text;
+            pal.canvas_text
+        } else {
+            resolved_text_color
+        };
         let eff_border_widths = hovered_state
             .map_or(cfg.border_widths, |hs| hs.resolve_border_widths(cfg.border_widths));
         let [bt, br, bb, bl] = eff_border_widths;
@@ -644,11 +671,19 @@ where
         ];
 
         // Custom / colored / multi-layer outer box shadows via `effects.rs`.
-        let eff_shadow_preset = hovered_state
-            .and_then(|hs| hs.shadow)
-            .or(cfg.shadow_preset);
-        let custom_outer =
-            crate::effects::needs_custom_outer_shadow(eff_shadow_preset, cfg.cold_effects.as_ref());
+        // Per W3C Forced Colors Mode Level 1, `box-shadow` is forced to `none` unless opted out.
+        let eff_shadow_preset = if forced_pal.is_some() {
+            None
+        } else {
+            hovered_state
+                .and_then(|hs| hs.shadow)
+                .or(cfg.shadow_preset)
+        };
+        let custom_outer = forced_pal.is_none()
+            && crate::effects::needs_custom_outer_shadow(
+                eff_shadow_preset,
+                cfg.cold_effects.as_ref(),
+            );
         if custom_outer {
             if let Some(preset) = eff_shadow_preset {
                 let layers = crate::effects::resolve_outer_shadow_layers(
@@ -660,7 +695,7 @@ where
                 crate::effects::draw_outer_shadows(renderer, bounds, eff_radius, &layers);
             }
         }
-        let quad_shadow = if custom_outer {
+        let quad_shadow = if forced_pal.is_some() || custom_outer {
             Shadow::default()
         } else if let Some(hs_sh) = hovered_state.and_then(|hs| hs.shadow) {
             crate::to_iced_shadow(hs_sh, Some(fallback_opacity))
@@ -671,12 +706,26 @@ where
             }
         };
         let has_shadow = quad_shadow.color.a > 0.0;
-        let bg_color = hovered_state
+        let raw_bg_color = hovered_state
             .and_then(|hs| hs.bg)
             .map(crate::to_iced_color)
             .or(cfg.background)
             .map(|c| scale_color_alpha(c, fallback_opacity));
-        let border_colors = match hovered_state.and_then(|hs| hs.border_color) {
+        let bg_color = match (forced_pal, raw_bg_color) {
+            (Some(pal), Some(c)) if c.a > 0.001 => {
+                Some(scale_color_alpha(pal.canvas, fallback_opacity))
+            }
+            (Some(pal), None)
+                if cfg
+                    .cold_bg
+                    .as_ref()
+                    .is_some_and(iss_core::ColdBackground::has_gradient) =>
+            {
+                Some(scale_color_alpha(pal.canvas, fallback_opacity))
+            }
+            (_, c) => c,
+        };
+        let mut border_colors = match hovered_state.and_then(|hs| hs.border_color) {
             Some(hc) => [scale_color_alpha(crate::to_iced_color(hc), fallback_opacity); 4],
             None => {
                 if cfg.border_widths.iter().any(|&w| w > 0.0) {
@@ -692,37 +741,59 @@ where
                 }
             }
         };
-        let bg_blend = cfg
-            .cold_effects
-            .as_ref()
-            .and_then(ColdEffects::bg_blend_mode);
+        if let Some(pal) = forced_pal {
+            let sys_border = scale_color_alpha(pal.canvas_text, fallback_opacity);
+            for (c, &w) in border_colors.iter_mut().zip(eff_border_widths.iter()) {
+                if w > 0.0 && c.a > 0.001 {
+                    *c = sys_border;
+                }
+            }
+        }
+        let bg_blend = if forced_pal.is_some() {
+            None
+        } else {
+            cfg.cold_effects
+                .as_ref()
+                .and_then(ColdEffects::bg_blend_mode)
+        };
 
         let eff_ring_width = hovered_state
             .and_then(|hs| hs.ring_width)
             .unwrap_or(cfg.ring_width);
-        let eff_ring_color = hovered_state
-            .and_then(|hs| hs.ring_color)
-            .map(crate::to_iced_color)
-            .unwrap_or_else(|| {
-                if cfg.ring_width > 0.0 {
-                    cfg.ring_color
-                } else {
-                    crate::to_iced_color(DEFAULT_RING_COLOR)
-                }
-            });
+        let eff_ring_color = if let Some(pal) = forced_pal {
+            pal.highlight
+        } else {
+            hovered_state
+                .and_then(|hs| hs.ring_color)
+                .map(crate::to_iced_color)
+                .unwrap_or_else(|| {
+                    if cfg.ring_width > 0.0 {
+                        cfg.ring_color
+                    } else {
+                        crate::to_iced_color(DEFAULT_RING_COLOR)
+                    }
+                })
+        };
 
-        let inset_layers = cfg
-            .cold_effects
-            .as_ref()
-            .map(|ef| {
-                crate::effects::resolve_inset_shadow_layers(
-                    ef,
-                    resolved_text_color,
-                    fallback_opacity,
-                )
-            })
-            .unwrap_or_default();
-        let effective_inset_ring_color = cfg.inset_ring_color.unwrap_or(resolved_text_color);
+        let inset_layers = if forced_pal.is_some() {
+            Vec::new()
+        } else {
+            cfg.cold_effects
+                .as_ref()
+                .map(|ef| {
+                    crate::effects::resolve_inset_shadow_layers(
+                        ef,
+                        resolved_text_color,
+                        fallback_opacity,
+                    )
+                })
+                .unwrap_or_default()
+        };
+        let effective_inset_ring_color = if let Some(pal) = forced_pal {
+            pal.highlight
+        } else {
+            cfg.inset_ring_color.unwrap_or(resolved_text_color)
+        };
         let has_inset_ring_or_shadow = !inset_layers.is_empty()
             || (cfg.inset_ring_width > 0.0 && effective_inset_ring_color.a > 0.0)
             || (cfg.ring_inset && eff_ring_width > 0.0 && eff_ring_color.a > 0.0);
@@ -795,7 +866,8 @@ where
             }
         };
 
-        let has_custom_bg = cfg.cold_bg.is_some() || cfg.bg_arbitrary_image().is_some();
+        let has_custom_bg = forced_pal.is_none()
+            && (cfg.cold_bg.is_some() || cfg.bg_arbitrary_image().is_some());
         let uniform_solid_border =
             Self::has_uniform_solid_border_eff(cfg, eff_border_widths, border_colors);
 
@@ -860,9 +932,12 @@ where
 
         // 3. Background
         if has_custom_bg {
+            let own_scroll = crate::snap_scroll::find_child_scroll_context(tree);
             crate::backgrounds::draw_background(
                 renderer,
                 bounds,
+                *viewport,
+                own_scroll,
                 eff_border_widths,
                 cfg.user_pad,
                 eff_radius,
@@ -999,13 +1074,14 @@ where
             }
         };
         if let Some((ow, ostyle, ocol, ooffset)) = eff_outline {
+            let eff_ocol = forced_pal.map_or(ocol, |pal| pal.highlight);
             crate::borders::draw_outline(
                 renderer,
                 bounds,
                 raw_radius,
                 ow,
                 ostyle,
-                scale_color_alpha(ocol, fallback_opacity),
+                scale_color_alpha(eff_ocol, fallback_opacity),
                 ooffset,
                 viewport,
             );

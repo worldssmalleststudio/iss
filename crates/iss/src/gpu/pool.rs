@@ -62,6 +62,7 @@ pub const fn bytes_per_pixel(format: wgpu::TextureFormat) -> usize {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PoolStats {
     pub live_textures: usize,
+    pub pinned_slots: usize,
     pub total_bytes: usize,
     pub hits: u64,
     pub misses: u64,
@@ -79,6 +80,8 @@ struct AccountingSlot {
     byte_size: usize,
     in_use: bool,
     last_used_frame: u64,
+    /// Optional `will-change` pin key (`#180`) skipping idle-age eviction while respecting VRAM cap.
+    pin_key: Option<u64>,
 }
 
 /// Deterministic, GPU-device-independent pool policy engine powering [`GpuTexturePool`].
@@ -117,6 +120,7 @@ impl PoolAccounting {
     pub fn stats(&self) -> PoolStats {
         PoolStats {
             live_textures: self.slots.len(),
+            pinned_slots: self.slots.iter().filter(|s| s.pin_key.is_some()).count(),
             total_bytes: self.total_bytes,
             hits: self.hits,
             misses: self.misses,
@@ -125,22 +129,78 @@ impl PoolAccounting {
         }
     }
 
+    /// Returns the number of currently pinned (`will-change`) pooled slots.
+    #[inline]
+    pub fn pinned_slots(&self) -> usize {
+        self.slots.iter().filter(|s| s.pin_key.is_some()).count()
+    }
+
+    /// Releases any `will-change` pin held by `pin_key` so the slot re-enters normal LRU aging.
+    pub fn unpin(&mut self, pin_key: u64) {
+        for slot in &mut self.slots {
+            if slot.pin_key == Some(pin_key) {
+                slot.pin_key = None;
+            }
+        }
+    }
+
     /// Acquires a pooled slot index for `(req_w, req_h, format)`.
     ///
     /// Returns `(slot_index, bucket_w, bucket_h, was_hit)`.
+    #[inline]
     pub fn acquire_slot(
         &mut self,
         req_w: u32,
         req_h: u32,
         format: wgpu::TextureFormat,
     ) -> (usize, u32, u32, bool) {
+        self.acquire_slot_pinned(req_w, req_h, format, None)
+    }
+
+    /// Acquires a pooled slot index for `(req_w, req_h, format)` with optional CSS `will-change`
+    /// surface pinning (`#180`).
+    ///
+    /// When `pin_key` is `Some(k)`, the slot is promoted and skips normal idle-age eviction while
+    /// still strictly obeying the hard `max_vram_bytes` safety ceiling.
+    pub fn acquire_slot_pinned(
+        &mut self,
+        req_w: u32,
+        req_h: u32,
+        format: wgpu::TextureFormat,
+        pin_key: Option<u64>,
+    ) -> (usize, u32, u32, bool) {
         let bw = bucket_dim(req_w);
         let bh = bucket_dim(req_h);
+
+        // 1. If pinned, prefer the exact previously pinned slot for this layer.
+        if let Some(pk) = pin_key {
+            if let Some((idx, slot)) = self.slots.iter_mut().enumerate().find(|(_, s)| {
+                !s.in_use
+                    && s.pin_key == Some(pk)
+                    && s.bucket_w == bw
+                    && s.bucket_h == bh
+                    && s.format == format
+            }) {
+                slot.in_use = true;
+                slot.last_used_frame = self.frame_index;
+                self.hits += 1;
+                return (idx, bw, bh, true);
+            }
+        }
+
+        // 2. Otherwise reuse any unpinned free slot of matching bucket + format.
         if let Some((idx, slot)) = self.slots.iter_mut().enumerate().find(|(_, s)| {
-            !s.in_use && s.bucket_w == bw && s.bucket_h == bh && s.format == format
+            !s.in_use
+                && s.pin_key.is_none()
+                && s.bucket_w == bw
+                && s.bucket_h == bh
+                && s.format == format
         }) {
             slot.in_use = true;
             slot.last_used_frame = self.frame_index;
+            if pin_key.is_some() {
+                slot.pin_key = pin_key;
+            }
             self.hits += 1;
             return (idx, bw, bh, true);
         }
@@ -159,6 +219,7 @@ impl PoolAccounting {
             byte_size,
             in_use: true,
             last_used_frame: self.frame_index,
+            pin_key,
         });
         self.total_bytes = self.total_bytes.saturating_add(byte_size);
         self.misses += 1;
@@ -176,12 +237,16 @@ impl PoolAccounting {
 
         let mut evicted_indices = Vec::new();
 
-        // 1. Evict slots that have been idle longer than `max_idle_frames`.
+        // 1. Evict unpinned slots that have been idle longer than `max_idle_frames`.
+        //    Slots pinned via CSS `will-change` remain promoted across idle frames.
         let mut i = self.slots.len();
         while i > 0 {
             i -= 1;
             let age = self.frame_index.saturating_sub(self.slots[i].last_used_frame);
-            if !self.slots[i].in_use && age > self.max_idle_frames {
+            if !self.slots[i].in_use
+                && self.slots[i].pin_key.is_none()
+                && age > self.max_idle_frames
+            {
                 let removed = self.slots.remove(i);
                 self.total_bytes = self.total_bytes.saturating_sub(removed.byte_size);
                 self.evictions += 1;
@@ -189,14 +254,15 @@ impl PoolAccounting {
             }
         }
 
-        // 2. Enforce strict VRAM cap by evicting least-recently-used free slots.
+        // 2. Enforce strict VRAM cap (64 MiB default) by evicting least-recently-used unpinned
+        //    slots first, and only evicting oldest pinned slots if VRAM still exceeds the ceiling.
         while self.total_bytes > self.max_vram_bytes {
             let oldest = self
                 .slots
                 .iter()
                 .enumerate()
                 .filter(|(_, s)| !s.in_use)
-                .min_by_key(|(_, s)| (s.last_used_frame, s.id))
+                .min_by_key(|(_, s)| (s.pin_key.is_some(), s.last_used_frame, s.id))
                 .map(|(idx, _)| idx);
             let Some(idx) = oldest else {
                 break;
@@ -254,10 +320,23 @@ impl GpuTexturePool {
         self.accounting.stats()
     }
 
+    /// Returns the number of currently pinned (`will-change`) GPU textures in the pool.
+    #[inline]
+    pub fn pinned_slots(&self) -> usize {
+        self.accounting.pinned_slots()
+    }
+
+    /// Releases any `will-change` pin associated with `pin_key`.
+    #[inline]
+    pub fn unpin(&mut self, pin_key: u64) {
+        self.accounting.unpin(pin_key);
+    }
+
     /// Acquires a reusable GPU texture sized to the 64px bucket covering `(req_w, req_h)`.
     ///
     /// Allocates a new `wgpu::Texture` + `TextureView` + `@group(1)` `BindGroup` only on a
     /// cache miss; cache hits perform zero GPU allocations.
+    #[inline]
     pub fn acquire(
         &mut self,
         device: &wgpu::Device,
@@ -266,7 +345,22 @@ impl GpuTexturePool {
         req_h: u32,
         format: wgpu::TextureFormat,
     ) -> PooledTextureHandle {
-        let (index, bucket_w, bucket_h, hit) = self.accounting.acquire_slot(req_w, req_h, format);
+        self.acquire_pinned(device, texture_layout, req_w, req_h, format, None)
+    }
+
+    /// Acquires a reusable GPU texture with optional CSS `will-change` surface pinning (`#180`).
+    pub fn acquire_pinned(
+        &mut self,
+        device: &wgpu::Device,
+        texture_layout: &wgpu::BindGroupLayout,
+        req_w: u32,
+        req_h: u32,
+        format: wgpu::TextureFormat,
+        pin_key: Option<u64>,
+    ) -> PooledTextureHandle {
+        let (index, bucket_w, bucket_h, hit) =
+            self.accounting
+                .acquire_slot_pinned(req_w, req_h, format, pin_key);
         if !hit {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("iss::gpu pooled offscreen texture"),

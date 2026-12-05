@@ -152,10 +152,18 @@ where
     } else {
         Length::Shrink
     };
+    let list_image_url = match style.list_style_image() {
+        Some(iss_core::ListStyleImage::Custom) => style
+            .list_style_image_custom()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned),
+        _ => None,
+    };
     let list = IssList::new(
         items_vec,
         list_type,
         custom_marker,
+        list_image_url,
         position,
         marker_font,
         marker_font_size,

@@ -5345,3 +5345,766 @@ fn wgpu_invariant_24_g8_dual_backend_cache_vram_and_idle_cpu_budgets() {
         "settled scroll-snap must drop to RedrawRequest::Wait (0% idle CPU)"
     );
 }
+
+/// WGPU Invariant 25 (G9): Real dual-backend runtime execution on pure `wgpu` for
+/// `#69 list-style-image`, `#90 background-attachment`, `#178 touch-action`, and `#180 will-change`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_25_g9_list_image_bg_attachment_touch_action_and_will_change() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::widget::operation;
+    use iced::advanced::widget::Id;
+    use iced::touch;
+    use iced_graphics::Viewport;
+    use iced_wgpu::wgpu;
+    use iss::gpu::{
+        IssGpuPipeline, IssGpuPrimitive, PoolAccounting, DEFAULT_MAX_IDLE_FRAMES,
+        DEFAULT_MAX_VRAM_BYTES,
+    };
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let mut render_shot = |mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                           w: u32,
+                           h: u32|
+     -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        elem.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        )
+    };
+
+    let make_solid_png_data_uri = |r: u8, g: u8, b: u8| -> String {
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 4, 4);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().expect("png header");
+            let mut px = Vec::with_capacity(4 * 4 * 4);
+            for _ in 0..16 {
+                px.extend_from_slice(&[r, g, b, 255]);
+            }
+            writer.write_image_data(&px).expect("png data");
+        }
+        const B64: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut b64 = String::with_capacity(png_bytes.len().div_ceil(3) * 4);
+        for chunk in png_bytes.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+            let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            b64.push(B64[((n >> 18) & 63) as usize] as char);
+            b64.push(B64[((n >> 12) & 63) as usize] as char);
+            b64.push(if chunk.len() > 1 {
+                B64[((n >> 6) & 63) as usize] as char
+            } else {
+                '='
+            });
+            b64.push(if chunk.len() > 2 {
+                B64[(n & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+        format!("data:image/png;base64,{b64}")
+    };
+
+    // ------------------------------------------------------------------------
+    // 1. `#69 list-style-image`: crisp cached PNG marker (`list-inside`, `list-outside`, RTL)
+    //    + LRU cache hit on frame 2 + `list-image-none` fallback to `list-disc`.
+    // ------------------------------------------------------------------------
+    let green_uri = make_solid_png_data_uri(0x22, 0xC5, 0x5E);
+    let list_img_inside = iss_core::parse_classes(&format!(
+        "w-[140px] p-2 list-inside list-image-[url({green_uri})]"
+    ))
+    .expect("parse list-image inside");
+    let count_green = |buf: &[u8]| -> usize {
+        buf.chunks_exact(4)
+            .filter(|px| px[1] >= 170 && px[0] <= 80 && px[2] <= 120 && px[3] >= 200)
+            .count()
+    };
+
+    let shot_inside = render_shot(
+        list_tw(
+            vec![list_item_tw("Alpha", tw!("text-white text-[14px]"))],
+            &list_img_inside,
+        ),
+        140,
+        40,
+    );
+    assert!(
+        count_green(&shot_inside) >= 40,
+        "list-image-[url(...)] list-inside must paint green image marker pixels, got {}",
+        count_green(&shot_inside)
+    );
+
+    // Second render must hit URL LRU cache (0 extra decodes).
+    let decodes_before = _bg_url_decode_count();
+    let list_img_outside = iss_core::parse_classes(&format!(
+        "w-[140px] pl-6 py-2 list-outside list-image-[url({green_uri})]"
+    ))
+    .expect("parse list-image outside");
+    let shot_outside = render_shot(
+        list_tw(
+            vec![list_item_tw("Beta", tw!("text-white text-[14px]"))],
+            &list_img_outside,
+        ),
+        140,
+        40,
+    );
+    assert_eq!(
+        _bg_url_decode_count(),
+        decodes_before,
+        "list-image-[url(...)] frame 2 must hit LRU cache with 0 extra PNG decodes"
+    );
+    assert!(
+        count_green(&shot_outside) >= 40,
+        "list-image-[url(...)] list-outside must paint green image marker pixels, got {}",
+        count_green(&shot_outside)
+    );
+
+    // RTL list-inside places green marker on the right side (`x >= 70`).
+    let shot_rtl = render_shot(
+        dir_rtl(list_tw(
+            vec![list_item_tw("Gamma", tw!("text-white text-[14px]"))],
+            &list_img_inside,
+        )),
+        140,
+        40,
+    );
+    let mut right_green = 0usize;
+    for y in 0..40u32 {
+        for x in 70..140u32 {
+            let i = ((y * 140 + x) as usize) * 4;
+            if shot_rtl[i + 1] >= 170 && shot_rtl[i] <= 80 && shot_rtl[i + 3] >= 200 {
+                right_green += 1;
+            }
+        }
+    }
+    assert!(
+        right_green >= 40,
+        "RTL list-image-[url(...)] must mirror marker into right gutter, got {right_green}"
+    );
+
+    // `list-image-none` suppresses image marker and falls back cleanly to `list-disc`.
+    let list_none = list_img_inside.merge(tw!("list-image-none list-disc"));
+    let shot_none = render_shot(
+        list_tw(
+            vec![list_item_tw("Alpha", tw!("text-white text-[14px]"))],
+            &list_none,
+        ),
+        140,
+        40,
+    );
+    assert_eq!(
+        count_green(&shot_none),
+        0,
+        "list-image-none must suppress green image marker"
+    );
+
+    // ------------------------------------------------------------------------
+    // 2. `#90 background-attachment`: `bg-scroll` vs `bg-local` vs `bg-fixed`
+    //    produce three measurably distinct pixel outputs on scrolled containers.
+    // ------------------------------------------------------------------------
+    let render_scrolled_bg = |renderer: &mut iced_wgpu::Renderer, att_cls: &str| -> Vec<u8> {
+        let style = iss_core::parse_classes(&format!(
+            "w-[100px] h-[60px] overflow-y-auto bg-linear-to-b from-[#EF4444] to-[#3B82F6] {att_cls}"
+        ))
+        .expect("parse bg attachment");
+        let scroller: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            Space::new().width(80).height(220),
+            &style,
+        );
+        // Offset the 100x60 box vertically inside a 100x160 viewport so `bg-fixed` anchors to
+        // the outer 100x160 viewport while `bg-scroll` anchors to the 100x60 box and `bg-local`
+        // translates by `-scroll_offset.y`.
+        let mut root: Element<'_, (), Theme, iced_wgpu::Renderer> = col_tw(
+            vec![
+                Space::new().width(100).height(50).into(),
+                scroller,
+            ],
+            tw!("w-[100px] h-[160px]"),
+        );
+        let vp = Rectangle::with_size(Size::new(100.0, 160.0));
+        let mut tree = Tree::new(&root);
+        let node = root.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -40.0 },
+        });
+        root.as_widget_mut().update(
+            &mut tree,
+            &wheel,
+            Layout::new(&node),
+            mouse::Cursor::Available(Point::new(50.0, 80.0)),
+            renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
+        );
+        iced::advanced::Renderer::reset(renderer, vp);
+        root.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(100, 160), 1.0),
+            Color::TRANSPARENT,
+        )
+    };
+
+    let bg_scroll_shot = render_scrolled_bg(&mut renderer, "bg-scroll");
+    let bg_local_shot = render_scrolled_bg(&mut renderer, "bg-local");
+    let bg_fixed_shot = render_scrolled_bg(&mut renderer, "bg-fixed");
+    let diff_box = |a: &[u8], b: &[u8]| -> usize {
+        let mut diffs = 0usize;
+        for y in 54..106u32 {
+            for x in 10..90u32 {
+                let i = ((y * 100 + x) as usize) * 4;
+                let d = (a[i] as i32 - b[i] as i32).abs()
+                    + (a[i + 1] as i32 - b[i + 1] as i32).abs()
+                    + (a[i + 2] as i32 - b[i + 2] as i32).abs();
+                if d >= 18 {
+                    diffs += 1;
+                }
+            }
+        }
+        diffs
+    };
+    assert!(
+        diff_box(&bg_scroll_shot, &bg_local_shot) > 500,
+        "bg-local must scroll gradient with inner content vs bg-scroll"
+    );
+    assert!(
+        diff_box(&bg_scroll_shot, &bg_fixed_shot) > 500,
+        "bg-fixed must anchor gradient to viewport vs bg-scroll"
+    );
+    assert!(
+        diff_box(&bg_local_shot, &bg_fixed_shot) > 500,
+        "bg-local and bg-fixed must produce distinct scrolled pixels"
+    );
+
+    // ------------------------------------------------------------------------
+    // 3. `#178 touch-action`: gesture & scroll axis filtering on `IssBox` + `IssSnapScrollable`
+    // ------------------------------------------------------------------------
+    assert!(!touch_action_allows_scroll(iss_core::TouchAction::NONE, 10.0, 0.0));
+    assert!(!touch_action_allows_scroll(iss_core::TouchAction::NONE, 0.0, -10.0));
+    assert!(touch_action_allows_scroll(iss_core::TouchAction::PAN_X, 10.0, 0.0));
+    assert!(!touch_action_allows_scroll(iss_core::TouchAction::PAN_X, 0.0, -10.0));
+    assert!(touch_action_allows_scroll(iss_core::TouchAction::PAN_Y, 0.0, -10.0));
+    assert!(!touch_action_allows_scroll(iss_core::TouchAction::PAN_Y, 10.0, 0.0));
+    assert!(!touch_action_allows_pinch(iss_core::TouchAction::MANIPULATION));
+    assert!(touch_action_allows_pinch(iss_core::TouchAction::PINCH_ZOOM));
+
+    struct ReadScrollY(f32);
+    impl Operation for ReadScrollY {
+        fn container(&mut self, _id: Option<&Id>, _bounds: Rectangle) {}
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn scrollable(
+            &mut self,
+            _id: Option<&Id>,
+            _bounds: Rectangle,
+            _content_bounds: Rectangle,
+            translation: Vector,
+            _state: &mut dyn operation::Scrollable,
+        ) {
+            self.0 = translation.y;
+        }
+    }
+
+    let run_wheel_y = |renderer: &iced_wgpu::Renderer, cls: &str| -> (bool, f32) {
+        let st = iss_core::parse_classes(cls).expect("parse touch-action");
+        let mut el: Element<'_, (), Theme, iced_wgpu::Renderer> =
+            scroll_box_tw(Space::new().width(80).height(300), &st);
+        let vp = Rectangle::with_size(Size::new(100.0, 80.0));
+        let mut tree = Tree::new(&el);
+        let node = el.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -40.0 },
+        });
+        el.as_widget_mut().update(
+            &mut tree,
+            &wheel,
+            Layout::new(&node),
+            mouse::Cursor::Available(Point::new(40.0, 40.0)),
+            renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
+        );
+        let captured = shell.is_event_captured();
+        let mut probe = ReadScrollY(0.0);
+        el.as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), renderer, &mut probe);
+        (captured, probe.0)
+    };
+
+    let (cap_none, y_none) = run_wheel_y(&renderer, "w-[100px] h-[80px] overflow-y-auto touch-none");
+    assert!(cap_none && y_none.abs() < 0.01, "touch-none must block vertical scroll, got y={y_none}");
+
+    let (cap_pan_x, y_pan_x) =
+        run_wheel_y(&renderer, "w-[100px] h-[80px] overflow-y-auto touch-pan-x");
+    assert!(
+        cap_pan_x && y_pan_x.abs() < 0.01,
+        "touch-pan-x must block vertical wheel scroll, got y={y_pan_x}"
+    );
+
+    let (_cap_pan_y, y_pan_y) =
+        run_wheel_y(&renderer, "w-[100px] h-[80px] overflow-y-auto touch-pan-y");
+    assert!(
+        y_pan_y > 10.0,
+        "touch-pan-y must allow vertical wheel scroll, got y={y_pan_y}"
+    );
+
+    // 2-finger pinch test on `touch-manipulation` (blocks) vs `touch-pinch-zoom` (allows).
+    let run_two_finger_pinch = |renderer: &iced_wgpu::Renderer, cls: &str| -> bool {
+        let st = iss_core::parse_classes(cls).expect("parse pinch");
+        let mut el: Element<'_, (), Theme, iced_wgpu::Renderer> =
+            box_tw(Space::new().width(80).height(80), &st);
+        let vp = Rectangle::with_size(Size::new(80.0, 80.0));
+        let mut tree = Tree::new(&el);
+        let node = el.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let events = [
+            Event::Touch(touch::Event::FingerPressed {
+                id: touch::Finger(1),
+                position: Point::new(20.0, 40.0),
+            }),
+            Event::Touch(touch::Event::FingerPressed {
+                id: touch::Finger(2),
+                position: Point::new(60.0, 40.0),
+            }),
+            Event::Touch(touch::Event::FingerMoved {
+                id: touch::Finger(2),
+                position: Point::new(70.0, 40.0),
+            }),
+        ];
+        let mut last_captured = false;
+        for ev in &events {
+            let mut msgs = Vec::new();
+            let mut shell = Shell::new(&mut msgs);
+            let mut cb = NullClipboard;
+            el.as_widget_mut().update(
+                &mut tree,
+                ev,
+                Layout::new(&node),
+                mouse::Cursor::Available(Point::new(40.0, 40.0)),
+                renderer,
+                &mut cb,
+                &mut shell,
+                &vp,
+            );
+            last_captured = shell.is_event_captured();
+        }
+        last_captured
+    };
+    assert!(
+        run_two_finger_pinch(&renderer, "w-[80px] h-[80px] touch-manipulation"),
+        "touch-manipulation must block 2-finger pinch gesture"
+    );
+    assert!(
+        !run_two_finger_pinch(&renderer, "w-[80px] h-[80px] touch-pinch-zoom"),
+        "touch-pinch-zoom must permit 2-finger pinch gesture"
+    );
+
+    // ------------------------------------------------------------------------
+    // 4. `#180 will-change`: `GpuTexturePool` pinning skips 8-frame idle eviction
+    //    while `will-change-auto` evicts cleanly AND 64 MiB VRAM safety ceiling holds.
+    // ------------------------------------------------------------------------
+    let mut acct = PoolAccounting::new(DEFAULT_MAX_VRAM_BYTES, DEFAULT_MAX_IDLE_FRAMES);
+    let (_, _, _, hit_pin) = acct.acquire_slot_pinned(128, 128, wgpu::TextureFormat::Rgba8Unorm, Some(0xBEEF));
+    let (_, _, _, hit_auto) = acct.acquire_slot_pinned(128, 128, wgpu::TextureFormat::Rgba8Unorm, None);
+    assert!(!hit_pin && !hit_auto);
+    assert_eq!(acct.pinned_slots(), 1);
+    for _ in 0..12 {
+        let _ = acct.end_frame_evictions();
+    }
+    let stats_after = acct.stats();
+    assert_eq!(
+        stats_after.live_textures, 1,
+        "will-change-auto slot must evict after > 8 idle frames while pinned slot remains resident"
+    );
+    assert_eq!(stats_after.pinned_slots, 1);
+    assert_eq!(stats_after.evictions, 1);
+
+    // Re-acquiring with the same pin key hits the exact pinned slot with 0 misses.
+    let (_, _, _, hit_reacquire) =
+        acct.acquire_slot_pinned(128, 128, wgpu::TextureFormat::Rgba8Unorm, Some(0xBEEF));
+    assert!(hit_reacquire, "pinned will-change slot must yield instant cache hit");
+
+    // Hard VRAM safety cap still strictly enforced even under pinned pressure.
+    let mut tight_acct = PoolAccounting::new(256 * 256 * 4, DEFAULT_MAX_IDLE_FRAMES);
+    for k in 1..=8u64 {
+        let _ = tight_acct.acquire_slot_pinned(192, 192, wgpu::TextureFormat::Rgba8Unorm, Some(k));
+        let _ = tight_acct.end_frame_evictions();
+        assert!(
+            tight_acct.stats().total_bytes <= 256 * 256 * 4,
+            "hard VRAM cap must never be exceeded even with pinned will-change slots"
+        );
+    }
+
+    // Real headless `wgpu` pipeline test: `IssGpuPrimitive::with_pin_key` pins live GPU slot.
+    let instance = wgpu::Instance::default();
+    if let Ok(adapter) = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    )) {
+        if let Ok((device, queue)) = iced::futures::executor::block_on(
+            adapter.request_device(&wgpu::DeviceDescriptor::default()),
+        ) {
+            use iced_wgpu::primitive::{Pipeline, Primitive};
+            let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+            let mut pipeline = IssGpuPipeline::new(&device, &queue, format);
+            let vp = Viewport::with_physical_size(Size::new(64, 64), 1.0);
+            let bounds = Rectangle::new(Point::ORIGIN, Size::new(64.0, 64.0));
+            let px: Arc<[u8]> = Arc::from(vec![255u8; 64 * 64 * 4]);
+            let pinned_prim =
+                IssGpuPrimitive::blit_rgba(px.clone(), 64, 64, [0.0; 4], 1.0, false, false)
+                    .with_pin_key(Some(0x180));
+            let auto_prim = IssGpuPrimitive::blit_rgba(px, 64, 64, [0.0; 4], 1.0, false, false);
+            pinned_prim.prepare(&mut pipeline, &device, &queue, &bounds, &vp);
+            auto_prim.prepare(&mut pipeline, &device, &queue, &bounds, &vp);
+            assert_eq!(pipeline.pinned_slots(), 1);
+            for _ in 0..12 {
+                pipeline.trim();
+            }
+            assert_eq!(
+                pipeline.pinned_slots(),
+                1,
+                "live wgpu pipeline must keep will-change pinned texture alive past 8 idle frames"
+            );
+            assert_eq!(
+                pipeline.pool_stats().live_textures,
+                1,
+                "live wgpu pipeline must evict unpinned will-change-auto texture after 8 idle frames"
+            );
+        }
+    }
+}
+
+/// WGPU Invariant 26 (G9): Real dual-backend runtime execution on pure `wgpu` for
+/// `#184 forced-color-adjust`, `#60 font-smoothing`, `#65 font-feature-settings`, and `#64 font-variant-numeric`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_26_g9_forced_colors_font_smoothing_and_font_features() {
+    use iced_graphics::Viewport;
+
+    let Some(mut renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) else {
+        return;
+    };
+
+    let px_at = |buf: &[u8], w: u32, x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    let render_shot = |renderer: &mut iced_wgpu::Renderer,
+                       mut elem: Element<'_, (), Theme, iced_wgpu::Renderer>,
+                       w: u32,
+                       h: u32|
+     -> (Size, Vec<u8>) {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let sz = node.size();
+        elem.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let shot = renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(w, h), 1.0),
+            Color::TRANSPARENT,
+        );
+        (sz, shot)
+    };
+
+    let diff_count = |a: &[u8], b: &[u8]| -> usize {
+        a.chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(p, q)| {
+                (p[0] as i32 - q[0] as i32).abs()
+                    + (p[1] as i32 - q[1] as i32).abs()
+                    + (p[2] as i32 - q[2] as i32).abs()
+                    + (p[3] as i32 - q[3] as i32).abs()
+                    >= 8
+            })
+            .count()
+    };
+
+    let lit_pixels = |buf: &[u8]| -> usize {
+        buf.chunks_exact(4).filter(|p| p[3] >= 24).count()
+    };
+
+    // ------------------------------------------------------------------------
+    // 1. `#184 forced-color-adjust`: `auto` remaps author colors to system high-contrast;
+    //    `none` preserves exact author colors!
+    // ------------------------------------------------------------------------
+    let vp_fc_dark = IssViewport::with_theme(800.0, true).with_forced_colors(true);
+    let (_, fc_auto_shot) = with_media_prefs(&vp_fc_dark, || {
+        render_shot(
+            &mut renderer,
+            box_tw(
+                Space::new().width(60).height(30),
+                tw!("w-[80px] h-[40px] bg-[#2563EB] border-2 border-[#22C55E] shadow-lg forced-color-adjust-auto"),
+            ),
+            80,
+            40,
+        )
+    });
+    let (_, fc_none_shot) = with_media_prefs(&vp_fc_dark, || {
+        render_shot(
+            &mut renderer,
+            box_tw(
+                Space::new().width(60).height(30),
+                tw!("w-[80px] h-[40px] bg-[#2563EB] border-2 border-[#22C55E] shadow-lg forced-color-adjust-none"),
+            ),
+            80,
+            40,
+        )
+    });
+    let auto_center = px_at(&fc_auto_shot, 80, 40, 20);
+    let auto_border = px_at(&fc_auto_shot, 80, 40, 0);
+    let none_center = px_at(&fc_none_shot, 80, 40, 20);
+    let none_border = px_at(&fc_none_shot, 80, 40, 0);
+    assert!(
+        auto_center[0] <= 10 && auto_center[1] <= 10 && auto_center[2] <= 10 && auto_center[3] >= 245,
+        "forced-color-adjust-auto in dark forced-colors must remap bg to #000000 Canvas, got {auto_center:?}"
+    );
+    assert!(
+        auto_border[0] >= 240 && auto_border[1] >= 240 && auto_border[2] >= 240,
+        "forced-color-adjust-auto in dark forced-colors must remap border to #FFFFFF CanvasText, got {auto_border:?}"
+    );
+    assert!(
+        none_center[2] >= 200 && none_center[0] <= 70,
+        "forced-color-adjust-none must preserve author blue #2563EB bg, got {none_center:?}"
+    );
+    assert!(
+        none_border[1] >= 170 && none_border[0] <= 80,
+        "forced-color-adjust-none must preserve author green #22C55E border, got {none_border:?}"
+    );
+
+    // ------------------------------------------------------------------------
+    // 2. `#60 font-smoothing`: `antialiased` (unhinted DISABLE_HINTING + optical contrast)
+    //    vs `subpixel-antialiased` (hinted full contrast) produce distinct crisp glyph pixels.
+    // ------------------------------------------------------------------------
+    let (_, aa_shot) = render_shot(
+        &mut renderer,
+        text_tw("Hello WGPU", tw!("text-[20px] text-white antialiased")).into(),
+        180,
+        40,
+    );
+    let (_, sp_shot) = render_shot(
+        &mut renderer,
+        text_tw("Hello WGPU", tw!("text-[20px] text-white subpixel-antialiased")).into(),
+        180,
+        40,
+    );
+    assert!(lit_pixels(&aa_shot) >= 80, "antialiased must paint crisp glyph pixels");
+    assert!(lit_pixels(&sp_shot) >= 80, "subpixel-antialiased must paint crisp glyph pixels");
+    assert!(
+        diff_count(&aa_shot, &sp_shot) >= 40,
+        "antialiased vs subpixel-antialiased must produce measurably distinct glyph pixels, diffs={}",
+        diff_count(&aa_shot, &sp_shot)
+    );
+
+    // ------------------------------------------------------------------------
+    // 3. `#65 font-feature-settings` + `#64 font-variant-numeric`
+    // ------------------------------------------------------------------------
+    // 3a. `"tnum"` equalizes digit widths vs `"tnum" 0` / `"pnum"`
+    let (w_tnum_1, _) = render_shot(
+        &mut renderer,
+        text_tw("1111", tw!("text-[18px] text-white font-features-[\"tnum\"]")).into(),
+        140,
+        36,
+    );
+    let (w_tnum_8, _) = render_shot(
+        &mut renderer,
+        text_tw("8888", tw!("text-[18px] text-white font-features-[\"tnum\"]")).into(),
+        140,
+        36,
+    );
+    assert!(
+        (w_tnum_1.width - w_tnum_8.width).abs() < 0.5,
+        "font-features-[\"tnum\"] must give identical width for 1111 ({}) and 8888 ({})",
+        w_tnum_1.width,
+        w_tnum_8.width
+    );
+
+    // 3b. `"smcp"` small-caps vs plain
+    let (plain_hw_sz, plain_hw_shot) = render_shot(
+        &mut renderer,
+        text_tw("Hello World", tw!("text-[18px] text-white")).into(),
+        180,
+        36,
+    );
+    let (smcp_hw_sz, smcp_hw_shot) = render_shot(
+        &mut renderer,
+        text_tw("Hello World", tw!("text-[18px] text-white font-features-[\"smcp\"]")).into(),
+        180,
+        36,
+    );
+    assert!(
+        diff_count(&plain_hw_shot, &smcp_hw_shot) >= 80 || (plain_hw_sz.width - smcp_hw_sz.width).abs() > 1.0,
+        "font-features-[\"smcp\"] must render distinct small-caps glyphs"
+    );
+
+    // 3c. `"frac"` & `diagonal-fractions` & `stacked-fractions`
+    let (_, plain_frac) = render_shot(
+        &mut renderer,
+        text_tw("1/2 + 3/4", tw!("text-[18px] text-white")).into(),
+        160,
+        36,
+    );
+    let (_, feat_frac) = render_shot(
+        &mut renderer,
+        text_tw("1/2 + 3/4", tw!("text-[18px] text-white font-features-[\"frac\"]")).into(),
+        160,
+        36,
+    );
+    let (_, stacked_frac) = render_shot(
+        &mut renderer,
+        text_tw("1/2 + 3/4", tw!("text-[18px] text-white stacked-fractions")).into(),
+        160,
+        36,
+    );
+    assert!(diff_count(&plain_frac, &feat_frac) >= 40, "font-features-[\"frac\"] must differ from plain");
+    assert!(diff_count(&plain_frac, &stacked_frac) >= 40, "stacked-fractions must differ from plain");
+
+    // 3d. `"sups"` & `"ordn"` (`ordinal`)
+    let (_, plain_ord) = render_shot(
+        &mut renderer,
+        text_tw("1st 2nd", tw!("text-[18px] text-white")).into(),
+        140,
+        36,
+    );
+    let (_, feat_ord) = render_shot(
+        &mut renderer,
+        text_tw("1st 2nd", tw!("text-[18px] text-white ordinal")).into(),
+        140,
+        36,
+    );
+    let (_, feat_sups) = render_shot(
+        &mut renderer,
+        text_tw("1st 2nd", tw!("text-[18px] text-white font-features-[\"sups\"]")).into(),
+        140,
+        36,
+    );
+    assert!(diff_count(&plain_ord, &feat_ord) >= 30, "ordinal must superscript suffixes");
+    assert!(diff_count(&plain_ord, &feat_sups) >= 30, "font-features-[\"sups\"] must shift glyphs");
+
+    // 3e. `"zero"` & `slashed-zero`
+    let (_, plain_zero) = render_shot(
+        &mut renderer,
+        text_tw("000", tw!("text-[20px] text-white")).into(),
+        100,
+        36,
+    );
+    let (_, slash_zero) = render_shot(
+        &mut renderer,
+        text_tw("000", tw!("text-[20px] text-white font-features-[\"zero\"]")).into(),
+        100,
+        36,
+    );
+    assert!(
+        diff_count(&plain_zero, &slash_zero) >= 15,
+        "font-features-[\"zero\"] must paint diagonal slash pixels across 0 glyphs"
+    );
+
+    // 3f. Cache-key invalidation: toggling `font-features` invalidates `IssTextState` cleanly.
+    let mut t1: Element<'_, (), Theme, iced_wgpu::Renderer> =
+        text_tw("Hello", tw!("text-[18px] text-white font-features-[\"smcp\"]")).into();
+    let mut tree = Tree::new(&t1);
+    let lim = layout::Limits::new(Size::ZERO, Size::new(160.0, 40.0));
+    let _ = t1.as_widget_mut().layout(&mut tree, &renderer, &lim);
+    type WgpuPara = <iced_wgpu::Renderer as adv_text::Renderer>::Paragraph;
+    let shapes_1 = iss::__testing::iss_text_shape_count::<WgpuPara>(&tree);
+    let _ = t1.as_widget_mut().layout(&mut tree, &renderer, &lim);
+    assert_eq!(
+        iss::__testing::iss_text_shape_count::<WgpuPara>(&tree),
+        shapes_1,
+        "unchanged font-features must hit IssText cache"
+    );
+    let mut t2: Element<'_, (), Theme, iced_wgpu::Renderer> =
+        text_tw("Hello", tw!("text-[18px] text-white font-features-[\"sups\"]")).into();
+    let _ = t2.as_widget_mut().layout(&mut tree, &renderer, &lim);
+    assert_eq!(
+        iss::__testing::iss_text_shape_count::<WgpuPara>(&tree),
+        shapes_1 + 1,
+        "changing font-features must invalidate TextStyleKey and reshape cleanly"
+    );
+}

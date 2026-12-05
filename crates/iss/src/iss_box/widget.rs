@@ -607,6 +607,31 @@ where
             .intersection(&tx_viewport)
             .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
 
+        // CSS `touch-action` (`#178`): filter disallowed touch pan/pinch & wheel scroll axes.
+        if !cfg_ref.touch_action.is_empty()
+            && cfg_ref.touch_action != iss_core::TouchAction::AUTO
+            && !suppressed_pre_check(cfg_ref, is_hidden)
+        {
+            let over_touch = tx_cursor.is_over(hit_bounds)
+                || matches!(
+                    event,
+                    Event::Touch(
+                        iced::touch::Event::FingerPressed { position, .. }
+                            | iced::touch::Event::FingerMoved { position, .. }
+                    ) if hit_bounds.contains(*position)
+                );
+            let st = tree.state.downcast_mut::<IssBoxTreeState>();
+            if crate::interactivity::filter_touch_action_event(
+                cfg_ref.touch_action,
+                &mut st.touch_state,
+                event,
+                over_touch,
+            ) {
+                shell.capture_event();
+                return;
+            }
+        }
+
         // Interactive CSS `resize` handle (`resize`, `resize-x`, `resize-y`): intercepts drag on
         // the grip zone and stores clamped live `Size` in `IssBoxTreeState::resize_state`.
         if let Some(resize_mode) = cfg_ref.resize.filter(|&r| r != Resize::None) {

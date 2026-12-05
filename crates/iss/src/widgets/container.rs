@@ -323,8 +323,13 @@ fn style_is_scrollable_host(style: &StyleRef<'_>) -> bool {
 #[inline]
 pub(crate) fn style_needs_iss_box_g7(style: &StyleRef<'_>) -> bool {
     style.bg_arbitrary_image().is_some()
+        || style.bg_attachment().is_some()
         || style.resize().is_some_and(|r| r != iss_core::Resize::None)
         || style.user_select().is_some()
+        || !style.touch_action().is_empty()
+        || style.will_change().is_some()
+        || style.forced_color_adjust().is_some()
+        || crate::selector_ctx::is_current_forced_colors()
         || style.scroll_snap_align().is_some()
         || style.scroll_snap_type().is_some()
         || style.scroll_behavior() == Some(iss_core::ScrollBehavior::Smooth)
@@ -1291,7 +1296,10 @@ pub(crate) fn build_iss_box_config_and_inner(
         cursor: style.cursor(),
         pointer_events: style.pointer_events(),
         resize: style.resize(),
+        touch_action: style.touch_action(),
         user_select: style.user_select(),
+        will_change: style.will_change(),
+        forced_color_adjust: style.forced_color_adjust(),
         extras: IssBoxExtras::pack(
             transform_arbitrary,
             style.bg_arbitrary_image().map(str::to_owned),

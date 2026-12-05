@@ -11,14 +11,17 @@ use iced::widget::text;
 use iced::{Color, Length, Pixels, Rectangle, Size};
 
 use iss_core::{
-    ColdBackground, ColdEffects, DecorationColor, Hyphens, LetterSpacing, LineHeight,
-    OverflowWrap, TextAlign, TextDecorationLine, TextDecorationStyle, TextDecorationThickness,
-    TextOverflow, TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
+    ColdBackground, ColdEffects, DecorationColor, FontSmoothing, ForcedColorAdjust, Hyphens,
+    LetterSpacing, LineHeight, OverflowWrap, TextAlign, TextDecorationLine, TextDecorationStyle,
+    TextDecorationThickness, TextOverflow, TextUnderlineOffset, TextWrap, WhiteSpace, WordBreak,
 };
 
 use crate::pseudo::{FirstPseudoConfig, InlinePseudoRun};
 use crate::to_iced_color;
 use super::decorations::draw_styled_line;
+use super::features::{build_feature_line_spans, ParsedFontFeatures};
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+use super::features::{shape_raw_text_buffer, RawTextBuffer};
 use super::wrap::{
     build_line_spans, compute_max_digit_width, measure_str_plain, measure_str_width,
     truncate_line_with_ellipsis, wrap_paragraph, WrapConfig,
@@ -89,6 +92,8 @@ pub(super) struct TextStylePropsKey {
     pub(super) max_height_bits: u32,
     pub(super) bg_clip_gradient: bool,
     pub(super) pseudo_sig: u64,
+    pub(super) font_smoothing: u8,
+    pub(super) font_features_sig: u64,
 }
 
 /// Complete `#[derive(Hash, PartialEq, Eq)]` cache key covering text content AND every
@@ -188,6 +193,13 @@ impl TextStylePropsKey {
     ) -> Self {
         let (lh_kind, lh_bits) = line_height_key(cfg.line_height);
         let (ls_kind, ls_bits) = letter_spacing_key(cfg.letter_spacing);
+        let font_features_sig = if cfg.font_features.is_empty() {
+            0
+        } else {
+            let mut h = FnvHasher::new();
+            cfg.font_features.hash(&mut h);
+            h.finish()
+        };
         Self {
             native_mode,
             font_size_bits: f32_bits(font_sz_px),
@@ -214,6 +226,8 @@ impl TextStylePropsKey {
             max_height_bits: f32_bits(max_h),
             bg_clip_gradient: cfg.bg_clip_gradient.is_some(),
             pseudo_sig: hash_pseudo_config(cfg),
+            font_smoothing: cfg.font_smoothing.map_or(0, |s| s as u8),
+            font_features_sig,
         }
     }
 }
@@ -255,9 +269,26 @@ pub(super) struct TextConfig<'a> {
     pub(super) first_pseudo: Option<Box<FirstPseudoConfig>>,
     pub(super) before_run: Option<Box<InlinePseudoRun>>,
     pub(super) after_run: Option<Box<InlinePseudoRun>>,
+    pub(super) font_smoothing: Option<FontSmoothing>,
+    pub(super) font_features: ParsedFontFeatures,
+    pub(super) forced_color_adjust: Option<ForcedColorAdjust>,
 }
 
 pub(super) type SpanBgBox = (Color, [f32; 4], [f32; 4], f32, f32);
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) enum SpanExtra {
+    #[default]
+    None,
+    SlashedZero {
+        glyph_w: f32,
+    },
+    FractionBar {
+        bar_x: f32,
+        bar_y_off: f32,
+        bar_w: f32,
+    },
+}
 
 pub(super) struct PlacedSpan<P: Paragraph> {
     pub(super) x_offset: f32,
@@ -265,6 +296,7 @@ pub(super) struct PlacedSpan<P: Paragraph> {
     pub(super) para: P,
     pub(super) color_override: Option<Color>,
     pub(super) bg_box: Option<SpanBgBox>,
+    pub(super) extra: SpanExtra,
 }
 
 pub(super) struct PlacedDropCap<P: Paragraph> {
@@ -287,6 +319,8 @@ pub(super) struct MeasuredLine<P: Paragraph> {
 /// spans, full derived [`TextStyleKey`], and `tabular-nums` digit-width measurements.
 pub(crate) struct IssTextState<P: Paragraph> {
     pub(super) native_para: Option<P>,
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+    pub(super) raw_buffer: Option<RawTextBuffer>,
     pub(super) drop_cap: Option<PlacedDropCap<P>>,
     pub(super) lines: Vec<MeasuredLine<P>>,
     pub(super) total_size: Size,
@@ -306,6 +340,8 @@ impl<P: Paragraph> Default for IssTextState<P> {
     fn default() -> Self {
         Self {
             native_para: None,
+            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+            raw_buffer: None,
             drop_cap: None,
             lines: Vec::new(),
             total_size: Size::ZERO,
@@ -356,6 +392,7 @@ impl<'a> TextConfig<'a> {
             && !self.decoration_line.has_any_line()
             && self.letter_spacing.is_none()
             && !self.tabular_nums
+            && !self.font_features.has_custom_span_shaping()
             && self.text_align != TextAlign::Justify
             && self.line_clamp.is_none()
             && !self.truncate
@@ -429,16 +466,41 @@ impl<'a> TextConfig<'a> {
                     wrapping: self.fast_wrapping,
                 });
                 let min_b = para.min_bounds();
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                let raw_buf = if self.font_smoothing.is_some() || !self.font_features.is_empty() {
+                    Some(shape_raw_text_buffer(
+                        &self.content,
+                        resolved_font,
+                        resolved_size.0,
+                        iced_lh,
+                        bounds,
+                        self.fast_wrapping,
+                        h_align.into(),
+                        alignment::Vertical::Top,
+                        self.font_smoothing,
+                        &self.font_features,
+                    ))
+                } else {
+                    None
+                };
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                let eff_min_b = raw_buf.as_ref().map_or(min_b, |r| r.min_bounds);
+                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+                let eff_min_b = min_b;
                 state.native_para = Some(para);
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                {
+                    state.raw_buffer = raw_buf;
+                }
                 state.drop_cap = None;
                 state.lines.clear();
-                state.total_size = min_b;
+                state.total_size = eff_min_b;
                 state.font_sz_px = resolved_size.0;
                 state.resolved_font = resolved_font;
                 state.cached_rtl = rtl;
                 state.store_key(&self.content, props);
                 state.shape_count = state.shape_count.saturating_add(1);
-                min_b
+                eff_min_b
             });
         }
 
@@ -463,6 +525,10 @@ impl<'a> TextConfig<'a> {
         }
 
         state.native_para = None;
+        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+        {
+            state.raw_buffer = None;
+        }
         state.drop_cap = None;
 
         let line_h_px = match self.line_height {
@@ -586,6 +652,7 @@ impl<'a> TextConfig<'a> {
                                     cap_lh_px + flet.pad[0] + flet.pad[2],
                                 )
                             }),
+                            extra: SpanExtra::None,
                         },
                         cap_adv,
                     ));
@@ -610,6 +677,7 @@ impl<'a> TextConfig<'a> {
                     para: rpara,
                     color_override: run.color,
                     bg_box: run.bg.map(|bg| (bg, run.pad, run.radius, box_w, box_h)),
+                    extra: SpanExtra::None,
                 },
                 total_adv,
             )
@@ -844,14 +912,30 @@ impl<'a> TextConfig<'a> {
                 (txt, wrap_cfg, None)
             };
             let avail_w = (resolved.width - ind).max(0.0);
-            let mut spans = build_line_spans::<Renderer::Paragraph>(
-                &line_txt,
-                is_last,
-                avail_w,
-                self.text_align,
-                self.bg_clip_gradient.is_some(),
-                &line_cfg,
-            );
+            let mut spans = if self.font_features.has_custom_span_shaping()
+                && !line_cfg.tabular_nums
+                && self.bg_clip_gradient.is_none()
+            {
+                let (feat_spans, feat_w) = build_feature_line_spans::<Renderer::Paragraph>(
+                    &line_txt,
+                    line_cfg.font,
+                    line_cfg.size,
+                    line_h_px,
+                    line_cfg.tracking_px,
+                    &self.font_features,
+                );
+                w = feat_w;
+                feat_spans
+            } else {
+                build_line_spans::<Renderer::Paragraph>(
+                    &line_txt,
+                    is_last,
+                    avail_w,
+                    self.text_align,
+                    self.bg_clip_gradient.is_some(),
+                    &line_cfg,
+                )
+            };
             if let Some(col) = line_color {
                 for sp in &mut spans {
                     sp.color_override = Some(col);
@@ -888,6 +972,7 @@ impl<'a> TextConfig<'a> {
                         para: rpara,
                         color_override: col,
                         bg_box: bg.map(|c| (c, pad, rad, bw, bh)),
+                        extra: SpanExtra::None,
                     });
                     w += aadv;
                 }
@@ -898,6 +983,20 @@ impl<'a> TextConfig<'a> {
                 spans,
             });
         }
+
+        let final_w = if self.font_features.has_custom_span_shaping() {
+            let shaped_max = measured
+                .iter()
+                .fold(0.0_f32, |acc, l| acc.max((l.width + l.indent).max(0.0)));
+            if max_w.is_finite() && (self.clip_overflow || self.truncate) {
+                shaped_max.min(max_w)
+            } else {
+                shaped_max
+            }
+        } else {
+            final_w
+        };
+        let resolved = limits.resolve(self.width, self.height, Size::new(final_w, total_h));
 
         state.lines = measured;
         state.total_size = Size::new(final_w, total_h);

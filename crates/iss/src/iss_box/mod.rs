@@ -32,10 +32,10 @@ use iced::{mouse, window, Color, Element, Event, Length, Padding, Rectangle, Sha
 
 use iss_core::{
     AlignItems, BorderStyle, BreakEdge, BreakInside, Clear, ColdBackground, ColdEffects,
-    ColdFilters, ColdTransforms, Cursor, Float, InlineStr, IssLength, IssOffset, IssStyle,
-    NodeAttr, NodeStateFlags, OutlineStyle, OverscrollBehavior, PointerEvents, PseudoElement,
-    Resize, ScrollSnapAlign, ScrollSnapStop, SelectorMarkers, ShadowPreset, StateStyle, StyleOp,
-    UserSelect, Visibility,
+    ColdFilters, ColdTransforms, Cursor, Float, ForcedColorAdjust, InlineStr, IssLength,
+    IssOffset, IssStyle, NodeAttr, NodeStateFlags, OutlineStyle, OverscrollBehavior,
+    PointerEvents, PseudoElement, Resize, ScrollSnapAlign, ScrollSnapStop, SelectorMarkers,
+    ShadowPreset, StateStyle, StyleOp, TouchAction, UserSelect, Visibility, WillChange,
 };
 
 use crate::container_query::DynamicLayoutOverride;
@@ -140,6 +140,7 @@ pub(crate) struct IssBoxTreeState {
     pub(crate) transition: Option<Box<TransitionState>>,
     pub(crate) animation: Option<Box<AnimationClock>>,
     pub(crate) resize_state: Option<Box<ResizeDragState>>,
+    pub(crate) touch_state: Option<Box<crate::interactivity::TouchTrackState>>,
 }
 
 impl IssBoxTreeState {
@@ -156,6 +157,7 @@ impl IssBoxTreeState {
             transition: None,
             animation: None,
             resize_state: None,
+            touch_state: None,
         }
     }
 
@@ -172,6 +174,7 @@ impl IssBoxTreeState {
             transition: None,
             animation: None,
             resize_state: None,
+            touch_state: None,
         }
     }
 
@@ -517,11 +520,15 @@ pub(crate) struct IssBoxConfig {
     pub(crate) pos_bottom: Option<IssOffset>,
     pub(crate) pos_left: Option<IssOffset>,
 
-    // Section 13: Interactivity (#165 cursor, #167 pointer-events, #168 resize, #179 user-select)
+    // Section 13 & 14: Interactivity (#165 cursor, #167 pointer-events, #168 resize,
+    // #178 touch-action, #179 user-select, #180 will-change, #184 forced-color-adjust)
     pub(crate) cursor: Option<Cursor>,
     pub(crate) pointer_events: Option<PointerEvents>,
     pub(crate) resize: Option<Resize>,
+    pub(crate) touch_action: TouchAction,
     pub(crate) user_select: Option<UserSelect>,
+    pub(crate) will_change: Option<WillChange>,
+    pub(crate) forced_color_adjust: Option<ForcedColorAdjust>,
     pub(crate) extras: Option<Box<IssBoxExtras>>,
 
     // Unified child metadata for parent containers

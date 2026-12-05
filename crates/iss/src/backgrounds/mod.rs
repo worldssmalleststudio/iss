@@ -6,6 +6,7 @@ mod raster;
 mod url_image;
 
 pub(crate) use color_interp::sample_bg_gradient_color;
+pub(crate) use url_image::{load_url_image_cached, CachedUrlImage};
 pub use url_image::_bg_url_decode_count;
 
 use std::cell::RefCell;
@@ -18,7 +19,7 @@ use iced::widget::image as widget_image;
 use iced::{Background, Color, Gradient, Padding, Radians, Rectangle, Shadow};
 
 use iss_core::{
-    BgBlendMode, BgClip, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim,
+    BgAttachment, BgBlendMode, BgClip, BgCoord, BgImageKind, BgOrigin, BgRepeat, BgSize, BgSizeDim,
     ColdBackground, GradientDirection, GradientInterp, IssColor,
 };
 
@@ -169,6 +170,8 @@ fn box_for_area(
 pub(crate) fn draw_background<Renderer>(
     renderer: &mut Renderer,
     bounds: Rectangle,
+    viewport: Rectangle,
+    own_scroll: Option<crate::snap_scroll::ScrollContext>,
     border_widths: [f32; 4],
     user_pad: Padding,
     eff_radius: [f32; 4],
@@ -263,7 +266,7 @@ pub(crate) fn draw_background<Renderer>(
     }
 
     let origin_mode = cold_bg.and_then(|b| b.origin).unwrap_or(BgOrigin::Padding);
-    let (origin_rect, _) = box_for_area(
+    let (mut origin_rect, _) = box_for_area(
         bounds,
         eff_radius,
         border_widths,
@@ -271,6 +274,41 @@ pub(crate) fn draw_background<Renderer>(
         origin_mode == BgOrigin::Padding,
         origin_mode == BgOrigin::Content,
     );
+
+    // W3C CSS Backgrounds 3 `background-attachment` (`#90`):
+    // - `bg-scroll` (default): anchored to the element's own origin box.
+    // - `bg-local`: scrolls with the element's own inner scrolled contents (`-scroll_offset`).
+    // - `bg-fixed`: anchored to the active viewport rectangle (compensating for any ancestor
+    //   scroll translation so the background stays pinned to the viewport as the user scrolls).
+    let attachment = cold_bg
+        .and_then(|b| b.attachment)
+        .unwrap_or(BgAttachment::Scroll);
+    match attachment {
+        BgAttachment::Scroll => {}
+        BgAttachment::Local => {
+            if let Some(sc) = own_scroll {
+                origin_rect.x -= sc.scroll_offset.x;
+                origin_rect.y -= sc.scroll_offset.y;
+            }
+        }
+        BgAttachment::Fixed => {
+            if let Some(ambient) = crate::snap_scroll::current_scroll_context() {
+                let vp = if ambient.viewport.width > 0.0 && ambient.viewport.height > 0.0 {
+                    ambient.viewport
+                } else {
+                    viewport
+                };
+                origin_rect = Rectangle {
+                    x: vp.x + ambient.scroll_offset.x,
+                    y: vp.y + ambient.scroll_offset.y,
+                    width: vp.width.max(1.0),
+                    height: vp.height.max(1.0),
+                };
+            } else if viewport.width > 0.0 && viewport.height > 0.0 {
+                origin_rect = viewport;
+            }
+        }
+    }
 
     if let Some(raw_img) = bg_arbitrary_image {
         if url_image::draw_url_background(

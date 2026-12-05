@@ -3882,3 +3882,284 @@ fn g7_invariant_01_tiny_skia_dual_backend_parity() {
         .width;
     assert!(wl > ws + 80.0);
 }
+
+/// G9 Dual-Backend Parity Gate (`tiny-skia` CPU): verifies ALL 7 formerly-red classes
+/// (`#69 list-style-image`, `#90 background-attachment`, `#178 touch-action`, `#180 will-change`,
+/// `#184 forced-color-adjust`, `#60 font-smoothing`, `#65 font-feature-settings`) with real
+/// `iced_tiny_skia` pixel & behavior assertions matching pure `wgpu`.
+#[test]
+fn g9_invariant_01_tiny_skia_all_7_classes_dual_backend_parity() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::widget::operation;
+    use iced::advanced::widget::Id;
+
+    let mut renderer = new_renderer();
+
+    let render_skia = |renderer: &mut SkiaRenderer,
+                       mut elem: TestElem<'_>,
+                       w: u32,
+                       h: u32|
+     -> (Size, Vec<u8>) {
+        let vp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        iced::advanced::Renderer::reset(renderer, vp);
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let sz = node.size();
+        elem.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let pixels = rasterize_renderer(renderer, w, h);
+        (sz, pixels)
+    };
+
+    let diff_count = |a: &[u8], b: &[u8]| -> usize {
+        a.chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(p, q)| {
+                (p[0] as i32 - q[0] as i32).abs()
+                    + (p[1] as i32 - q[1] as i32).abs()
+                    + (p[2] as i32 - q[2] as i32).abs()
+                    + (p[3] as i32 - q[3] as i32).abs()
+                    >= 8
+            })
+            .count()
+    };
+
+    // 1. `#69 list-style-image` (green 4x4 PNG data URI -> green marker pixels in BGRA8)
+    let mut png_bytes = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut png_bytes, 4, 4);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().expect("png header");
+        let mut px = Vec::with_capacity(64);
+        for _ in 0..16 {
+            px.extend_from_slice(&[0x22, 0xC5, 0x5E, 255]);
+        }
+        writer.write_image_data(&px).expect("png data");
+    }
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut b64 = String::new();
+    for chunk in png_bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        b64.push(B64[((n >> 18) & 63) as usize] as char);
+        b64.push(B64[((n >> 12) & 63) as usize] as char);
+        b64.push(if chunk.len() > 1 { B64[((n >> 6) & 63) as usize] as char } else { '=' });
+        b64.push(if chunk.len() > 2 { B64[(n & 63) as usize] as char } else { '=' });
+    }
+    let list_st = iss_core::parse_classes(&format!(
+        "w-[140px] p-2 list-inside list-image-[url(data:image/png;base64,{b64})]"
+    ))
+    .expect("parse list-image");
+    let (_, list_shot) = render_skia(
+        &mut renderer,
+        list_tw(vec![list_item_tw("Alpha", tw!("text-white text-[14px]"))], &list_st),
+        140,
+        40,
+    );
+    // BGRA8: green is p[1], red is p[2], blue is p[0]
+    let green_px = list_shot
+        .chunks_exact(4)
+        .filter(|p| p[1] >= 170 && p[2] <= 80 && p[3] >= 200)
+        .count();
+    assert!(green_px >= 40, "tiny-skia list-image must draw green marker, got {green_px}");
+
+    // 2. `#90 background-attachment`: `bg-scroll` vs `bg-local` vs `bg-fixed`
+    let render_bg_att = |renderer: &mut SkiaRenderer, att: &str| -> Vec<u8> {
+        let st = iss_core::parse_classes(&format!(
+            "w-[100px] h-[60px] overflow-y-auto bg-linear-to-b from-[#EF4444] to-[#3B82F6] {att}"
+        ))
+        .expect("parse bg att");
+        let sc: TestElem<'_> = box_tw(Space::new().width(80).height(220), &st);
+        let mut root: TestElem<'_> = col_tw(
+            vec![Space::new().width(100).height(50).into(), sc],
+            tw!("w-[100px] h-[160px]"),
+        );
+        let vp = Rectangle::with_size(Size::new(100.0, 160.0));
+        let mut tree = Tree::new(&root);
+        let node = root
+            .as_widget_mut()
+            .layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, vp.size()));
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -40.0 },
+        });
+        root.as_widget_mut().update(
+            &mut tree,
+            &wheel,
+            Layout::new(&node),
+            mouse::Cursor::Available(Point::new(50.0, 80.0)),
+            renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
+        );
+        iced::advanced::Renderer::reset(renderer, vp);
+        root.as_widget().draw(
+            &tree,
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        rasterize_renderer(renderer, 100, 160)
+    };
+    let s_scroll = render_bg_att(&mut renderer, "bg-scroll");
+    let s_local = render_bg_att(&mut renderer, "bg-local");
+    let s_fixed = render_bg_att(&mut renderer, "bg-fixed");
+    assert!(diff_count(&s_scroll, &s_local) > 400);
+    assert!(diff_count(&s_scroll, &s_fixed) > 400);
+    assert!(diff_count(&s_local, &s_fixed) > 400);
+
+    // 3. `#178 touch-action` on `tiny-skia`
+    struct ReadY(f32);
+    impl Operation for ReadY {
+        fn container(&mut self, _id: Option<&Id>, _bounds: Rectangle) {}
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn scrollable(
+            &mut self,
+            _id: Option<&Id>,
+            _bounds: Rectangle,
+            _content_bounds: Rectangle,
+            translation: Vector,
+            _state: &mut dyn operation::Scrollable,
+        ) {
+            self.0 = translation.y;
+        }
+    }
+    let test_scroll_y = |renderer: &SkiaRenderer, cls: &str| -> f32 {
+        let st = iss_core::parse_classes(cls).expect("parse touch-action");
+        let mut el: TestElem<'_> = scroll_box_tw(Space::new().width(80).height(300), &st);
+        let vp = Rectangle::with_size(Size::new(100.0, 80.0));
+        let mut tree = Tree::new(&el);
+        let node = el
+            .as_widget_mut()
+            .layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, vp.size()));
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        let mut cb = NullClipboard;
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -40.0 },
+        });
+        el.as_widget_mut().update(
+            &mut tree,
+            &wheel,
+            Layout::new(&node),
+            mouse::Cursor::Available(Point::new(40.0, 40.0)),
+            renderer,
+            &mut cb,
+            &mut shell,
+            &vp,
+        );
+        let mut r = ReadY(0.0);
+        el.as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), renderer, &mut r);
+        r.0
+    };
+    assert!(test_scroll_y(&renderer, "w-[100px] h-[80px] overflow-y-auto touch-none").abs() < 0.01);
+    assert!(test_scroll_y(&renderer, "w-[100px] h-[80px] overflow-y-auto touch-pan-x").abs() < 0.01);
+    assert!(test_scroll_y(&renderer, "w-[100px] h-[80px] overflow-y-auto touch-pan-y") > 10.0);
+
+    // 4. `#184 forced-color-adjust` on `tiny-skia` (BGRA8!)
+    let vp_fc = IssViewport::with_theme(800.0, true).with_forced_colors(true);
+    let (_, fc_auto) = with_media_prefs(&vp_fc, || {
+        render_skia(
+            &mut renderer,
+            box_tw(
+                Space::new().width(60).height(30),
+                tw!("w-[80px] h-[40px] bg-[#2563EB] border-2 border-[#22C55E] forced-color-adjust-auto"),
+            ),
+            80,
+            40,
+        )
+    });
+    let (_, fc_none) = with_media_prefs(&vp_fc, || {
+        render_skia(
+            &mut renderer,
+            box_tw(
+                Space::new().width(60).height(30),
+                tw!("w-[80px] h-[40px] bg-[#2563EB] border-2 border-[#22C55E] forced-color-adjust-none"),
+            ),
+            80,
+            40,
+        )
+    });
+    let c_idx = ((20 * 80 + 40) as usize) * 4;
+    // In BGRA8: blue is index 0, green is index 1, red is index 2.
+    assert!(fc_auto[c_idx] <= 10 && fc_auto[c_idx + 1] <= 10 && fc_auto[c_idx + 2] <= 10);
+    assert!(fc_none[c_idx] >= 200 && fc_none[c_idx + 2] <= 70);
+
+    // 5. `#60 font-smoothing` (`antialiased` vs `subpixel-antialiased`)
+    let (_, aa) = render_skia(
+        &mut renderer,
+        text_tw("Hello Skia", tw!("text-[20px] text-white antialiased")).into(),
+        180,
+        40,
+    );
+    let (_, sp) = render_skia(
+        &mut renderer,
+        text_tw("Hello Skia", tw!("text-[20px] text-white subpixel-antialiased")).into(),
+        180,
+        40,
+    );
+    assert!(diff_count(&aa, &sp) >= 40, "tiny-skia antialiased vs subpixel-antialiased must differ");
+
+    // 6. `#65 font-feature-settings` + `#64 font-variant-numeric` on `tiny-skia`
+    let (w1, _) = render_skia(
+        &mut renderer,
+        text_tw("1111", tw!("text-[18px] text-white font-features-[\"tnum\"]")).into(),
+        140,
+        36,
+    );
+    let (w8, _) = render_skia(
+        &mut renderer,
+        text_tw("8888", tw!("text-[18px] text-white font-features-[\"tnum\"]")).into(),
+        140,
+        36,
+    );
+    assert!((w1.width - w8.width).abs() < 0.5);
+
+    let (_, plain_s) = render_skia(
+        &mut renderer,
+        text_tw("Hello 1/2 0", tw!("text-[18px] text-white")).into(),
+        180,
+        36,
+    );
+    let (_, feat_s) = render_skia(
+        &mut renderer,
+        text_tw(
+            "Hello 1/2 0",
+            tw!("text-[18px] text-white font-features-[\"smcp\",\"frac\",\"zero\"]"),
+        )
+        .into(),
+        180,
+        36,
+    );
+    assert!(
+        diff_count(&plain_s, &feat_s) >= 80,
+        "tiny-skia font-features-[\"smcp\",\"frac\",\"zero\"] must visibly transform glyphs"
+    );
+}

@@ -16,7 +16,8 @@ use iced::widget::scrollable::AbsoluteOffset;
 use iced::{mouse, window, Element, Event, Length, Rectangle, Size, Vector};
 
 use iss_core::{
-    ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType, StyleRef,
+    ScrollBehavior, ScrollSnapAlign, ScrollSnapStop, ScrollSnapStrictness, ScrollSnapType,
+    StyleRef, TouchAction,
 };
 
 use crate::iss_box::read_iss_item_meta;
@@ -42,6 +43,32 @@ thread_local! {
 #[inline]
 pub(crate) fn current_scroll_context() -> Option<ScrollContext> {
     SCROLL_CTX_STACK.with(|s| s.borrow().last().copied())
+}
+
+/// Inspects a widget subtree (up to depth 3 along single-child wrappers) for a nested
+/// [`IssSnapScrollable`] state so an outer [`IssBox`] with `overflow-*` and `bg-local` /
+/// `bg-fixed` can read its own live scroll offset during `draw()` with zero allocations.
+pub(crate) fn find_child_scroll_context(tree: &Tree) -> Option<ScrollContext> {
+    fn visit(node: &Tree, depth: usize) -> Option<ScrollContext> {
+        if node.tag == tree::Tag::of::<SnapScrollState>() {
+            let st = node.state.downcast_ref::<SnapScrollState>();
+            return Some(ScrollContext {
+                viewport: st.viewport,
+                content_bounds: st.content_bounds,
+                scroll_offset: st.last_offset,
+            });
+        }
+        if depth >= 3 {
+            return None;
+        }
+        for child in &node.children {
+            if let Some(ctx) = visit(child, depth + 1) {
+                return Some(ctx);
+            }
+        }
+        None
+    }
+    visit(tree, 0)
 }
 
 /// RAII guard pushing a [`ScrollContext`] onto the thread-local stack.
@@ -274,6 +301,7 @@ pub(crate) struct SnapScrollConfig {
     pub(crate) strictness: ScrollSnapStrictness,
     pub(crate) smooth: bool,
     pub(crate) scroll_pad: [f32; 4], // [top, right, bottom, left]
+    pub(crate) touch_action: TouchAction,
 }
 
 impl SnapScrollConfig {
@@ -292,6 +320,7 @@ impl SnapScrollConfig {
                 pb.unwrap_or(0.0),
                 pl.unwrap_or(0.0),
             ],
+            touch_action: style.touch_action(),
         }
     }
 
@@ -312,7 +341,7 @@ struct SmoothSnapAnim {
     duration_ms: f32,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct SnapScrollState {
     viewport: Rectangle,
     content_bounds: Rectangle,
@@ -321,6 +350,7 @@ struct SnapScrollState {
     pending_snap: bool,
     settle_anchor: Option<Instant>,
     anim: Option<SmoothSnapAnim>,
+    touch_state: Option<Box<crate::interactivity::TouchTrackState>>,
 }
 
 /// Lightweight wrapper around Iced [`Scrollable`] providing:
@@ -547,6 +577,32 @@ where
             _ => None,
         };
         let is_wheel = matches!(event, Event::Mouse(mouse::Event::WheelScrolled { .. }));
+
+        // 0. Enforce CSS `touch-action` (`#178`) before forwarding scroll/touch gestures.
+        if !self.config.touch_action.is_empty() && self.config.touch_action != TouchAction::AUTO {
+            let hit = layout
+                .bounds()
+                .intersection(viewport)
+                .unwrap_or_else(|| Rectangle::with_size(Size::ZERO));
+            let is_over = cursor.is_over(hit)
+                || matches!(
+                    event,
+                    Event::Touch(
+                        iced::touch::Event::FingerPressed { position, .. }
+                            | iced::touch::Event::FingerMoved { position, .. }
+                    ) if hit.contains(*position)
+                );
+            let st = tree.state.downcast_mut::<SnapScrollState>();
+            if crate::interactivity::filter_touch_action_event(
+                self.config.touch_action,
+                &mut st.touch_state,
+                event,
+                is_over,
+            ) {
+                shell.capture_event();
+                return;
+            }
+        }
 
         // 1. Read live scroll geometry before forwarding event so `sticky` / `fixed` descendants
         //    receive exact scroll coordinates during hit-testing.

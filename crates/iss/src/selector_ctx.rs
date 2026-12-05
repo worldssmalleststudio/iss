@@ -1309,6 +1309,110 @@ pub fn with_direction<R>(dir: IssDirection, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// High-contrast system color palette active under W3C Forced Colors Mode Level 1
+/// (`forced-colors: active` when `forced-color-adjust` is not `none`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ForcedColorsPalette {
+    pub canvas: iced::Color,
+    pub canvas_text: iced::Color,
+    pub highlight: iced::Color,
+}
+
+/// Fast-path check returning `true` only when `forced-colors` media preference is active
+/// (single thread-local `Cell` check when no media override is active).
+#[inline]
+pub fn is_current_forced_colors() -> bool {
+    if !HAS_MEDIA_OVERRIDE.with(Cell::get) {
+        return false;
+    }
+    SELECTOR_TLS.with(|tls| {
+        tls.borrow()
+            .media_override
+            .is_some_and(|vp| vp.forced_colors)
+    })
+}
+
+/// Returns the active W3C Forced Colors Mode system palette (`Canvas`, `CanvasText`, `Highlight`)
+/// when `forced-colors` is active on the current thread, respecting dark vs light mode.
+#[inline]
+pub fn current_forced_colors_palette() -> Option<ForcedColorsPalette> {
+    if !HAS_MEDIA_OVERRIDE.with(Cell::get) {
+        return None;
+    }
+    let (forced, vp_dark) = SELECTOR_TLS.with(|tls| {
+        tls.borrow()
+            .media_override
+            .map_or((false, false), |vp| (vp.forced_colors, vp.is_dark))
+    });
+    if !forced {
+        return None;
+    }
+    let is_dark = crate::theme_scope::current_theme_scope().unwrap_or(vp_dark);
+    if is_dark {
+        Some(ForcedColorsPalette {
+            canvas: iced::Color::from_rgb8(0x00, 0x00, 0x00),
+            canvas_text: iced::Color::from_rgb8(0xFF, 0xFF, 0xFF),
+            highlight: iced::Color::from_rgb8(0x1A, 0xEB, 0xFF),
+        })
+    } else {
+        Some(ForcedColorsPalette {
+            canvas: iced::Color::from_rgb8(0xFF, 0xFF, 0xFF),
+            canvas_text: iced::Color::from_rgb8(0x00, 0x00, 0x00),
+            highlight: iced::Color::from_rgb8(0x00, 0x00, 0xFF),
+        })
+    }
+}
+
+thread_local! {
+    static FORCED_COLOR_ADJUST_OPT_OUT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Zero-`unsafe` RAII guard propagating CSS `forced-color-adjust: none | auto` inheritance
+/// down widget subtrees during `draw()` (`#184`).
+pub(crate) struct ForcedColorAdjustGuard {
+    prev: bool,
+}
+
+impl ForcedColorAdjustGuard {
+    #[inline]
+    pub(crate) fn enter(local: Option<iss_core::ForcedColorAdjust>) -> Option<Self> {
+        let next = match local {
+            Some(iss_core::ForcedColorAdjust::None) => true,
+            Some(iss_core::ForcedColorAdjust::Auto) => false,
+            None => return None,
+        };
+        let prev = FORCED_COLOR_ADJUST_OPT_OUT.with(|c| c.replace(next));
+        Some(Self { prev })
+    }
+}
+
+impl Drop for ForcedColorAdjustGuard {
+    #[inline]
+    fn drop(&mut self) {
+        FORCED_COLOR_ADJUST_OPT_OUT.with(|c| c.set(self.prev));
+    }
+}
+
+/// Returns the active [`ForcedColorsPalette`] for an element with local `forced-color-adjust`
+/// setting, honoring inherited `forced-color-adjust-none` opt-out and local `auto` opt-back-in.
+#[inline]
+pub fn effective_forced_colors_palette(
+    local: Option<iss_core::ForcedColorAdjust>,
+) -> Option<ForcedColorsPalette> {
+    if !HAS_MEDIA_OVERRIDE.with(Cell::get) {
+        return None;
+    }
+    let opted_out = match local {
+        Some(iss_core::ForcedColorAdjust::None) => true,
+        Some(iss_core::ForcedColorAdjust::Auto) => false,
+        None => FORCED_COLOR_ADJUST_OPT_OUT.with(Cell::get),
+    };
+    if opted_out {
+        return None;
+    }
+    current_forced_colors_palette()
+}
+
 /// Runs a closure with viewport media preferences (`motion-reduce`, `contrast-more`, `forced-colors`,
 /// `portrait`/`landscape`, `print`, `noscript`) active on the current thread.
 pub fn with_media_prefs<R>(vp: &crate::IssViewport, f: impl FnOnce() -> R) -> R {

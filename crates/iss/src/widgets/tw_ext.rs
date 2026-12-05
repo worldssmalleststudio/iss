@@ -108,6 +108,10 @@ fn control_needs_outer_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> bo
         || style.has_theme_tokens()
         || style.has_before_or_after()
         || style.user_select().is_some()
+        || !style.touch_action().is_empty()
+        || style.will_change().is_some()
+        || style.forced_color_adjust().is_some()
+        || crate::selector_ctx::is_current_forced_colors()
         || style.resize().is_some_and(|r| r != Resize::None)
         || super::style_has_active_animation(style)
     {
@@ -305,6 +309,10 @@ fn text_style_needs_box_wrapper(style: &StyleRef<'_>, state: &IssNodeState) -> b
         || style.has_theme_tokens()
         || style.has_before_or_after()
         || style.user_select().is_some()
+        || !style.touch_action().is_empty()
+        || style.will_change().is_some()
+        || style.forced_color_adjust().is_some()
+        || crate::selector_ctx::is_current_forced_colors()
         || style.resize().is_some_and(|r| r != Resize::None)
         || super::style_has_active_animation(style)
     {
@@ -765,7 +773,11 @@ where
                 .iter()
                 .any(|e| e.key.has_dark() && matches!(e.op, StyleOp::TextColor(_))));
     if !has_dynamic_text_color {
-        if let Some(c) = style.resolved_text_color(None) {
+        if let Some(pal) =
+            crate::selector_ctx::effective_forced_colors_palette(style.forced_color_adjust())
+        {
+            t = t.color(pal.canvas_text);
+        } else if let Some(c) = style.resolved_text_color(None) {
             t = t.color(to_iced_color(c));
         }
     }

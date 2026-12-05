@@ -101,6 +101,12 @@ impl IssGpuPipeline {
         self.pool.stats()
     }
 
+    /// Returns the count of currently pinned (`will-change`) pooled GPU textures.
+    #[inline]
+    pub fn pinned_slots(&self) -> usize {
+        self.pool.pinned_slots()
+    }
+
     /// Exposes the shared [`GpuTexturePool`] for Milestones G3-G6 passes.
     #[inline]
     pub fn pool(&self) -> &GpuTexturePool {
@@ -765,17 +771,28 @@ pub enum GpuOp {
 #[derive(Debug, Clone)]
 pub struct IssGpuPrimitive {
     id: u64,
+    pin_key: Option<u64>,
     op: GpuOp,
 }
 
 impl IssGpuPrimitive {
     /// Creates a new primitive carrying `op` with a unique monotonic frame-lookup identifier.
+    ///
+    /// Automatically captures any active ambient CSS `will-change` pin key (`#180`).
     #[inline]
     pub fn new(op: GpuOp) -> Self {
         Self {
             id: NEXT_PRIMITIVE_ID.fetch_add(1, Ordering::Relaxed),
+            pin_key: crate::interactivity::current_will_change_pin_key(),
             op,
         }
+    }
+
+    /// Attaches an explicit CSS `will-change` texture pool pin key to this primitive.
+    #[inline]
+    pub fn with_pin_key(mut self, pin_key: Option<u64>) -> Self {
+        self.pin_key = pin_key;
+        self
     }
 
     /// Constructs a textured RGBA8 blit primitive with rounded-rect SDF clipping and opacity.
@@ -1010,12 +1027,13 @@ impl primitive::Primitive for IssGpuPrimitive {
                 } else {
                     wgpu::TextureFormat::Rgba8Unorm
                 };
-                let handle = pipeline.pool.acquire(
+                let handle = pipeline.pool.acquire_pinned(
                     device,
                     &pipeline.texture_layout,
                     w,
                     h,
                     tex_format,
+                    self.pin_key,
                 );
                 if let Some(tex) = pipeline.pool.get(handle) {
                     queue.write_texture(
@@ -1104,12 +1122,13 @@ impl primitive::Primitive for IssGpuPrimitive {
                 } else {
                     wgpu::TextureFormat::Rgba8Unorm
                 };
-                let handle = pipeline.pool.acquire(
+                let handle = pipeline.pool.acquire_pinned(
                     device,
                     &pipeline.texture_layout,
                     w,
                     h,
                     tex_format,
+                    self.pin_key,
                 );
                 if let Some(tex) = pipeline.pool.get(handle) {
                     queue.write_texture(
@@ -1175,10 +1194,14 @@ impl primitive::Primitive for IssGpuPrimitive {
                 } else {
                     wgpu::TextureFormat::Rgba8Unorm
                 };
-                let src_handle =
-                    pipeline
-                        .pool
-                        .acquire(device, &pipeline.texture_layout, w, h, src_fmt);
+                let src_handle = pipeline.pool.acquire_pinned(
+                    device,
+                    &pipeline.texture_layout,
+                    w,
+                    h,
+                    src_fmt,
+                    self.pin_key,
+                );
                 let mask_handle = pipeline.pool.acquire(
                     device,
                     &pipeline.texture_layout,
@@ -1305,10 +1328,14 @@ impl primitive::Primitive for IssGpuPrimitive {
                 } else {
                     wgpu::TextureFormat::Rgba8Unorm
                 };
-                let src_handle =
-                    pipeline
-                        .pool
-                        .acquire(device, &pipeline.texture_layout, w, h, src_fmt);
+                let src_handle = pipeline.pool.acquire_pinned(
+                    device,
+                    &pipeline.texture_layout,
+                    w,
+                    h,
+                    src_fmt,
+                    self.pin_key,
+                );
                 let dst_handle =
                     pipeline
                         .pool
@@ -1429,10 +1456,14 @@ impl primitive::Primitive for IssGpuPrimitive {
                 } else {
                     wgpu::TextureFormat::Rgba8Unorm
                 };
-                let src_handle =
-                    pipeline
-                        .pool
-                        .acquire(device, &pipeline.texture_layout, w, h, src_fmt);
+                let src_handle = pipeline.pool.acquire_pinned(
+                    device,
+                    &pipeline.texture_layout,
+                    w,
+                    h,
+                    src_fmt,
+                    self.pin_key,
+                );
                 let mid_handle = pipeline.pool.acquire(
                     device,
                     &pipeline.texture_layout,
@@ -1596,10 +1627,14 @@ impl primitive::Primitive for IssGpuPrimitive {
                 } else {
                     wgpu::TextureFormat::Rgba8Unorm
                 };
-                let src_handle =
-                    pipeline
-                        .pool
-                        .acquire(device, &pipeline.texture_layout, w, h, src_fmt);
+                let src_handle = pipeline.pool.acquire_pinned(
+                    device,
+                    &pipeline.texture_layout,
+                    w,
+                    h,
+                    src_fmt,
+                    self.pin_key,
+                );
                 if let Some(tex) = pipeline.pool.get(src_handle) {
                     queue.write_texture(
                         wgpu::TexelCopyTextureInfo {

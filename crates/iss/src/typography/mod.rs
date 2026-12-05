@@ -2,6 +2,7 @@
 
 mod decorations;
 mod extended;
+mod features;
 mod list;
 mod wrap;
 

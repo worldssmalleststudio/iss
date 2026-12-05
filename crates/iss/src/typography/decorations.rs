@@ -14,16 +14,21 @@ use iced::widget::text;
 use iced::{mouse, Background, Color, Element, Length, Point, Rectangle, Shadow, Size};
 
 use iss_core::{
-    BgClip, ContentValue, FeatureFlags, FontVariantNumeric, IssLength, LineClamp, PseudoElement,
-    SelectorEvalContext, StyleRef, TextAlign, TextDecorationStyle, TextDecorationThickness,
-    TextOverflow, TextUnderlineOffset, WhiteSpace,
+    BgClip, ContentValue, FeatureFlags, IssLength, LineClamp, PseudoElement, SelectorEvalContext,
+    StyleRef, TextAlign, TextDecorationStyle, TextDecorationThickness, TextOverflow,
+    TextUnderlineOffset, WhiteSpace,
 };
 
 use crate::decorators::corners_to_radius;
 use crate::pseudo::{extract_first_pseudo_config, extract_inline_pseudo_run};
 use crate::selector_ctx::IssNodeState;
 use crate::to_iced_color;
-use super::extended::{IssTextState, TextConfig};
+use super::extended::{IssTextState, SpanExtra, TextConfig};
+use super::features::{
+    apply_font_smoothing_color, draw_fraction_bar, draw_slashed_zero_overlay, ParsedFontFeatures,
+};
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+use super::features::try_draw_raw_text;
 use super::{
     apply_text_transform_cow, current_list_inside_indent, normalize_whitespace_cow,
     resolve_fast_wrapping, resolve_horizontal_align_dir, FontOverride,
@@ -249,6 +254,10 @@ fn build_text_config<'a>(
         (None, None, None)
     };
 
+    let fvn = style.font_variant_numeric();
+    let font_features = ParsedFontFeatures::parse(style.font_feature_settings(), fvn);
+    let tabular_nums = font_features.effective_tabular_nums(fvn);
+
     TextConfig {
         content: transformed,
         width,
@@ -267,9 +276,7 @@ fn build_text_config<'a>(
         overflow_wrap: style.overflow_wrap(),
         hyphens: style.hyphens(),
         letter_spacing: style.letter_spacing(),
-        tabular_nums: style
-            .font_variant_numeric()
-            .contains(FontVariantNumeric::TABULAR_NUMS),
+        tabular_nums,
         line_clamp: clamp_n,
         text_indent: style.text_indent().unwrap_or(0.0),
         decoration_line: style.decoration_line(),
@@ -300,6 +307,9 @@ fn build_text_config<'a>(
         first_pseudo,
         before_run,
         after_run,
+        font_smoothing: style.font_smoothing(),
+        font_features,
+        forced_color_adjust: style.forced_color_adjust(),
     }
 }
 
@@ -325,17 +335,27 @@ fn draw_text_config<Theme, Renderer>(
         }
         c
     };
-    let color = match cfg.color.or(tstyle.color) {
-        Some(c) => scale_a(c),
-        // Inherited `defaults.text_color` already carries ancestor `IssBox` fallback opacity.
-        None => defaults.text_color,
+    let forced_pal =
+        crate::selector_ctx::effective_forced_colors_palette(cfg.forced_color_adjust);
+    let base_color = if let Some(pal) = forced_pal {
+        scale_a(pal.canvas_text)
+    } else {
+        match cfg.color.or(tstyle.color) {
+            Some(c) => scale_a(c),
+            // Inherited `defaults.text_color` already carries ancestor `IssBox` fallback opacity.
+            None => defaults.text_color,
+        }
     };
+    let color = apply_font_smoothing_color(base_color, cfg.font_smoothing);
     let eff_opacity = (cfg.opacity * inh_op).clamp(0.0, 1.0);
-    let text_shadows = cfg
-        .text_shadow_effects
-        .as_deref()
-        .map(|ef| crate::effects::resolve_text_shadow_layers(ef, color, eff_opacity))
-        .unwrap_or_default();
+    let text_shadows = if forced_pal.is_some() {
+        Vec::new()
+    } else {
+        cfg.text_shadow_effects
+            .as_deref()
+            .map(|ef| crate::effects::resolve_text_shadow_layers(ef, color, eff_opacity))
+            .unwrap_or_default()
+    };
 
     let base_text_hash = if !text_shadows.is_empty() {
         state.cached_hash
@@ -344,6 +364,8 @@ fn draw_text_config<Theme, Renderer>(
     };
 
     // Native single-paragraph fast mode (bit-identical to `iced::widget::Text::draw`, cached by `TextStyleKey`).
+    // When `font-smoothing` or OpenType `font-feature-settings` are active, dispatches through
+    // `iced_graphics::text::Renderer::fill_raw` (`cosmic-text 0.15` + `harfrust` + `swash`).
     if let Some(ref para) = state.native_para {
         let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
         if !text_shadows.is_empty() {
@@ -355,6 +377,13 @@ fn draw_text_config<Theme, Renderer>(
                 base_text_hash,
                 &text_shadows,
             );
+        }
+        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+        if let Some(ref raw) = state.raw_buffer {
+            let raw_anchor = bounds.anchor(raw.min_bounds, raw.align_x, raw.align_y);
+            if try_draw_raw_text(renderer, raw, raw_anchor, color, *viewport) {
+                return;
+            }
         }
         renderer.fill_paragraph(para, anchor, color, *viewport);
         return;
@@ -436,36 +465,46 @@ fn draw_text_config<Theme, Renderer>(
                         Background::Color(scale_a(bg)),
                     );
                 }
-                let base_span_color = span.color_override.map(scale_a).unwrap_or(color);
-                let span_color = if let Some(ref cb) = cfg.bg_clip_gradient {
-                    if base_span_color.a < 0.999 {
-                        let sx = lx + span.x_offset + span.para.min_width() * 0.5;
-                        let sy = ly + state.line_h_px * 0.5;
-                        let g = crate::backgrounds::sample_bg_gradient_color(
-                            cb,
-                            bounds,
-                            sx,
-                            sy,
-                            eff_opacity,
-                        );
-                        if base_span_color.a < 0.001 {
-                            g
-                        } else {
-                            let inv = 1.0 - base_span_color.a;
-                            let out_a = (base_span_color.a + g.a * inv).clamp(0.0, 1.0);
-                            if out_a <= 1e-6 {
-                                Color::TRANSPARENT
+                let base_span_color = if forced_pal.is_some() {
+                    color
+                } else {
+                    span.color_override
+                        .map(|c| apply_font_smoothing_color(scale_a(c), cfg.font_smoothing))
+                        .unwrap_or(color)
+                };
+                let span_color = if forced_pal.is_none() {
+                    if let Some(ref cb) = cfg.bg_clip_gradient {
+                        if base_span_color.a < 0.999 {
+                            let sx = lx + span.x_offset + span.para.min_width() * 0.5;
+                            let sy = ly + state.line_h_px * 0.5;
+                            let g = crate::backgrounds::sample_bg_gradient_color(
+                                cb,
+                                bounds,
+                                sx,
+                                sy,
+                                eff_opacity,
+                            );
+                            if base_span_color.a < 0.001 {
+                                g
                             } else {
-                                Color::from_rgba(
-                                    (base_span_color.r * base_span_color.a + g.r * g.a * inv)
-                                        / out_a,
-                                    (base_span_color.g * base_span_color.a + g.g * g.a * inv)
-                                        / out_a,
-                                    (base_span_color.b * base_span_color.a + g.b * g.a * inv)
-                                        / out_a,
-                                    out_a,
-                                )
+                                let inv = 1.0 - base_span_color.a;
+                                let out_a = (base_span_color.a + g.a * inv).clamp(0.0, 1.0);
+                                if out_a <= 1e-6 {
+                                    Color::TRANSPARENT
+                                } else {
+                                    Color::from_rgba(
+                                        (base_span_color.r * base_span_color.a + g.r * g.a * inv)
+                                            / out_a,
+                                        (base_span_color.g * base_span_color.a + g.g * g.a * inv)
+                                            / out_a,
+                                        (base_span_color.b * base_span_color.a + g.b * g.a * inv)
+                                            / out_a,
+                                        out_a,
+                                    )
+                                }
                             }
+                        } else {
+                            base_span_color
                         }
                     } else {
                         base_span_color
@@ -492,6 +531,34 @@ fn draw_text_config<Theme, Renderer>(
                     span_color,
                     clip,
                 );
+                match span.extra {
+                    SpanExtra::None => {}
+                    SpanExtra::SlashedZero { glyph_w } => {
+                        draw_slashed_zero_overlay(
+                            renderer,
+                            lx + span.x_offset,
+                            ty + span.y_offset,
+                            glyph_w,
+                            state.font_sz_px,
+                            state.line_h_px,
+                            span_color,
+                        );
+                    }
+                    SpanExtra::FractionBar {
+                        bar_x,
+                        bar_y_off,
+                        bar_w,
+                    } => {
+                        draw_fraction_bar(
+                            renderer,
+                            lx + bar_x,
+                            ty + bar_y_off,
+                            bar_w,
+                            (state.font_sz_px / 15.0).clamp(1.0, 1.5),
+                            span_color,
+                        );
+                    }
+                }
             }
             cfg.draw_decorations(
                 renderer,
@@ -652,7 +719,8 @@ where
         let needs_extended = force_extended
             || style.features().contains(FeatureFlags::HAS_EXTENDED_TYPOGRAPHY)
             || style.truncate()
-            || has_text_pseudos;
+            || has_text_pseudos
+            || style.font_feature_settings().is_some();
 
         let cfg = build_text_config(content.into_fragment(), style, style, None, force_extended);
         Self {

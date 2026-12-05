@@ -963,7 +963,10 @@ where
         cursor: style.cursor(),
         pointer_events: style.pointer_events(),
         resize: style.resize(),
+        touch_action: style.touch_action(),
         user_select: style.user_select(),
+        will_change: style.will_change(),
+        forced_color_adjust: style.forced_color_adjust(),
         extras: {
             let hs = (!style.variants().is_empty()
                 && style

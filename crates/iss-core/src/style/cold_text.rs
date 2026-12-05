@@ -608,7 +608,11 @@ impl ColdTypography {
                 Some(TextTransform::Uppercase | TextTransform::Lowercase | TextTransform::Capitalize)
             )
             || self.vertical_align.is_some()
-            || self.font_variant_numeric.contains(FontVariantNumeric::TABULAR_NUMS)
+            || self.font_smoothing.is_some()
+            || (!self.font_variant_numeric.is_empty()
+                && !self
+                    .font_variant_numeric
+                    .contains(FontVariantNumeric::NORMAL))
             || matches!(self.text_overflow, Some(TextOverflow::Ellipsis | TextOverflow::Clip))
             || matches!(self.text_wrap, Some(TextWrap::Balance | TextWrap::Pretty))
             || matches!(self.hyphens, Some(Hyphens::Manual | Hyphens::Auto))
