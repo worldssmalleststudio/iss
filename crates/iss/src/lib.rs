@@ -43,6 +43,8 @@ mod decorators;
 mod effects;
 mod filters;
 mod flex_grid;
+#[cfg(feature = "wgpu")]
+pub mod gpu;
 mod interactivity;
 mod iss_box;
 mod layout_m5;

@@ -1,0 +1,128 @@
+//! First-class `wgpu` GPU rendering & WGSL shader pipeline infrastructure for ISS v0.3+.
+//!
+//! Architecture summary (primary-source verified against Iced 0.14.0):
+//! - Uses `iced_wgpu::wgpu` (`wgpu 27.0.1`) directly with zero duplicate `wgpu` crates and
+//!   `#![forbid(unsafe_code)]`.
+//! - Respects Iced's `wgpu::Limits { max_bind_groups: 2 }` across all WGSL pipelines.
+//! - Provides safe, zero-`unsafe` [`downcast_wgpu_mut`] dispatching directly to
+//!   `iced_wgpu::Renderer` (including `iced::Renderer::Primary(wgpu)` when both `wgpu` and
+//!   `tiny-skia` features are compiled in).
+//! - Caches all compiled `RenderPipeline`s, samplers, uniform buffers, and a 64px-bucketed,
+//!   64 MiB VRAM-capped LRU [`GpuTexturePool`] inside `iced_wgpu::primitive::Storage` via
+//!   [`IssGpuPipeline`].
+
+mod pipeline;
+mod pool;
+mod shaders;
+
+use std::any::{Any, TypeId};
+use std::sync::Arc;
+
+use iced::{Color, Rectangle};
+use iced_wgpu::primitive::Renderer as _;
+
+pub use iced_wgpu::wgpu;
+pub use pipeline::{GpuOp, IssGpuPipeline, IssGpuPrimitive};
+pub use pool::{
+    bucket_dim, bytes_per_pixel, physical_size, GpuTexturePool, PoolAccounting, PoolStats,
+    PooledGpuTexture, PooledTextureHandle, DEFAULT_MAX_IDLE_FRAMES, DEFAULT_MAX_VRAM_BYTES,
+    MAX_TEXTURE_DIM, TEXTURE_BUCKET_QUANTUM,
+};
+pub use shaders::{BlitMode, BlitUniforms, TransformUniforms, BLIT_SDF_WGSL};
+
+/// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` using 100% safe `Any`.
+///
+/// Handles both:
+/// - Direct `iced_wgpu::Renderer` (pure `--no-default-features --features wgpu` builds), and
+/// - `iced::Renderer::Primary(wgpu)` (`iced_renderer::fallback::Renderer<iced_wgpu::Renderer,
+///   iced_tiny_skia::Renderer>` when both `wgpu` and `tiny-skia` features are enabled).
+///
+/// Mutually exclusive with `effects::downcast_skia_mut`: when the live renderer is `wgpu`,
+/// `downcast_wgpu_mut` returns `Some` and `downcast_skia_mut` returns `None`.
+#[inline]
+pub fn downcast_wgpu_mut<Renderer: 'static>(
+    renderer: &mut Renderer,
+) -> Option<&mut iced_wgpu::Renderer> {
+    if TypeId::of::<Renderer>() == TypeId::of::<iced_wgpu::Renderer>() {
+        return (renderer as &mut dyn Any).downcast_mut::<iced_wgpu::Renderer>();
+    }
+    #[cfg(feature = "tiny-skia")]
+    if TypeId::of::<Renderer>() == TypeId::of::<iced::Renderer>() {
+        if let Some(iced::Renderer::Primary(wgpu_renderer)) =
+            (renderer as &mut dyn Any).downcast_mut::<iced::Renderer>()
+        {
+            return Some(wgpu_renderer);
+        }
+    }
+    None
+}
+
+/// Returns `true` when `renderer` is backed by a live `iced_wgpu::Renderer`.
+#[inline]
+pub fn is_wgpu_renderer<Renderer: 'static>(renderer: &mut Renderer) -> bool {
+    downcast_wgpu_mut(renderer).is_some()
+}
+
+/// Submits an [`IssGpuPrimitive`] onto a live `wgpu` renderer inside `bounds`.
+///
+/// Returns `true` if `renderer` is `wgpu` and the primitive was enqueued, or `false` if
+/// `renderer` is not `wgpu` (allowing callers to fall back cleanly to `tiny-skia` or quads).
+#[inline]
+pub fn draw_gpu_primitive<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    primitive: IssGpuPrimitive,
+) -> bool {
+    if let Some(wgpu_r) = downcast_wgpu_mut(renderer) {
+        wgpu_r.draw_primitive(bounds, primitive);
+        true
+    } else {
+        false
+    }
+}
+
+/// Enqueues a rounded-rect SDF textured RGBA8 blit onto a live `wgpu` renderer.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_blit_rgba<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    rgba: Arc<[u8]>,
+    width: u32,
+    height: u32,
+    border_radius: [f32; 4],
+    opacity: f32,
+    premultiplied: bool,
+    nearest: bool,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::blit_rgba(
+            rgba,
+            width,
+            height,
+            border_radius,
+            opacity,
+            premultiplied,
+            nearest,
+        ),
+    )
+}
+
+/// Enqueues an analytical rounded-rect SDF solid fill primitive onto a live `wgpu` renderer.
+#[inline]
+pub fn draw_gpu_solid_sdf<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    color: Color,
+    border_radius: [f32; 4],
+    opacity: f32,
+) -> bool {
+    let linear = color.into_linear();
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::solid_sdf(linear, border_radius, opacity),
+    )
+}

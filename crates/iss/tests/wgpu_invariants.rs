@@ -1756,3 +1756,431 @@ fn wgpu_invariant_11_selectors_focus_scroll_controls_and_headless_surface() {
         h_rec.quads
     );
 }
+
+// ============================================================================
+// Milestone G2: First-Class `wgpu` Offscreen Pool, WGSL Shaders & Pipeline
+// ============================================================================
+
+/// WGPU Invariant 12 (G2): Exact 16-byte WGSL uniform packing (`BlitUniforms`, `TransformUniforms`),
+/// `max_bind_groups <= 2` WGSL static contract, `PoolAccounting` 64px bucketing, cache reuse,
+/// idle-age LRU eviction, and hard VRAM cap enforcement (runs unconditionally on all hosts).
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_12_g2_uniform_packing_pool_bucketing_lru_and_wgsl_integrity() {
+    use iss::gpu::{
+        bucket_dim, bytes_per_pixel, downcast_wgpu_mut, is_wgpu_renderer, physical_size, wgpu,
+        BlitMode, BlitUniforms, PoolAccounting, TransformUniforms, BLIT_SDF_WGSL,
+        DEFAULT_MAX_VRAM_BYTES, TEXTURE_BUCKET_QUANTUM,
+    };
+
+    // 1. Exact 16-byte WGSL uniform alignment & deterministic little-endian byte packing
+    assert_eq!(BlitUniforms::BYTE_SIZE, 64);
+    assert_eq!(TransformUniforms::BYTE_SIZE, 80);
+
+    let blit_u = BlitUniforms::textured(
+        [0.0, 0.0, 0.75, 0.5],
+        [8.0, 12.0, 16.0, 4.0],
+        [200.0, 100.0],
+        0.85,
+        true,
+    );
+    assert_eq!(blit_u.mode, BlitMode::PremultipliedTexture);
+    let raw = blit_u.to_bytes();
+    assert_eq!(raw.len(), 64);
+    let read_f32 = |offset: usize| -> f32 {
+        f32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap())
+    };
+    assert_eq!(read_f32(0), 0.0);
+    assert_eq!(read_f32(8), 0.75);
+    assert_eq!(read_f32(12), 0.5);
+    assert_eq!(read_f32(16), 8.0);
+    assert_eq!(read_f32(20), 12.0);
+    assert_eq!(read_f32(24), 16.0);
+    assert_eq!(read_f32(28), 4.0);
+    assert_eq!(read_f32(32), 200.0);
+    assert_eq!(read_f32(36), 100.0);
+    assert_eq!(read_f32(40), 0.85);
+    assert_eq!(read_f32(44), 0.5); // PremultipliedTexture mode
+    assert_eq!(read_f32(48), 1.0); // tint r
+    assert_eq!(read_f32(60), 1.0); // tint a
+
+    let solid_u = BlitUniforms::solid_sdf([0.2, 0.4, 0.8, 1.0], [6.0; 4], [80.0, 40.0], 0.5);
+    let sraw = solid_u.to_bytes();
+    assert_eq!(
+        f32::from_le_bytes(sraw[44..48].try_into().unwrap()),
+        BlitMode::SolidSdf.as_f32()
+    );
+    assert_eq!(f32::from_le_bytes(sraw[48..52].try_into().unwrap()), 0.2);
+
+    let tr_raw = TransformUniforms::IDENTITY.to_bytes();
+    assert_eq!(tr_raw.len(), 80);
+    assert_eq!(f32::from_le_bytes(tr_raw[0..4].try_into().unwrap()), 1.0);
+    assert_eq!(f32::from_le_bytes(tr_raw[60..64].try_into().unwrap()), 1.0);
+    assert_eq!(f32::from_le_bytes(tr_raw[72..76].try_into().unwrap()), 1.0);
+
+    // 2. WGSL source contract: entry points + strict `max_bind_groups: 2` (no @group(2)!)
+    assert!(BLIT_SDF_WGSL.contains("fn vs_main"));
+    assert!(BLIT_SDF_WGSL.contains("fn fs_main"));
+    assert!(BLIT_SDF_WGSL.contains("rounded_box_sdf"));
+    assert!(BLIT_SDF_WGSL.contains("@group(0) @binding(0)"));
+    assert!(BLIT_SDF_WGSL.contains("@group(0) @binding(1)"));
+    assert!(BLIT_SDF_WGSL.contains("@group(1) @binding(0)"));
+    assert!(
+        !BLIT_SDF_WGSL.contains("@group(2)"),
+        "WGSL must never exceed Iced's max_bind_groups = 2 limit"
+    );
+
+    // 3. HiDPI physical sizing & 64px size bucketing
+    assert_eq!(TEXTURE_BUCKET_QUANTUM, 64);
+    assert_eq!(bucket_dim(0), 64);
+    assert_eq!(bucket_dim(1), 64);
+    assert_eq!(bucket_dim(64), 64);
+    assert_eq!(bucket_dim(65), 128);
+    assert_eq!(bucket_dim(128), 128);
+    assert_eq!(bucket_dim(9999), 4096);
+    assert_eq!(physical_size(100.0, 50.0, 2.0), (200, 100));
+    assert_eq!(physical_size(100.0, 50.0, 5.0), (300, 150)); // clamped to 3.0x
+    assert_eq!(bytes_per_pixel(wgpu::TextureFormat::Rgba8UnormSrgb), 4);
+    assert_eq!(bytes_per_pixel(wgpu::TextureFormat::Rgba16Float), 8);
+    assert_eq!(DEFAULT_MAX_VRAM_BYTES, 64 * 1024 * 1024);
+
+    // 4. `PoolAccounting`: bucket reuse, idle-age eviction, and hard VRAM cap enforcement
+    let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
+    // Cap = 128 KiB -> fits at most two 128x128x4 (64 KiB) textures!
+    let mut pool = PoolAccounting::new(128 * 1024, 3);
+
+    // Frame 0: acquire 70x90 -> bucket (128, 128) = 64 KiB (miss)
+    let (idx0, bw0, bh0, hit0) = pool.acquire_slot(70, 90, fmt);
+    assert_eq!((idx0, bw0, bh0, hit0), (0, 128, 128, false));
+    assert_eq!(pool.stats().total_bytes, 64 * 1024);
+    assert!(pool.end_frame_evictions().is_empty());
+
+    // Frame 1: slightly resized 100x120 -> SAME (128, 128) bucket -> 100% cache HIT (0 alloc!)
+    let (idx1, bw1, bh1, hit1) = pool.acquire_slot(100, 120, fmt);
+    assert_eq!((idx1, bw1, bh1, hit1), (0, 128, 128, true));
+    assert_eq!(pool.stats().hits, 1);
+    assert_eq!(pool.stats().misses, 1);
+    assert!(pool.end_frame_evictions().is_empty());
+
+    // Frame 2: acquire two MORE buckets in the same frame so total = 3 * 64 KiB = 192 KiB > 128 KiB
+    let _ = pool.acquire_slot(128, 128, fmt); // hit slot 0
+    let (_, _, _, hit_a) = pool.acquire_slot(128, 128, fmt); // miss slot 1 (64 KiB)
+    let (_, _, _, hit_b) = pool.acquire_slot(128, 128, fmt); // miss slot 2 (64 KiB)
+    assert!(!hit_a && !hit_b);
+    assert_eq!(pool.stats().total_bytes, 192 * 1024);
+    let cap_evicted = pool.end_frame_evictions();
+    assert_eq!(cap_evicted.len(), 1, "VRAM cap must evict oldest slot to <= 128 KiB");
+    assert!(pool.stats().total_bytes <= 128 * 1024);
+    assert_eq!(pool.stats().live_textures, 2);
+
+    // Advance 4 idle frames (> max_idle_frames = 3) -> all remaining idle textures evicted!
+    for _ in 0..4 {
+        let _ = pool.end_frame_evictions();
+    }
+    assert_eq!(pool.stats().live_textures, 0);
+    assert_eq!(pool.stats().total_bytes, 0);
+    assert_eq!(pool.stats().evictions, 3);
+
+    // 5. `downcast_wgpu_mut` cleanly rejects non-wgpu mock renderers
+    let mut mock = MockWgpuRenderer::default();
+    assert!(downcast_wgpu_mut(&mut mock).is_none());
+    assert!(!is_wgpu_renderer(&mut mock));
+}
+
+/// WGPU Invariant 13 (G2): Real headless `wgpu` WGSL compilation, `max_bind_groups: 2` pipeline
+/// creation, `IssGpuPrimitive` (`SolidSdf` + `BlitRgba`) GPU pixel readback, 0 per-frame pipeline
+/// recompiles, `GpuTexturePool` hit + LRU eviction, and live `downcast_wgpu_mut` verification.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_13_g2_real_headless_wgpu_pipeline_and_pixel_readback() {
+    #[cfg(feature = "tiny-skia")]
+    use iced::advanced::renderer::Headless as _;
+    use iced_graphics::Viewport;
+    use iced_wgpu::primitive::{Pipeline as _, Primitive as _};
+    use iss::gpu::{
+        downcast_wgpu_mut, draw_gpu_blit_rgba, draw_gpu_solid_sdf, is_wgpu_renderer, wgpu,
+        IssGpuPipeline, IssGpuPrimitive, DEFAULT_MAX_IDLE_FRAMES,
+    };
+
+    // 1. Try creating a real `wgpu::Device` using Iced's exact `max_bind_groups: 2` limit.
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let adapter_opt = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    });
+
+    let Some(adapter) = adapter_opt else {
+        // Bare CI host with no Vulkan/Metal/DX12/llvmpipe adapter: skip live GPU execution cleanly.
+        return;
+    };
+    let adapter_info = adapter.get_info();
+    assert!(
+        !adapter_info.name.is_empty(),
+        "live wgpu adapter must report a name"
+    );
+
+    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("iss::g2 headless verification device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits {
+                max_bind_groups: 2,
+                ..wgpu::Limits::default()
+            },
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        },
+    )) else {
+        return;
+    };
+
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut pipeline = IssGpuPipeline::new(&device, &queue, format);
+    assert_eq!(pipeline.format(), format);
+    assert_eq!(pipeline.pipeline_compiles(), 1);
+
+    // Render target 64x64 RGBA8
+    let (w, h) = (64u32, 64u32);
+    let target_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("iss::g2 test target"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let viewport = Viewport::with_physical_size(Size::new(w, h), 1.0);
+    let bounds = Rectangle::new(Point::ORIGIN, Size::new(w as f32, h as f32));
+
+    // Helper to execute a primitive into `target_tex` and read back RGBA8 pixels
+    let run_and_readback = |pipe: &mut IssGpuPipeline, prim: &IssGpuPrimitive| -> Vec<u8> {
+        prim.prepare(pipe, &device, &queue, &bounds, &viewport);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("iss::g2 test encoder"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("iss::g2 test pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+            pass.set_scissor_rect(0, 0, w, h);
+            let drawn = prim.draw(pipe, &mut pass);
+            assert!(drawn, "single-pass G2 primitive must draw inside active RenderPass");
+        }
+        let padded_bpr = 256u32; // wgpu COPY_BYTES_PER_ROW_ALIGNMENT (64 * 4 = 256)
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("iss::g2 readback"),
+            size: u64::from(padded_bpr * h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            target_tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let sub = queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: Some(sub),
+            timeout: None,
+        });
+        let data = slice.get_mapped_range().to_vec();
+        pipe.trim();
+        data
+    };
+
+    // Pass 1: SolidSdf rounded rect (r = 16px, color = [0, 1, 0, 1] green)
+    let sdf_prim = IssGpuPrimitive::solid_sdf([0.0, 1.0, 0.0, 1.0], [16.0; 4], 1.0);
+    let sdf_px = run_and_readback(&mut pipeline, &sdf_prim);
+    let px_at = |buf: &[u8], x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * 64 + x) as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+    let center = px_at(&sdf_px, 32, 32);
+    let corner = px_at(&sdf_px, 1, 1);
+    assert!(
+        center[1] >= 250 && center[3] >= 250 && center[0] <= 5 && center[2] <= 5,
+        "SolidSdf center pixel must be solid green, got {center:?}"
+    );
+    assert_eq!(
+        corner,
+        [0, 0, 0, 0],
+        "SolidSdf outer corner (1,1) outside r=16 SDF must be transparent"
+    );
+
+    // Pass 2 & Pass 3: BlitRgba uploads 32x32 blue texture into 64px bucket -> miss then HIT!
+    let mut blue_rgba = vec![0u8; 32 * 32 * 4];
+    for chunk in blue_rgba.chunks_exact_mut(4) {
+        chunk.copy_from_slice(&[0, 128, 255, 255]);
+    }
+    let blit_prim1 =
+        IssGpuPrimitive::blit_rgba(Arc::from(blue_rgba.as_slice()), 32, 32, [0.0; 4], 1.0, false, false);
+    let blit_px = run_and_readback(&mut pipeline, &blit_prim1);
+    let b_center = px_at(&blit_px, 32, 32);
+    assert!(
+        b_center[2] >= 250 && b_center[1].abs_diff(128) <= 3 && b_center[0] <= 3 && b_center[3] >= 250,
+        "BlitRgba center pixel must match uploaded RGBA8 blue, got {b_center:?}"
+    );
+    assert_eq!(pipeline.pool_stats().misses, 1);
+    assert_eq!(pipeline.pool_stats().hits, 0);
+
+    let blit_prim2 =
+        IssGpuPrimitive::blit_rgba(Arc::from(blue_rgba.as_slice()), 32, 32, [8.0; 4], 0.5, false, true);
+    let blit_px2 = run_and_readback(&mut pipeline, &blit_prim2);
+    let b2_center = px_at(&blit_px2, 32, 32);
+    assert!(
+        b2_center[3].abs_diff(128) <= 6,
+        "BlitRgba with opacity=0.5 must produce ~50% alpha, got {b2_center:?}"
+    );
+    assert_eq!(
+        pipeline.pool_stats().hits,
+        1,
+        "second frame BlitRgba must hit pooled 64x64 texture with 0 GPU allocations"
+    );
+    assert_eq!(pipeline.pipeline_compiles(), 1, "must never recompile WGSL pipelines");
+
+    // Idle eviction after `DEFAULT_MAX_IDLE_FRAMES + 1` empty frames
+    for _ in 0..=DEFAULT_MAX_IDLE_FRAMES {
+        pipeline.trim();
+    }
+    assert_eq!(pipeline.pool_stats().live_textures, 0);
+    assert_eq!(pipeline.pool_stats().total_bytes, 0);
+    assert_eq!(pipeline.pool_stats().evictions, 1);
+
+    // 2. Verify live `iced_wgpu::Renderer` downcast & end-to-end `draw_gpu_*` + `screenshot()`!
+    if let Some(mut wgpu_renderer) = iced::futures::executor::block_on(
+        <iced_wgpu::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            Some("wgpu"),
+        ),
+    ) {
+        assert!(is_wgpu_renderer(&mut wgpu_renderer));
+        assert!(downcast_wgpu_mut(&mut wgpu_renderer).is_some());
+
+        // Under combined `tiny-skia` + `wgpu`, verify `iced::Renderer::Primary(wgpu)` routes to wgpu!
+        #[cfg(feature = "tiny-skia")]
+        {
+            let mut combined: iced::Renderer = iced::Renderer::Primary(wgpu_renderer);
+            assert!(is_wgpu_renderer(&mut combined));
+            assert!(downcast_wgpu_mut(&mut combined).is_some());
+            assert!(draw_gpu_blit_rgba(
+                &mut combined,
+                Rectangle::new(Point::ORIGIN, Size::new(40.0, 40.0)),
+                Arc::from(blue_rgba.as_slice()),
+                32,
+                32,
+                [4.0; 4],
+                1.0,
+                false,
+                false,
+            ));
+            assert!(draw_gpu_solid_sdf(
+                &mut combined,
+                Rectangle::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0)),
+                Color::from_rgb8(255, 0, 0),
+                [4.0; 4],
+                1.0,
+            ));
+            let shot = combined.screenshot(Size::new(40, 40), 1.0, Color::BLACK);
+            assert_eq!(shot.len(), 40 * 40 * 4);
+            let mid = ((20 * 40 + 20) * 4) as usize;
+            assert!(
+                shot[mid] >= 200 && shot[mid + 1] <= 10 && shot[mid + 2] <= 10,
+                "iced::Renderer::Primary(wgpu) draw_gpu_solid_sdf must render red center pixel, got {:?}",
+                &shot[mid..mid + 4]
+            );
+            // Edge pixel at (4, 20) comes from the underlying BlitRgba blue texture!
+            let edge = ((20 * 40 + 4) * 4) as usize;
+            assert!(
+                shot[edge + 2] >= 200 && shot[edge] <= 10,
+                "iced::Renderer::Primary(wgpu) draw_gpu_blit_rgba must render blue edge pixel, got {:?}",
+                &shot[edge..edge + 4]
+            );
+        }
+
+        #[cfg(not(feature = "tiny-skia"))]
+        {
+            assert!(draw_gpu_blit_rgba(
+                &mut wgpu_renderer,
+                Rectangle::new(Point::ORIGIN, Size::new(40.0, 40.0)),
+                Arc::from(blue_rgba.as_slice()),
+                32,
+                32,
+                [4.0; 4],
+                1.0,
+                false,
+                false,
+            ));
+            assert!(draw_gpu_solid_sdf(
+                &mut wgpu_renderer,
+                Rectangle::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0)),
+                Color::from_rgb8(255, 0, 0),
+                [4.0; 4],
+                1.0,
+            ));
+            let shot = wgpu_renderer.screenshot(
+                &Viewport::with_physical_size(Size::new(40, 40), 1.0),
+                Color::BLACK,
+            );
+            assert_eq!(shot.len(), 40 * 40 * 4);
+            let mid = ((20 * 40 + 20) * 4) as usize;
+            assert!(
+                shot[mid] >= 200 && shot[mid + 1] <= 10 && shot[mid + 2] <= 10,
+                "pure iced_wgpu::Renderer draw_gpu_solid_sdf must render red center pixel, got {:?}",
+                &shot[mid..mid + 4]
+            );
+        }
+    }
+}
