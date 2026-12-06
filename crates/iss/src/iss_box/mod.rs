@@ -663,14 +663,99 @@ impl IssBoxConfig {
             h.u64(fca as u64 + 1);
         }
         if let Some(ref bg) = self.cold_bg {
-            let _ = write!(h, "{bg:?}");
+            h.u64(crate::backgrounds::hash_cold_bg(bg));
         }
+        let mix_shadow = |h: &mut Fnv, s: &iss_core::CompactShadow| {
+            h.u64(
+                u64::from(s.dx_q as u16)
+                    | (u64::from(s.dy_q as u16) << 16)
+                    | (u64::from(s.blur_q as u16) << 32)
+                    | (u64::from(s.spread_q as u16) << 48),
+            );
+            h.u64(
+                u64::from(s.color.r)
+                    | (u64::from(s.color.g) << 8)
+                    | (u64::from(s.color.b) << 16)
+                    | (u64::from(s.color.a) << 24),
+            );
+        };
+        let mix_iss_color = |h: &mut Fnv, c: iss_core::IssColor| {
+            h.u64(
+                u64::from(c.r)
+                    | (u64::from(c.g) << 8)
+                    | (u64::from(c.b) << 16)
+                    | (u64::from(c.a) << 24),
+            );
+        };
         if let Some(ref eff) = self.cold_effects {
-            let _ = write!(h, "{eff:?}");
+            h.u64(u64::from(eff.packed_meta[0]) | (u64::from(eff.packed_meta[1]) << 32));
+            mix_shadow(&mut h, &eff.outer_shadow_custom);
+            mix_shadow(&mut h, &eff.inset_shadow_custom);
+            mix_shadow(&mut h, &eff.text_shadow_custom);
+            for &[a, b] in &eff.mask_stop_pos {
+                h.u64(u64::from(a as u16) | (u64::from(b as u16) << 16));
+            }
+            h.u64(
+                u64::from(eff.inset_ring_width_q)
+                    | (u64::from(eff.shadow_flags) << 16)
+                    | (u64::from(eff.shadow_alpha_q) << 32)
+                    | (u64::from(eff.inset_shadow_alpha_q) << 48),
+            );
+            h.u64(
+                u64::from(eff.text_shadow_alpha_q)
+                    | (u64::from(eff.mask_flags) << 16)
+                    | (u64::from(eff.mask_stop_units) << 32)
+                    | (u64::from(eff.mask_stop_color_set) << 48),
+            );
+            h.u64(
+                u64::from(eff.mask_linear_angle_q as u16)
+                    | (u64::from(eff.mask_conic_angle_q as u16) << 16)
+                    | (u64::from(eff.mask_pos_x_q as u16) << 32)
+                    | (u64::from(eff.mask_pos_y_q as u16) << 48),
+            );
+            h.u64(
+                u64::from(eff.mask_size_x_q as u16)
+                    | (u64::from(eff.mask_size_y_q as u16) << 16)
+                    | (u64::from(eff.mask_radial_at_x_q as u16) << 32)
+                    | (u64::from(eff.mask_radial_at_y_q as u16) << 48),
+            );
+            mix_iss_color(&mut h, eff.shadow_color_raw);
+            mix_iss_color(&mut h, eff.inset_shadow_color_raw);
+            mix_iss_color(&mut h, eff.inset_ring_color_raw);
+            mix_iss_color(&mut h, eff.text_shadow_color_raw);
+            mix_iss_color(&mut h, eff.mask_from_color);
+            mix_iss_color(&mut h, eff.mask_to_color);
         }
         if include_filters {
             if let Some(ref flt) = self.cold_filters {
-                let _ = write!(h, "{flt:?}");
+                h.u64(u64::from(flt.filter_flags) | (u64::from(flt.backdrop_flags) << 32));
+                mix_shadow(&mut h, &flt.drop_shadow_custom);
+                mix_iss_color(&mut h, flt.drop_shadow_color_raw);
+                h.u64(
+                    u64::from(flt.drop_shadow_alpha_q)
+                        | (u64::from(flt.blur_q) << 16)
+                        | (u64::from(flt.brightness_q) << 32)
+                        | (u64::from(flt.contrast_q) << 48),
+                );
+                h.u64(
+                    u64::from(flt.grayscale_q)
+                        | (u64::from(flt.hue_rotate_q as u16) << 16)
+                        | (u64::from(flt.invert_q) << 32)
+                        | (u64::from(flt.saturate_q) << 48),
+                );
+                h.u64(
+                    u64::from(flt.sepia_q)
+                        | (u64::from(flt.backdrop_blur_q) << 16)
+                        | (u64::from(flt.backdrop_brightness_q) << 32)
+                        | (u64::from(flt.backdrop_contrast_q) << 48),
+                );
+                h.u64(
+                    u64::from(flt.backdrop_grayscale_q)
+                        | (u64::from(flt.backdrop_hue_rotate_q as u16) << 16)
+                        | (u64::from(flt.backdrop_invert_q) << 32)
+                        | (u64::from(flt.backdrop_opacity_q) << 48),
+                );
+                h.u64(u64::from(flt.backdrop_saturate_q) | (u64::from(flt.backdrop_sepia_q) << 16));
             }
         } else if let Some(ref flt) = self.cold_filters {
             // Even when outer element filters are excluded, preserve backdrop-filter hash!
@@ -678,7 +763,32 @@ impl IssBoxConfig {
         }
         if include_transform {
             if let Some(ref tr) = self.cold_transforms {
-                let _ = write!(h, "{tr:?}");
+                h.u64(u64::from(tr.flags) | (u64::from(tr.flags2) << 32));
+                h.f32(tr.translate_x);
+                h.f32(tr.translate_y);
+                h.f32(tr.translate_z);
+                h.f32(tr.origin_x);
+                h.f32(tr.origin_y);
+                h.f32(tr.persp_origin_x);
+                h.f32(tr.persp_origin_y);
+                h.u64(
+                    u64::from(tr.rotate_q as u16)
+                        | (u64::from(tr.rotate_x_q as u16) << 16)
+                        | (u64::from(tr.rotate_y_q as u16) << 32)
+                        | (u64::from(tr.rotate_z_q as u16) << 48),
+                );
+                h.u64(
+                    u64::from(tr.scale_x_q as u16)
+                        | (u64::from(tr.scale_y_q as u16) << 16)
+                        | (u64::from(tr.scale_z_q as u16) << 32)
+                        | (u64::from(tr.skew_x_q as u16) << 48),
+                );
+                h.u64(
+                    u64::from(tr.skew_y_q as u16)
+                        | (u64::from(tr.origin_z_q as u16) << 16)
+                        | (u64::from(tr.perspective_q) << 32)
+                        | (u64::from(tr.zoom_q) << 48),
+                );
             }
             if let Some(raw) = self.transform_arbitrary() {
                 let _ = h.write_str(raw);
@@ -899,6 +1009,9 @@ pub(crate) struct DynamicBoxState {
     pub(crate) has_pseudo: bool,
     pub(crate) has_transition: bool,
     pub(crate) has_animation: bool,
+    pub(crate) needs_descendant_scan: bool,
+    pub(crate) has_hover_effect: bool,
+    pub(crate) has_focus_variant: bool,
 }
 
 impl DynamicBoxState {
@@ -1235,8 +1348,26 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
         has_pseudo: bool,
         has_wrapped_scrollable: bool,
     ) -> Self {
-        let has_transition = crate::widgets::style_has_transition(&base_style.as_style_ref());
-        let has_animation = crate::widgets::style_has_active_animation(&base_style.as_style_ref());
+        let sref = base_style.as_style_ref();
+        let has_transition = crate::widgets::style_has_transition(&sref);
+        let has_animation = crate::widgets::style_has_active_animation(&sref);
+        let markers = sref.selector_markers();
+        let has_sel = sref.has_selector_features();
+        let is_group_or_peer = markers.has_any_group() || markers.has_any_peer();
+        let needs_descendant_scan = has_sel || markers.has_any_group();
+        let has_hover_effect = has_sel
+            || is_group_or_peer
+            || has_transition
+            || sref.variants().iter().any(|v| {
+                v.key.contains(iss_core::VariantKey::HOVER)
+                    || v.key.contains(iss_core::VariantKey::ACTIVE)
+            });
+        let has_focus_variant = has_sel
+            || is_group_or_peer
+            || sref.variants().iter().any(|v| {
+                v.key.contains(iss_core::VariantKey::FOCUS)
+                    || v.key.contains(iss_core::VariantKey::FOCUS_VISIBLE)
+            });
         Self {
             content,
             mode: IssBoxMode::Dynamic(Box::new(DynamicBoxState {
@@ -1251,6 +1382,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 has_pseudo,
                 has_transition,
                 has_animation,
+                needs_descendant_scan,
+                has_hover_effect,
+                has_focus_variant,
             })),
             has_wrapped_scrollable,
         }
@@ -1272,6 +1406,9 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
                 has_pseudo: false,
                 has_transition: false,
                 has_animation: false,
+                needs_descendant_scan: false,
+                has_hover_effect: true,
+                has_focus_variant: true,
             })),
             has_wrapped_scrollable: false,
         }
@@ -1295,6 +1432,19 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
     #[inline]
     pub(super) fn has_animation(&self) -> bool {
         matches!(self.mode, IssBoxMode::Dynamic(ref d) if d.has_animation)
+    }
+
+    #[inline]
+    pub(super) fn has_hover_effect(&self) -> bool {
+        match &self.mode {
+            IssBoxMode::Static(cfg) => cfg.hover_state().is_some(),
+            IssBoxMode::Dynamic(d) => d.has_hover_effect,
+        }
+    }
+
+    #[inline]
+    pub(super) fn has_focus_variant(&self) -> bool {
+        matches!(self.mode, IssBoxMode::Dynamic(ref d) if d.has_focus_variant)
     }
 
     /// Single unified resolution pass for static and dynamic boxes.
@@ -1331,8 +1481,14 @@ impl<'a, Message, Theme, Renderer> IssBox<'a, Message, Theme, Renderer> {
             },
             IssBoxMode::Dynamic(dyn_state) => {
                 let child_tree = &tree.children[0];
-                let desc_states = subtree_node_states(child_tree);
-                let desc_attrs = subtree_node_attrs(child_tree);
+                let (desc_states, desc_attrs) = if dyn_state.needs_descendant_scan {
+                    (
+                        subtree_node_states(child_tree),
+                        subtree_node_attrs(child_tree),
+                    )
+                } else {
+                    (NodeStateFlags::NONE, Vec::new())
+                };
                 let child_hint = dyn_state.direct_child_hint(child_tree);
                 let box_st = tree.state.downcast_ref::<IssBoxTreeState>();
                 let mut self_states = match cursor_hover_override {

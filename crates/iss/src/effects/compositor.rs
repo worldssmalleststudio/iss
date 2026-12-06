@@ -25,6 +25,14 @@ thread_local! {
             height: 0.0,
         })
     };
+    static OVERLAY_CONFIRMED_DEVICE_EPOCH: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Returns the confirmed `wgpu::Device` epoch of the enclosing `IssBackdropHost` (`0` if unconfirmed).
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn current_overlay_confirmed_device_epoch() -> u64 {
+    OVERLAY_CONFIRMED_DEVICE_EPOCH.with(Cell::get)
 }
 
 /// Returns `true` when executing inside a `ScopedOverlay::draw` pass (Gap 8).
@@ -44,11 +52,12 @@ pub(crate) fn current_overlay_draw_bounds() -> Rectangle {
 /// evict transient snapshots immediately when overlay drawing ends (zero stale-frame leaks).
 pub(crate) struct OverlayDrawGuard {
     prev_bounds: Rectangle,
+    prev_device_epoch: u64,
 }
 
 impl OverlayDrawGuard {
     #[inline]
-    pub(crate) fn enter(bounds: Rectangle) -> Self {
+    pub(crate) fn enter_with_device_epoch(bounds: Rectangle, device_epoch: u64) -> Self {
         let prev_bounds = OVERLAY_DRAW_BOUNDS.with(|b| {
             let prev = b.get();
             if OVERLAY_DRAW_DEPTH.with(|d| d.get()) == 0 {
@@ -58,8 +67,18 @@ impl OverlayDrawGuard {
             }
             prev
         });
+        let prev_device_epoch = OVERLAY_CONFIRMED_DEVICE_EPOCH.with(|e| {
+            let prev = e.get();
+            if device_epoch != 0 {
+                e.set(device_epoch);
+            }
+            prev
+        });
         OVERLAY_DRAW_DEPTH.with(|d| d.set(d.get().saturating_add(1)));
-        Self { prev_bounds }
+        Self {
+            prev_bounds,
+            prev_device_epoch,
+        }
     }
 }
 
@@ -67,14 +86,16 @@ impl Drop for OverlayDrawGuard {
     #[inline]
     fn drop(&mut self) {
         OVERLAY_DRAW_BOUNDS.with(|b| b.set(self.prev_bounds));
+        OVERLAY_CONFIRMED_DEVICE_EPOCH.with(|e| e.set(self.prev_device_epoch));
         let remaining = OVERLAY_DRAW_DEPTH.with(|d| {
             let next = d.get().saturating_sub(1);
             d.set(next);
             next
         });
         if remaining == 0 {
-            #[cfg(feature = "wgpu")]
-            crate::gpu::clear_overlay_gpu_backdrop_cache();
+            // Note: on `wgpu`, `OVERLAY_GPU_BACKDROP_CACHE` is keyed by `base_scene_sig` and
+            // cleared deterministically when `IssBackdropHost::overlay()` returns `None` (modal
+            // closed), so warm modal frames reuse the captured base backdrop with 0 re-renders!
             #[cfg(feature = "tiny-skia")]
             OVERLAY_SKIA_BACKDROP_CACHE.with(|c| {
                 *c.borrow_mut() = None;
@@ -814,7 +835,7 @@ where
                 crate::gpu::draw_gpu_mask_composite(
                     renderer,
                     capture_vp,
-                    cap.rgba,
+                    cap.pixels,
                     mask_r8,
                     cap.phys_w,
                     cap.phys_h,
@@ -826,7 +847,7 @@ where
                 crate::gpu::draw_gpu_blit_captured(
                     renderer,
                     capture_vp,
-                    cap.rgba,
+                    cap.pixels,
                     cap.phys_w,
                     cap.phys_h,
                     [0.0; 4],
@@ -2021,7 +2042,7 @@ where
                 crate::gpu::draw_gpu_blit_captured(
                     r,
                     dst_rect,
-                    cap.rgba,
+                    cap.pixels,
                     cap.phys_w,
                     cap.phys_h,
                     inner_radius,

@@ -1,9 +1,12 @@
 //! Styled text, list, button, and text-input constructors plus [`InteractiveSnapshot`].
 
+use std::cell::RefCell;
+
+use iced::advanced::text as adv_text;
 use iced::border::Border;
 use iced::font::Font;
 use iced::widget::{button, container, image as iced_widget_image, scrollable, text, text_input, Button, TextInput};
-use iced::{Background, Color, Element, Length};
+use iced::{alignment, Background, Color, Element, Length, Pixels, Size};
 
 use iss_core::*;
 
@@ -594,13 +597,122 @@ where
     }
 }
 
-/// Estimates content-fitted pixel width for `field-sizing-content` (`#166`) from the active
-/// `value` / `placeholder` string, font size, letter spacing, horizontal padding, and border,
-/// clamped strictly to `min-w-*` and `max-w-*`.
-pub(crate) fn measure_field_content_width(
+type FieldWidthCacheKey = (&'static str, Font, u32, u8, u32, String);
+
+thread_local! {
+    static FIELD_CONTENT_WIDTH_CACHE: RefCell<Vec<(FieldWidthCacheKey, f32)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Measures the exact rendered pixel width of `text` using the active renderer's
+/// `Paragraph` (`cosmic-text` / `Shaping::Advanced`, matching `iced::widget::TextInput::layout`),
+/// including trailing spaces via `grapheme_position(0, usize::MAX)`.
+///
+/// Falls back to a proportional per-character estimate only if the renderer's `Paragraph`
+/// implementation is a headless/mock stub returning `0.0` for non-empty text.
+fn measure_text_advance<P: adv_text::Paragraph<Font = Font>>(
+    text: &str,
+    font: Font,
+    font_sz: f32,
+    line_height: adv_text::LineHeight,
+) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let p_name = core::any::type_name::<P>();
+    let sz_bits = font_sz.to_bits();
+    let (lh_tag, lh_bits) = match line_height {
+        adv_text::LineHeight::Relative(r) => (0u8, r.to_bits()),
+        adv_text::LineHeight::Absolute(Pixels(px)) => (1u8, px.to_bits()),
+    };
+
+    if let Some(cached) = FIELD_CONTENT_WIDTH_CACHE.with(|c| {
+        let entries = c.borrow();
+        entries.iter().rev().find_map(|(k, w)| {
+            if k.0 == p_name
+                && k.1 == font
+                && k.2 == sz_bits
+                && k.3 == lh_tag
+                && k.4 == lh_bits
+                && k.5 == text
+            {
+                Some(*w)
+            } else {
+                None
+            }
+        })
+    }) {
+        return cached;
+    }
+
+    let p = P::with_text(adv_text::Text {
+        content: text,
+        bounds: Size::new(f32::INFINITY, f32::INFINITY),
+        size: Pixels(font_sz),
+        line_height,
+        font,
+        align_x: adv_text::Alignment::Default,
+        align_y: alignment::Vertical::Center,
+        shaping: adv_text::Shaping::Advanced,
+        wrapping: adv_text::Wrapping::None,
+    });
+    let end_x = p.grapheme_position(0, usize::MAX).map_or(0.0, |pt| pt.x);
+    let mut measured = p.min_width().max(end_x);
+
+    // Mock/headless `Paragraph` implementations without a font backend return 0.0 for non-empty
+    // strings; fall back to a proportional estimate only in that case.
+    if measured <= 0.0 {
+        for ch in text.chars() {
+            let factor = match ch {
+                ' ' => 0.28,
+                'i' | 'l' | 'I' | 'j' | '!' | '.' | ',' | ':' | ';' | '|' | '\'' | '`' => 0.28,
+                'f' | 'r' | 't' | '(' | ')' | '[' | ']' | '/' | '\\' | '-' => 0.36,
+                'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.80,
+                c if c.is_ascii_uppercase() => 0.62,
+                c if !c.is_ascii() => 0.95,
+                _ => 0.50,
+            };
+            measured += font_sz * factor;
+        }
+    }
+
+    FIELD_CONTENT_WIDTH_CACHE.with(|c| {
+        let mut entries = c.borrow_mut();
+        if entries.len() >= 128 {
+            entries.remove(0);
+        }
+        entries.push((
+            (p_name, font, sz_bits, lh_tag, lh_bits, text.to_owned()),
+            measured,
+        ));
+    });
+
+    measured
+}
+
+/// Resolves the exact [`Font`] applied to a styled [`TextInput`].
+fn resolve_input_font(style: &StyleRef<'_>, use_placeholder_font: bool) -> Option<Font> {
+    if use_placeholder_font && style.has_pseudo_element(PseudoElement::Placeholder) {
+        let mut pctx = SelectorEvalContext::new();
+        pctx.is_dark = crate::theme_scope::current_theme_scope();
+        if let Some(ps) = style.resolve_pseudo_style(PseudoElement::Placeholder, &pctx) {
+            if let Some(pfont) = resolve_iced_font(&ps.as_style_ref()) {
+                return Some(pfont);
+            }
+        }
+    }
+    resolve_iced_font(style)
+}
+
+/// Computes content-fitted pixel width for `field-sizing-content` (`#166`) from the actual
+/// rendered glyph advance of the active `value` / `placeholder` string, horizontal padding,
+/// border width, and caret allowance, clamped strictly to `min-w-*` and `max-w-*`.
+pub(crate) fn measure_field_content_width<P: adv_text::Paragraph<Font = Font>>(
     text: &str,
     style: &StyleRef<'_>,
     pad: iced::Padding,
+    font: Font,
+    line_height: adv_text::LineHeight,
 ) -> f32 {
     let font_sz = style.font_size().unwrap_or(16.0).max(8.0);
     let tracking = match style.letter_spacing() {
@@ -608,33 +720,32 @@ pub(crate) fn measure_field_content_width(
         Some(LetterSpacing::Em(em)) => em * font_sz,
         None => 0.0,
     };
-    let mut text_w = 0.0_f32;
-    let mut count = 0usize;
-    for ch in text.chars() {
-        let factor = match ch {
-            ' ' => 0.30,
-            'i' | 'l' | 'I' | 'j' | '!' | '.' | ',' | ':' | ';' | '|' | '\'' | '`' => 0.32,
-            'f' | 'r' | 't' | '(' | ')' | '[' | ']' | '/' | '\\' | '-' => 0.42,
-            'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.85,
-            c if c.is_ascii_uppercase() => 0.66,
-            c if !c.is_ascii() => 1.00,
-            _ => 0.56,
-        };
-        text_w += font_sz * factor;
-        count += 1;
+    let mut text_w = measure_text_advance::<P>(text, font, font_sz, line_height);
+    if tracking.abs() >= 1e-4 {
+        let count = text.chars().count();
+        if count > 1 {
+            text_w = (text_w + tracking * ((count - 1) as f32)).max(0.0);
+        }
     }
-    if count > 1 {
-        text_w += tracking * ((count - 1) as f32);
-    }
-    let bw = style.resolved_border_widths();
-    let chrome = pad.left + pad.right + bw[1] + bw[3];
-    let min_floor = (font_sz * 1.2 + chrome).max(24.0);
-    let mut w = (text_w + chrome + 8.0).max(min_floor);
+
+    // `pad` comes from `effective_padding(style)` which already includes `effective_border_widths`
+    // (`pad.left = pl + bl`, `pad.right = pr + br`). `iced::widget::TextInput` shrinks outer width
+    // by `pad.left + pad.right` and scrolls left whenever `caret_x + 5.0 > text_bounds.width`.
+    // Adding an exact `5.0`px caret allowance keeps `scroll_offset == 0.0` with zero trailing gap.
+    let chrome = pad.left + pad.right;
+    let caret_allowance = 5.0_f32;
+    let min_floor = (font_sz * 0.6 + chrome + caret_allowance).max(24.0);
+    let mut w = (text_w + chrome + caret_allowance).max(min_floor);
+
+    let zero_ch_px = || -> f32 {
+        let zw = measure_text_advance::<P>("0", font, font_sz, line_height);
+        if zw > 0.0 { zw } else { font_sz * 0.56 }
+    };
 
     if let Some(min_len) = style.effective_min_width() {
         let min_px = match min_len {
             IssLength::Px(px) => Some(px),
-            IssLength::Ch(c) => Some(c * font_sz * 0.56 + chrome),
+            IssLength::Ch(c) => Some(c * zero_ch_px() + chrome),
             _ => None,
         };
         if let Some(m) = min_px {
@@ -644,7 +755,7 @@ pub(crate) fn measure_field_content_width(
     if let Some(max_len) = style.effective_max_width() {
         let max_px = match max_len {
             IssLength::Px(px) => Some(px),
-            IssLength::Ch(c) => Some(c * font_sz * 0.56 + chrome),
+            IssLength::Ch(c) => Some(c * zero_ch_px() + chrome),
             _ => None,
         };
         if let Some(m) = max_px {
@@ -670,9 +781,17 @@ where
 {
     let (mut width, _, _) = resolve_box_lengths(style);
     let mut pad = effective_padding(style);
+    let resolved_font = resolve_input_font(style, use_placeholder_font);
+    let resolved_lh = style.resolved_line_height().map(to_iced_line_height);
     if style.effective_width().is_none() && style.field_sizing() == Some(FieldSizing::Content) {
         width = match content_text {
-            Some(txt) => Length::Fixed(measure_field_content_width(txt, style, pad)),
+            Some(txt) => Length::Fixed(measure_field_content_width::<Renderer::Paragraph>(
+                txt,
+                style,
+                pad,
+                resolved_font.unwrap_or(Font::DEFAULT),
+                resolved_lh.unwrap_or_default(),
+            )),
             None => Length::Shrink,
         };
     }
@@ -760,22 +879,10 @@ where
     if let Some(sz) = style.font_size() {
         styled = styled.size(sz);
     }
-    if let Some(lh) = style.resolved_line_height() {
-        styled = styled.line_height(to_iced_line_height(lh));
+    if let Some(lh) = resolved_lh {
+        styled = styled.line_height(lh);
     }
-    if use_placeholder_font && style.has_pseudo_element(PseudoElement::Placeholder) {
-        let mut pctx = SelectorEvalContext::new();
-        pctx.is_dark = crate::theme_scope::current_theme_scope();
-        if let Some(ps) = style.resolve_pseudo_style(PseudoElement::Placeholder, &pctx) {
-            if let Some(pfont) = resolve_iced_font(&ps.as_style_ref()) {
-                styled = styled.font(pfont);
-            } else if let Some(font) = resolve_iced_font(style) {
-                styled = styled.font(font);
-            }
-        } else if let Some(font) = resolve_iced_font(style) {
-            styled = styled.font(font);
-        }
-    } else if let Some(font) = resolve_iced_font(style) {
+    if let Some(font) = resolved_font {
         styled = styled.font(font);
     }
     if let Some(align) = style.text_align() {

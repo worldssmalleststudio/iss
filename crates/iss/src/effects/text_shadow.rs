@@ -225,7 +225,7 @@ pub(crate) fn draw_paragraph_text_shadow<Renderer>(
                         crate::gpu::draw_gpu_gaussian_blur(
                             renderer,
                             draw_rect,
-                            cap.rgba.clone(),
+                            cap.pixels.clone(),
                             cap.phys_w,
                             cap.phys_h,
                             cap.is_srgb,

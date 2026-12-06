@@ -17,6 +17,7 @@ mod shaders;
 mod subtree;
 
 use std::any::{Any, TypeId};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use iced::{Color, Rectangle};
@@ -36,9 +37,11 @@ pub use shaders::{
 };
 pub use subtree::{
     capture_or_reuse_overlay_gpu_backdrop, clear_overlay_gpu_backdrop_cache,
-    current_gpu_backdrop_snapshot, draw_gpu_with_mix_blend, flush_active_gpu_backdrop,
-    has_active_gpu_backdrop, run_gpu_backdrop_group_clipped, CaptureCacheKeyGuard, CapturedSubtree,
-    GpuBackdropSnapshot, GpuSubtreeCapture,
+    current_gpu_backdrop_snapshot, current_live_gpu_device_epoch, draw_gpu_with_mix_blend,
+    flush_active_gpu_backdrop, gpu_perf_stats, has_active_gpu_backdrop, reset_gpu_perf_stats,
+    run_gpu_backdrop_group_clipped, set_overlay_base_scene_sig, BackdropPreGlassKeyGuard,
+    CaptureCacheKeyGuard, CapturedSubtree, FrameZeroHandshakeGuard, GpuBackdropClipGuard,
+    GpuBackdropSnapshot, GpuCapturedTexture, GpuPerfStats, GpuPixelSource, GpuSubtreeCapture,
 };
 
 /// Downcasts a generic Iced `&mut Renderer` to `&mut iced_wgpu::Renderer` using 100% safe `Any`.
@@ -100,13 +103,26 @@ pub fn draw_gpu_primitive<Renderer: 'static>(
     }
 }
 
+/// Enqueues a zero-draw Frame 0 device registration handshake primitive on a live `wgpu` renderer.
+#[inline]
+pub fn draw_gpu_device_handshake<Renderer: 'static>(
+    renderer: &mut Renderer,
+    confirmed_device: Arc<AtomicU64>,
+) -> bool {
+    draw_gpu_primitive(
+        renderer,
+        Rectangle::new(iced::Point::ORIGIN, iced::Size::new(1.0, 1.0)),
+        IssGpuPrimitive::device_handshake(confirmed_device),
+    )
+}
+
 /// Enqueues a rounded-rect SDF textured RGBA8 blit onto a live `wgpu` renderer.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn draw_gpu_blit_rgba<Renderer: 'static>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    rgba: Arc<[u8]>,
+    rgba: impl Into<GpuPixelSource>,
     width: u32,
     height: u32,
     border_radius: [f32; 4],
@@ -135,7 +151,7 @@ pub fn draw_gpu_blit_rgba<Renderer: 'static>(
 pub fn draw_gpu_transform_warp<Renderer: 'static>(
     renderer: &mut Renderer,
     dst_bounds: Rectangle,
-    rgba: Arc<[u8]>,
+    rgba: impl Into<GpuPixelSource>,
     width: u32,
     height: u32,
     is_srgb: bool,
@@ -175,13 +191,13 @@ pub fn draw_gpu_solid_sdf<Renderer: 'static>(
     )
 }
 
-/// Enqueues a captured RGBA8 subtree blit with explicit sRGB format flag, SDF rounded clip, and opacity.
+/// Enqueues a captured subtree blit with explicit sRGB format flag, SDF rounded clip, and opacity.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn draw_gpu_blit_captured<Renderer: 'static>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    rgba: Arc<[u8]>,
+    rgba: impl Into<GpuPixelSource>,
     width: u32,
     height: u32,
     border_radius: [f32; 4],
@@ -204,13 +220,13 @@ pub fn draw_gpu_blit_captured<Renderer: 'static>(
     )
 }
 
-/// Enqueues a single-pass CSS mask composite (`src_rgba * mask_r8 * opacity`) onto a live `wgpu` renderer.
+/// Enqueues a single-pass CSS mask composite (`src * mask_r8 * opacity`) onto a live `wgpu` renderer.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn draw_gpu_mask_composite<Renderer: 'static>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    src_rgba: Arc<[u8]>,
+    src_rgba: impl Into<GpuPixelSource>,
     mask_r8: Arc<[u8]>,
     width: u32,
     height: u32,
@@ -239,8 +255,8 @@ pub fn draw_gpu_mask_composite<Renderer: 'static>(
 pub fn draw_gpu_mix_blend<Renderer: 'static>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    src_rgba: Arc<[u8]>,
-    dst_rgba: Arc<[u8]>,
+    src_rgba: impl Into<GpuPixelSource>,
+    dst_rgba: impl Into<GpuPixelSource>,
     width: u32,
     height: u32,
     src_is_srgb: bool,
@@ -268,7 +284,7 @@ pub fn draw_gpu_mix_blend<Renderer: 'static>(
 pub fn draw_gpu_gaussian_blur<Renderer: 'static>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    src_rgba: Arc<[u8]>,
+    src_rgba: impl Into<GpuPixelSource>,
     width: u32,
     height: u32,
     is_srgb: bool,
@@ -298,7 +314,7 @@ pub fn draw_gpu_gaussian_blur<Renderer: 'static>(
 pub fn draw_gpu_filter_chain<Renderer: 'static>(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    src_rgba: Arc<[u8]>,
+    src_rgba: impl Into<GpuPixelSource>,
     width: u32,
     height: u32,
     is_srgb: bool,
@@ -311,14 +327,68 @@ pub fn draw_gpu_filter_chain<Renderer: 'static>(
     border_radius: [f32; 4],
     mask_r8: Option<Arc<[u8]>>,
 ) -> bool {
+    let src: GpuPixelSource = src_rgba.into();
+    pipeline::enqueue_pending_blur_job(&src, width, height, is_srgb, None, blur_sigma, blur_edge_mode);
     draw_gpu_primitive(
         renderer,
         bounds,
         IssGpuPrimitive::filter_chain(
-            src_rgba,
+            src,
             width,
             height,
             is_srgb,
+            crop_rect,
+            blur_sigma,
+            blur_edge_mode,
+            color_matrix,
+            color_opacity,
+            opacity,
+            border_radius,
+            mask_r8,
+        ),
+    )
+}
+
+/// Enqueues a full W3C filter / backdrop-filter chain over a zero-copy GPU physical pixel
+/// sub-rect `src_region` (`[rx, ry, rw, rh]`) inside `src_rgba`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn draw_gpu_filter_chain_region<Renderer: 'static>(
+    renderer: &mut Renderer,
+    bounds: Rectangle,
+    src_rgba: impl Into<GpuPixelSource>,
+    width: u32,
+    height: u32,
+    is_srgb: bool,
+    src_region: Option<[u32; 4]>,
+    crop_rect: [f32; 4],
+    blur_sigma: f32,
+    blur_edge_mode: u8,
+    color_matrix: [f32; 12],
+    color_opacity: f32,
+    opacity: f32,
+    border_radius: [f32; 4],
+    mask_r8: Option<Arc<[u8]>>,
+) -> bool {
+    let src: GpuPixelSource = src_rgba.into();
+    pipeline::enqueue_pending_blur_job(
+        &src,
+        width,
+        height,
+        is_srgb,
+        src_region,
+        blur_sigma,
+        blur_edge_mode,
+    );
+    draw_gpu_primitive(
+        renderer,
+        bounds,
+        IssGpuPrimitive::filter_chain_region(
+            src,
+            width,
+            height,
+            is_srgb,
+            src_region,
             crop_rect,
             blur_sigma,
             blur_edge_mode,

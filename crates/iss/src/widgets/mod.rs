@@ -12,6 +12,8 @@ pub(crate) use container::{
 };
 #[cfg(test)]
 pub(crate) use text_and_controls::InteractiveSnapshot;
+#[cfg(feature = "wgpu")]
+pub(crate) use tw_ext::{iss_aligned_button_cache_hash, iss_native_text_cache_hash};
 #[cfg(test)]
 pub(crate) use tw_ext::strip_control_surface_for_outer;
 pub use container::{

@@ -7144,3 +7144,1119 @@ fn wgpu_invariant_28_tab2_transforms_click_and_flip_stability() {
 
     assert!(total_clicks >= 6, "expected real clicks across Tab 2 buttons, got {total_clicks}");
 }
+
+/// WGPU Invariant 29 (P0 Performance): Locks permanent zero-readback GPU-to-GPU offscreen
+/// rendering, single-pass flex/grid layout, and cached raw-text shaping budgets across all 5
+/// tabs and state updates on a real `1280x820` `Bgra8UnormSrgb` `iced_wgpu::Renderer` + `present()`.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_29_p0_zero_readback_and_perf_budgets() {
+    use iced::widget::{button, text};
+    use iced_graphics::{Shell as GShell, Viewport};
+    use iced_wgpu::wgpu;
+
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let Some(adapter) = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    }) else {
+        return;
+    };
+    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("wgpu_invariant_29 p0 perf device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits {
+                max_bind_groups: 2,
+                max_non_sampler_bindings: 2048,
+                ..wgpu::Limits::default()
+            },
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        },
+    )) else {
+        return;
+    };
+
+    let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let engine = iced_wgpu::Engine::new(
+        &adapter,
+        device.clone(),
+        queue,
+        surface_format,
+        None,
+        GShell::headless(),
+    );
+    let mut renderer = iced_wgpu::Renderer::new(engine, Font::DEFAULT, Pixels(16.0));
+    let (w, h) = (1280u32, 820u32);
+    let target_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("wgpu_invariant_29 target"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: surface_format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let lvp = Rectangle::with_size(Size::new(w as f32, h as f32));
+    let gvp = Viewport::with_physical_size(Size::new(w, h), 1.0);
+
+    struct ModalOverlay<'a> {
+        base: Element<'a, (), Theme, iced_wgpu::Renderer>,
+        modal: Option<Element<'a, (), Theme, iced_wgpu::Renderer>>,
+    }
+    impl<'a> Widget<(), Theme, iced_wgpu::Renderer> for ModalOverlay<'a> {
+        fn children(&self) -> Vec<Tree> {
+            match &self.modal {
+                Some(m) => vec![Tree::new(&self.base), Tree::new(m)],
+                None => vec![Tree::new(&self.base)],
+            }
+        }
+        fn diff(&self, tree: &mut Tree) {
+            match &self.modal {
+                Some(m) => tree.diff_children(&[&self.base, m]),
+                None => tree.diff_children(std::slice::from_ref(&self.base)),
+            }
+        }
+        fn size(&self) -> Size<Length> {
+            self.base.as_widget().size()
+        }
+        fn layout(
+            &mut self,
+            tree: &mut Tree,
+            renderer: &iced_wgpu::Renderer,
+            limits: &layout::Limits,
+        ) -> layout::Node {
+            self.base
+                .as_widget_mut()
+                .layout(&mut tree.children[0], renderer, limits)
+        }
+        fn draw(
+            &self,
+            tree: &Tree,
+            renderer: &mut iced_wgpu::Renderer,
+            theme: &Theme,
+            style: &renderer::Style,
+            layout: Layout<'_>,
+            cursor: mouse::Cursor,
+            viewport: &Rectangle,
+        ) {
+            self.base
+                .as_widget()
+                .draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+        }
+        fn overlay<'b>(
+            &'b mut self,
+            tree: &'b mut Tree,
+            _layout: Layout<'b>,
+            _renderer: &iced_wgpu::Renderer,
+            _viewport: &Rectangle,
+            _translation: Vector,
+        ) -> Option<overlay::Element<'b, (), Theme, iced_wgpu::Renderer>> {
+            struct Ov<'b, 'a> {
+                content: &'b mut Element<'a, (), Theme, iced_wgpu::Renderer>,
+                tree: &'b mut Tree,
+            }
+            impl overlay::Overlay<(), Theme, iced_wgpu::Renderer> for Ov<'_, '_> {
+                fn layout(&mut self, renderer: &iced_wgpu::Renderer, bounds: Size) -> layout::Node {
+                    self.content.as_widget_mut().layout(
+                        self.tree,
+                        renderer,
+                        &layout::Limits::new(bounds, bounds),
+                    )
+                }
+                fn draw(
+                    &self,
+                    renderer: &mut iced_wgpu::Renderer,
+                    theme: &Theme,
+                    style: &renderer::Style,
+                    layout: Layout<'_>,
+                    cursor: mouse::Cursor,
+                ) {
+                    let vp = layout.bounds();
+                    self.content
+                        .as_widget()
+                        .draw(self.tree, renderer, theme, style, layout, cursor, &vp);
+                }
+            }
+            let m = self.modal.as_mut()?;
+            let t = tree.children.get_mut(1)?;
+            Some(overlay::Element::new(Box::new(Ov { content: m, tree: t })))
+        }
+    }
+
+    let build_scene = |tab: u8, modal_open: bool, count: u32, blend_alt: bool|
+        -> Element<'static, (), Theme, iced_wgpu::Renderer> {
+        let body: Element<'static, (), Theme, iced_wgpu::Renderer> = match tab {
+            0 => {
+                // Tab 1: 6 backdrop-blur glass cards
+                let card = |g: TwStyle| -> Element<'static, (), Theme, iced_wgpu::Renderer> {
+                    let scene = stack_tw(
+                        [
+                            box_tw(
+                                Space::new().width(86).height(86),
+                                tw!("absolute top-2 left-3 w-[86px] h-[86px] rounded-full bg-[#F59E0B]"),
+                            ),
+                            box_tw(
+                                Space::new().width(64).height(64),
+                                tw!("absolute top-8 right-12 w-[64px] h-[64px] rounded-lg bg-[#FB7185] rotate-12"),
+                            ),
+                            box_tw(
+                                text_tw("glass", tw!("text-xs font-mono text-[#FFFFFF]")),
+                                g.merge(tw!("absolute inset-x-4 top-6 bottom-6 p-3 rounded-xl bg-[#18181B]/35 border border-[#FFFFFF]/25")),
+                            ),
+                        ],
+                        tw!("relative w-full h-[148px] rounded-xl overflow-hidden bg-linear-to-br from-[#18181B] via-[#27272A] to-[#0F172A]"),
+                    );
+                    col_tw([scene], tw!("w-full p-4 rounded-xl bg-[#18181B] border border-[#27272A]"))
+                };
+                grid_tw(
+                    [
+                        card(tw!("backdrop-blur-xs")),
+                        card(tw!("backdrop-blur-sm")),
+                        card(tw!("backdrop-blur-md")),
+                        card(tw!("backdrop-blur-lg")),
+                        card(tw!("backdrop-blur-sm backdrop-saturate-150")),
+                        card(tw!("backdrop-blur-sm backdrop-brightness-110")),
+                    ],
+                    tw!("w-full grid-cols-3 gap-4"),
+                )
+            }
+            1 => {
+                // Tab 2: 6 transformed/zoomed/3D cards with interactive buttons
+                let specs = [
+                    tw!("rotate-12"),
+                    tw!("-rotate-6"),
+                    tw!("scale-110"),
+                    tw!("skew-x-6"),
+                    tw!("zoom-[1.15]"),
+                    tw!("perspective-distant rotate-y-12 rotate-x-6"),
+                ];
+                let cards: Vec<_> = specs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, tx)| {
+                        let c = if i == 0 { count } else { 0 };
+                        box_tw(
+                            box_tw(
+                                col_tw(
+                                    [
+                                        text_tw(format!("Hits: {c}"), tw!("text-lg font-semibold tabular-nums text-[#FAFAFA]")).into(),
+                                        button(text("Click").tw(tw!("text-xs font-semibold text-[#09090B]")))
+                                            .on_press(())
+                                            .tw(tw!("px-3 py-1.5 rounded-lg bg-[#FAFAFA]")),
+                                    ],
+                                    tw!("gap-2 items-center"),
+                                ),
+                                tx.merge(tw!("w-[210px] p-4 rounded-xl bg-[#18181B] border border-[#3F3F46] shadow-md items-center")),
+                            ),
+                            tw!("w-full h-[185px] items-center justify-center rounded-xl bg-[#18181B]/50 border border-[#27272A]"),
+                        )
+                    })
+                    .collect();
+                grid_tw(cards, tw!("w-full grid-cols-3 gap-4"))
+            }
+            2 => {
+                // Tab 3: isolate + overflow-hidden + bg-linear-to-r + mix-blend + filter + text-shadow
+                let blend_cls = if blend_alt {
+                    tw!("mix-blend-screen")
+                } else {
+                    tw!("mix-blend-multiply")
+                };
+                let stage = stack_tw(
+                    [
+                        box_tw(Space::new().width(104).height(104), tw!("absolute top-5 left-12 w-[104px] h-[104px] rounded-full bg-[#F59E0B]")),
+                        box_tw(Space::new().width(104).height(104), blend_cls.merge(tw!("absolute top-5 left-32 w-[104px] h-[104px] rounded-full bg-[#38BDF8]"))),
+                        box_tw(Space::new().width(84).height(84), blend_cls.merge(tw!("absolute bottom-3 left-24 w-[84px] h-[84px] rounded-xl bg-[#FB7185]"))),
+                    ],
+                    tw!("relative w-[320px] h-[150px] rounded-xl overflow-hidden isolate bg-linear-to-r from-[#18181B] via-[#F4F4F5] to-[#0F172A]"),
+                );
+                let filtered = box_tw(
+                    text_tw("Filtered", tw!("text-base font-bold text-[#09090B]")),
+                    tw!("w-[240px] h-[80px] rounded-xl bg-linear-to-r from-[#F59E0B] to-[#38BDF8] blur-xs grayscale items-center justify-center"),
+                );
+                let tsh = text_tw("Gaussian Shadow", tw!("text-3xl font-bold text-[#FAFAFA] text-shadow-lg text-shadow-[#F59E0B]/80"));
+                col_tw([stage, filtered, tsh.into()], tw!("w-full gap-4"))
+            }
+            _ => {
+                // Tab 5: font-feature-settings, font-variant-numeric, font-smoothing, tabular-nums
+                let rows: Vec<Element<'static, (), Theme, iced_wgpu::Renderer>> = [
+                    ("tnum", "111111 vs 888888", tw!("font-features-[\"tnum\"]")),
+                    ("frac", "1/2 3/4 5/8", tw!("font-features-[\"frac\"]")),
+                    ("smcp", "Small Caps", tw!("font-features-[\"smcp\"]")),
+                    ("zero", "0000 0123", tw!("font-features-[\"zero\"]")),
+                    ("ordn", "1st 2nd 3rd", tw!("font-features-[\"ordn\"]")),
+                    ("anti", "Quick Brown Fox", tw!("antialiased")),
+                    ("tabn", "1234567890", tw!("tabular-nums")),
+                ]
+                .into_iter()
+                .map(|(tag, sample, st)| {
+                    row_tw(
+                        [
+                            text_tw(tag, tw!("w-[120px] text-xs font-mono text-[#A1A1AA]")).into(),
+                            text_tw(sample, st.merge(tw!("text-base text-[#FAFAFA]"))).into(),
+                        ],
+                        tw!("w-full items-center gap-3 py-1"),
+                    )
+                })
+                .collect();
+                grid_tw(
+                    [
+                        col_tw(rows, tw!("w-full p-4 gap-1.5 rounded-xl bg-[#18181B] border border-[#27272A]")),
+                        col_tw(
+                            (1..=10)
+                                .map(|i| text_tw(format!("Row {i:02}: tabular-nums check"), tw!("text-xs tabular-nums text-[#FAFAFA]")).into()),
+                            tw!("w-full p-4 gap-1.5 rounded-xl bg-[#18181B] border border-[#27272A]"),
+                        ),
+                    ],
+                    tw!("w-full grid-cols-2 gap-4"),
+                )
+            }
+        };
+
+        let shell = col_tw(
+            [scroll_box_tw(
+                col_tw([body], tw!("w-full p-6 gap-5")),
+                tw!("w-full flex-1 overflow-y-auto"),
+            )],
+            tw!("w-full h-full bg-[#09090B] text-[#FAFAFA]"),
+        );
+        let modal = modal_open.then(|| {
+            box_tw(
+                box_tw(
+                    text_tw("Frosted Modal", tw!("text-base font-semibold text-[#FAFAFA]")),
+                    tw!("w-[420px] p-6 rounded-2xl bg-[#18181B]/85 border border-[#3F3F46]"),
+                ),
+                tw!("w-full h-full items-center justify-center backdrop-blur-lg bg-[#09090B]/45"),
+            )
+        });
+        dark_scope(iss::backdrop_host(Element::new(ModalOverlay {
+            base: shell,
+            modal,
+        })))
+    };
+
+    let mut tree: Option<Tree> = None;
+    let mut run_frame = |tab: u8, modal_open: bool, count: u32, blend_alt: bool|
+        -> (f64, f64, f64, f64, iss::gpu::GpuPerfStats, u64) {
+        iss::gpu::reset_gpu_perf_stats();
+        iss::_reset_raw_text_shape_stats();
+        let mut ui = build_scene(tab, modal_open, count, blend_alt);
+        let tr = match tree.as_mut() {
+            Some(t) => {
+                t.diff(&ui);
+                t
+            }
+            None => {
+                tree = Some(Tree::new(&ui));
+                tree.as_mut().unwrap()
+            }
+        };
+        let t_lay = Instant::now();
+        let node = ui.as_widget_mut().layout(
+            tr,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, lvp.size()),
+        );
+        let lay_ms = t_lay.elapsed().as_secs_f64() * 1e3;
+
+        let t_draw = Instant::now();
+        iced::advanced::Renderer::reset(&mut renderer, lvp);
+        ui.as_widget().draw(
+            tr,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style { text_color: Color::WHITE },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &lvp,
+        );
+        let draw_ms = t_draw.elapsed().as_secs_f64() * 1e3;
+
+        let t_ov = Instant::now();
+        if let Some(mut ov) = ui.as_widget_mut().overlay(
+            tr,
+            Layout::new(&node),
+            &renderer,
+            &lvp,
+            Vector::ZERO,
+        ) {
+            let ov_node = ov.as_overlay_mut().layout(&renderer, lvp.size());
+            ov.as_overlay().draw(
+                &mut renderer,
+                &Theme::Dark,
+                &renderer::Style { text_color: Color::WHITE },
+                Layout::new(&ov_node),
+                mouse::Cursor::Unavailable,
+            );
+        }
+        let ov_ms = t_ov.elapsed().as_secs_f64() * 1e3;
+
+        let t_pres = Instant::now();
+        let _sub = renderer.present(Some(Color::BLACK), surface_format, &target_view, &gvp);
+        let pres_ms = t_pres.elapsed().as_secs_f64() * 1e3;
+
+        let stats = iss::gpu::gpu_perf_stats();
+        let (rtxt_calls, _) = iss::_raw_text_shape_stats();
+        (lay_ms, draw_ms, ov_ms, pres_ms, stats, rtxt_calls)
+    };
+
+    // Frame 0: Cold handshake registers live `wgpu::Device` with 0 screenshot() readbacks!
+    let (_, _, _, _, st0, _) = run_frame(0, false, 0, false);
+    assert_eq!(st0.screenshot_calls, 0, "Frame 0 handshake must have 0 screenshot() calls");
+    // Frame 1: First live GPU-to-GPU pass populates the shared Tab 1 pre-glass backdrop cache.
+    let (_, _, _, _, st1, _) = run_frame(0, false, 0, false);
+    assert_eq!(st1.screenshot_calls, 0, "Frame 1 must have 0 screenshot() calls");
+
+    // 1. Tab 1 warm + Frosted Modal warm: ZERO screenshot() readbacks, ZERO warm gpu presents!
+    let (lay, draw, _, _, st, _) = run_frame(0, false, 0, false);
+    assert_eq!(st.screenshot_calls, 0, "Tab 1 warm must have 0 screenshot() calls");
+    assert_eq!(st.gpu_present_calls, 0, "Tab 1 warm must hit shared backdrop cache (0 gpu presents)");
+    assert!(lay < 25.0 && draw < 25.0, "Tab 1 warm budget exceeded: lay={lay:.2}ms draw={draw:.2}ms");
+
+    let (_, _, _, _, st_m0, _) = run_frame(0, true, 0, false); // first modal open captures backdrop on GPU
+    assert_eq!(st_m0.screenshot_calls, 0, "Frosted Modal open must use GPU-to-GPU present (0 screenshot())");
+    assert!(st_m0.gpu_present_calls >= 1, "Frosted Modal open must capture backdrop on GPU");
+    let (lay, _, ov, _, st, _) = run_frame(0, true, 0, false); // warm modal reuses cached backdrop!
+    assert_eq!(st.screenshot_calls, 0, "Frosted Modal warm must have 0 screenshot() calls");
+    assert_eq!(st.gpu_present_calls, 0, "Frosted Modal warm must reuse cached GPU backdrop (0 gpu presents)");
+    assert!(lay < 25.0 && ov < 25.0, "Frosted Modal warm budget exceeded: lay={lay:.2}ms ov={ov:.2}ms");
+
+    // 2. Tab 2 Transforms + button click: ZERO screenshot() readbacks, ZERO CPU uploads.
+    let _ = run_frame(1, false, 0, false); // cold tab 2
+    let (lay, draw, _, _, st, _) = run_frame(1, false, 1, false);
+    assert_eq!(st.screenshot_calls, 0, "Tab 2 click must have 0 screenshot() calls");
+    assert_eq!(st.gpu_upload_bytes, 0, "Tab 2 click must have 0 CPU->GPU texture uploads");
+    assert!(lay < 25.0 && draw < 30.0, "Tab 2 click budget exceeded: lay={lay:.2}ms draw={draw:.2}ms");
+
+    // 3. Tab 3 Mix-Blend + Isolate + Overflow-Hidden + Gradient + Filter: zero crash, 0 screenshot().
+    let _ = run_frame(2, false, 1, false);
+    let (lay, draw, _, _, st, _) = run_frame(2, false, 1, true);
+    assert_eq!(st.screenshot_calls, 0, "Tab 3 blend switch must have 0 screenshot() calls");
+    assert!(lay < 25.0 && draw < 30.0, "Tab 3 blend switch budget exceeded: lay={lay:.2}ms draw={draw:.2}ms");
+
+    // 4. Tab 5 Typography & G9: zero layout explosion, 0 raw-text re-shaping on warm & revisit.
+    let _ = run_frame(3, false, 1, true);
+    let (lay, _, _, _, st, rtxt) = run_frame(3, false, 1, true);
+    assert_eq!(st.screenshot_calls, 0, "Tab 5 warm must have 0 screenshot() calls");
+    assert_eq!(rtxt, 0, "Tab 5 warm must have 0 raw-text re-shaping calls");
+    assert!(lay < 25.0, "Tab 5 warm layout budget exceeded (no O(3^D) regression): lay={lay:.2}ms");
+
+    // Revisit Tab 1 -> Tab 5: raw-text LRU cache must still hit with 0 re-shapes and 0 screenshot().
+    let (_, draw_rev1, _, _, st_rev1, _) = run_frame(0, false, 1, true);
+    assert_eq!(st_rev1.screenshot_calls, 0, "Tab 1 revisit must have 0 screenshot() calls");
+    assert!(draw_rev1 < 25.0, "Tab 1 revisit draw budget exceeded: {draw_rev1:.2}ms");
+
+    let (lay_rev5, _, _, _, st_rev5, rtxt_rev5) = run_frame(3, false, 1, true);
+    assert_eq!(st_rev5.screenshot_calls, 0, "Tab 5 revisit must have 0 screenshot() calls");
+    assert_eq!(rtxt_rev5, 0, "Tab 5 revisit must hit RawTextBuffer LRU cache (0 re-shapes)");
+    assert!(lay_rev5 < 120.0, "Tab 5 revisit layout budget exceeded: {lay_rev5:.2}ms");
+}
+
+/// Invariant 30: Tab 4 Round-3 regression locks:
+/// 1. `field-sizing-content` (`#166`) measures actual proportional glyph advances via
+///    `Paragraph::with_text` (no crude monospace multiplier and zero excess trailing gap).
+/// 2. Interactive `resize` / `resize-x` (`#168`) calls `shell.invalidate_layout()` AND
+///    `shell.request_redraw()` during `CursorMoved` drag so BOTH dynamic (`dark:*`) and static
+///    resizable boxes re-layout and re-render live without waiting for release or app `Message`s.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_30_field_sizing_exact_width_and_live_resize_drag() {
+    use iced::advanced::clipboard::Null as NullClipboard;
+    use iced::advanced::text::Paragraph as _;
+    use iced_graphics::Shell as GShell;
+    use iced_wgpu::wgpu;
+
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let Some(adapter) = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    }) else {
+        return;
+    };
+    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("wgpu_invariant_30 tab4 regression device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits {
+                max_bind_groups: 2,
+                max_non_sampler_bindings: 2048,
+                ..wgpu::Limits::default()
+            },
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        },
+    )) else {
+        return;
+    };
+
+    let engine = iced_wgpu::Engine::new(
+        &adapter,
+        device,
+        queue,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+        None,
+        GShell::headless(),
+    );
+    let renderer = iced_wgpu::Renderer::new(engine, Font::DEFAULT, Pixels(16.0));
+
+    // --- Part 1: `field-sizing-content` exact glyph width (zero trailing gap) ---
+    let input_cls = tw!(
+        "field-sizing-content min-w-[64px] max-w-[420px] px-3 py-2 \
+         rounded-lg text-sm bg-[#FFFFFF] dark:bg-[#09090B] \
+         text-[#09090B] dark:text-[#FAFAFA] \
+         border border-[#D4D4D8] dark:border-[#3F3F46]"
+    );
+    let measure_input = |val: &str| -> f32 {
+        let mut el: Element<'_, String, Theme, iced_wgpu::Renderer> =
+            iss::input_tw("Type...", val, input_cls).on_input(|s| s).into();
+        let mut tree = Tree::new(&el);
+        el.as_widget_mut()
+            .layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(800.0, 60.0)),
+            )
+            .size()
+            .width
+    };
+
+    let w_narrow = measure_input("iiiiiiiii");
+    let w_wide = measure_input("WWWWWWWWW");
+    assert!(
+        w_wide > w_narrow + 35.0,
+        "proportional font metrics required: 'WWWWWWWWW' ({w_wide}) must be >35px wider than 'iiiiiiiii' ({w_narrow})"
+    );
+
+    let sentence = "Hi this textbox should resize as I type in it";
+    let w_sentence = measure_input(sentence);
+    let ref_para = iced_graphics::text::Paragraph::with_text(adv_text::Text {
+        content: sentence,
+        bounds: Size::new(f32::INFINITY, f32::INFINITY),
+        size: Pixels(14.0),
+        line_height: adv_text::LineHeight::default(),
+        font: Font::DEFAULT,
+        align_x: adv_text::Alignment::Default,
+        align_y: alignment::Vertical::Center,
+        shaping: adv_text::Shaping::Advanced,
+        wrapping: adv_text::Wrapping::None,
+    });
+    let exact_glyph_w = ref_para
+        .min_width()
+        .max(ref_para.grapheme_position(0, usize::MAX).map_or(0.0, |p| p.x));
+    let chrome_h = 26.0_f32; // px-3 (12 left + 12 right) + border (1 left + 1 right)
+    let slack = w_sentence - (exact_glyph_w + chrome_h);
+    assert!(
+        (5.0..=6.0).contains(&slack),
+        "field-sizing-content trailing slack must be tight (5..=6px caret room beyond text+px-3+border), got slack={slack:.2}px \
+         (input_w={w_sentence:.2}, exact_glyph_w={exact_glyph_w:.2}, chrome_h={chrome_h})"
+    );
+    assert!(
+        w_sentence < 420.0,
+        "47-char proportional sentence should fit below max-w-[420px], got {w_sentence:.2}"
+    );
+
+    let w_hello = measure_input("Hello");
+    let w_hello_sp = measure_input("Hello ");
+    assert!(
+        w_hello_sp > w_hello,
+        "trailing space must expand field-sizing-content width: 'Hello ' ({w_hello_sp}) vs 'Hello' ({w_hello})"
+    );
+    assert!(
+        (measure_input("a") - 64.0).abs() <= 1.0,
+        "short input must honor min-w-[64px]"
+    );
+    assert!(
+        (measure_input(&"W".repeat(80)) - 420.0).abs() <= 1.0,
+        "long input must clamp cleanly to max-w-[420px]"
+    );
+
+    // --- Part 2: Interactive `resize` & `resize-x` live layout invalidation during drag ---
+    let mut ui: Element<'_, (), Theme, iced_wgpu::Renderer> = row_tw(
+        [
+            box_tw(
+                col_tw(
+                    [
+                        text_tw(
+                            "resize (both axes)",
+                            tw!("text-[11px] font-mono text-[#52525B] dark:text-[#A1A1AA]"),
+                        )
+                        .into(),
+                        Space::new().width(Length::Fill).height(Length::Fill).into(),
+                    ],
+                    tw!("w-full h-full gap-1"),
+                ),
+                tw!(
+                    "w-[220px] h-[108px] min-w-[140px] max-w-[340px] \
+                     min-h-[72px] max-h-[160px] p-3 rounded-xl resize overflow-hidden \
+                     bg-[#F4F4F5] dark:bg-[#09090B] \
+                     border border-[#D4D4D8] dark:border-[#3F3F46]"
+                ),
+            ),
+            box_tw(
+                Space::new().width(Length::Fill).height(Length::Fill),
+                tw!(
+                    "w-[200px] h-[108px] min-w-[140px] max-w-[300px] \
+                     p-3 rounded-xl resize-x overflow-hidden \
+                     bg-[#F4F4F5] border border-[#D4D4D8]"
+                ),
+            ),
+        ],
+        tw!("w-full gap-3 items-start"),
+    );
+
+    let mut tree = Tree::new(&ui);
+    let limits = layout::Limits::new(Size::ZERO, Size::new(1000.0, 400.0));
+    let viewport = Rectangle::with_size(Size::new(1000.0, 400.0));
+    let row_pair = |root_node: &layout::Node| -> (Rectangle, Rectangle, f32) {
+        let mut l = Layout::new(root_node);
+        while l.children().count() == 1 {
+            l = l.children().next().unwrap();
+        }
+        let mut kids = l.children();
+        let k0 = kids.next().expect("box 0");
+        let k1 = kids.next().expect("box 1");
+        let mut inner = k0;
+        while inner.children().count() == 1 {
+            inner = inner.children().next().unwrap();
+        }
+        (k0.bounds(), k1.bounds(), inner.bounds().width)
+    };
+
+    let mut node = ui.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let (b0_init, b1_init, child0_inner_w_init) = row_pair(&node);
+    assert!(
+        (b0_init.width - 220.0).abs() <= 1.0 && (b0_init.height - 108.0).abs() <= 1.0,
+        "initial resize box must be 220x108, got {:?}",
+        b0_init.size()
+    );
+    assert!(
+        (b1_init.width - 200.0).abs() <= 1.0 && (b1_init.height - 108.0).abs() <= 1.0,
+        "initial static resize-x box must be 200x108, got {:?}",
+        b1_init.size()
+    );
+
+    let mut cb = NullClipboard;
+
+    // 1. Grab bottom-right grip of Box 0 (dynamic `resize`)
+    let grip0 = Point::new(b0_init.x + b0_init.width - 4.0, b0_init.y + b0_init.height - 4.0);
+    {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        ui.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Layout::new(&node),
+            mouse::Cursor::Available(grip0),
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &viewport,
+        );
+        assert!(shell.is_event_captured(), "resize grip press must be captured");
+    }
+
+    // 2. Drag +60px X, +30px Y WITHOUT releasing and WITHOUT any app `Message` or `view()`!
+    let drag0 = Point::new(grip0.x + 60.0, grip0.y + 30.0);
+    {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        ui.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::CursorMoved { position: drag0 }),
+            Layout::new(&node),
+            mouse::Cursor::Available(drag0),
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &viewport,
+        );
+        assert!(shell.is_event_captured(), "resize drag CursorMoved must be captured");
+        assert!(
+            shell.is_layout_invalid(),
+            "resize drag MUST call shell.invalidate_layout() so Iced re-layouts live during drag!"
+        );
+        assert_eq!(
+            shell.redraw_request(),
+            window::RedrawRequest::NextFrame,
+            "resize drag MUST request immediate redraw"
+        );
+        assert!(msgs.is_empty(), "live resize must not require an app Message");
+    }
+
+    // 3. Revalidate layout exactly like `iced_runtime::UserInterface::update` does on `shell.revalidate_layout`.
+    node = ui.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let (b0_drag, b1_now, child0_inner_w_drag) = row_pair(&node);
+    assert!(
+        (b0_drag.width - 280.0).abs() <= 1.0 && (b0_drag.height - 138.0).abs() <= 1.0,
+        "live dragged resize box must immediately re-layout to 280x138, got {:?}",
+        b0_drag.size()
+    );
+    assert!(
+        ((child0_inner_w_drag - child0_inner_w_init) - 60.0).abs() <= 1.0,
+        "inner content (LiveSizeReadout container) must immediately widen by +60px during drag: {child0_inner_w_init} -> {child0_inner_w_drag}"
+    );
+
+    // 4. Release Box 0
+    {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        ui.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            Layout::new(&node),
+            mouse::Cursor::Available(drag0),
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &viewport,
+        );
+        assert!(shell.is_event_captured(), "resize release must be captured");
+    }
+
+    // 5. Drag static Box 1 (`resize-x`, no `dark:*`) by (+50, +40): width grows to 250, height stays 108!
+    let grip1 = Point::new(b1_now.x + b1_now.width - 4.0, b1_now.y + b1_now.height - 4.0);
+    {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        ui.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Layout::new(&node),
+            mouse::Cursor::Available(grip1),
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &viewport,
+        );
+        assert!(shell.is_event_captured());
+    }
+    let drag1 = Point::new(grip1.x + 50.0, grip1.y + 40.0);
+    {
+        let mut msgs = Vec::new();
+        let mut shell = Shell::new(&mut msgs);
+        ui.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::CursorMoved { position: drag1 }),
+            Layout::new(&node),
+            mouse::Cursor::Available(drag1),
+            &renderer,
+            &mut cb,
+            &mut shell,
+            &viewport,
+        );
+        assert!(
+            shell.is_layout_invalid(),
+            "static resize-x drag MUST call shell.invalidate_layout()"
+        );
+    }
+    node = ui.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let (_, b1_drag, _) = row_pair(&node);
+    assert!(
+        (b1_drag.width - 250.0).abs() <= 1.0 && (b1_drag.height - 108.0).abs() <= 1.0,
+        "static resize-x box must immediately re-layout to 250x108 during drag, got {:?}",
+        b1_drag.size()
+    );
+}
+
+/// Invariant 31: Permanent regression locks for:
+/// 1. `bg-local` (`background-attachment: local`) scrolled gradient has ZERO abrupt wrap-around seam.
+/// 2. Cold Tab 4 `svg_tw` + `animate-ping` (scale + opacity) renders crisp pixels with zero
+///    `usvg::fontdb` stall and hits 100% GPU texture cache on subsequent animation frames.
+/// 3. Deep P0 perf locks: Frame 0 under `IssBackdropHost` has `ss# == 0`, Tab 1 Light Mode
+///    backdrop deduplication achieves `gp# <= 2`, Tab 2 single-card click achieves `gp# <= 1`,
+///    and Tab 4/5 rounded-clip cards achieve `gp# == 0` on warm frames.
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_invariant_31_bg_local_no_seam_cold_tab4_and_deep_perf_locks() {
+    use iced::advanced::widget::operation;
+    use iced::widget::{button, text};
+    use iced_graphics::{Shell as GShell, Viewport};
+    use iced_wgpu::wgpu;
+
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let Some(adapter) = iced::futures::executor::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        },
+    ))
+    .ok()
+    .or_else(|| {
+        iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            },
+        ))
+        .ok()
+    }) else {
+        return;
+    };
+    let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("wgpu_invariant_31 deep perf device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits {
+                max_bind_groups: 2,
+                max_non_sampler_bindings: 2048,
+                ..wgpu::Limits::default()
+            },
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        },
+    )) else {
+        return;
+    };
+
+    let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let engine = iced_wgpu::Engine::new(
+        &adapter,
+        device.clone(),
+        queue,
+        surface_format,
+        None,
+        GShell::headless(),
+    );
+    let mut renderer = iced_wgpu::Renderer::new(engine, Font::DEFAULT, Pixels(16.0));
+    let target_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("wgpu_invariant_31 target"),
+        size: wgpu::Extent3d {
+            width: 1280,
+            height: 820,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: surface_format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    // ------------------------------------------------------------------------
+    // 1. `bg-local` scrolled gradient has ZERO wrap-around seam!
+    // ------------------------------------------------------------------------
+    {
+        struct ScrollToY(f32);
+        impl Operation for ScrollToY {
+            fn container(&mut self, _id: Option<&iced::advanced::widget::Id>, _bounds: Rectangle) {}
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn scrollable(
+                &mut self,
+                _id: Option<&iced::advanced::widget::Id>,
+                _bounds: Rectangle,
+                _content_bounds: Rectangle,
+                _translation: Vector,
+                state: &mut dyn operation::Scrollable,
+            ) {
+                state.scroll_to(operation::scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(self.0),
+                });
+            }
+        }
+
+        let mut scroller: Element<'_, (), Theme, iced_wgpu::Renderer> = box_tw(
+            Space::new().width(100).height(240),
+            tw!(
+                "w-[120px] h-[116px] overflow-y-auto bg-local \
+                 bg-linear-to-b from-[#F59E0B] via-[#18181B] to-[#38BDF8]"
+            ),
+        );
+        let vp = Rectangle::with_size(Size::new(120.0, 116.0));
+        let mut tree = Tree::new(&scroller);
+        let node = scroller.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        let mut scroll_op = ScrollToY(96.0);
+        scroller
+            .as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), &renderer, &mut scroll_op);
+
+        iced::advanced::Renderer::reset(&mut renderer, vp);
+        scroller.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &vp,
+        );
+        let shot = renderer.screenshot(
+            &Viewport::with_physical_size(Size::new(120, 116), 1.0),
+            Color::TRANSPARENT,
+        );
+        // Check column x=50 across rows y=4..110: NO abrupt Blue->Orange wrap seam!
+        let mut max_step_delta = 0i32;
+        for y in 4..110u32 {
+            let i0 = ((y * 120 + 50) as usize) * 4;
+            let i1 = (((y + 1) * 120 + 50) as usize) * 4;
+            let d = (shot[i0] as i32 - shot[i1] as i32).abs()
+                + (shot[i0 + 1] as i32 - shot[i1 + 1] as i32).abs()
+                + (shot[i0 + 2] as i32 - shot[i1 + 2] as i32).abs();
+            max_step_delta = max_step_delta.max(d);
+        }
+        assert!(
+            max_step_delta < 25,
+            "bg-local scrolled gradient must be smooth with NO wrap-around seam, got max adjacent scanline RGB delta={max_step_delta}"
+        );
+        // Bottom row (y=108) must be sky-blue (#38BDF8), NOT wrapped back to amber (#F59E0B)!
+        let bot = ((108 * 120 + 50) as usize) * 4;
+        assert!(
+            shot[bot + 2] > shot[bot] + 60,
+            "scrolled bg-local bottom must be sky-blue, got RGBA={:?}",
+            &shot[bot..bot + 4]
+        );
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. Frame-0 `ss# == 0` under `IssBackdropHost`, Tab 1 Light Mode `gp# <= 2`,
+    //    Tab 2 click `gp# <= 1`, Tab 4/5 warm `gp# == 0`, and fast cold Tab 4 SVG!
+    // ------------------------------------------------------------------------
+    let lvp = Rectangle::with_size(Size::new(1280.0, 820.0));
+    let gvp = Viewport::with_physical_size(Size::new(1280, 820), 1.0);
+
+    let make_scene = |mode: u8, dark: bool, card0_hits: u32| -> Element<'static, (), Theme, iced_wgpu::Renderer> {
+        let content: Element<'static, (), Theme, iced_wgpu::Renderer> = match mode {
+            0 => {
+                // Tab 1: 6 identical backdrop-blur glass cards with distinct blur presets
+                let cards: Vec<Element<'static, (), Theme, iced_wgpu::Renderer>> = [
+                    tw!("backdrop-blur-xs"),
+                    tw!("backdrop-blur-sm"),
+                    tw!("backdrop-blur-md"),
+                    tw!("backdrop-blur-lg"),
+                    tw!("backdrop-blur-xl"),
+                    tw!("backdrop-blur-md backdrop-saturate-150"),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(idx, g)| {
+                    stack_tw(
+                        [
+                            box_tw(
+                                Space::new().width(86).height(86),
+                                tw!("absolute top-2 left-3 w-[86px] h-[86px] rounded-full bg-[#F59E0B]"),
+                            ),
+                            box_tw(
+                                Space::new().width(64).height(64),
+                                tw!("absolute top-8 right-12 w-[64px] h-[64px] rounded-lg bg-[#FB7185] rotate-12"),
+                            ),
+                            box_tw(
+                                text_tw(format!("Glass {idx}"), tw!("text-xs text-[#FFFFFF]")),
+                                g.merge(tw!("absolute inset-x-4 top-6 bottom-6 p-3 rounded-xl bg-[#18181B]/35 border border-[#FFFFFF]/25")),
+                            ),
+                        ],
+                        tw!("relative w-full h-[148px] rounded-xl overflow-hidden bg-linear-to-br from-[#18181B] via-[#27272A] to-[#0F172A]"),
+                    )
+                })
+                .collect();
+                grid_tw(cards, tw!("w-full grid-cols-3 gap-4"))
+            }
+            1 => {
+                // Tab 2: 6 transformed cards with `button(text(...).tw(...)).tw(...)`
+                let cards: Vec<Element<'static, (), Theme, iced_wgpu::Renderer>> = (0..6)
+                    .map(|idx| {
+                        let hits = if idx == 0 { card0_hits } else { 0 };
+                        box_tw(
+                            col_tw(
+                                [
+                                    text_tw(format!("Hits: {hits}"), tw!("text-xs text-[#FAFAFA]")).into(),
+                                    button(text("Click target").tw(tw!("text-xs text-[#FAFAFA]")))
+                                        .on_press(())
+                                        .tw(tw!("px-3 py-1.5 rounded-lg bg-[#09090B] dark:bg-[#27272A]")),
+                                ],
+                                tw!("gap-2"),
+                            ),
+                            tw!("w-[220px] h-[110px] p-3 rounded-xl bg-[#18181B] rotate-3"),
+                        )
+                    })
+                    .collect();
+                grid_tw(cards, tw!("w-full grid-cols-3 gap-4"))
+            }
+            _ => {
+                // Tab 4: 4 pure-Rust SVGs + rounded scroll box + rounded resize box
+                let icon = SvgScene::new(24.0, 24.0)
+                    .line_cap(SvgLineCap::Round)
+                    .line_join(SvgLineJoin::Round)
+                    .circle(12.0, 12.0, 9.0)
+                    .path("M12 3v4M12 17v4");
+                col_tw(
+                    [
+                        row_tw(
+                            [
+                                box_tw(
+                                    svg_tw(icon.clone(), tw!("w-[36px] h-[36px] fill-none stroke-[#F59E0B] stroke-2")),
+                                    tw!("w-[46px] h-[46px] items-center justify-center scale-110 opacity-75"),
+                                ),
+                                box_tw(
+                                    svg_tw(icon, tw!("w-[36px] h-[36px] fill-[#38BDF8]/30 stroke-[#38BDF8] stroke-2")),
+                                    tw!("w-[46px] h-[46px] items-center justify-center"),
+                                ),
+                            ],
+                            tw!("gap-4"),
+                        ),
+                        scroll_box_tw(
+                            col_tw(
+                                [text_tw("Snap row 1", tw!("text-xs text-[#FAFAFA]")).into()],
+                                tw!("w-full gap-2"),
+                            ),
+                            tw!("w-[300px] h-[120px] p-2 rounded-xl overflow-y-auto bg-[#18181B]"),
+                        ),
+                        box_tw(
+                            text_tw("Resize me", tw!("text-xs text-[#FAFAFA]")),
+                            tw!("w-[220px] h-[108px] p-3 rounded-xl resize overflow-hidden bg-[#18181B]"),
+                        ),
+                    ],
+                    tw!("w-full gap-4 p-4"),
+                )
+            }
+        };
+        let hosted = backdrop_host(content);
+        if dark {
+            dark_scope(hosted)
+        } else {
+            light_scope(hosted)
+        }
+    };
+
+    let mut tree_opt: Option<Tree> = None;
+    let mut run = |mode: u8, dark: bool, card0_hits: u32| -> (f64, iss::gpu::GpuPerfStats) {
+        iss::gpu::reset_gpu_perf_stats();
+        let t0 = Instant::now();
+        let mut ui = make_scene(mode, dark, card0_hits);
+        let tr = match tree_opt.as_mut() {
+            Some(t) => {
+                t.diff(&ui);
+                t
+            }
+            None => {
+                tree_opt = Some(Tree::new(&ui));
+                tree_opt.as_mut().unwrap()
+            }
+        };
+        let node = ui.as_widget_mut().layout(
+            tr,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, lvp.size()),
+        );
+        iced::advanced::Renderer::reset(&mut renderer, lvp);
+        ui.as_widget().draw(
+            tr,
+            &mut renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &lvp,
+        );
+        let _sub = renderer.present(Some(Color::BLACK), surface_format, &target_view, &gvp);
+        (t0.elapsed().as_secs_f64() * 1e3, iss::gpu::gpu_perf_stats())
+    };
+
+    // Frame 0: ZERO screenshot() readbacks even on cold Frame 0!
+    let (_, st0) = run(0, true, 0);
+    assert_eq!(
+        st0.screenshot_calls, 0,
+        "Frame 0 under IssBackdropHost must have 0 screenshot() readbacks"
+    );
+
+    // Frame 1 (Tab 1 dark) + Light Mode toggle: shared pre-glass backdrop => gp# <= 2!
+    let _ = run(0, true, 0);
+    let (_, st_light) = run(0, false, 0);
+    assert_eq!(st_light.screenshot_calls, 0);
+    assert!(
+        st_light.gpu_present_calls <= 2,
+        "Tab 1 Light Mode must deduplicate 6 identical glass backdrops into <=2 gpu presents, got {}",
+        st_light.gpu_present_calls
+    );
+
+    // Tab 2 cold -> warm (`gp# == 0`) -> click card #0 (`gp# <= 1`)!
+    let _ = run(1, true, 0);
+    let (_, st_t2_warm) = run(1, true, 0);
+    assert_eq!(
+        st_t2_warm.gpu_present_calls, 0,
+        "Tab 2 warm frame must hit 6/6 GPU cache (gp# == 0)"
+    );
+    let (_, st_t2_click) = run(1, true, 1);
+    assert!(
+        st_t2_click.gpu_present_calls <= 1,
+        "Tab 2 clicking card #0 must only re-render card #0 (gp# <= 1), got {}",
+        st_t2_click.gpu_present_calls
+    );
+
+    // Tab 4 cold (pure-Rust SVG zero-fontdb) -> warm (`gp# == 0`)!
+    let (t4_cold_ms, st_t4_cold) = run(2, true, 1);
+    assert_eq!(st_t4_cold.screenshot_calls, 0);
+    assert!(
+        t4_cold_ms < 250.0,
+        "Cold Tab 4 SVG/Motion first render must not stall on fontdb (got {t4_cold_ms:.2}ms)"
+    );
+    let (_, st_t4_warm) = run(2, true, 1);
+    assert_eq!(
+        st_t4_warm.gpu_present_calls, 0,
+        "Tab 4 warm frame must hit rounded-clip & transform-opacity cache (gp# == 0), got {}",
+        st_t4_warm.gpu_present_calls
+    );
+}

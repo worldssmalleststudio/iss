@@ -332,6 +332,16 @@ pub(crate) struct IssTextState<P: Paragraph> {
     pub(super) cached_key: Option<TextStyleKey>,
     pub(super) cached_hash: u64,
     pub(super) cached_rtl: bool,
+    /// Secondary cache slot (`probe` vs `final`) so multi-pass flex/grid probes never thrash
+    /// the primary shaped paragraph or extended line-span cache.
+    pub(super) alt_native_para: Option<P>,
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+    pub(super) alt_raw_buffer: Option<RawTextBuffer>,
+    pub(super) alt_drop_cap: Option<PlacedDropCap<P>>,
+    pub(super) alt_lines: Vec<MeasuredLine<P>>,
+    pub(super) alt_total_size: Size,
+    pub(super) alt_key: Option<TextStyleKey>,
+    pub(super) alt_hash: u64,
     pub(crate) shape_count: u64,
     pub(crate) digit_measure_count: u64,
 }
@@ -353,6 +363,14 @@ impl<P: Paragraph> Default for IssTextState<P> {
             cached_key: None,
             cached_hash: 0,
             cached_rtl: false,
+            alt_native_para: None,
+            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+            alt_raw_buffer: None,
+            alt_drop_cap: None,
+            alt_lines: Vec::new(),
+            alt_total_size: Size::ZERO,
+            alt_key: None,
+            alt_hash: 0,
             shape_count: 0,
             digit_measure_count: 0,
         }
@@ -464,21 +482,52 @@ impl<'a> TextConfig<'a> {
                     bounds.width,
                     bounds.height,
                 );
-                if state.native_para.is_some() && state.matches_key(&self.content, props) {
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                let has_primary = state.native_para.is_some() || state.raw_buffer.is_some();
+                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+                let has_primary = state.native_para.is_some();
+                if has_primary && state.matches_key(&self.content, props) {
                     return state.total_size;
                 }
-                let para = Renderer::Paragraph::with_text(adv_text::Text {
-                    content: &self.content,
-                    bounds,
-                    size: resolved_size,
-                    line_height: iced_lh,
-                    font: resolved_font,
-                    align_x: h_align.into(),
-                    align_y: alignment::Vertical::Top,
-                    shaping: adv_text::Shaping::Advanced,
-                    wrapping: self.fast_wrapping,
-                });
-                let min_b = para.min_bounds();
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                let has_alt = state.alt_native_para.is_some() || state.alt_raw_buffer.is_some();
+                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+                let has_alt = state.alt_native_para.is_some();
+                if has_alt
+                    && state
+                        .alt_key
+                        .as_ref()
+                        .is_some_and(|k| k.props == props && k.content == self.content.as_ref())
+                {
+                    std::mem::swap(&mut state.native_para, &mut state.alt_native_para);
+                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                    std::mem::swap(&mut state.raw_buffer, &mut state.alt_raw_buffer);
+                    std::mem::swap(&mut state.total_size, &mut state.alt_total_size);
+                    std::mem::swap(&mut state.cached_key, &mut state.alt_key);
+                    std::mem::swap(&mut state.cached_hash, &mut state.alt_hash);
+                    state.font_sz_px = resolved_size.0;
+                    state.resolved_font = resolved_font;
+                    state.cached_rtl = rtl;
+                    return state.total_size;
+                }
+                // Demote previous primary slot into secondary probe/final slot before shaping.
+                if has_primary {
+                    state.alt_native_para = state.native_para.take();
+                    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                    {
+                        state.alt_raw_buffer = state.raw_buffer.take();
+                    }
+                    state.alt_total_size = state.total_size;
+                    state.alt_key = state.cached_key.take();
+                    state.alt_hash = state.cached_hash;
+                }
+                let shaping = if !self.font_features.is_empty()
+                    || (rtl && !self.content.is_ascii())
+                {
+                    adv_text::Shaping::Advanced
+                } else {
+                    adv_text::Shaping::Auto
+                };
                 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 let raw_buf = if self.font_smoothing.is_some() || !self.font_features.is_empty() {
                     Some(shape_raw_text_buffer(
@@ -497,10 +546,31 @@ impl<'a> TextConfig<'a> {
                     None
                 };
                 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-                let eff_min_b = raw_buf.as_ref().map_or(min_b, |r| r.min_bounds);
+                let need_native_para = raw_buf.is_none() || self.has_text_shadow_prop;
                 #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
-                let eff_min_b = min_b;
-                state.native_para = Some(para);
+                let need_native_para = true;
+                let para = need_native_para.then(|| {
+                    Renderer::Paragraph::with_text(adv_text::Text {
+                        content: &self.content,
+                        bounds,
+                        size: resolved_size,
+                        line_height: iced_lh,
+                        font: resolved_font,
+                        align_x: h_align.into(),
+                        align_y: alignment::Vertical::Top,
+                        shaping,
+                        wrapping: self.fast_wrapping,
+                    })
+                });
+                #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+                let eff_min_b = raw_buf
+                    .as_ref()
+                    .map(|r| r.min_bounds)
+                    .or_else(|| para.as_ref().map(Paragraph::min_bounds))
+                    .unwrap_or(Size::ZERO);
+                #[cfg(not(any(feature = "wgpu", feature = "tiny-skia")))]
+                let eff_min_b = para.as_ref().map(Paragraph::min_bounds).unwrap_or(Size::ZERO);
+                state.native_para = para;
                 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
                 {
                     state.raw_buffer = raw_buf;
@@ -522,19 +592,57 @@ impl<'a> TextConfig<'a> {
         let font_sz = self
             .font_size
             .unwrap_or_else(|| renderer.default_size().0);
+        // Extended line-wrapping and span widths are independent of `rtl` (only `draw()`
+        // horizontal alignment reads `state.cached_rtl`), so pass `rtl = false` in `props`
+        // and update `state.cached_rtl` in O(1) on cache hits!
         let props = TextStylePropsKey::from_config(
             self,
             false,
             font_sz,
             resolved_font,
             inside_indent,
-            rtl,
+            false,
             max_w,
             f32::INFINITY,
         );
         if state.native_para.is_none() && state.matches_key(&self.content, props) {
+            state.cached_rtl = rtl;
             let resolved = limits.resolve(self.width, self.height, state.total_size);
             return layout::Node::new(resolved);
+        }
+        // Check secondary 2-slot extended cache (probe vs final) before re-wrapping.
+        if state.alt_native_para.is_none()
+            && state
+                .alt_key
+                .as_ref()
+                .is_some_and(|k| k.props == props && k.content == self.content.as_ref())
+        {
+            std::mem::swap(&mut state.lines, &mut state.alt_lines);
+            std::mem::swap(&mut state.drop_cap, &mut state.alt_drop_cap);
+            std::mem::swap(&mut state.total_size, &mut state.alt_total_size);
+            std::mem::swap(&mut state.cached_key, &mut state.alt_key);
+            std::mem::swap(&mut state.cached_hash, &mut state.alt_hash);
+            state.native_para = None;
+            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+            {
+                state.raw_buffer = None;
+            }
+            state.cached_rtl = rtl;
+            let resolved = limits.resolve(self.width, self.height, state.total_size);
+            return layout::Node::new(resolved);
+        }
+        // Demote current extended primary slot into alt slot before re-wrapping.
+        if state.native_para.is_none() && state.cached_key.is_some() {
+            state.alt_native_para = None;
+            #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+            {
+                state.alt_raw_buffer = None;
+            }
+            state.alt_lines = std::mem::take(&mut state.lines);
+            state.alt_drop_cap = state.drop_cap.take();
+            state.alt_total_size = state.total_size;
+            state.alt_key = state.cached_key.take();
+            state.alt_hash = state.cached_hash;
         }
 
         state.native_para = None;

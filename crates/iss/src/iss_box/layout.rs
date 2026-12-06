@@ -69,6 +69,21 @@ where
                 s.height = Length::Shrink;
             }
         }
+        // Interactive `resize` boxes override fixed initial dimensions in `layout()` via
+        // `IssBoxTreeState::resize_state`; report `Shrink` on resizable fixed axes so parent
+        // flex/row/column containers probe `IssBox::layout()` instead of clamping to initial size.
+        if let Some(mode) = cfg.resize.filter(|&r| r != Resize::None) {
+            if matches!(mode, Resize::Both | Resize::Horizontal)
+                && matches!(s.width, Length::Fixed(_))
+            {
+                s.width = Length::Shrink;
+            }
+            if matches!(mode, Resize::Both | Resize::Vertical)
+                && matches!(s.height, Length::Fixed(_))
+            {
+                s.height = Length::Shrink;
+            }
+        }
         s
     }
 

@@ -11,6 +11,8 @@ pub use decorations::{
 };
 #[cfg(feature = "wgpu")]
 pub(crate) use extended::iss_text_cached_hash;
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+pub use features::{_raw_text_shape_stats, _reset_raw_text_shape_stats};
 pub use list::IssList;
 
 use std::borrow::Cow;

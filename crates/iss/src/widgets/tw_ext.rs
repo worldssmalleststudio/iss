@@ -392,6 +392,73 @@ where
 
 /// Zero-tree-overhead wrapper around native `iced::widget::Button` that applies padding once,
 /// gives the button's child loose `(0, 0)` min limits (matching `Container` and CSS `<button>`),
+#[inline]
+fn hash_style_quick(style: &StyleRef<'_>, state: &IssNodeState) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mix = |h: &mut u64, v: u64| {
+        *h ^= v;
+        *h = h.wrapping_mul(0x1000_0000_01b3);
+    };
+    let mix_col = |h: &mut u64, c: iss_core::IssColor| {
+        mix(
+            h,
+            u64::from(c.r)
+                | (u64::from(c.g) << 8)
+                | (u64::from(c.b) << 16)
+                | (u64::from(c.a) << 24),
+        );
+    };
+    if let Some(bg) = style.resolved_bg(None) {
+        mix_col(&mut h, bg);
+    }
+    if let Some(tc) = style.resolved_text_color(None) {
+        mix_col(&mut h, tc);
+    }
+    if let Some(bc) = style.resolved_border_color(None) {
+        mix_col(&mut h, bc);
+    }
+    for bw in style.effective_border_widths() {
+        mix(&mut h, u64::from(bw.to_bits()));
+    }
+    for br in style.resolved_border_radius() {
+        mix(&mut h, u64::from(br.to_bits()));
+    }
+    if let Some(sz) = style.font_size() {
+        mix(&mut h, u64::from(sz.to_bits()));
+    }
+    if let Some(op) = style.opacity() {
+        mix(&mut h, u64::from(op.to_bits()));
+    }
+    mix(&mut h, style.variants().len() as u64);
+    mix(&mut h, style.extended_variants().len() as u64);
+    mix(
+        &mut h,
+        u64::from(style.has_unresolved_dark())
+            | (u64::from(style.has_selector_features()) << 1)
+            | (u64::from(style.has_theme_tokens()) << 2)
+            | (u64::from(state.flags().0) << 8),
+    );
+    h
+}
+
+/// Tree state for [`IssAlignedButton`] enabling content-addressed GPU subtree cache keys without
+/// busting on unrelated `Tree::diff()` cycles (`diff_epoch`).
+#[derive(Debug, Clone, Copy, Default)]
+struct IssAlignedButtonState {
+    style_hash: u64,
+    is_pressed: bool,
+}
+
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn iss_aligned_button_cache_hash(tree: &Tree) -> Option<(u64, bool)> {
+    if tree.tag != tree::Tag::of::<IssAlignedButtonState>() {
+        return None;
+    }
+    let st = tree.state.downcast_ref::<IssAlignedButtonState>();
+    Some((st.style_hash, st.is_pressed))
+}
+
 /// and aligns the child inside the padded content box.
 struct IssAlignedButton<'a, Message, Theme, Renderer>
 where
@@ -404,6 +471,7 @@ where
     padding: Padding,
     align_x: Option<alignment::Horizontal>,
     align_y: Option<alignment::Vertical>,
+    style_hash: u64,
 }
 
 impl<'a, Message, Theme, Renderer> IssAlignedButton<'a, Message, Theme, Renderer>
@@ -419,6 +487,7 @@ where
         padding: Padding,
         align_x: Option<alignment::Horizontal>,
         align_y: Option<alignment::Vertical>,
+        style_hash: u64,
     ) -> Self {
         Self {
             inner: inner.width(Length::Shrink).height(Length::Shrink).padding(Padding::ZERO),
@@ -427,6 +496,7 @@ where
             padding,
             align_x,
             align_y,
+            style_hash,
         }
     }
 }
@@ -438,10 +508,32 @@ where
     Theme: button::Catalog + 'a,
     Renderer: iced::advanced::Renderer + 'a,
 {
-    #[inline] fn tag(&self) -> tree::Tag { Widget::tag(&self.inner) }
-    #[inline] fn state(&self) -> tree::State { Widget::state(&self.inner) }
-    #[inline] fn children(&self) -> Vec<Tree> { Widget::children(&self.inner) }
-    #[inline] fn diff(&self, tree: &mut Tree) { Widget::diff(&self.inner, tree); }
+    #[inline] fn tag(&self) -> tree::Tag { tree::Tag::of::<IssAlignedButtonState>() }
+    #[inline]
+    fn state(&self) -> tree::State {
+        tree::State::new(IssAlignedButtonState {
+            style_hash: self.style_hash,
+            is_pressed: false,
+        })
+    }
+    #[inline]
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree {
+            tag: Widget::tag(&self.inner),
+            state: Widget::state(&self.inner),
+            children: Widget::children(&self.inner),
+        }]
+    }
+    #[inline]
+    fn diff(&self, tree: &mut Tree) {
+        let st = tree.state.downcast_mut::<IssAlignedButtonState>();
+        st.style_hash = self.style_hash;
+        if let Some(btn_tree) = tree.children.first_mut() {
+            Widget::diff(&self.inner, btn_tree);
+        } else {
+            tree.children = self.children();
+        }
+    }
     #[inline] fn size(&self) -> Size<Length> { Size::new(self.width, self.height) }
     #[inline] fn size_hint(&self) -> Size<Length> { Size::new(self.width, self.height) }
 
@@ -459,7 +551,7 @@ where
         // Loose `(0, 0)` min limits prevent fixed-size children (`svg_tw`, `text`) from being
         // stretched up to `w-10 h-10`, while `w-full`/`h-full` children still fill `inner_max`.
         let content_limits = layout::Limits::new(Size::ZERO, limits.shrink(Size::new(pad_h, pad_v)).max());
-        let btn_node = Widget::layout(&mut self.inner, tree, renderer, &content_limits);
+        let btn_node = Widget::layout(&mut self.inner, &mut tree.children[0], renderer, &content_limits);
         let Some(content_node) = btn_node.children().first().cloned() else {
             return layout::Node::new(limits.resolve(self.width, self.height, Size::new(pad_h, pad_v)));
         };
@@ -509,7 +601,7 @@ where
 
     #[inline]
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, op: &mut dyn Operation) {
-        Widget::operate(&mut self.inner, tree, layout, renderer, op);
+        Widget::operate(&mut self.inner, &mut tree.children[0], layout, renderer, op);
     }
 
     #[inline]
@@ -524,7 +616,20 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        Widget::update(&mut self.inner, tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+        let st = tree.state.downcast_mut::<IssAlignedButtonState>();
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                if cursor.is_over(layout.bounds()) {
+                    st.is_pressed = true;
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Mouse(mouse::Event::CursorLeft) => {
+                st.is_pressed = false;
+            }
+            _ => {}
+        }
+        Widget::update(&mut self.inner, &mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
     }
 
     #[inline]
@@ -538,7 +643,7 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        Widget::draw(&self.inner, tree, renderer, theme, style, layout, cursor, viewport);
+        Widget::draw(&self.inner, &tree.children[0], renderer, theme, style, layout, cursor, viewport);
     }
 
     #[inline]
@@ -550,7 +655,7 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        Widget::mouse_interaction(&self.inner, tree, layout, cursor, viewport, renderer)
+        Widget::mouse_interaction(&self.inner, &tree.children[0], layout, cursor, viewport, renderer)
     }
 
     #[inline]
@@ -562,7 +667,7 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        Widget::overlay(&mut self.inner, tree, layout, renderer, viewport, translation)
+        Widget::overlay(&mut self.inner, &mut tree.children[0], layout, renderer, viewport, translation)
     }
 }
 
@@ -601,8 +706,17 @@ where
     if style.is_clipped() {
         btn = btn.clip(true);
     }
-    let aligned: Element<'a, Message, Theme, Renderer> =
-        IssAlignedButton::new(btn, width, height, effective_padding(style), align_x, align_y).into();
+    let style_hash = hash_style_quick(style, &state);
+    let aligned: Element<'a, Message, Theme, Renderer> = IssAlignedButton::new(
+        btn,
+        width,
+        height,
+        effective_padding(style),
+        align_x,
+        align_y,
+        style_hash,
+    )
+    .into();
 
     if force_outer || needs_sized || control_needs_outer_wrapper(style, &state) {
         wrap_control_outer(aligned, style, state, false, true, true)
@@ -687,6 +801,28 @@ where
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
+    // Fast light/dark path (95% of `dark:*` buttons): precompute `[light, dark]` snapshots once
+    // instead of running `snapshot_current_selector_env` + `resolve_cascaded_style` every draw!
+    if style.has_unresolved_dark()
+        && !style.has_selector_features()
+        && !style.has_theme_tokens()
+        && state.is_empty()
+        && !crate::selector_ctx::is_current_forced_colors()
+    {
+        let light_style = style.clone().resolve_dark(false);
+        let dark_style = style.clone().resolve_dark(true);
+        let light_snap = InteractiveSnapshot::from_style(&light_style);
+        let dark_snap = InteractiveSnapshot::from_style(&dark_style);
+        let styled = btn.style(move |_theme: &Theme, status| {
+            let is_dark = crate::theme_scope::current_theme_scope().unwrap_or(false);
+            if is_dark {
+                dark_snap.button_style(status)
+            } else {
+                light_snap.button_style(status)
+            }
+        });
+        return finish_styled_button(styled, style, state, false);
+    }
     if style.has_selector_features()
         || style.has_unresolved_dark()
         || style.has_theme_tokens()
@@ -726,6 +862,100 @@ where
     }
 }
 
+/// Zero-overhead wrapper around `iced::widget::Text` for `Text::tw(...)` that records a
+/// content+style hash in `Tree` so `compute_subtree_cache_key` never treats styled native text
+/// as opaque (`diff_epoch`-busting).
+#[derive(Debug, Clone, Copy, Default)]
+struct IssNativeTextState {
+    style_hash: u64,
+}
+
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn iss_native_text_cache_hash<P: iced::advanced::text::Paragraph<Font = Font> + 'static>(
+    tree: &Tree,
+) -> Option<u64> {
+    if tree.tag != tree::Tag::of::<IssNativeTextState>() {
+        return None;
+    }
+    let st = tree.state.downcast_ref::<IssNativeTextState>();
+    let child = tree.children.first()?;
+    if child.tag != tree::Tag::of::<iced::advanced::text::paragraph::Plain<P>>() {
+        return None;
+    }
+    let plain = child
+        .state
+        .downcast_ref::<iced::advanced::text::paragraph::Plain<P>>();
+    let mut h = st.style_hash ^ 0x7E58_0000_u64;
+    for &b in plain.content().as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    h ^= u64::from(plain.raw().size().0.to_bits());
+    h = h.wrapping_mul(0x1000_0000_01b3);
+    Some(h)
+}
+
+struct IssNativeText<'a, Theme, Renderer>
+where
+    Theme: text::Catalog,
+    Renderer: iced::advanced::text::Renderer,
+{
+    inner: Text<'a, Theme, Renderer>,
+    style_hash: u64,
+}
+
+impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for IssNativeText<'a, Theme, Renderer>
+where
+    Theme: text::Catalog + 'a,
+    Renderer: iced::advanced::text::Renderer + 'a,
+{
+    #[inline] fn tag(&self) -> tree::Tag { tree::Tag::of::<IssNativeTextState>() }
+    #[inline]
+    fn state(&self) -> tree::State {
+        tree::State::new(IssNativeTextState { style_hash: self.style_hash })
+    }
+    #[inline]
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree {
+            tag: <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::tag(&self.inner),
+            state: <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::state(&self.inner),
+            children: Vec::new(),
+        }]
+    }
+    #[inline]
+    fn diff(&self, tree: &mut Tree) {
+        tree.state.downcast_mut::<IssNativeTextState>().style_hash = self.style_hash;
+        if tree.children.is_empty() {
+            tree.children = <Self as Widget<Message, Theme, Renderer>>::children(self);
+        }
+    }
+    #[inline] fn size(&self) -> Size<Length> { <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size(&self.inner) }
+    #[inline] fn size_hint(&self) -> Size<Length> { <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::size_hint(&self.inner) }
+    #[inline]
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::layout(&mut self.inner, &mut tree.children[0], renderer, limits)
+    }
+    #[inline]
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, op: &mut dyn Operation) {
+        <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::operate(&mut self.inner, &mut tree.children[0], layout, renderer, op);
+    }
+    #[inline]
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        <Text<'a, Theme, Renderer> as Widget<Message, Theme, Renderer>>::draw(&self.inner, &tree.children[0], renderer, theme, style, layout, cursor, viewport);
+    }
+}
+
 /// Applies ISS typography (and optional box wrapper if bg/padding/border/margin are set)
 /// directly onto a native `iced::widget::Text`.
 fn style_native_text<'a, Message, Theme, Renderer>(
@@ -746,7 +976,8 @@ where
     if style.is_hidden() || style.is_sr_only() {
         return IssHidden::new().into();
     }
-    t = t.shaping(text::Shaping::Advanced);
+    let text_style_hash = hash_style_quick(style, &state);
+    t = t.shaping(text::Shaping::Auto);
     if let Some(sz) = style.font_size() {
         t = t.size(sz);
     }
@@ -807,15 +1038,20 @@ where
     }
     t = t.wrapping(resolve_fast_wrapping(style));
 
+    if needs_box
+        && style.effective_width().is_some()
+        && matches!(align_x, Some(TextAlign::Center | TextAlign::Right | TextAlign::End))
+    {
+        t = t.width(Length::Fill);
+    }
+    let wrapped: Element<'a, Message, Theme, Renderer> = Element::new(IssNativeText {
+        inner: t,
+        style_hash: text_style_hash,
+    });
     if needs_box {
-        if style.effective_width().is_some()
-            && matches!(align_x, Some(TextAlign::Center | TextAlign::Right | TextAlign::End))
-        {
-            t = t.width(Length::Fill);
-        }
         let (box_ax, box_ay) = resolve_box_alignment(style, true);
         wrap_in_styled_container_with_state(
-            t.into(),
+            wrapped,
             style,
             box_ax,
             box_ay,
@@ -825,7 +1061,7 @@ where
             false,
         )
     } else {
-        t.into()
+        wrapped
     }
 }
 

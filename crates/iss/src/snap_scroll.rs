@@ -350,13 +350,23 @@ struct SnapScrollState {
     pending_snap: bool,
     settle_anchor: Option<Instant>,
     anim: Option<SmoothSnapAnim>,
+    is_pointer_down: bool,
     touch_state: Option<Box<crate::interactivity::TouchTrackState>>,
 }
 
 #[cfg(feature = "wgpu")]
 #[inline]
-pub(crate) fn is_snap_scroll_tree(tree: &Tree) -> bool {
-    tree.tag == tree::Tag::of::<SnapScrollState>()
+pub(crate) fn snap_scroll_cache_hash(tree: &Tree) -> Option<(u64, bool)> {
+    if tree.tag != tree::Tag::of::<SnapScrollState>() {
+        return None;
+    }
+    let st = tree.state.downcast_ref::<SnapScrollState>();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let sx = (st.last_offset.x * 4.0).round() as i32;
+    let sy = (st.last_offset.y * 4.0).round() as i32;
+    h = (h ^ (sx as u64)).wrapping_mul(0x1000_0000_01b3);
+    h = (h ^ (sy as u64)).wrapping_mul(0x1000_0000_01b3);
+    Some((h, st.anim.is_some() || st.pending_snap))
 }
 
 /// Lightweight wrapper around Iced [`Scrollable`] providing:
@@ -629,18 +639,47 @@ where
             }
         }
 
-        // 1. Read live scroll geometry before forwarding event so `sticky` / `fixed` descendants
-        //    receive exact scroll coordinates during hit-testing.
-        let mut pre_probe = ScrollProbeOp::read();
-        self.inner
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, &mut pre_probe);
-        let prev_offset = if pre_probe.found {
+        let need_scroll_probe = {
             let st = tree.state.downcast_mut::<SnapScrollState>();
-            st.viewport = pre_probe.bounds;
-            st.content_bounds = pre_probe.content_bounds;
-            st.last_offset = pre_probe.translation;
-            pre_probe.translation
+            match event {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                    if cursor.is_over(layout.bounds()) {
+                        st.is_pointer_down = true;
+                    }
+                    true
+                }
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                    let was = st.is_pointer_down;
+                    st.is_pointer_down = false;
+                    was || self.config.has_snap()
+                }
+                Event::Mouse(mouse::Event::WheelScrolled { .. })
+                | Event::Keyboard(iced::keyboard::Event::KeyPressed { .. })
+                | Event::Touch(_) => true,
+                Event::Mouse(mouse::Event::CursorMoved { .. }) => st.is_pointer_down,
+                Event::Window(window::Event::RedrawRequested(_)) => {
+                    st.anim.is_some() || st.pending_snap
+                }
+                _ => false,
+            }
+        };
+
+        // 1. Read live scroll geometry ONLY on scroll-relevant events (skips 2x `operate()`
+        //    per scrollable container on every idle `CursorMoved` and `RedrawRequested`!).
+        let prev_offset = if need_scroll_probe {
+            let mut pre_probe = ScrollProbeOp::read();
+            self.inner
+                .as_widget_mut()
+                .operate(&mut tree.children[0], layout, renderer, &mut pre_probe);
+            if pre_probe.found {
+                let st = tree.state.downcast_mut::<SnapScrollState>();
+                st.viewport = pre_probe.bounds;
+                st.content_bounds = pre_probe.content_bounds;
+                st.last_offset = pre_probe.translation;
+                pre_probe.translation
+            } else {
+                tree.state.downcast_ref::<SnapScrollState>().last_offset
+            }
         } else {
             tree.state.downcast_ref::<SnapScrollState>().last_offset
         };
@@ -671,17 +710,21 @@ where
         );
         drop(_scroll_guard);
 
-        // 2. Probe post-event offset to detect user scroll movement.
-        let mut post_probe = ScrollProbeOp::read();
-        self.inner
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, &mut post_probe);
-        let cur_offset = if post_probe.found {
-            let st = tree.state.downcast_mut::<SnapScrollState>();
-            st.viewport = post_probe.bounds;
-            st.content_bounds = post_probe.content_bounds;
-            st.last_offset = post_probe.translation;
-            post_probe.translation
+        // 2. Probe post-event offset only on scroll-relevant events.
+        let cur_offset = if need_scroll_probe {
+            let mut post_probe = ScrollProbeOp::read();
+            self.inner
+                .as_widget_mut()
+                .operate(&mut tree.children[0], layout, renderer, &mut post_probe);
+            if post_probe.found {
+                let st = tree.state.downcast_mut::<SnapScrollState>();
+                st.viewport = post_probe.bounds;
+                st.content_bounds = post_probe.content_bounds;
+                st.last_offset = post_probe.translation;
+                post_probe.translation
+            } else {
+                prev_offset
+            }
         } else {
             prev_offset
         };

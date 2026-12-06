@@ -265,6 +265,7 @@ pub(crate) fn draw_subtree_with_transform<Renderer>(
     tr: &ColdTransforms,
     arbitrary_raw: Option<&str>,
     viewport: &Rectangle,
+    opacity: f32,
     draw_fn: impl FnOnce(&mut Renderer, &Rectangle),
 ) -> bool
 where
@@ -287,22 +288,24 @@ where
     }
 
     // Pure 2D translation fast path (backend-agnostic: works on both `wgpu` and `tiny-skia`
-    // with zero offscreen capture overhead).
-    if let Some((dx, dy)) = h.pure_translation() {
-        if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
-            return false;
+    // with zero offscreen capture overhead, when opacity is not folded into the transform shader).
+    if (opacity - 1.0).abs() <= 1e-4 {
+        if let Some((dx, dy)) = h.pure_translation() {
+            if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
+                return false;
+            }
+            let shift = iced::Vector::new(dx, dy);
+            let shifted_vp = Rectangle {
+                x: viewport.x - dx,
+                y: viewport.y - dy,
+                width: viewport.width,
+                height: viewport.height,
+            };
+            renderer.with_translation(shift, |r| {
+                draw_fn(r, &shifted_vp);
+            });
+            return true;
         }
-        let shift = iced::Vector::new(dx, dy);
-        let shifted_vp = Rectangle {
-            x: viewport.x - dx,
-            y: viewport.y - dy,
-            width: viewport.width,
-            height: viewport.height,
-        };
-        renderer.with_translation(shift, |r| {
-            draw_fn(r, &shifted_vp);
-        });
-        return true;
     }
 
     #[cfg(feature = "wgpu")]
@@ -433,13 +436,13 @@ where
         crate::gpu::draw_gpu_transform_warp(
             renderer,
             dst_bounds,
-            cap.rgba,
+            cap.pixels,
             cap.phys_w,
             cap.phys_h,
             cap.is_srgb,
             true,
             m_inv.0,
-            1.0,
+            opacity.clamp(0.0, 1.0),
         );
         return true;
     }
@@ -681,7 +684,7 @@ where
         crate::gpu::draw_gpu_transform_warp(
             renderer,
             dst_bounds,
-            cap.rgba,
+            cap.pixels,
             cap.phys_w,
             cap.phys_h,
             cap.is_srgb,

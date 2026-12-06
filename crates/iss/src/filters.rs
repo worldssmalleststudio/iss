@@ -1020,7 +1020,7 @@ where
             crate::gpu::draw_gpu_gaussian_blur(
                 renderer,
                 ds_rect,
-                cap.rgba.clone(),
+                cap.pixels.clone(),
                 cap.phys_w,
                 cap.phys_h,
                 cap.is_srgb,
@@ -1038,7 +1038,7 @@ where
         crate::gpu::draw_gpu_filter_chain(
             renderer,
             capture_vp,
-            cap.rgba,
+            cap.pixels,
             cap.phys_w,
             cap.phys_h,
             cap.is_srgb,
@@ -1412,18 +1412,6 @@ where
             return true;
         }
 
-        let mut crop_rgba = vec![0u8; (ew as usize) * (eh as usize) * 4];
-        let src_stride = (snap.phys_w as usize) * 4;
-        let dst_stride = (ew as usize) * 4;
-        for row in 0..(eh as usize) {
-            let src_off = ((ey0 as usize) + row) * src_stride + (ex0 as usize) * 4;
-            let dst_off = row * dst_stride;
-            if src_off + dst_stride <= snap.rgba.len() {
-                crop_rgba[dst_off..dst_off + dst_stride]
-                    .copy_from_slice(&snap.rgba[src_off..src_off + dst_stride]);
-            }
-        }
-
         let crop_rect = [
             ((bx0 - ex0) as f32) / (ew as f32),
             ((by0 - ey0) as f32) / (eh as f32),
@@ -1448,22 +1436,57 @@ where
             width: (out_w as f32) * inv_scale,
             height: (out_h as f32) * inv_scale,
         };
-        crate::gpu::draw_gpu_filter_chain(
-            renderer,
-            dst_bounds,
-            Arc::from(crop_rgba),
-            ew,
-            eh,
-            snap.is_srgb,
-            crop_rect,
-            sigma_phys,
-            2, // Mirror-edge reflection (`SkTileMode::kMirror`)
-            color_matrix,
-            backdrop_opacity,
-            1.0,
-            eff_radius,
-            None,
-        );
+        match snap.pixels {
+            crate::gpu::GpuPixelSource::GpuTexture(tex) => {
+                // Zero-copy GPU sub-rect blur/filter directly from the GPU backdrop texture!
+                crate::gpu::draw_gpu_filter_chain_region(
+                    renderer,
+                    dst_bounds,
+                    tex,
+                    snap.phys_w,
+                    snap.phys_h,
+                    snap.is_srgb,
+                    Some([ex0 as u32, ey0 as u32, ew, eh]),
+                    crop_rect,
+                    sigma_phys,
+                    2, // Mirror-edge reflection (`SkTileMode::kMirror`)
+                    color_matrix,
+                    backdrop_opacity,
+                    1.0,
+                    eff_radius,
+                    None,
+                );
+            }
+            crate::gpu::GpuPixelSource::CpuRgba(rgba) => {
+                let mut crop_rgba = vec![0u8; (ew as usize) * (eh as usize) * 4];
+                let src_stride = (snap.phys_w as usize) * 4;
+                let dst_stride = (ew as usize) * 4;
+                for row in 0..(eh as usize) {
+                    let src_off = ((ey0 as usize) + row) * src_stride + (ex0 as usize) * 4;
+                    let dst_off = row * dst_stride;
+                    if src_off + dst_stride <= rgba.len() {
+                        crop_rgba[dst_off..dst_off + dst_stride]
+                            .copy_from_slice(&rgba[src_off..src_off + dst_stride]);
+                    }
+                }
+                crate::gpu::draw_gpu_filter_chain(
+                    renderer,
+                    dst_bounds,
+                    Arc::from(crop_rgba),
+                    ew,
+                    eh,
+                    snap.is_srgb,
+                    crop_rect,
+                    sigma_phys,
+                    2, // Mirror-edge reflection (`SkTileMode::kMirror`)
+                    color_matrix,
+                    backdrop_opacity,
+                    1.0,
+                    eff_radius,
+                    None,
+                );
+            }
+        }
         return true;
     }
 

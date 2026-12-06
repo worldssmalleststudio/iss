@@ -113,7 +113,7 @@ pub(crate) enum OverlayScope {
     RenderScale(f32),
     Ancestor(Box<AncestorOverlayScope>),
     Captured(Box<CapturedOverlayScope>),
-    Backdrop,
+    Backdrop(u64),
 }
 
 #[allow(dead_code)]
@@ -165,7 +165,15 @@ impl OverlayScope {
                 OverlayScopeGuard::Ancestor(ag, cq)
             }
             Self::Captured(cap) => OverlayScopeGuard::Captured(cap.enter()),
-            Self::Backdrop => OverlayScopeGuard::Backdrop,
+            Self::Backdrop(_) => OverlayScopeGuard::Backdrop,
+        }
+    }
+
+    #[inline]
+    fn confirmed_device_epoch(&self) -> u64 {
+        match self {
+            Self::Backdrop(epoch) => *epoch,
+            _ => 0,
         }
     }
 }
@@ -362,7 +370,10 @@ where
         cursor: mouse::Cursor,
     ) {
         let _g = self.scope.enter();
-        let _ov_guard = crate::effects::OverlayDrawGuard::enter(layout.bounds());
+        let _ov_guard = crate::effects::OverlayDrawGuard::enter_with_device_epoch(
+            layout.bounds(),
+            self.scope.confirmed_device_epoch(),
+        );
         self.inner
             .as_overlay()
             .draw(renderer, theme, style, layout, cursor);
@@ -1289,15 +1300,57 @@ impl<'a, Message, Theme, Renderer> IssBackdropHost<'a, Message, Theme, Renderer>
     }
 }
 
+#[cfg(feature = "wgpu")]
+pub(crate) struct IssBackdropHostState {
+    confirmed_device: Arc<std::sync::atomic::AtomicU64>,
+    needs_handshake_redraw: std::cell::Cell<bool>,
+    base_event_epoch: u64,
+}
+
+#[cfg(feature = "wgpu")]
+impl Default for IssBackdropHostState {
+    fn default() -> Self {
+        Self {
+            confirmed_device: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            needs_handshake_redraw: std::cell::Cell::new(true),
+            base_event_epoch: 0,
+        }
+    }
+}
+
+#[cfg(feature = "wgpu")]
+#[inline]
+pub(crate) fn is_backdrop_host_tree(tree: &Tree) -> bool {
+    tree.tag == tree::Tag::of::<IssBackdropHostState>()
+}
+
 impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for IssBackdropHost<'a, Message, Theme, Renderer>
 where
     Message: 'a,
     Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::Renderer + 'static,
 {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<IssTransparentScopeTag>()
+        #[cfg(feature = "wgpu")]
+        {
+            tree::Tag::of::<IssBackdropHostState>()
+        }
+        #[cfg(not(feature = "wgpu"))]
+        {
+            tree::Tag::of::<IssTransparentScopeTag>()
+        }
+    }
+
+    fn state(&self) -> tree::State {
+        #[cfg(feature = "wgpu")]
+        {
+            tree::State::new(IssBackdropHostState::default())
+        }
+        #[cfg(not(feature = "wgpu"))]
+        {
+            tree::State::None
+        }
     }
 
     fn size(&self) -> Size<Length> {
@@ -1352,6 +1405,27 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        #[cfg(feature = "wgpu")]
+        {
+            let st = tree.state.downcast_mut::<IssBackdropHostState>();
+            if matches!(event, Event::Window(iced::window::Event::RedrawRequested(_))) {
+                if st.needs_handshake_redraw.replace(false)
+                    && crate::gpu::current_live_gpu_device_epoch() == 0
+                {
+                    shell.request_redraw();
+                }
+            } else if matches!(
+                event,
+                Event::Mouse(
+                    mouse::Event::WheelScrolled { .. }
+                        | mouse::Event::ButtonPressed(_)
+                        | mouse::Event::ButtonReleased(_)
+                ) | Event::Keyboard(_)
+                    | Event::Window(iced::window::Event::Resized(_))
+            ) {
+                st.base_event_epoch = st.base_event_epoch.wrapping_add(1);
+            }
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -1374,6 +1448,49 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        #[cfg(feature = "wgpu")]
+        let _f0_handshake_guard = {
+            let st = tree.state.downcast_ref::<IssBackdropHostState>();
+            let cur_epoch = st
+                .confirmed_device
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let live_epoch = crate::gpu::current_live_gpu_device_epoch();
+            if cur_epoch == 0 || cur_epoch != live_epoch {
+                crate::gpu::draw_gpu_device_handshake(renderer, Arc::clone(&st.confirmed_device));
+            }
+            // Compute a fast base-scene signature for persistent `OVERLAY_GPU_BACKDROP_CACHE`
+            // reuse across unchanged warm modal frames.
+            let b = layout.bounds();
+            let theme_code: u64 = match current_theme_scope() {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            };
+            let mut sig: u64 = 0xcbf2_9ce4_8422_2325;
+            let mix = |h: &mut u64, v: u64| {
+                *h ^= v;
+                *h = h.wrapping_mul(0x0100_0000_01b3);
+            };
+            mix(&mut sig, live_epoch);
+            mix(&mut sig, st.base_event_epoch);
+            mix(&mut sig, theme_code);
+            mix(&mut sig, u64::from(crate::selector_ctx::is_current_direction_rtl()));
+            mix(&mut sig, u64::from(crate::selector_ctx::is_current_forced_colors()));
+            mix(&mut sig, u64::from(b.width.round().to_bits()));
+            mix(&mut sig, u64::from(b.height.round().to_bits()));
+            mix(&mut sig, u64::from(viewport.width.round().to_bits()));
+            mix(&mut sig, u64::from(viewport.height.round().to_bits()));
+            if let Some(root_c) = tree.children.first() {
+                mix(&mut sig, root_c.children.len() as u64);
+                if let Some(bst) = crate::iss_box::downcast_box_tree_state(
+                    crate::iss_box::unwrap_transparent_scopes(root_c),
+                ) {
+                    mix(&mut sig, bst.visual_hash);
+                }
+            }
+            crate::gpu::set_overlay_base_scene_sig(sig);
+            crate::gpu::FrameZeroHandshakeGuard::enter(cur_epoch == 0 && live_epoch == 0)
+        };
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -1410,10 +1527,24 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content
+        #[cfg(feature = "wgpu")]
+        let device_epoch = tree
+            .state
+            .downcast_ref::<IssBackdropHostState>()
+            .confirmed_device
+            .load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(feature = "wgpu"))]
+        let device_epoch = 0u64;
+        let ov = self
+            .content
             .as_widget_mut()
             .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
-            .map(|inner| ScopedOverlay::wrap(inner, OverlayScope::Backdrop))
+            .map(|inner| ScopedOverlay::wrap(inner, OverlayScope::Backdrop(device_epoch)));
+        #[cfg(feature = "wgpu")]
+        if ov.is_none() {
+            crate::gpu::clear_overlay_gpu_backdrop_cache();
+        }
+        ov
     }
 }
 
@@ -1422,7 +1553,7 @@ impl<'a, Message, Theme, Renderer> From<IssBackdropHost<'a, Message, Theme, Rend
 where
     Message: 'a,
     Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::Renderer + 'static,
 {
     fn from(host: IssBackdropHost<'a, Message, Theme, Renderer>) -> Self {
         Element::new(host)
@@ -1438,7 +1569,7 @@ pub fn backdrop_host<'a, Message, Theme, Renderer>(
 where
     Message: 'a,
     Theme: 'a,
-    Renderer: iced::advanced::Renderer + 'a,
+    Renderer: iced::advanced::Renderer + 'static,
 {
     IssBackdropHost::new(content).into()
 }

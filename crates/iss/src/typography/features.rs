@@ -542,11 +542,56 @@ pub(super) fn build_feature_line_spans<P: Paragraph<Font = Font>>(
 // ============================================================================
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+#[derive(Clone)]
 pub(super) struct RawTextBuffer {
     pub(super) buffer: Arc<iced_graphics::text::cosmic_text::Buffer>,
     pub(super) min_bounds: Size,
     pub(super) align_x: adv_text::Alignment,
     pub(super) align_y: alignment::Vertical,
+}
+
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+#[derive(Clone, PartialEq, Eq)]
+struct RawTextCacheKey {
+    content: String,
+    font: Font,
+    font_size_bits: u32,
+    abs_lh_bits: u32,
+    bounds_w_bits: u32,
+    bounds_h_bits: u32,
+    wrapping: u8,
+    align_x: u8,
+    align_y: u8,
+    smoothing: u8,
+    features_sig: u64,
+}
+
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+const MAX_RAW_TEXT_CACHE: usize = 256;
+
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+thread_local! {
+    static RAW_TEXT_CACHE: std::cell::RefCell<Vec<(RawTextCacheKey, RawTextBuffer)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+static RAW_TEXT_SHAPE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+static RAW_TEXT_SHAPE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+pub fn _raw_text_shape_stats() -> (u64, u64) {
+    (
+        RAW_TEXT_SHAPE_CALLS.load(std::sync::atomic::Ordering::Relaxed),
+        RAW_TEXT_SHAPE_US.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+pub fn _reset_raw_text_shape_stats() {
+    RAW_TEXT_SHAPE_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+    RAW_TEXT_SHAPE_US.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
@@ -566,8 +611,63 @@ pub(super) fn shape_raw_text_buffer(
     use iced_graphics::text as gtext;
     use iced_graphics::text::cosmic_text as ct;
 
-    let mut font_system = gtext::font_system().write().expect("Write font system");
     let abs_lh: f32 = line_height.to_absolute(Pixels(font_size)).into();
+    let wrap_tag = match wrapping {
+        adv_text::Wrapping::None => 0u8,
+        adv_text::Wrapping::Word => 1,
+        adv_text::Wrapping::Glyph => 2,
+        adv_text::Wrapping::WordOrGlyph => 3,
+    };
+    let ax_tag = match align_x {
+        adv_text::Alignment::Default => 0u8,
+        adv_text::Alignment::Left => 1,
+        adv_text::Alignment::Center => 2,
+        adv_text::Alignment::Right => 3,
+        adv_text::Alignment::Justified => 4,
+    };
+    let ay_tag = match align_y {
+        alignment::Vertical::Top => 0u8,
+        alignment::Vertical::Center => 1,
+        alignment::Vertical::Bottom => 2,
+    };
+    let sm_tag = match smoothing {
+        None => 0u8,
+        Some(FontSmoothing::Antialiased) => 1,
+        Some(FontSmoothing::Subpixel) => 2,
+    };
+    let mut features_sig: u64 = 0xcbf2_9ce4_8422_2325;
+    for &(tag, val) in features.tags() {
+        features_sig ^= u64::from(u32::from_le_bytes(tag));
+        features_sig = features_sig.wrapping_mul(0x0100_0000_01b3);
+        features_sig ^= u64::from(val);
+        features_sig = features_sig.wrapping_mul(0x0100_0000_01b3);
+    }
+    let key = RawTextCacheKey {
+        content: content.to_owned(),
+        font,
+        font_size_bits: font_size.to_bits(),
+        abs_lh_bits: abs_lh.to_bits(),
+        bounds_w_bits: bounds.width.to_bits(),
+        bounds_h_bits: bounds.height.to_bits(),
+        wrapping: wrap_tag,
+        align_x: ax_tag,
+        align_y: ay_tag,
+        smoothing: sm_tag,
+        features_sig,
+    };
+    if let Some(hit) = RAW_TEXT_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        let pos = cache.iter().position(|(k, _)| *k == key)?;
+        let entry = cache.remove(pos);
+        let out = entry.1.clone();
+        cache.push(entry);
+        Some(out)
+    }) {
+        return hit;
+    }
+
+    let t0 = std::time::Instant::now();
+    let mut font_system = gtext::font_system().write().expect("Write font system");
     let mut buffer = ct::Buffer::new(font_system.raw(), ct::Metrics::new(font_size, abs_lh));
     buffer.set_size(font_system.raw(), Some(bounds.width), Some(bounds.height));
     buffer.set_wrap(font_system.raw(), gtext::to_wrap(wrapping));
@@ -591,13 +691,26 @@ pub(super) fn shape_raw_text_buffer(
     };
     buffer.set_text(font_system.raw(), content, &attrs, shaping, None);
     let min_bounds = gtext::align(&mut buffer, font_system.raw(), align_x);
+    RAW_TEXT_SHAPE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    RAW_TEXT_SHAPE_US.fetch_add(
+        t0.elapsed().as_micros() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
 
-    RawTextBuffer {
+    let out = RawTextBuffer {
         buffer: Arc::new(buffer),
         min_bounds,
         align_x,
         align_y,
-    }
+    };
+    RAW_TEXT_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        if cache.len() >= MAX_RAW_TEXT_CACHE {
+            cache.remove(0);
+        }
+        cache.push((key, out.clone()));
+    });
+    out
 }
 
 /// Zero-`unsafe` dispatch to `iced_graphics::text::Renderer::fill_raw` across `iced::Renderer`,

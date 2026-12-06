@@ -366,6 +366,26 @@ fn draw_text_config<Theme, Renderer>(
     // Native single-paragraph fast mode (bit-identical to `iced::widget::Text::draw`, cached by `TextStyleKey`).
     // When `font-smoothing` or OpenType `font-feature-settings` are active, dispatches through
     // `iced_graphics::text::Renderer::fill_raw` (`cosmic-text 0.15` + `harfrust` + `swash`).
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+    if let Some(ref raw) = state.raw_buffer {
+        if !text_shadows.is_empty() {
+            if let Some(ref para) = state.native_para {
+                let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
+                crate::effects::draw_paragraph_text_shadow(
+                    renderer,
+                    para,
+                    anchor,
+                    *viewport,
+                    base_text_hash,
+                    &text_shadows,
+                );
+            }
+        }
+        let raw_anchor = bounds.anchor(raw.min_bounds, raw.align_x, raw.align_y);
+        if try_draw_raw_text(renderer, raw, raw_anchor, color, *viewport) {
+            return;
+        }
+    }
     if let Some(ref para) = state.native_para {
         let anchor = bounds.anchor(para.min_bounds(), para.align_x(), para.align_y());
         if !text_shadows.is_empty() {
@@ -377,13 +397,6 @@ fn draw_text_config<Theme, Renderer>(
                 base_text_hash,
                 &text_shadows,
             );
-        }
-        #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
-        if let Some(ref raw) = state.raw_buffer {
-            let raw_anchor = bounds.anchor(raw.min_bounds, raw.align_x, raw.align_y);
-            if try_draw_raw_text(renderer, raw, raw_anchor, color, *viewport) {
-                return;
-            }
         }
         renderer.fill_paragraph(para, anchor, color, *viewport);
         return;

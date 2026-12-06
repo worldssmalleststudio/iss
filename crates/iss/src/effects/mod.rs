@@ -17,6 +17,8 @@ pub(crate) use compositor::{
     active_backdrop_flush_key, downcast_skia_mut, hash_skia_layers, with_active_backdrop,
     with_overlay_skia_backdrop, OffscreenBuffer,
 };
+#[cfg(feature = "wgpu")]
+pub(crate) use compositor::current_overlay_confirmed_device_epoch;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(crate) use compositor::flush_active_backdrop;
 pub(crate) use compositor::{

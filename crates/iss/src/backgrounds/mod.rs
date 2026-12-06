@@ -52,7 +52,7 @@ thread_local! {
     static BG_RASTER_CACHE: RefCell<Vec<CachedBgEntry>> = const { RefCell::new(Vec::new()) };
 }
 
-fn hash_cold_bg(b: &ColdBackground) -> u64 {
+pub(crate) fn hash_cold_bg(b: &ColdBackground) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let push_u8 = |h: &mut u64, v: u8| fnv1a_u64(h, &[v]);
     let push_f32 = |h: &mut u64, v: f32| fnv1a_u64(h, &v.to_bits().to_le_bytes());
@@ -289,6 +289,15 @@ pub(crate) fn draw_background<Renderer>(
             if let Some(sc) = own_scroll {
                 origin_rect.x -= sc.scroll_offset.x;
                 origin_rect.y -= sc.scroll_offset.y;
+                // W3C CSS Backgrounds 3 `background-attachment: local`: span the element's
+                // scrollable overflow area (`content_bounds`) so gradients scroll smoothly
+                // with the inner contents without abrupt modulo wrap seams.
+                if sc.content_bounds.width > origin_rect.width {
+                    origin_rect.width = sc.content_bounds.width;
+                }
+                if sc.content_bounds.height > origin_rect.height {
+                    origin_rect.height = sc.content_bounds.height;
+                }
             }
         }
         BgAttachment::Fixed => {

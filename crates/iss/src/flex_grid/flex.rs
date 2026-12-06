@@ -234,16 +234,33 @@ where
             return layout::Node::with_children(resolved, final_nodes);
         }
 
-        // 2. Compute each item's flex base size and hypothetical main size.
+        // 2. Compute each item's flex base size and hypothetical main size,
+        // caching probe layout nodes so unshrunk/ungrown items skip redundant Pass 2 re-layout.
         let mut base_main = vec![0.0_f32; n];
         let mut hypo_main = vec![0.0_f32; n];
         let mut item_min_main = vec![0.0_f32; n];
         let mut item_max_main = vec![f32::INFINITY; n];
+        let mut probe_nodes: Vec<Option<layout::Node>> = (0..n).map(|_| None).collect();
+        let mut probe_stretched_to: Vec<Option<f32>> = vec![None; n];
+        let single_line_definite_cross = eff_wrap == FlexWrap::Nowrap && definite_cross;
 
         for &i in &ordered {
             let m = metas[i];
             let child_size = self.children[i].as_widget().size();
-            let dyn_selector_child = is_selector_tree(&tree.children[i]);
+            let dyn_selector_child = is_selector_tree(&tree.children[i])
+                || crate::iss_box::downcast_box_tree_state(
+                    crate::iss_box::unwrap_transparent_scopes(&tree.children[i]),
+                )
+                .is_some_and(|st| st.resize_state.as_deref().and_then(|r| r.size).is_some());
+            let eff_align = effective_align_items(eff_align_items, m.align_self);
+            let explicit_cross = if is_row {
+                m.has_explicit_height || matches!(child_size.height, Length::Fixed(_))
+            } else {
+                m.has_explicit_width || matches!(child_size.width, Length::Fixed(_))
+            };
+            let pre_stretch_cross =
+                single_line_definite_cross && eff_align == AlignItems::Stretch && !explicit_cross;
+            let cross_min = if pre_stretch_cross { avail_cross } else { 0.0 };
             let (min_m_opt, max_m_opt, explicit_m, fixed_m) = if is_row {
                 (
                     m.min_width,
@@ -293,14 +310,14 @@ where
                         } else {
                             f32::INFINITY
                         };
-                        layout::Limits::new(Size::ZERO, Size::new(pw, avail_cross))
+                        layout::Limits::new(Size::new(0.0, cross_min), Size::new(pw, avail_cross))
                     } else {
                         let ph = if explicit_m && avail_main.is_finite() {
                             avail_main
                         } else {
                             f32::INFINITY
                         };
-                        layout::Limits::new(Size::ZERO, Size::new(avail_cross, ph))
+                        layout::Limits::new(Size::new(cross_min, 0.0), Size::new(avail_cross, ph))
                     };
                     let _sel_guard = need_sel.then(|| {
                         let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
@@ -311,11 +328,16 @@ where
                         renderer,
                         &probe_limits,
                     );
-                    if is_row {
+                    let pm = if is_row {
                         probe.size().width
                     } else {
                         probe.size().height
+                    };
+                    probe_nodes[i] = Some(probe);
+                    if pre_stretch_cross {
+                        probe_stretched_to[i] = Some(avail_cross);
                     }
+                    pm
                 }
             } else if let Some(fx) = fixed_m {
                 fx
@@ -326,14 +348,14 @@ where
                     } else {
                         f32::INFINITY
                     };
-                    layout::Limits::new(Size::ZERO, Size::new(pw, avail_cross))
+                    layout::Limits::new(Size::new(0.0, cross_min), Size::new(pw, avail_cross))
                 } else {
                     let ph = if explicit_m && avail_main.is_finite() {
                         avail_main
                     } else {
                         f32::INFINITY
                     };
-                    layout::Limits::new(Size::ZERO, Size::new(avail_cross, ph))
+                    layout::Limits::new(Size::new(cross_min, 0.0), Size::new(avail_cross, ph))
                 };
                 let _sel_guard = need_sel.then(|| {
                     let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
@@ -344,11 +366,16 @@ where
                     renderer,
                     &probe_limits,
                 );
-                if is_row {
+                let pm = if is_row {
                     probe.size().width
                 } else {
                     probe.size().height
+                };
+                probe_nodes[i] = Some(probe);
+                if pre_stretch_cross {
+                    probe_stretched_to[i] = Some(avail_cross);
                 }
+                pm
             };
 
             base_main[i] = base.max(0.0);
@@ -546,46 +573,69 @@ where
             }
         }
 
-        // 5. Measure each item's natural cross size at its resolved `final_main`.
+        // 5. Measure each item's natural cross size at its resolved `final_main`,
+        // reusing Pass 1 probe nodes whenever `final_main == base_main` (eliminates O(3^D) blowup).
         let mut nodes: Vec<Option<layout::Node>> = (0..n).map(|_| None).collect();
+        let mut node_stretched_to: Vec<Option<f32>> = vec![None; n];
         let mut item_cross = vec![0.0_f32; n];
         let mut item_baseline = vec![0.0_f32; n];
 
         for line in &lines {
             for &i in line {
                 let m = metas[i];
-                // Give a tiny 0.25px upper slack on unshrunk auto-sized items so f32 padding
-                // subtraction inside buttons/boxes never falsely wraps single-line text labels.
-                let has_explicit_basis = m
-                    .flex_basis
-                    .is_some_and(|b| !matches!(b, IssLength::Auto));
-                let slack = if !shrunk_below_probe[i]
-                    && !has_explicit_basis
-                    && (final_main[i] - base_main[i]).abs() < 1e-3
-                {
-                    0.25
+                let can_reuse_probe = probe_nodes[i].is_some()
+                    && !shrunk_below_probe[i]
+                    && (final_main[i] - base_main[i]).abs() < 1e-3;
+                let node = if can_reuse_probe {
+                    node_stretched_to[i] = probe_stretched_to[i];
+                    probe_nodes[i].take().expect("checked")
                 } else {
-                    0.0
-                };
-                let c_limits = if is_row {
-                    layout::Limits::new(
-                        Size::new(final_main[i], 0.0),
-                        Size::new(final_main[i] + slack, avail_cross),
-                    )
-                } else {
-                    layout::Limits::new(
-                        Size::new(0.0, final_main[i]),
-                        Size::new(avail_cross, final_main[i] + slack),
-                    )
-                };
-                let _sel_guard = need_sel.then(|| {
-                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
-                    ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
-                });
-                let node =
+                    let child_size = self.children[i].as_widget().size();
+                    let eff_align = effective_align_items(eff_align_items, m.align_self);
+                    let explicit_cross = if is_row {
+                        m.has_explicit_height || matches!(child_size.height, Length::Fixed(_))
+                    } else {
+                        m.has_explicit_width || matches!(child_size.width, Length::Fixed(_))
+                    };
+                    let pre_stretch_cross = single_line_definite_cross
+                        && eff_align == AlignItems::Stretch
+                        && !explicit_cross;
+                    let cross_min = if pre_stretch_cross { avail_cross } else { 0.0 };
+                    // Give a tiny 0.25px upper slack on unshrunk auto-sized items so f32 padding
+                    // subtraction inside buttons/boxes never falsely wraps single-line text labels.
+                    let has_explicit_basis = m
+                        .flex_basis
+                        .is_some_and(|b| !matches!(b, IssLength::Auto));
+                    let slack = if !shrunk_below_probe[i]
+                        && !has_explicit_basis
+                        && (final_main[i] - base_main[i]).abs() < 1e-3
+                    {
+                        0.25
+                    } else {
+                        0.0
+                    };
+                    let c_limits = if is_row {
+                        layout::Limits::new(
+                            Size::new(final_main[i], cross_min),
+                            Size::new(final_main[i] + slack, avail_cross),
+                        )
+                    } else {
+                        layout::Limits::new(
+                            Size::new(cross_min, final_main[i]),
+                            Size::new(avail_cross, final_main[i] + slack),
+                        )
+                    };
+                    let _sel_guard = need_sel.then(|| {
+                        let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                        ChildSelectorGuard::enter(ChildPosition::new(i, n), &direct_ops, peers)
+                    });
+                    if pre_stretch_cross {
+                        node_stretched_to[i] = Some(avail_cross);
+                    }
                     self.children[i]
                         .as_widget_mut()
-                        .layout(&mut tree.children[i], renderer, &c_limits);
+                        .layout(&mut tree.children[i], renderer, &c_limits)
+                };
                 let sz = node.size();
                 let cr = if is_row { sz.height } else { sz.width };
                 item_cross[i] = cr;
@@ -744,7 +794,10 @@ where
                         || matches!(self.children[i].as_widget().size().width, Length::Fixed(_))
                 };
 
-                let node = if eff_align == AlignItems::Stretch && !explicit_cross {
+                let already_stretched = node_stretched_to[i]
+                    .is_some_and(|s| (s - lc).abs() < 1e-3)
+                    || (item_cross[i] - lc).abs() < 1e-3;
+                let node = if eff_align == AlignItems::Stretch && !explicit_cross && !already_stretched {
                     let stretch_limits = if is_row {
                         layout::Limits::new(
                             Size::new(final_main[i], lc),

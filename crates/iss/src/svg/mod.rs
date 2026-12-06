@@ -1,8 +1,8 @@
 //! Section 14 SVG styling (`fill-*`, `stroke-*`, `stroke-<width>`) and [`IssSvg`] widget.
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 mod path;
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 mod raster;
 
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
@@ -27,6 +27,8 @@ use crate::layout_m5::IssHidden;
 use crate::{to_iced_color, wrap_in_styled_container, IntoIss};
 #[cfg(feature = "tiny-skia")]
 use raster::rasterize_svg_scene_cached;
+#[cfg(feature = "wgpu")]
+use raster::rasterize_svg_scene_pure;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SvgLineCap {
@@ -311,7 +313,9 @@ pub(super) const MAX_SVG_CACHE_ENTRIES: usize = 64;
 
 #[cfg(feature = "wgpu")]
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct SvgWgpuCacheKey {
+struct SvgWgpuImageCacheKey {
+    w_px: u32,
+    h_px: u32,
     fill_rgba: Option<[u8; 4]>,
     stroke_rgba: Option<[u8; 4]>,
     stroke_width_bits: u32,
@@ -319,6 +323,21 @@ struct SvgWgpuCacheKey {
 }
 
 #[cfg(feature = "wgpu")]
+struct CachedSvgWgpuImageEntry {
+    key: SvgWgpuImageCacheKey,
+    handle: widget_image::Handle,
+}
+
+#[cfg(all(test, feature = "wgpu"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SvgWgpuCacheKey {
+    fill_rgba: Option<[u8; 4]>,
+    stroke_rgba: Option<[u8; 4]>,
+    stroke_width_bits: u32,
+    scene_hash: u64,
+}
+
+#[cfg(all(test, feature = "wgpu"))]
 struct CachedSvgWgpuEntry {
     key: SvgWgpuCacheKey,
     handle: widget_svg::Handle,
@@ -326,12 +345,14 @@ struct CachedSvgWgpuEntry {
 
 #[cfg(feature = "wgpu")]
 thread_local! {
+    static SVG_WGPU_IMAGE_CACHE: RefCell<Vec<CachedSvgWgpuImageEntry>> = const { RefCell::new(Vec::new()) };
+    #[cfg(test)]
     static SVG_WGPU_HANDLE_CACHE: RefCell<Vec<CachedSvgWgpuEntry>> = const { RefCell::new(Vec::new()) };
     static SVG_WGPU_CACHE_HITS: Cell<u64> = const { Cell::new(0) };
     static SVG_WGPU_CACHE_MISSES: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Returns `(hits, misses)` for the thread-local `wgpu` SVG vector handle LRU cache.
+/// Returns `(hits, misses)` for the thread-local `wgpu` SVG LRU cache.
 #[cfg(feature = "wgpu")]
 #[doc(hidden)]
 pub fn _svg_wgpu_cache_stats() -> (u64, u64) {
@@ -342,6 +363,58 @@ pub fn _svg_wgpu_cache_stats() -> (u64, u64) {
 }
 
 #[cfg(feature = "wgpu")]
+fn rasterize_svg_wgpu_cached(
+    scene: &SvgScene,
+    scene_hash: u64,
+    w_px: u32,
+    h_px: u32,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    stroke_width: f32,
+) -> Option<widget_image::Handle> {
+    let (_, _, vw, vh) = scene.view_box;
+    if vw <= 1e-6 || vh <= 1e-6 || w_px == 0 || h_px == 0 {
+        return None;
+    }
+    let eff_sw = if stroke.is_some() && stroke_width > 0.0 {
+        stroke_width
+    } else {
+        0.0
+    };
+    let key = SvgWgpuImageCacheKey {
+        w_px,
+        h_px,
+        fill_rgba: fill.map(color_to_rgba8),
+        stroke_rgba: stroke.filter(|_| eff_sw > 0.0).map(color_to_rgba8),
+        stroke_width_bits: if eff_sw == 0.0 { 0 } else { eff_sw.to_bits() },
+        scene_hash,
+    };
+
+    SVG_WGPU_IMAGE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(pos) = cache.iter().position(|e| e.key == key) {
+            let last = cache.len() - 1;
+            if pos != last {
+                cache[pos..].rotate_left(1);
+            }
+            SVG_WGPU_CACHE_HITS.with(|c| c.set(c.get() + 1));
+            return Some(cache[last].handle.clone());
+        }
+
+        SVG_WGPU_CACHE_MISSES.with(|c| c.set(c.get() + 1));
+        let handle = rasterize_svg_scene_pure(scene, w_px, h_px, fill, stroke, eff_sw)?;
+        if cache.len() >= MAX_SVG_CACHE_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push(CachedSvgWgpuImageEntry {
+            key,
+            handle: handle.clone(),
+        });
+        Some(handle)
+    })
+}
+
+#[cfg(all(test, feature = "wgpu"))]
 fn format_svg_color_attrs(prefix: &str, color: Option<Color>, out: &mut String) {
     use std::fmt::Write as _;
     match color {
@@ -359,7 +432,7 @@ fn format_svg_color_attrs(prefix: &str, color: Option<Color>, out: &mut String) 
     }
 }
 
-#[cfg(feature = "wgpu")]
+#[cfg(all(test, feature = "wgpu"))]
 fn build_svg_wgpu_document(
     scene: &SvgScene,
     fill: Option<Color>,
@@ -400,7 +473,7 @@ fn build_svg_wgpu_document(
     doc.into_bytes()
 }
 
-#[cfg(feature = "wgpu")]
+#[cfg(all(test, feature = "wgpu"))]
 fn build_svg_wgpu_handle_cached(
     scene: &SvgScene,
     scene_hash: u64,
@@ -718,43 +791,44 @@ where
             return;
         }
 
-        // First-class `wgpu` vector SVG rendering via `iced_wgpu`'s native `adv_svg::Renderer`
-        // (crisp HiDPI `resvg` vector atlas upload + 64-entry resolution-independent handle LRU,
-        // supporting simultaneous `fill`, `stroke`, `stroke-width`, line caps/joins, and fill-rule
-        // with zero `tiny-skia` dependency in `iss`).
+        // Pure-Rust 4x4 SSAA + analytical stroke rasterization directly to `iced_wgpu`'s image
+        // atlas (`draw_image`), completely bypassing `iced_wgpu::image::vector::Cache::load()`'s
+        // 1.5-2.5s synchronous `usvg::fontdb::Database::load_system_fonts()` disk scan on first
+        // SVG draw (and its duplicate scan in `sub_engine`), with zero `tiny-skia` dependency!
         #[cfg(feature = "wgpu")]
         if let Some(wgpu_r) = crate::gpu::downcast_wgpu_mut(renderer) {
-            let (_, _, vw, vh) = self.scene.view_box;
-            if vw > 1e-6 && vh > 1e-6 {
-                if let Some(handle) = build_svg_wgpu_handle_cached(
-                    &self.scene,
-                    self.scene_hash,
-                    fill,
-                    stroke,
-                    stroke_width,
-                ) {
-                    let scale = (bounds.width / vw).min(bounds.height / vh);
-                    let draw_w = vw * scale;
-                    let draw_h = vh * scale;
-                    let draw_bounds = Rectangle {
-                        x: bounds.x + (bounds.width - draw_w) * 0.5,
-                        y: bounds.y + (bounds.height - draw_h) * 0.5,
-                        width: draw_w,
-                        height: draw_h,
-                    };
-                    if let Some(clip) = bounds.intersection(viewport) {
-                        use iced::advanced::svg::Renderer as _;
-                        wgpu_r.draw_svg(
-                            adv_svg::Svg {
-                                handle,
-                                color: None,
-                                rotation: iced::Radians(0.0),
-                                opacity: 1.0,
-                            },
-                            draw_bounds,
-                            clip,
-                        );
-                    }
+            let dpr = crate::effects::current_render_scale().clamp(1.0, 3.0);
+            let w_px = (bounds.width * dpr).round().max(1.0) as u32;
+            let h_px = (bounds.height * dpr).round().max(1.0) as u32;
+            if let Some(handle) = rasterize_svg_wgpu_cached(
+                &self.scene,
+                self.scene_hash,
+                w_px,
+                h_px,
+                fill,
+                stroke,
+                stroke_width,
+            ) {
+                let draw_bounds = Rectangle {
+                    x: (bounds.x * dpr).round() / dpr,
+                    y: (bounds.y * dpr).round() / dpr,
+                    width: (w_px as f32) / dpr,
+                    height: (h_px as f32) / dpr,
+                };
+                if let Some(clip) = bounds.intersection(viewport) {
+                    use iced::advanced::image::Renderer as _;
+                    wgpu_r.draw_image(
+                        adv_image::Image {
+                            handle,
+                            filter_method: adv_image::FilterMethod::Linear,
+                            rotation: iced::Radians(0.0),
+                            opacity: 1.0,
+                            snap: true,
+                            border_radius: iced::border::Radius::default(),
+                        },
+                        draw_bounds,
+                        clip,
+                    );
                 }
             }
             return;

@@ -73,6 +73,45 @@ fn compute_subtree_cache_key<Renderer>(
 where
     Renderer: adv_text::Renderer<Font = Font> + 'static,
 {
+    compute_subtree_cache_key_impl::<Renderer>(
+        cfg,
+        tree,
+        inflow,
+        surface_layout,
+        root_bounds,
+        hovered_state,
+        cursor,
+        viewport,
+        style,
+        include_transform,
+        include_opacity,
+        include_filters,
+        kind_tag,
+        false,
+    )
+}
+
+#[cfg(feature = "wgpu")]
+#[allow(clippy::too_many_arguments)]
+fn compute_subtree_cache_key_impl<Renderer>(
+    cfg: &IssBoxConfig,
+    tree: &Tree,
+    inflow: Option<&InflowPseudos>,
+    surface_layout: Layout<'_>,
+    root_bounds: Rectangle,
+    hovered_state: Option<&iss_core::StateStyle>,
+    cursor: mouse::Cursor,
+    viewport: &Rectangle,
+    style: &renderer::Style,
+    include_transform: bool,
+    include_opacity: bool,
+    include_filters: bool,
+    kind_tag: u8,
+    skip_backdrop_filter_descendants: bool,
+) -> Option<u64>
+where
+    Renderer: adv_text::Renderer<Font = Font> + 'static,
+{
     if hovered_state.is_some()
         || inflow.is_some_and(|p| !p.is_empty())
         || tree.children.len() > 1
@@ -89,18 +128,8 @@ where
     );
     h = cache_mix(h, u64::from(root_bounds.width.round().to_bits()));
     h = cache_mix(h, u64::from(root_bounds.height.round().to_bits()));
-    let theme_code: u64 = match crate::theme_scope::current_theme_scope() {
-        None => 0,
-        Some(false) => 1,
-        Some(true) => 2,
-    };
-    h = cache_mix(h, theme_code);
     h = cache_mix(h, u64::from(crate::selector_ctx::is_current_forced_colors()));
     h = cache_mix(h, u64::from(crate::selector_ctx::is_current_direction_rtl()));
-    h = cache_mix(h, u64::from(style.text_color.r.to_bits()));
-    h = cache_mix(h, u64::from(style.text_color.g.to_bits()));
-    h = cache_mix(h, u64::from(style.text_color.b.to_bits()));
-    h = cache_mix(h, u64::from(style.text_color.a.to_bits()));
     h = cache_mix(
         h,
         u64::from(crate::effects::current_inherited_fallback_opacity().to_bits()),
@@ -115,6 +144,9 @@ where
     );
 
     let mut has_opaque_native = false;
+    let mut has_theme_dep = root_st.selector.is_some();
+    let mut has_text_desc = false;
+    #[allow(clippy::too_many_arguments)]
     fn walk_desc<R>(
         tree: &Tree,
         layout: Layout<'_>,
@@ -123,8 +155,11 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         root_pressed: bool,
+        skip_backdrop_filter_descendants: bool,
         h: &mut u64,
         has_opaque_native: &mut bool,
+        has_theme_dep: &mut bool,
+        has_text_desc: &mut bool,
     ) -> bool
     where
         R: adv_text::Renderer<Font = Font> + 'static,
@@ -141,19 +176,24 @@ where
             }
         }
 
-        let b = layout.bounds();
-        *h = cache_mix(*h, u64::from((b.x - origin_x).round().to_bits()));
-        *h = cache_mix(*h, u64::from((b.y - origin_y).round().to_bits()));
-        *h = cache_mix(*h, u64::from(b.width.round().to_bits()));
-        *h = cache_mix(*h, u64::from(b.height.round().to_bits()));
-
         if let Some(st) = downcast_box_tree_state(tree) {
+            if skip_backdrop_filter_descendants && st.meta.has_backdrop_filter {
+                return true;
+            }
             if st.animation.is_some()
                 || st.transition.as_deref().is_some_and(|t| t.active.is_some())
                 || st.resize_state.as_deref().is_some_and(|r| r.dragging)
                 || tree.children.len() > 1
             {
                 return false;
+            }
+            let b = layout.bounds();
+            *h = cache_mix(*h, u64::from((b.x - origin_x).round().to_bits()));
+            *h = cache_mix(*h, u64::from((b.y - origin_y).round().to_bits()));
+            *h = cache_mix(*h, u64::from(b.width.round().to_bits()));
+            *h = cache_mix(*h, u64::from(b.height.round().to_bits()));
+            if st.selector.is_some() {
+                *has_theme_dep = true;
             }
             let over_box = b
                 .intersection(viewport)
@@ -181,27 +221,123 @@ where
                         cursor,
                         viewport,
                         root_pressed || st.live_pressed,
+                        skip_backdrop_filter_descendants,
                         h,
                         has_opaque_native,
+                        has_theme_dep,
+                        has_text_desc,
                     );
                 }
             }
             return true;
         }
 
+        let b = layout.bounds();
+        *h = cache_mix(*h, u64::from((b.x - origin_x).round().to_bits()));
+        *h = cache_mix(*h, u64::from((b.y - origin_y).round().to_bits()));
+        *h = cache_mix(*h, u64::from(b.width.round().to_bits()));
+        *h = cache_mix(*h, u64::from(b.height.round().to_bits()));
+
         if let Some(th) = crate::typography::iss_text_cached_hash::<R::Paragraph>(tree) {
+            *has_text_desc = true;
+            *has_theme_dep = true;
             *h = cache_mix(*h, 0x7E57);
             *h = cache_mix(*h, th);
             return true;
         }
 
+        if let Some(th) = crate::widgets::iss_native_text_cache_hash::<R::Paragraph>(tree) {
+            *has_text_desc = true;
+            *has_theme_dep = true;
+            *h = cache_mix(*h, 0x7E58);
+            *h = cache_mix(*h, th);
+            return true;
+        }
+
         if let Some(sh) = crate::svg::iss_svg_visual_hash(tree) {
+            *has_theme_dep = true;
             *h = cache_mix(*h, 0x5647);
             *h = cache_mix(*h, sh);
             return true;
         }
 
+        if let Some((btn_hash, is_pressed)) = crate::widgets::iss_aligned_button_cache_hash(tree) {
+            *has_theme_dep = true;
+            let over_btn = b
+                .intersection(viewport)
+                .is_some_and(|hit| cursor.is_over(hit));
+            if is_pressed || (over_btn && root_pressed) {
+                return false;
+            }
+            *h = cache_mix(*h, 0xB771);
+            *h = cache_mix(*h, btn_hash);
+            *h = cache_mix(*h, u64::from(over_btn));
+            // `IssAlignedButton`'s `tree.children[0]` is `iced::widget::Button` whose child
+            // `children[0]` is the button content, matching `layout.children()[0]`.
+            if let (Some(content_tree), Some(content_layout)) = (
+                tree.children
+                    .first()
+                    .and_then(|btn_t| btn_t.children.first()),
+                layout.children().next(),
+            ) {
+                return walk_desc::<R>(
+                    content_tree,
+                    content_layout,
+                    origin_x,
+                    origin_y,
+                    cursor,
+                    viewport,
+                    root_pressed,
+                    skip_backdrop_filter_descendants,
+                    h,
+                    has_opaque_native,
+                    has_theme_dep,
+                    has_text_desc,
+                );
+            }
+            return true;
+        }
+
+        if let Some((scroll_hash, is_animating)) = crate::snap_scroll::snap_scroll_cache_hash(tree)
+        {
+            *has_theme_dep = true;
+            let over_scroll = b
+                .intersection(viewport)
+                .is_some_and(|hit| cursor.is_over(hit));
+            if is_animating || (over_scroll && root_pressed) {
+                return false;
+            }
+            *h = cache_mix(*h, 0x5C80);
+            *h = cache_mix(*h, scroll_hash);
+            *h = cache_mix(*h, u64::from(over_scroll));
+            // `IssSnapScrollable`'s `tree.children[0]` is `iced::widget::Scrollable` whose
+            // `children[0]` is the scrollable content matching `layout.children()[0]`.
+            if let (Some(content_tree), Some(content_layout)) = (
+                tree.children
+                    .first()
+                    .and_then(|sc_t| sc_t.children.first()),
+                layout.children().next(),
+            ) {
+                return walk_desc::<R>(
+                    content_tree,
+                    content_layout,
+                    origin_x,
+                    origin_y,
+                    cursor,
+                    viewport,
+                    root_pressed,
+                    skip_backdrop_filter_descendants,
+                    h,
+                    has_opaque_native,
+                    has_theme_dep,
+                    has_text_desc,
+                );
+            }
+            return true;
+        }
+
         if tree.tag == iced::advanced::widget::tree::Tag::of::<crate::theme_scope::IssTransparentScopeTag>()
+            || crate::theme_scope::is_backdrop_host_tree(tree)
             || crate::decorators::is_stack_tree(tree)
             || crate::flex_grid::is_flex_grid_tree(tree)
             || tree.tag == iced::advanced::widget::tree::Tag::stateless()
@@ -217,8 +353,11 @@ where
                     cursor,
                     viewport,
                     root_pressed,
+                    skip_backdrop_filter_descendants,
                     h,
                     has_opaque_native,
+                    has_theme_dep,
+                    has_text_desc,
                 ) {
                     return false;
                 }
@@ -226,21 +365,17 @@ where
             return true;
         }
 
-        // Scrollable, snap-scrollable, and live text inputs mutate internal visual state
-        // (scroll offset, caret blink, text selection) without triggering `diff()`.
-        if crate::snap_scroll::is_snap_scroll_tree(tree)
-            || tree.tag
-                == iced::advanced::widget::tree::Tag::of::<
-                    iced::widget::text_input::State<R::Paragraph>,
-                >()
+        // Live text inputs mutate internal visual state (caret blink, text selection)
+        // without triggering `diff()`.
+        if tree.tag
+            == iced::advanced::widget::tree::Tag::of::<
+                iced::widget::text_input::State<R::Paragraph>,
+            >()
         {
             return false;
         }
 
         // Native interactive/opaque widget (`Button`, `Text`, `Image`, `Slider`, etc.):
-        // render live while actively pressed/dragged over the widget, otherwise key cache on
-        // discrete hover boolean + `(root.node_id, root.diff_epoch)` so smooth mouse motion
-        // across transformed cards achieves near-100% GPU cache hits with crisp hover states.
         let over_native = b
             .intersection(viewport)
             .is_some_and(|hit| cursor.is_over(hit));
@@ -248,6 +383,8 @@ where
             return false;
         }
         *has_opaque_native = true;
+        *has_theme_dep = true;
+        *has_text_desc = true;
         *h = cache_mix(*h, 0x4A71);
         *h = cache_mix(*h, u64::from(over_native));
         *h = cache_mix(*h, tree.children.len() as u64);
@@ -260,8 +397,11 @@ where
                 cursor,
                 viewport,
                 root_pressed,
+                skip_backdrop_filter_descendants,
                 h,
                 has_opaque_native,
+                has_theme_dep,
+                has_text_desc,
             ) {
                 return false;
             }
@@ -280,11 +420,29 @@ where
             cursor,
             viewport,
             root_st.live_pressed,
+            skip_backdrop_filter_descendants,
             &mut h,
             &mut has_opaque_native,
+            &mut has_theme_dep,
+            &mut has_text_desc,
         ) {
             return None;
         }
+    }
+
+    if has_theme_dep {
+        let theme_code: u64 = match crate::theme_scope::current_theme_scope() {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        h = cache_mix(h, theme_code);
+    }
+    if has_text_desc {
+        h = cache_mix(h, u64::from(style.text_color.r.to_bits()));
+        h = cache_mix(h, u64::from(style.text_color.g.to_bits()));
+        h = cache_mix(h, u64::from(style.text_color.b.to_bits()));
+        h = cache_mix(h, u64::from(style.text_color.a.to_bits()));
     }
 
     if has_opaque_native {
@@ -422,7 +580,46 @@ where
             None => bounds,
         };
 
-        let draw_with_zoom_and_effects = |r: &mut Renderer, vp: &Rectangle| {
+        let eff_opacity_top = hovered_state
+            .and_then(|hs| hs.opacity)
+            .map_or(cfg.opacity, |op| op.clamp(0.0, 1.0));
+        if eff_opacity_top <= 1e-4 {
+            return;
+        }
+
+        // Fold opacity into the GPU transform-warp shader when no zoom/mix-blend/mask/filter is
+        // active so combined transform+opacity animations (e.g. `animate-ping`) capture ONCE and
+        // hit 100% GPU texture cache across all 60fps frames!
+        #[cfg(feature = "wgpu")]
+        let fold_opacity_in_transform = has_transform
+            && eff_opacity_top < 0.999
+            && zoom_opt.is_none()
+            && crate::gpu::is_wgpu_renderer(renderer)
+            && cfg
+                .cold_effects
+                .as_ref()
+                .and_then(ColdEffects::mix_blend_mode)
+                .is_none_or(|m| m == MixBlendMode::Normal)
+            && !cfg
+                .cold_effects
+                .as_ref()
+                .is_some_and(ColdEffects::has_active_mask)
+            && !cfg
+                .cold_filters
+                .as_ref()
+                .is_some_and(ColdFilters::has_active_element_filter)
+            && !cfg
+                .cold_filters
+                .as_ref()
+                .is_some_and(ColdFilters::has_active_backdrop_filter)
+            && tr_opt.is_some_and(|tr| {
+                crate::transforms::pure_2d_translation(tr, cfg.transform_arbitrary(), eff_bounds)
+                    .is_none()
+            });
+        #[cfg(not(feature = "wgpu"))]
+        let fold_opacity_in_transform = false;
+
+        let draw_with_zoom_and_effects = |r: &mut Renderer, vp: &Rectangle, opacity_folded: bool| {
             let _persp_guard = tr_opt
                 .and_then(|tr| crate::transforms::perspective_ctx_for_container(tr, eff_bounds))
                 .map(|ctx| crate::transforms::PerspectiveGuard::push(Some(ctx)));
@@ -459,6 +656,7 @@ where
                         hovered_state,
                         eff_cursor,
                         zvp,
+                        opacity_folded,
                     );
                 }) {
                     return;
@@ -477,6 +675,7 @@ where
                 hovered_state,
                 eff_cursor,
                 vp,
+                opacity_folded,
             );
         };
 
@@ -495,24 +694,30 @@ where
                     hit_viewport,
                     style,
                     false,
-                    true,
+                    !fold_opacity_in_transform,
                     true,
                     1,
                 ))
             });
+            let transform_op = if fold_opacity_in_transform {
+                eff_opacity_top
+            } else {
+                1.0
+            };
             if crate::transforms::draw_subtree_with_transform(
                 renderer,
                 eff_bounds,
                 tr,
                 cfg.transform_arbitrary(),
                 viewport,
-                draw_with_zoom_and_effects,
+                transform_op,
+                |r, vp| draw_with_zoom_and_effects(r, vp, fold_opacity_in_transform),
             ) {
                 return;
             }
         }
 
-        draw_with_zoom_and_effects(renderer, viewport);
+        draw_with_zoom_and_effects(renderer, viewport, false);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -529,6 +734,7 @@ where
         hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
+        opacity_folded: bool,
     ) {
         let mix_blend = cfg
             .cold_effects
@@ -550,6 +756,7 @@ where
                     hovered_state,
                     cursor,
                     vp,
+                    opacity_folded,
                 );
             }) {
                 return;
@@ -568,6 +775,7 @@ where
             hovered_state,
             cursor,
             viewport,
+            opacity_folded,
         );
     }
 
@@ -585,10 +793,15 @@ where
         hovered_state: Option<&iss_core::StateStyle>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
+        opacity_folded: bool,
     ) {
-        let eff_opacity = hovered_state
-            .and_then(|hs| hs.opacity)
-            .map_or(cfg.opacity, |op| op.clamp(0.0, 1.0));
+        let eff_opacity = if opacity_folded {
+            1.0
+        } else {
+            hovered_state
+                .and_then(|hs| hs.opacity)
+                .map_or(cfg.opacity, |op| op.clamp(0.0, 1.0))
+        };
         // CSS `opacity: 0` hides the entire subtree on ALL backends (both `tiny-skia` and `wgpu`)
         // without allocating an offscreen surface.
         if eff_opacity <= 1e-4 {
@@ -799,25 +1012,57 @@ where
                 None
             };
             #[cfg(feature = "wgpu")]
-            let _cache_guard = (crate::gpu::is_wgpu_renderer(renderer)
-                && !crate::effects::has_active_backdrop())
-            .then(|| {
-                crate::gpu::CaptureCacheKeyGuard::enter(compute_subtree_cache_key::<Renderer>(
-                    cfg,
-                    tree,
-                    inflow,
-                    surface_layout,
-                    bounds,
-                    hovered_state,
-                    cursor,
-                    viewport,
-                    style,
-                    true,
-                    true,
-                    true,
-                    5,
-                ))
-            });
+            let (_cache_guard, _pre_glass_guard) = if crate::gpu::is_wgpu_renderer(renderer)
+                && !crate::effects::has_active_backdrop()
+            {
+                let has_mix = subtree_needs_mix_blend(child_tree);
+                let full_k = if has_mix {
+                    compute_subtree_cache_key::<Renderer>(
+                        cfg,
+                        tree,
+                        inflow,
+                        surface_layout,
+                        bounds,
+                        hovered_state,
+                        cursor,
+                        viewport,
+                        style,
+                        true,
+                        true,
+                        true,
+                        5,
+                    )
+                } else {
+                    None
+                };
+                let pre_glass_k = (!has_mix).then(|| {
+                    compute_subtree_cache_key_impl::<Renderer>(
+                        cfg,
+                        tree,
+                        inflow,
+                        surface_layout,
+                        bounds,
+                        hovered_state,
+                        cursor,
+                        viewport,
+                        style,
+                        true,
+                        true,
+                        true,
+                        7,
+                        true,
+                    )
+                }).flatten();
+                (
+                    Some(crate::gpu::CaptureCacheKeyGuard::enter(full_k)),
+                    Some(crate::gpu::BackdropPreGlassKeyGuard::enter(
+                        pre_glass_k,
+                        !has_mix,
+                    )),
+                )
+            } else {
+                (None, None)
+            };
             if crate::effects::run_backdrop_group_clipped(
                 renderer,
                 bounds,
@@ -1349,24 +1594,76 @@ where
                     bounds: inner_bounds,
                     radius: inner_radius,
                 });
+                // Non-scrollable corner-clearance fast path: when padding and child layout bounds
+                // sit strictly inside the 4 corner arc chord clearances (`r * (1 - 1/sqrt(2))` <= `0.30 * r`),
+                // no child pixel can intersect a rounded corner, so skip offscreen capture completely.
+                let corners_clear = !cfg.is_scrollable && {
+                    let top_clr = inner_radius[0].max(inner_radius[1]) * 0.30;
+                    let bot_clr = inner_radius[2].max(inner_radius[3]) * 0.30;
+                    let left_clr = inner_radius[0].max(inner_radius[3]) * 0.30;
+                    let right_clr = inner_radius[1].max(inner_radius[2]) * 0.30;
+                    cfg.user_pad.top >= top_clr
+                        && cfg.user_pad.bottom >= bot_clr
+                        && cfg.user_pad.left >= left_clr
+                        && cfg.user_pad.right >= right_clr
+                        && surface_layout.children().all(|cl| {
+                            let cb = cl.bounds();
+                            cb.x >= inner_bounds.x + left_clr - 0.5
+                                && cb.y >= inner_bounds.y + top_clr - 0.5
+                                && cb.x + cb.width <= inner_bounds.x + inner_bounds.width - right_clr + 0.5
+                                && cb.y + cb.height <= inner_bounds.y + inner_bounds.height - bot_clr + 0.5
+                        })
+                };
                 if skip_layer_for_backdrop {
                     if wgpu_needs_bg_layer {
+                        #[cfg(feature = "wgpu")]
+                        let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip_bounds);
                         renderer.with_layer(clip_bounds, |renderer| {
                             draw_content(renderer, &clip_bounds);
                         });
                     } else {
                         draw_content(renderer, &clip_bounds);
                     }
-                } else if !crate::effects::draw_subtree_rounded_clip(
-                    renderer,
-                    inner_bounds,
-                    inner_radius,
-                    clip_bounds,
-                    |r, vp| draw_content(r, vp),
-                ) {
+                } else if corners_clear {
+                    #[cfg(feature = "wgpu")]
+                    let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip_bounds);
                     renderer.with_layer(clip_bounds, |renderer| {
                         draw_content(renderer, &clip_bounds);
                     });
+                } else {
+                    #[cfg(feature = "wgpu")]
+                    let _cache_guard = crate::gpu::is_wgpu_renderer(renderer).then(|| {
+                        crate::gpu::CaptureCacheKeyGuard::enter(
+                            compute_subtree_cache_key::<Renderer>(
+                                cfg,
+                                tree,
+                                inflow,
+                                surface_layout,
+                                bounds,
+                                hovered_state,
+                                cursor,
+                                viewport,
+                                &child_style,
+                                true,
+                                true,
+                                true,
+                                6,
+                            ),
+                        )
+                    });
+                    if !crate::effects::draw_subtree_rounded_clip(
+                        renderer,
+                        inner_bounds,
+                        inner_radius,
+                        clip_bounds,
+                        |r, vp| draw_content(r, vp),
+                    ) {
+                        #[cfg(feature = "wgpu")]
+                        let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip_bounds);
+                        renderer.with_layer(clip_bounds, |renderer| {
+                            draw_content(renderer, &clip_bounds);
+                        });
+                    }
                 }
             }
         } else if cfg.clip_x || cfg.clip_y {
@@ -1374,6 +1671,8 @@ where
                 if skip_layer_for_backdrop && !wgpu_needs_bg_layer {
                     draw_content(renderer, &clip_bounds);
                 } else {
+                    #[cfg(feature = "wgpu")]
+                    let _bclip = crate::gpu::GpuBackdropClipGuard::push(clip_bounds);
                     renderer.with_layer(clip_bounds, |renderer| {
                         draw_content(renderer, &clip_bounds);
                     });
@@ -1382,6 +1681,8 @@ where
         } else if (has_custom_bg || has_inset_ring_or_shadow)
             && (!skip_layer_for_backdrop || wgpu_needs_bg_layer)
         {
+            #[cfg(feature = "wgpu")]
+            let _bclip = crate::gpu::GpuBackdropClipGuard::push(*viewport);
             renderer.with_layer(*viewport, |renderer| {
                 draw_content(renderer, viewport);
             });

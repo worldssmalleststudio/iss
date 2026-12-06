@@ -2,7 +2,7 @@
 
 use super::SvgShape;
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[derive(Debug, Clone, Copy)]
 pub(super) enum PathVerb {
     MoveTo(f32, f32),
@@ -12,13 +12,13 @@ pub(super) enum PathVerb {
     Close,
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 struct PathParser<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 impl<'a> PathParser<'a> {
     fn new(d: &'a str) -> Self {
         Self {
@@ -114,7 +114,7 @@ impl<'a> PathParser<'a> {
 
 /// Converts a W3C SVG 2 elliptical arc (`A`/`a`) from endpoint parameterization to cubic Beziers
 /// per W3C SVG 2 Appendix B.2.4 (endpoint-to-center) and Appendix B.2.5 (out-of-range radii).
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[allow(clippy::too_many_arguments)]
 fn append_elliptical_arc(
     verbs: &mut Vec<PathVerb>,
@@ -231,7 +231,7 @@ fn append_elliptical_arc(
     }
 }
 
-#[cfg(feature = "tiny-skia")]
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(super) fn parse_svg_path_verbs(d: &str) -> Vec<PathVerb> {
     let mut parser = PathParser::new(d);
     let mut verbs = Vec::new();
@@ -431,6 +431,106 @@ pub(super) fn parse_svg_path_verbs(d: &str) -> Vec<PathVerb> {
     }
 
     verbs
+}
+
+#[cfg(feature = "wgpu")]
+pub(super) fn shape_to_verbs(shape: &SvgShape) -> Vec<PathVerb> {
+    const K: f32 = 0.552_284_8;
+    match shape {
+        SvgShape::Path(d) => parse_svg_path_verbs(d),
+        SvgShape::Rect { x, y, w, h, rx, ry } => {
+            if *w <= 0.0 || *h <= 0.0 {
+                return Vec::new();
+            }
+            let rx = rx.clamp(0.0, w * 0.5);
+            let ry = if *ry > 0.0 {
+                ry.clamp(0.0, h * 0.5)
+            } else {
+                rx.min(h * 0.5)
+            };
+            let x0 = *x;
+            let y0 = *y;
+            let x1 = x0 + *w;
+            let y1 = y0 + *h;
+            if rx <= 1e-4 && ry <= 1e-4 {
+                vec![
+                    PathVerb::MoveTo(x0, y0),
+                    PathVerb::LineTo(x1, y0),
+                    PathVerb::LineTo(x1, y1),
+                    PathVerb::LineTo(x0, y1),
+                    PathVerb::Close,
+                ]
+            } else {
+                let kx = rx * K;
+                let ky = ry * K;
+                vec![
+                    PathVerb::MoveTo(x0 + rx, y0),
+                    PathVerb::LineTo(x1 - rx, y0),
+                    PathVerb::CubicTo(x1 - rx + kx, y0, x1, y0 + ry - ky, x1, y0 + ry),
+                    PathVerb::LineTo(x1, y1 - ry),
+                    PathVerb::CubicTo(x1, y1 - ry + ky, x1 - rx + kx, y1, x1 - rx, y1),
+                    PathVerb::LineTo(x0 + rx, y1),
+                    PathVerb::CubicTo(x0 + rx - kx, y1, x0, y1 - ry + ky, x0, y1 - ry),
+                    PathVerb::LineTo(x0, y0 + ry),
+                    PathVerb::CubicTo(x0, y0 + ry - ky, x0 + rx - kx, y0, x0 + rx, y0),
+                    PathVerb::Close,
+                ]
+            }
+        }
+        SvgShape::Circle { cx, cy, r } => {
+            if *r <= 0.0 {
+                return Vec::new();
+            }
+            let k = *r * K;
+            vec![
+                PathVerb::MoveTo(*cx + *r, *cy),
+                PathVerb::CubicTo(*cx + *r, *cy + k, *cx + k, *cy + *r, *cx, *cy + *r),
+                PathVerb::CubicTo(*cx - k, *cy + *r, *cx - *r, *cy + k, *cx - *r, *cy),
+                PathVerb::CubicTo(*cx - *r, *cy - k, *cx - k, *cy - *r, *cx, *cy - *r),
+                PathVerb::CubicTo(*cx + k, *cy - *r, *cx + *r, *cy - k, *cx + *r, *cy),
+                PathVerb::Close,
+            ]
+        }
+        SvgShape::Ellipse { cx, cy, rx, ry } => {
+            if *rx <= 0.0 || *ry <= 0.0 {
+                return Vec::new();
+            }
+            let kx = *rx * K;
+            let ky = *ry * K;
+            vec![
+                PathVerb::MoveTo(*cx + *rx, *cy),
+                PathVerb::CubicTo(*cx + *rx, *cy + ky, *cx + kx, *cy + *ry, *cx, *cy + *ry),
+                PathVerb::CubicTo(*cx - kx, *cy + *ry, *cx - *rx, *cy + ky, *cx - *rx, *cy),
+                PathVerb::CubicTo(*cx - *rx, *cy - ky, *cx - kx, *cy - *ry, *cx, *cy - *ry),
+                PathVerb::CubicTo(*cx + kx, *cy - *ry, *cx + *rx, *cy - ky, *cx + *rx, *cy),
+                PathVerb::Close,
+            ]
+        }
+        SvgShape::Line { x1, y1, x2, y2 } => {
+            vec![PathVerb::MoveTo(*x1, *y1), PathVerb::LineTo(*x2, *y2)]
+        }
+        SvgShape::Polyline(pts) => {
+            let mut out = Vec::with_capacity(pts.len());
+            if let Some((first, rest)) = pts.split_first() {
+                out.push(PathVerb::MoveTo(first.0, first.1));
+                for &(x, y) in rest {
+                    out.push(PathVerb::LineTo(x, y));
+                }
+            }
+            out
+        }
+        SvgShape::Polygon(pts) => {
+            let mut out = Vec::with_capacity(pts.len() + 1);
+            if let Some((first, rest)) = pts.split_first() {
+                out.push(PathVerb::MoveTo(first.0, first.1));
+                for &(x, y) in rest {
+                    out.push(PathVerb::LineTo(x, y));
+                }
+                out.push(PathVerb::Close);
+            }
+            out
+        }
+    }
 }
 
 #[cfg(feature = "tiny-skia")]

@@ -690,8 +690,12 @@ where
                                 Size::new(raw_w, raw_h),
                                 Size::new(f32::INFINITY, f32::INFINITY),
                             );
+                            let prev = rs.size;
                             rs.size = Some(clamped);
                             shell.capture_event();
+                            if prev != rs.size {
+                                shell.invalidate_layout();
+                            }
                             shell.request_redraw();
                             return;
                         }
@@ -738,8 +742,9 @@ where
             {
                 st.live_pressed = prev_pressed;
             }
-            // ALWAYS request redraw whenever hovered, active, or focused flips in either direction!
-            if st.live_hover != prev_hover
+            // Request redraw when active/focused flips, or when hover flips on a box that
+            // actually has hover/group/peer/transition effects (avoids idle hover redraw storms!).
+            if (st.live_hover != prev_hover && self.has_hover_effect())
                 || st.live_pressed != prev_pressed
                 || st.live_focused != prev_focused
             {
@@ -896,7 +901,7 @@ where
                 _ => {}
             }
         }
-        if self.is_dynamic() {
+        if self.has_focus_variant() {
             let is_layout_delegate = matches!(
                 &self.mode,
                 IssBoxMode::Dynamic(d) if d.content_is_layout_delegate
@@ -1526,7 +1531,7 @@ where
                     viewport,
                     next_translation,
                 )
-                .map(|inner| ScopedOverlay::wrap(inner, OverlayScope::Backdrop)),
+                .map(|inner| ScopedOverlay::wrap(inner, OverlayScope::Backdrop(0))),
         }
     }
 }

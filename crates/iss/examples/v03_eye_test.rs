@@ -1582,15 +1582,22 @@ impl App {
             tw!("w-full gap-3"),
         )]);
 
-        let marker_uri = amber_diamond_png_data_uri();
-        let list_inside_style = parse_classes(&format!(
-            "w-full gap-1.5 list-inside list-image-[url({marker_uri})]"
-        ))
-        .expect("list-inside style");
-        let list_outside_style = parse_classes(&format!(
-            "w-full pl-6 gap-1.5 list-outside list-image-[url({marker_uri})]"
-        ))
-        .expect("list-outside style");
+        static LIST_INSIDE_STYLE: std::sync::OnceLock<IssStyle> = std::sync::OnceLock::new();
+        static LIST_OUTSIDE_STYLE: std::sync::OnceLock<IssStyle> = std::sync::OnceLock::new();
+        let list_inside_style = LIST_INSIDE_STYLE.get_or_init(|| {
+            let marker_uri = amber_diamond_png_data_uri();
+            parse_classes(&format!(
+                "w-full gap-1.5 list-inside list-image-[url({marker_uri})]"
+            ))
+            .expect("list-inside style")
+        });
+        let list_outside_style = LIST_OUTSIDE_STYLE.get_or_init(|| {
+            let marker_uri = amber_diamond_png_data_uri();
+            parse_classes(&format!(
+                "w-full pl-6 gap-1.5 list-outside list-image-[url({marker_uri})]"
+            ))
+            .expect("list-outside style")
+        });
 
         let list_card = surface_card([col_tw(
             [
@@ -1619,7 +1626,7 @@ impl App {
                                             tw!("text-sm text-[#09090B] dark:text-[#FAFAFA]"),
                                         ),
                                     ],
-                                    &list_inside_style,
+                                    list_inside_style,
                                 ),
                             ],
                             tw!("gap-2"),
@@ -1642,7 +1649,7 @@ impl App {
                                             tw!("text-sm text-[#09090B] dark:text-[#FAFAFA]"),
                                         ),
                                     ],
-                                    &list_outside_style,
+                                    list_outside_style,
                                 ),
                             ],
                             tw!("gap-2"),
@@ -1961,11 +1968,12 @@ where
         viewport: &Rectangle,
     ) {
         let b = layout.bounds();
-        // Add outer p-3 padding (24px) and title line + gap (~20px) for live outer box size.
+        // Add outer p-3 padding (24px) + 1px border each side (2px) and title line + gap (~20px)
+        // for live outer box size.
         let label = format!(
             "{:.0} x {:.0} px",
-            (b.width + 24.0).round(),
-            (b.height + 44.0).round()
+            (b.width + 26.0).round(),
+            (b.height + 46.0).round()
         );
         renderer.fill_text(
             adv_text::Text {
@@ -2419,5 +2427,453 @@ where
         self.content
             .as_widget()
             .mouse_interaction(self.tree, layout, cursor, &vp, renderer)
+    }
+}
+
+#[cfg(all(test, feature = "wgpu", not(feature = "tiny-skia")))]
+mod perf_profile {
+    use super::*;
+    use iced::advanced::Renderer as _;
+    use iced_graphics::{Shell as GShell, Viewport};
+    use iced_wgpu::wgpu;
+    use std::time::Instant;
+
+    #[test]
+    fn profile_all_v03_eye_test_scenarios() {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+            flags: wgpu::InstanceFlags::empty(),
+            ..Default::default()
+        });
+        let adapter = iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            },
+        ))
+        .expect("wgpu adapter");
+        let (device, queue) = iced::futures::executor::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("v03_eye_test perf profile device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits {
+                    max_bind_groups: 2,
+                    max_non_sampler_bindings: 2048,
+                    ..wgpu::Limits::default()
+                },
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            },
+        ))
+        .expect("wgpu device");
+
+        let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let engine = iced_wgpu::Engine::new(
+            &adapter,
+            device.clone(),
+            queue,
+            surface_format,
+            None,
+            GShell::headless(),
+        );
+        let mut renderer = iced_wgpu::Renderer::new(engine, Font::DEFAULT, Pixels(16.0));
+        let (w, h, sf) = (1280u32, 820u32, 1.0f32);
+        let target_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("perf_profile swapchain bgra8unormsrgb"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: surface_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let lvp = Rectangle::with_size(Size::new(w as f32, h as f32));
+        let gvp = Viewport::with_physical_size(Size::new(w, h), sf);
+
+        let mut app = App::new();
+        let mut tree: Option<Tree> = None;
+
+        println!(
+            "{:<36} | {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>7} | {:>3} {:>6} | {:>3} {:>5} | {:>5} | {:>6} | {:>5}",
+            "Scenario",
+            "view",
+            "diff",
+            "lay",
+            "draw",
+            "ovly",
+            "pres",
+            "TOTAL",
+            "ss#",
+            "ss_ms",
+            "gp#",
+            "gp_ms",
+            "hit/m",
+            "up_KB",
+            "rtxt#"
+        );
+        println!("{}", "-".repeat(134));
+
+        let mut run_step = |label: &str, app: &App| {
+            iss::gpu::reset_gpu_perf_stats();
+            iss::_reset_raw_text_shape_stats();
+            let t_total = Instant::now();
+
+            let t0 = Instant::now();
+            let mut ui = app.view();
+            let view_ms = t0.elapsed().as_secs_f64() * 1e3;
+
+            let t1 = Instant::now();
+            let tr = match tree.as_mut() {
+                Some(t) => {
+                    t.diff(&ui);
+                    t
+                }
+                None => {
+                    tree = Some(Tree::new(&ui));
+                    tree.as_mut().unwrap()
+                }
+            };
+            let diff_ms = t1.elapsed().as_secs_f64() * 1e3;
+
+            let t2 = Instant::now();
+            let node = ui.as_widget_mut().layout(
+                tr,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, lvp.size()),
+            );
+            let layout_ms = t2.elapsed().as_secs_f64() * 1e3;
+
+            let theme = app.iced_theme();
+            let style = renderer::Style {
+                text_color: if app.dark_mode {
+                    iced::Color::WHITE
+                } else {
+                    iced::Color::BLACK
+                },
+            };
+
+            let t3 = Instant::now();
+            renderer.reset(lvp);
+            ui.as_widget().draw(
+                tr,
+                &mut renderer,
+                &theme,
+                &style,
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &lvp,
+            );
+            let draw_ms = t3.elapsed().as_secs_f64() * 1e3;
+
+            let t4 = Instant::now();
+            if let Some(mut ov) = ui.as_widget_mut().overlay(
+                tr,
+                Layout::new(&node),
+                &renderer,
+                &lvp,
+                Vector::ZERO,
+            ) {
+                let ov_node = ov.as_overlay_mut().layout(&renderer, lvp.size());
+                ov.as_overlay().draw(
+                    &mut renderer,
+                    &theme,
+                    &style,
+                    Layout::new(&ov_node),
+                    mouse::Cursor::Unavailable,
+                );
+            }
+            let ovly_ms = t4.elapsed().as_secs_f64() * 1e3;
+
+            let t5 = Instant::now();
+            let _sub = renderer.present(
+                Some(iced::Color::BLACK),
+                surface_format,
+                &target_view,
+                &gvp,
+            );
+            let pres_ms = t5.elapsed().as_secs_f64() * 1e3;
+            let total_ms = t_total.elapsed().as_secs_f64() * 1e3;
+
+            let stats = iss::gpu::gpu_perf_stats();
+            let (rtxt_calls, _rtxt_us) = iss::_raw_text_shape_stats();
+            println!(
+                "{:<36} | {:>6.2} {:>6.2} {:>6.2} {:>6.2} {:>6.2} {:>6.2} | {:>7.2} | {:>3} {:>6.2} | {:>3} {:>5.2} | {:>2}/{:<2} | {:>6.0} | {:>5}",
+                label,
+                view_ms,
+                diff_ms,
+                layout_ms,
+                draw_ms,
+                ovly_ms,
+                pres_ms,
+                total_ms,
+                stats.screenshot_calls,
+                stats.screenshot_us as f64 / 1e3,
+                stats.gpu_present_calls,
+                stats.gpu_present_us as f64 / 1e3,
+                stats.subtree_cache_hits,
+                stats.subtree_cache_misses,
+                stats.gpu_upload_bytes as f64 / 1024.0,
+                rtxt_calls,
+            );
+            if stats.screenshot_calls > 0 {
+                println!(
+                    "   ss breakdown: subtree={} b_flush={} b_final={} overlay={} mix_blend={}",
+                    stats.screenshot_subtree_calls,
+                    stats.screenshot_backdrop_flush_calls,
+                    stats.screenshot_backdrop_final_calls,
+                    stats.screenshot_overlay_calls,
+                    stats.screenshot_mix_blend_calls,
+                );
+            }
+        };
+
+        // 1. Initial Cold Frame + Steady Frame on Tab 1
+        run_step("Tab 1: Glass (COLD frame 0)", &app);
+        run_step("Tab 1: Glass (warm frame 1)", &app);
+
+        // Tab 1 state updates
+        let _ = app.update(Message::OpenModal);
+        run_step("Tab 1: Open Frosted Modal", &app);
+        run_step("Tab 1: Frosted Modal (warm)", &app);
+        let _ = app.update(Message::CloseModal);
+        run_step("Tab 1: Close Frosted Modal", &app);
+        let _ = app.update(Message::ToggleDark);
+        run_step("Tab 1: Toggle Light Mode", &app);
+        let _ = app.update(Message::ToggleDark);
+        run_step("Tab 1: Toggle Dark Mode back", &app);
+
+        // 2. Switch Tab 1 -> Tab 2 (Cold + State updates)
+        let _ = app.update(Message::SelectTab(Tab::TransformsHitTest));
+        run_step("Switch -> Tab 2: Transforms (COLD)", &app);
+        run_step("Tab 2: Transforms (warm)", &app);
+        for i in 0..6 {
+            let _ = app.update(Message::HitTransformCard(i));
+            run_step(&format!("Tab 2: Click card #{i}"), &app);
+        }
+        let _ = app.update(Message::ToggleFlip);
+        run_step("Tab 2: Click Flip (back)", &app);
+        let _ = app.update(Message::ToggleFlip);
+        run_step("Tab 2: Click Flip (front)", &app);
+
+        // 3. Switch Tab 2 -> Tab 3 (Cold + State updates)
+        let _ = app.update(Message::SelectTab(Tab::BlendMasksFilters));
+        run_step("Switch -> Tab 3: Blend/Filt (COLD)", &app);
+        run_step("Tab 3: Blend/Filt (warm)", &app);
+        let _ = app.update(Message::SelectBlend(BlendChoice::Screen));
+        run_step("Tab 3: Blend -> Screen", &app);
+        let _ = app.update(Message::SelectBlend(BlendChoice::Difference));
+        run_step("Tab 3: Blend -> Difference", &app);
+        let _ = app.update(Message::ToggleFilter(FilterToggle::BlurXs));
+        run_step("Tab 3: Toggle Filter blur-xs", &app);
+        let _ = app.update(Message::ToggleFilter(FilterToggle::Grayscale));
+        run_step("Tab 3: Toggle Filter grayscale", &app);
+        let _ = app.update(Message::ToggleFilter(FilterToggle::DropShadowLg));
+        run_step("Tab 3: Toggle Filter drop-shadow-lg", &app);
+
+        // 4. Switch Tab 3 -> Tab 4 (Cold + State updates)
+        let _ = app.update(Message::SelectTab(Tab::SvgMotionInteractive));
+        run_step("Switch -> Tab 4: SVG/Motion (COLD)", &app);
+        run_step("Tab 4: SVG/Motion (warm)", &app);
+        let _ = app.update(Message::FieldTextChanged("Hello!".into()));
+        run_step("Tab 4: Type char in field-sizing", &app);
+        let _ = app.update(Message::ToggleMotionReduce);
+        run_step("Tab 4: Click Pause motion-reduce", &app);
+        let _ = app.update(Message::SliderChanged(82.0));
+        run_step("Tab 4: Drag slider -> 82%", &app);
+        let _ = app.update(Message::ToggleMotionReduce);
+
+        // 5. Switch Tab 4 -> Tab 5 (Cold + State updates)
+        let _ = app.update(Message::SelectTab(Tab::TypographyG9));
+        run_step("Switch -> Tab 5: Typo/G9 (COLD)", &app);
+        run_step("Tab 5: Typo/G9 (warm)", &app);
+        let _ = app.update(Message::ToggleForcedColors);
+        run_step("Tab 5: Toggle Forced Colors ON", &app);
+        let _ = app.update(Message::ToggleForcedColors);
+        run_step("Tab 5: Toggle Forced Colors OFF", &app);
+        let _ = app.update(Message::ToggleRtl);
+        run_step("Tab 5: Toggle RTL ON", &app);
+        let _ = app.update(Message::ToggleRtl);
+        run_step("Tab 5: Toggle RTL OFF", &app);
+
+        // 6. Revisit all tabs (Tab 5 -> 1 -> 2 -> 3 -> 4 -> 5)
+        let _ = app.update(Message::SelectTab(Tab::GlassOverlays));
+        run_step("Revisit -> Tab 1: Glass", &app);
+        let _ = app.update(Message::SelectTab(Tab::TransformsHitTest));
+        run_step("Revisit -> Tab 2: Transforms", &app);
+        let _ = app.update(Message::SelectTab(Tab::BlendMasksFilters));
+        run_step("Revisit -> Tab 3: Blend/Filt", &app);
+        let _ = app.update(Message::SelectTab(Tab::SvgMotionInteractive));
+        run_step("Revisit -> Tab 4: SVG/Motion", &app);
+        let _ = app.update(Message::SelectTab(Tab::TypographyG9));
+        run_step("Revisit -> Tab 5: Typo/G9", &app);
+
+        println!(
+            "Final SVG cache stats: {:?}, bg_url decodes: {}",
+            iss::_svg_wgpu_cache_stats(),
+            iss::_bg_url_decode_count()
+        );
+    }
+
+    #[test]
+    fn profile_cold_tab4_first_visit() {
+        use iced::advanced::layout::Layout;
+        use iced::advanced::widget::tree::Tree;
+        use iced::advanced::{layout, renderer};
+        use iced::{mouse, window, Color, Event, Font, Pixels, Rectangle, Size};
+        use iced_graphics::{Shell as GShell, Viewport};
+        use iced_wgpu::wgpu;
+        use std::time::{Duration, Instant};
+
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY),
+            flags: wgpu::InstanceFlags::empty(),
+            ..Default::default()
+        });
+        let Some(adapter) = iced::futures::executor::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            },
+        ))
+        .ok()
+        .or_else(|| {
+            iced::futures::executor::block_on(instance.request_adapter(
+                &wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    compatible_surface: None,
+                    force_fallback_adapter: true,
+                },
+            ))
+            .ok()
+        }) else {
+            return;
+        };
+        let Ok((device, queue)) = iced::futures::executor::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("v03_eye_test cold tab4 profiler"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits {
+                    max_bind_groups: 2,
+                    max_non_sampler_bindings: 2048,
+                    ..wgpu::Limits::default()
+                },
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            },
+        )) else {
+            return;
+        };
+        let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let engine = iced_wgpu::Engine::new(
+            &adapter,
+            device.clone(),
+            queue,
+            surface_format,
+            None,
+            GShell::headless(),
+        );
+        let mut renderer = iced_wgpu::Renderer::new(engine, Font::DEFAULT, Pixels(16.0));
+        let target_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("v03_eye_test cold tab4 target"),
+            size: wgpu::Extent3d {
+                width: 1280,
+                height: 820,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: surface_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let target_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let lvp = Rectangle::with_size(Size::new(1280.0, 820.0));
+        let gvp = Viewport::with_physical_size(Size::new(1280, 820), 1.0);
+        let mut app = App::new();
+        let mut tree_opt: Option<Tree> = None;
+        let mut now = Instant::now();
+        let mut cb = iced::advanced::clipboard::Null;
+
+        let mut step = |label: &str, app: &App, tick_anim: bool| {
+            iss::gpu::reset_gpu_perf_stats();
+            let t0 = Instant::now();
+            let mut el = app.view();
+            let tv = t0.elapsed().as_secs_f64() * 1e3;
+            let tr = match tree_opt.as_mut() {
+                Some(t) => {
+                    t.diff(&el);
+                    t
+                }
+                None => {
+                    tree_opt = Some(Tree::new(&el));
+                    tree_opt.as_mut().unwrap()
+                }
+            };
+            let t_lay = Instant::now();
+            let node = el.as_widget_mut().layout(
+                tr,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, lvp.size()),
+            );
+            let lay_ms = t_lay.elapsed().as_secs_f64() * 1e3;
+            if tick_anim {
+                now += Duration::from_millis(32);
+                let mut msgs = Vec::new();
+                let mut shell = iced::advanced::Shell::new(&mut msgs);
+                el.as_widget_mut().update(
+                    tr,
+                    &Event::Window(window::Event::RedrawRequested(now)),
+                    Layout::new(&node),
+                    mouse::Cursor::Unavailable,
+                    &renderer,
+                    &mut cb,
+                    &mut shell,
+                    &lvp,
+                );
+            }
+            let t_dr = Instant::now();
+            iced::advanced::Renderer::reset(&mut renderer, lvp);
+            el.as_widget().draw(
+                tr,
+                &mut renderer,
+                &app.iced_theme(),
+                &renderer::Style {
+                    text_color: Color::WHITE,
+                },
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &lvp,
+            );
+            let dr_ms = t_dr.elapsed().as_secs_f64() * 1e3;
+            let t_pr = Instant::now();
+            let _sub = renderer.present(Some(Color::BLACK), surface_format, &target_view, &gvp);
+            let pr_ms = t_pr.elapsed().as_secs_f64() * 1e3;
+            let st = iss::gpu::gpu_perf_stats();
+            println!(
+                "{label:<36} | view={tv:5.2} lay={lay_ms:6.2} draw={dr_ms:6.2} pres={pr_ms:6.2} | TOTAL={:6.2}ms | ss#={} gp#={}",
+                t0.elapsed().as_secs_f64() * 1e3,
+                st.screenshot_calls,
+                st.gpu_present_calls,
+            );
+        };
+
+        step("Tab 1 Frame 0 (cold handshake)", &app, false);
+        step("Tab 1 Frame 1 (warm)", &app, false);
+        let _ = app.update(Message::SelectTab(Tab::SvgMotionInteractive));
+        step("Tab 1 -> Tab 4 DIRECT (COLD)", &app, false);
+        step("Tab 4 Anim Tick 1 (60fps spin+ping)", &app, true);
+        step("Tab 4 Anim Tick 2 (60fps cached)", &app, true);
+        step("Tab 4 Anim Tick 3 (60fps cached)", &app, true);
     }
 }

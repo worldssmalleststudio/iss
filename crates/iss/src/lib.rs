@@ -107,6 +107,9 @@ pub use crate::svg::{
 pub use crate::svg::_svg_wgpu_cache_stats;
 #[doc(hidden)]
 pub use crate::backgrounds::_bg_url_decode_count;
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+#[doc(hidden)]
+pub use crate::typography::{_raw_text_shape_stats, _reset_raw_text_shape_stats};
 pub use crate::tables::{
     table_caption_tw, table_cell_tw, table_header_cell_tw, table_row_tw, table_tw,
     table_with_caption_tw, IssTable, IssTableCaption, IssTableCell, IssTableRow,

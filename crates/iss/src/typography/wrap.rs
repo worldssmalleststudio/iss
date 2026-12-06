@@ -1,9 +1,57 @@
 //! Paragraph measurement, word/character wrapping, ellipsis truncation, and tracked/tabular spans.
 
+use std::any::TypeId;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use iced::advanced::text::{self as adv_text, Paragraph};
 use iced::alignment;
 use iced::font::Font;
 use iced::{Pixels, Size};
+
+type DigitWidthCacheKey = (TypeId, Font, u32, u8, u32);
+type MeasureWidthEntry = (&'static str, Font, u32, u8, u32, String, f32);
+
+thread_local! {
+    static MAX_DIGIT_WIDTH_CACHE: RefCell<Vec<(DigitWidthCacheKey, f32)>> =
+        const { RefCell::new(Vec::new()) };
+    static MEASURE_WIDTH_CACHE: RefCell<HashMap<u64, MeasureWidthEntry>> =
+        RefCell::new(HashMap::new());
+}
+
+#[inline]
+fn hash_measure_key(
+    p_name: &'static str,
+    font: Font,
+    size_bits: u32,
+    lh_tag: u8,
+    lh_bits: u32,
+    s: &str,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    struct Fnv(u64);
+    impl Hasher for Fnv {
+        #[inline]
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        #[inline]
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 ^= u64::from(b);
+                self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    p_name.hash(&mut h);
+    font.hash(&mut h);
+    size_bits.hash(&mut h);
+    lh_tag.hash(&mut h);
+    lh_bits.hash(&mut h);
+    s.hash(&mut h);
+    h.finish()
+}
 
 use iss_core::TextAlign;
 
@@ -40,11 +88,56 @@ pub(super) fn measure_str_plain<P: Paragraph<Font = Font>>(
         font,
         align_x: adv_text::Alignment::Left,
         align_y: alignment::Vertical::Top,
-        shaping: adv_text::Shaping::Advanced,
+        shaping: adv_text::Shaping::Auto,
         wrapping: adv_text::Wrapping::None,
     });
     let w = p.min_width();
     (w, p)
+}
+
+pub(super) fn measure_str_plain_width<P: Paragraph<Font = Font>>(
+    s: &str,
+    font: Font,
+    size: f32,
+    line_height: adv_text::LineHeight,
+) -> f32 {
+    if s.is_empty() {
+        return 0.0;
+    }
+    let p_name = core::any::type_name::<P>();
+    let size_bits = size.to_bits();
+    let (lh_tag, lh_bits) = match line_height {
+        adv_text::LineHeight::Relative(r) => (0u8, r.to_bits()),
+        adv_text::LineHeight::Absolute(px) => (1u8, px.0.to_bits()),
+    };
+    let h = hash_measure_key(p_name, font, size_bits, lh_tag, lh_bits, s);
+    if let Some(hit) = MEASURE_WIDTH_CACHE.with(|c| {
+        let map = c.borrow();
+        map.get(&h).and_then(|e| {
+            if e.0 == p_name
+                && e.1 == font
+                && e.2 == size_bits
+                && e.3 == lh_tag
+                && e.4 == lh_bits
+                && e.5 == s
+            {
+                Some(e.6)
+            } else {
+                None
+            }
+        })
+    }) {
+        return hit;
+    }
+    let (w, _) = measure_str_plain::<P>(s, font, size, line_height);
+    MEASURE_WIDTH_CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() >= 2048 {
+            map.clear();
+        }
+        map.insert(h, (p_name, font, size_bits, lh_tag, lh_bits, s.to_owned(), w));
+    });
+    w
 }
 
 pub(super) fn measure_str_width<P: Paragraph<Font = Font>>(s: &str, cfg: &WrapConfig) -> f32 {
@@ -52,7 +145,7 @@ pub(super) fn measure_str_width<P: Paragraph<Font = Font>>(s: &str, cfg: &WrapCo
         return 0.0;
     }
     if !cfg.tabular_nums && cfg.tracking_px.abs() < 1e-4 {
-        return measure_str_plain::<P>(s, cfg.font, cfg.size, cfg.line_height).0;
+        return measure_str_plain_width::<P>(s, cfg.font, cfg.size, cfg.line_height);
     }
     if cfg.tabular_nums {
         let mut w = 0.0_f32;
@@ -62,7 +155,7 @@ pub(super) fn measure_str_width<P: Paragraph<Font = Font>>(s: &str, cfg: &WrapCo
             char_count += 1;
             if ch.is_ascii_digit() {
                 if !run.is_empty() {
-                    w += measure_str_plain::<P>(&run, cfg.font, cfg.size, cfg.line_height).0;
+                    w += measure_str_plain_width::<P>(&run, cfg.font, cfg.size, cfg.line_height);
                     run.clear();
                 }
                 w += cfg.max_digit_w;
@@ -71,14 +164,14 @@ pub(super) fn measure_str_width<P: Paragraph<Font = Font>>(s: &str, cfg: &WrapCo
             }
         }
         if !run.is_empty() {
-            w += measure_str_plain::<P>(&run, cfg.font, cfg.size, cfg.line_height).0;
+            w += measure_str_plain_width::<P>(&run, cfg.font, cfg.size, cfg.line_height);
         }
         if cfg.tracking_px.abs() >= 1e-4 && char_count > 1 {
             w += cfg.tracking_px * ((char_count - 1) as f32);
         }
         return w.max(0.0);
     }
-    let base_w = measure_str_plain::<P>(s, cfg.font, cfg.size, cfg.line_height).0;
+    let base_w = measure_str_plain_width::<P>(s, cfg.font, cfg.size, cfg.line_height);
     let n = s.chars().count();
     if n > 1 {
         (base_w + cfg.tracking_px * ((n - 1) as f32)).max(0.0)
@@ -87,11 +180,24 @@ pub(super) fn measure_str_width<P: Paragraph<Font = Font>>(s: &str, cfg: &WrapCo
     }
 }
 
-pub(super) fn compute_max_digit_width<P: Paragraph<Font = Font>>(
+pub(super) fn compute_max_digit_width<P: Paragraph<Font = Font> + 'static>(
     font: Font,
     size: f32,
     line_height: adv_text::LineHeight,
 ) -> f32 {
+    let (lh_tag, lh_bits) = match line_height {
+        adv_text::LineHeight::Relative(r) => (0u8, r.to_bits()),
+        adv_text::LineHeight::Absolute(px) => (1u8, px.0.to_bits()),
+    };
+    let key = (TypeId::of::<P>(), font, size.to_bits(), lh_tag, lh_bits);
+    if let Some(hit) = MAX_DIGIT_WIDTH_CACHE.with(|c| {
+        c.borrow()
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|&(_, w)| w)
+    }) {
+        return hit;
+    }
     let mut max_w = 0.0_f32;
     let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     for d in digits {
@@ -100,6 +206,13 @@ pub(super) fn compute_max_digit_width<P: Paragraph<Font = Font>>(
             max_w = w;
         }
     }
+    MAX_DIGIT_WIDTH_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        if cache.len() >= 64 {
+            cache.remove(0);
+        }
+        cache.push((key, max_w));
+    });
     max_w
 }
 
@@ -125,6 +238,22 @@ pub(super) fn wrap_paragraph<P: Paragraph<Font = Font>>(
         let clean = strip_soft_hyphens(raw);
         let w = measure(&clean);
         return vec![(clean, w, first_indent)];
+    }
+
+    // Single-line O(1) fast path: when the whole paragraph fits inside line 0, skip O(T^2)
+    // token-prefix measurement completely!
+    {
+        let avail0 = (max_w - first_indent).max(1.0);
+        let clean_all = strip_soft_hyphens(raw);
+        let trimmed_all = if cfg.preserve_spaces {
+            clean_all
+        } else {
+            clean_all.trim_end_matches(' ').to_owned()
+        };
+        let full_w = measure(&trimmed_all);
+        if full_w <= avail0 + 0.25 {
+            return vec![(trimmed_all, full_w, first_indent)];
+        }
     }
 
     let mut out: Vec<(String, f32, f32)> = Vec::new();

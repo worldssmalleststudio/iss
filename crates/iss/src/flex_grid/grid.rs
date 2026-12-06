@@ -898,14 +898,17 @@ where
             }
         }
 
-        // 5. Measure each item's natural height at its resolved cell width for row track sizing.
+        // 5. Measure each item's natural height at its resolved cell width for row track sizing,
+        // caching nodes so items that already match their final row height skip Pass 3 re-layout.
         let mut row_intrinsics = vec![0.0_f32; total_rows];
         let mut multi_row_reqs: Vec<(usize, usize, f32)> = Vec::new();
+        let mut row_nodes: Vec<Option<layout::Node>> = (0..n).map(|_| None).collect();
 
         for &i in &ordered {
             let cell = cells[i];
-            let area_w = (col_x[cell.col + cell.cspan - 1] + col_widths[cell.col + cell.cspan - 1])
-                - col_x[cell.col];
+            let raw_x0 = col_x[cell.col];
+            let raw_x1 = col_x[cell.col + cell.cspan - 1] + col_widths[cell.col + cell.cspan - 1];
+            let area_w = (raw_x1.round() - raw_x0.round()).max(0.0);
             let jx = effective_justify_items(eff_justify_items, metas[i].justify_self);
             let stretch_x = matches!(jx, JustifyItems::Stretch | JustifyItems::Normal)
                 && !metas[i].has_explicit_width
@@ -928,6 +931,7 @@ where
                 &probe_limits,
             );
             let h = node.size().height;
+            row_nodes[i] = Some(node);
             if !h.is_finite() {
                 continue;
             }
@@ -1022,26 +1026,38 @@ where
                 && !m.has_explicit_height
                 && !matches!(child_size.height, Length::Fixed(_));
 
-            let item_limits = layout::Limits::new(
-                Size::new(
-                    if stretch_x { area_w } else { 0.0 },
-                    if stretch_y { area_h } else { 0.0 },
-                ),
-                Size::new(area_w, area_h),
-            );
-            let _sel_guard = need_sel.then(|| {
-                let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
-                crate::selector_ctx::ChildSelectorGuard::enter(
-                    iss_core::ChildPosition::new(i, n),
-                    &direct_ops,
-                    peers,
-                )
+            let can_reuse_row_node = row_nodes[i].as_ref().is_some_and(|rn| {
+                let rh = rn.size().height;
+                if stretch_y {
+                    (rh - area_h).abs() < 1e-3 && !child_size.height.is_fill()
+                } else {
+                    rh <= area_h + 1e-3
+                }
             });
-            let node = self.children[i].as_widget_mut().layout(
-                &mut tree.children[i],
-                renderer,
-                &item_limits,
-            );
+            let node = if can_reuse_row_node {
+                row_nodes[i].take().expect("checked")
+            } else {
+                let item_limits = layout::Limits::new(
+                    Size::new(
+                        if stretch_x { area_w } else { 0.0 },
+                        if stretch_y { area_h } else { 0.0 },
+                    ),
+                    Size::new(area_w, area_h),
+                );
+                let _sel_guard = need_sel.then(|| {
+                    let peers = peer_snaps.as_ref().map_or(&[][..], |v| v[i].as_slice());
+                    crate::selector_ctx::ChildSelectorGuard::enter(
+                        iss_core::ChildPosition::new(i, n),
+                        &direct_ops,
+                        peers,
+                    )
+                });
+                self.children[i].as_widget_mut().layout(
+                    &mut tree.children[i],
+                    renderer,
+                    &item_limits,
+                )
+            };
             let sz = node.size();
 
             let raw_w = raw_x1 - raw_x0;
