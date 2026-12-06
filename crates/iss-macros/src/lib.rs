@@ -4,6 +4,8 @@
 //! base cascade into a compact `.rodata` `CompiledStyle` static, and evaluates to an
 //! 8-byte `Copy` `TwStyle` handle (or emits a compile error with typo/migration hints).
 
+#![forbid(unsafe_code)]
+
 mod emit;
 mod emit_op;
 

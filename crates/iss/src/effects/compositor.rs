@@ -42,6 +42,7 @@ pub(crate) fn is_in_overlay_draw() -> bool {
 }
 
 /// Returns the bounding box of the currently drawing `ScopedOverlay`.
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 #[inline]
 pub(crate) fn current_overlay_draw_bounds() -> Rectangle {
     OVERLAY_DRAW_BOUNDS.with(Cell::get)

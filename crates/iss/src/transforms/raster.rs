@@ -695,12 +695,14 @@ where
         return true;
     }
 
+    #[cfg(not(feature = "wgpu"))]
+    let _ = viewport;
+
     #[cfg(feature = "tiny-skia")]
     {
         if crate::effects::downcast_skia_mut(renderer).is_none() {
             return false;
         }
-        let _ = viewport;
         let render_scale = crate::effects::OffscreenBuffer::effective_scale();
         let draw_w = (unzoomed_bounds.width * zoom).round().clamp(0.0, 2048.0);
         let draw_h = (unzoomed_bounds.height * zoom).round().clamp(0.0, 2048.0);

@@ -8,6 +8,8 @@
 //! - [`color`] and [`palette`]: sRGB/OKLCH/HSL color parsing and Tailwind v4 color constants.
 //! - [`css`]: exact inline CSS serializer used by the 1:1 browser parity harness.
 
+#![forbid(unsafe_code)]
+
 pub mod builder;
 pub mod color;
 pub mod css;

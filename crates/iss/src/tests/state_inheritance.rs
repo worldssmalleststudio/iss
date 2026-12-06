@@ -378,7 +378,7 @@ mod pixel_regression {
             "Deploy Active fill",
         );
 
-        // Hovered — THE EXACT REGRESSION REPORTED BY USER!
+        // Hovered: the exact regression reported by the user.
         let (buf_hov, bounds_h) = render_widget(
             make_deploy(true),
             w,

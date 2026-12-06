@@ -134,36 +134,40 @@ let view = theme_provider(
 );
 ```
 
-Runnable Iced examples live in `crates/iss/examples/card_glass.rs` and `crates/iss/examples/typed_builders.rs`.
+Runnable Iced examples live in `crates/iss/examples/card_glass.rs`, `crates/iss/examples/typed_builders.rs`, and `crates/iss/examples/v03_eye_test.rs`.
 
 ## How it works
 
 `tw!("...")` evaluates at compile time and folds the base utility cascade into a static `CompiledStyle` in `.rodata`. At runtime, your view code passes a `Copy` `TwStyle` handle pointing to that static data, with conditional variants, selector chains, and dynamic theme-variable bindings stored sparsely out of line.
 
-Plain containers and labels take a fast path that emits native Iced `Container` and `Text` widgets directly. When a style uses CSS features that native widgets do not support on their own (such as gradients, per-side borders, masks, filters, backdrop blur, 2D/3D transforms, CSS zoom, CSS Grid, scroll-snap, interactive resize, auto-clock animations, pseudo-elements, `@container` queries, or live theme tokens), ISS switches automatically to its custom widgets (`IssBox`, `IssText`, `IssFlex`, `IssGrid`, `IssTable`, `IssSvg`, `IssSnapScroll`, `IssBackdropHost`, `IssSelectorBox`, `IssPseudoBox`).
+Plain containers and labels take a fast path that emits native Iced `Container` and `Text` widgets directly. When a style uses CSS features that native widgets do not support on their own (such as gradients, per-side borders, masks, filters, backdrop blur, 2D/3D transforms, CSS zoom, CSS Grid, scroll-snap, interactive resize, auto-clock animations, pseudo-elements, `@container` queries, or live theme tokens), ISS switches automatically to its custom widgets (`IssBox`, `IssText`, `IssFlex`, `IssGrid`, `IssTable`, `IssSvg`, `IssScrollBox`, `IssBackdropHost`, `IssSelectorBox`, `IssPseudoBox`).
 
 Because the `tw!()` macro and typed builders share one `StyleOp` schema, you can use either or mix both. With thin LTO in release builds, whichever surface you omit drops out of the binary.
 
 ## Workspace crates
 
-- `crates/iss`: Iced 0.14 integration (`wgpu` and `tiny-skia`), `TwExt::tw`, scoped providers (`theme_provider`, `dark_scope`, `light_scope`, `dir_rtl`, `backdrop_host`), widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`, `table_tw`, `svg_tw`, `snap_scroll`), `theme!()`, and the `iss::typed` / `iss::short` preludes.
+- `crates/iss`: Iced 0.14 integration (`wgpu` and `tiny-skia`), `TwExt::tw`, scoped providers (`theme_provider`, `dark_scope`, `light_scope`, `dir_ltr`, `dir_rtl`, `backdrop_host`), widget constructors (`box_tw`, `row_tw`, `col_tw`, `flex_tw`, `grid_tw`, `stack_tw`, `text_tw`, `button_tw`, `input_tw`, `table_tw`, `svg_tw`, `scroll_box_tw`), `theme!()`, and the `iss::typed` / `iss::short` preludes.
 - `crates/iss-core`: Zero-dependency style IR, `IssTheme` token registry, Tailwind CSS v4 parser, typed builders, color palette, and inline/rule CSS emitter.
 - `crates/iss-macros`: Zero-dependency `tw!()` proc-macro with compile-time validation and typo suggestions.
 - `crates/iss-parity`: Offscreen HTML (headless Chromium) vs Iced (`iced_tiny_skia`) pixel comparison harness (`publish = false`).
 
 ### Feature flags (`iss`) and dual-backend parity
 
-By default, `iss` enables `default = ["wgpu", "tiny-skia"]`. All **184 / 184** Tailwind CSS v4 utility classes execute at desktop runtime across both backends with **0 `tiny-skia`-only classes** and **0 no-op classes**:
+By default, `iss` enables `default = ["wgpu", "tiny-skia"]`. All **184 / 184** Tailwind CSS v4 utility classes execute at desktop runtime across both backends (**133 full / 51 partial / 0 `tiny-skia`-only / 0 no-op**):
 
-- **`wgpu` GPU path**: renders 2D/3D transforms (with CSS `zoom` and inverse hit-testing), group opacity, all 18 `mix-blend-*` modes, masks (`mask-type` and `mask-mode`), all 20 CSS `filter` and `backdrop-filter` utilities (including cross-overlay frosted glass via `backdrop_host`), Gaussian `text-shadow`, vector SVG stroke overrides (`svg_tw`), auto-clock keyframe animations (`animate-*` with `motion-reduce:animate-none`), and `will-change` pooled GPU texture pinning directly through WGSL shaders and a bounded 64 MiB GPU texture pool.
-- **`tiny-skia` CPU path**: renders the same visual feature set through CPU offscreen layers when running without a GPU backend or in offscreen parity tests.
-- **Desktop typography, backgrounds, interactivity, and accessibility**: `list-image-[url(...)]` / `list-image-none`, `bg-fixed` / `bg-local` / `bg-scroll`, `touch-action` directional pan and pinch filtering, `forced-color-adjust` W3C Forced Colors Mode remapping, `antialiased` / `subpixel-antialiased` (`swash` `DISABLE_HINTING` + optical contrast), OpenType `font-features-[...]` (`cosmic-text 0.15` `harfrust` tags + universal `IssText` shaping for `tnum`/`smcp`/`c2sc`/`sups`/`subs`/`zero`/`frac`/`afrc`/`ordn`), `snap-*` / `scroll-smooth`, interactive `resize` handles, local and base64 `bg-[url(...)]` (`bg-cover`, `bg-contain`), `sticky`/`fixed` positioning, `user-select`, `accent-*` across native `Checkbox`/`Slider`/`ProgressBar`/`Toggler`/`Radio`, and `field-sizing-content` work identically on both backends.
+- **`wgpu` GPU path (zero-readback GPU compositing)**: renders 2D/3D transforms (with CSS `zoom` and inverse hit-testing), group opacity, all 18 `mix-blend-*` modes, masks (`mask-type` and `mask-mode`), all 20 CSS `filter` and `backdrop-filter` utilities (including cross-overlay frosted glass via `backdrop_host`), Gaussian `text-shadow`, pure-Rust vector SVG fill/stroke overrides (`svg_tw`), auto-clock keyframe animations (`animate-*` with `motion-reduce:animate-none`), and `will-change` pooled GPU texture pinning directly through WGSL shaders and a bounded 64 MiB GPU texture pool. After the Frame 0 device handshake, steady-state frames composite GPU-to-GPU via offscreen `wgpu` textures with **0 synchronous `screenshot()` CPU readbacks**, half-resolution downscaling for large blur radii, and linear-time cached `IssFlex`/`IssGrid` layout and `IssText` shaping.
+- **`tiny-skia` CPU path**: renders the same visual feature set through CPU offscreen layers when running without a GPU backend, in WebAssembly, or in offscreen parity tests.
+- **Desktop typography, backgrounds, interactivity, and accessibility**: `list-image-[url(...)]` / `list-image-none`, `bg-fixed` / `bg-local` / `bg-scroll`, `touch-action` directional pan and pinch filtering, `forced-color-adjust` W3C Forced Colors Mode remapping, `antialiased` / `subpixel-antialiased` (`swash` `DISABLE_HINTING` + optical contrast), OpenType `font-features-[...]` (`cosmic-text 0.15` `harfrust` tags + universal `IssText` shaping for `tnum`/`smcp`/`c2sc`/`sups`/`subs`/`zero`/`frac`/`afrc`/`ordn`), `snap-*` / `scroll-smooth`, live interactive `resize` handles, local and base64 `bg-[url(...)]` (`bg-cover`, `bg-contain`), `sticky`/`fixed` positioning, `user-select`, `accent-*` across native `Checkbox`/`Slider`/`ProgressBar`/`Toggler`/`Radio`, and `field-sizing-content` work identically on both backends.
 
-To build with `wgpu` only (omitting the `tiny-skia` CPU raster stack):
+To build with `wgpu` only (omitting the `tiny-skia` CPU raster stack) or `tiny-skia` only (CPU / headless / WASM):
 
 ```toml
 [dependencies]
+# GPU-only build (zero tiny-skia dependency)
 iss = { version = "0.2", default-features = false, features = ["wgpu"] }
+
+# CPU / headless / WASM build
+# iss = { version = "0.2", default-features = false, features = ["tiny-skia"] }
 ```
 
 ## Benchmarks and parity
@@ -184,7 +188,7 @@ Measurements below come from `cargo test --release -p iss --test perf_bench -- -
 | `1000-node` static card `view()` | 632.20 us |
 | `1000-node` responsive + dark `resolve + view()` | 605.76 us |
 | `1000-node` native `.tw()` `button` + `text` + `container` `view()` | 683.94 us |
-| Tailwind CSS v4 utility reference coverage | 184 / 184 pages |
+| Tailwind CSS v4 utility reference coverage | 184 / 184 pages (133 full, 51 partial, 0 skia-only, 0 no-op) |
 | Tailwind CSS v4 Core Concepts coverage | Complete (states, responsive, `@container`, dark mode, `@theme`) |
 | Headless Chromium vs Iced 1:1 parity | 63 / 63 runs (98.92% mean match) |
 

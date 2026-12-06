@@ -20,9 +20,9 @@ pub(crate) use compositor::{
 #[cfg(feature = "wgpu")]
 pub(crate) use compositor::current_overlay_confirmed_device_epoch;
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-pub(crate) use compositor::flush_active_backdrop;
+pub(crate) use compositor::{current_overlay_draw_bounds, flush_active_backdrop};
 pub(crate) use compositor::{
-    current_inherited_fallback_opacity, current_overlay_draw_bounds, draw_subtree_rounded_clip,
+    current_inherited_fallback_opacity, draw_subtree_rounded_clip,
     draw_subtree_with_opacity_and_mask, draw_with_mix_blend, has_active_backdrop,
     is_in_overlay_draw, run_backdrop_group_clipped, FallbackOpacityGuard, OverlayDrawGuard,
     RenderScaleGuard,

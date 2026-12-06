@@ -470,7 +470,7 @@ mod layout_and_pixel_tests {
         collect_leaf_bounds(root, &mut leaves);
         assert!(leaves.len() >= 10, "expected all card text/bar leaves");
 
-        // Every leaf MUST sit strictly within the `p-6` (24px) inner content area — zero clipping!
+        // Every leaf MUST sit strictly within the `p-6` (24px) inner content area (zero clipping).
         let max_bottom = leaves
             .iter()
             .map(|r| r.y + r.height)

@@ -245,7 +245,7 @@ impl<'b, 'a, M: 'a> overlay::Overlay<M, Theme, SkiaRenderer> for TestOverlayAdap
 
 /// Invariant 1: `dark_scope` + `theme_provider` + `dir_rtl` + `group` ancestor scopes survive
 /// across Iced's `Widget::overlay` boundary (renders `#18181B`, `@theme` token border, RTL `ps-*`,
-/// and `group-hover:*` — NEVER dropping back to light `#FFFFFF`).
+/// and `group-hover:*`, never dropping back to light `#FFFFFF`).
 #[test]
 fn invariant_1_scopes_survive_widget_overlay() {
     let theme = Arc::new(IssTheme::new().color("accent", IssColor::hex(0x38BDF8)));

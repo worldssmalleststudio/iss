@@ -15,10 +15,13 @@ use std::any::Any;
 use std::sync::Arc;
 
 use iced::advanced::text::{self as adv_text, Paragraph};
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
 use iced::alignment;
 use iced::border::Border;
 use iced::font::Font;
-use iced::{Background, Color, Pixels, Point, Rectangle, Shadow, Size};
+use iced::{Background, Color, Pixels, Rectangle, Shadow};
+#[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
+use iced::{Point, Size};
 
 use iss_core::{FontSmoothing, FontVariantNumeric};
 
@@ -102,6 +105,7 @@ impl ParsedFontFeatures {
         self.tags.is_empty()
     }
 
+    #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
     #[inline]
     pub(super) fn tags(&self) -> &[([u8; 4], u32)] {
         &self.tags
